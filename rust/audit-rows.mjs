@@ -95,8 +95,29 @@ export function jsDefinitions(text) {
 // The items that one Rust column claims: [file, [head, ..., member], text].
 export function rustClaims(field) {
     if (field.startsWith("missing")) return [];
-    return [...field.matchAll(/(rust\/src\/[\w/]+\.rs)(?:\s+(?:r#)?([A-Za-z_]\w*(?:(?:::|\.)[A-Za-z_]\w*)*))?/g)]
+    // The historical sensor audits join paths with "and". A conjunction
+    // between two module paths is not the first module's symbol.
+    const refs = field.replace(/\.rs\s+(?:and|or)\s+(?=rust\/src\/)/g, ".rs, ");
+    return [...refs.matchAll(/(rust\/src\/[\w/]+\.rs)(?:\s+(?:r#)?([A-Za-z_]\w*(?:(?:::|\.)[A-Za-z_]\w*)*))?/g)]
         .map(([, file, chain]) => [file, chain ? chain.split(/::|\./) : []]);
+}
+
+// Classify the declaration once, even if a field cites several modules.
+// Auxiliary references outside rust/src (for example the GPU crate) are
+// checked for file existence, but the core symbol index does not cover them.
+export function rustReferenceKind(field) {
+    if (field.startsWith("missing")) return undefined;
+    const claims = rustClaims(field);
+    if (!claims.length) return "external";
+    const named = claims.filter(([, parts]) => parts.length).length;
+    return named === claims.length ? "named" : named ? "mixed" : "moduleOnly";
+}
+
+// The rationale applies to all bare paths in the same field. The declaration
+// can represent a namespace or export convention with no single Rust symbol.
+export function moduleRationale(field) {
+    const reason = / — module-wide: (.+)$/u.exec(field)?.[1].trim();
+    return reason && /[A-Za-z]/.test(reason) ? reason : undefined;
 }
 
 // `createSystem world.setFixed` names a factory, a placeholder receiver and
@@ -166,7 +187,10 @@ export function auditFindings(rows, rust, web, read) {
         const items = [];
         for (const [file, parts] of rustClaims(rustField)) {
             if (!rust.has(file)) { flag("rust-file", file); continue; }
-            if (!parts.length) continue;
+            if (!parts.length) {
+                if (!moduleRationale(rustField)) flag("rust-module", file);
+                continue;
+            }
             const [head] = parts, member = parts.at(-1);
             const stem = file.replace(/(?:\/mod)?\.rs$/, "").split("/").at(-1);
             const local = treeOf(file);

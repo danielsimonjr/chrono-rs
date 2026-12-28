@@ -145,7 +145,22 @@ pub fn sample_function(spec: &FunctionSpec, t: f64) -> Option<[f64; 2]> {
             frequency,
             phase,
             shift,
-        } => functions::sine(t, *amplitude, *frequency, *phase, *shift),
+        } => functions::sine_rate_with(
+            t,
+            *amplitude,
+            std::f64::consts::TAU * frequency,
+            *phase,
+            *shift,
+            |angle| {
+                // One ulp of motor position can select another Barzilai-Borwein iterate.
+                // Use the same circular samples as the tire grid within its reduction range.
+                if angle.abs() <= 2. * std::f64::consts::TAU {
+                    crate::math::turn_sin_cos(angle)
+                } else {
+                    angle.sin_cos()
+                }
+            },
+        ),
         FunctionSpec::Ramp { intercept, slope } => functions::ramp(t, *intercept, *slope),
         FunctionSpec::Data(points) => {
             let table = Interpolator::new(points.iter().map(|p| (p[0], p[1])).collect(), false)?;
@@ -1152,7 +1167,7 @@ impl Builder<'_> {
         Ok(out)
     }
 
-    /// The meshes of `Populate`. The compiled class leaves the points of a beam where the file has them, for each
+    /// The meshes of `Populate`. The legacy C++ class left the points in model coordinates for each
     /// instance (ChParserMbsYAML.cpp:1492); the default places them in the model frame, as `Populate` documents.
     fn meshes(&mut self) -> Result<Vec<(String, usize)>, BuildError> {
         let mut out = Vec::new();
@@ -1227,7 +1242,7 @@ impl Builder<'_> {
         Ok(out)
     }
 
-    /// The links between nodes and bodies. `FindNodeXYZ` of the compiled class reads one node list of all instances
+    /// The links between nodes and from nodes to bodies. The legacy `FindNodeXYZ` read one shared node list for all instances
     /// (ChParserMbsYAML.cpp:1201), so the bodies of a later instance hold the nodes of the first one.
     fn mesh_links(&mut self, meshes: &[(String, usize)]) -> Result<Vec<usize>, BuildError> {
         let mut out = Vec::new();
@@ -1241,12 +1256,29 @@ impl Builder<'_> {
                     body,
                     direction,
                 } => (mesh, *index, body, Some(*direction)),
-                FeaConstraint::NodeNode { .. } => {
-                    return refuse(
-                        part,
-                        name,
-                        "NODE_NODE is not implemented by ChParserMbsYAML",
-                    );
+                FeaConstraint::NodeNode {
+                    mesh1,
+                    index1,
+                    mesh2,
+                    index2,
+                } => {
+                    if self.quirks {
+                        return refuse(part, name, "the legacy C++ parser refused NODE_NODE");
+                    }
+                    // The two one-based references belong to this instance,
+                    // including when other instances have the same names.
+                    let endpoint = |mesh: &str, index: i32| {
+                        let at = self.d.fea_beams.iter().position(|b| b.0 == mesh)?;
+                        let node = usize::try_from(index).ok()?.checked_sub(1)?;
+                        Some((meshes.get(at)?.1, node))
+                    };
+                    let ends = endpoint(mesh1, *index1).zip(endpoint(mesh2, *index2));
+                    let Some(id) = ends.and_then(|(a, b)| self.system.add_mesh_node_link(a, b))
+                    else {
+                        return refuse(part, name, "invalid NODE_NODE endpoints");
+                    };
+                    out.push(id);
+                    continue;
                 }
             };
             let Some(at) = self.d.fea_beams.iter().position(|b| b.0 == *mesh) else {

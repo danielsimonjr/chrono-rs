@@ -1,13 +1,14 @@
 //! WebAssembly access to `crate::field::heat`: thermal materials, the older
 //! scalar continua and the heat loaders on tetrahedra.
 use super::field_stress::{
-    count, mesh, parse, within_work, MAX_MODEL_NODES, MAX_MODEL_OUTPUT, MAX_MODEL_VALUES,
-    MAX_NEWTON_TOTAL,
+    count, mesh, parse, pressures, within_work, MAX_MODEL_NODES, MAX_MODEL_OUTPUT,
+    MAX_MODEL_VALUES, MAX_NEWTON_TOTAL,
 };
 use super::geometry::{DATA, INPUT};
 use crate::constrained_hht::ImplicitSettings;
 use crate::field::builder::{Cells, Face, ModelSurface, VolumeBox, MAX_SURFACE_FACES};
 use crate::field::deformation::FieldElement;
+use crate::field::face::FieldFace;
 use crate::field::heat::ThermoelasticMaterial;
 use crate::field::heat::{
     face_load, hexa_face_normal, tetra_face_normal, volume_source, Continuum, HeatLoad,
@@ -19,7 +20,7 @@ use crate::field::thermal_model::{
 };
 use crate::math::{Frame, Quat, Vec3};
 
-fn publish(values: impl IntoIterator<Item = f64>) -> usize {
+pub(super) fn publish(values: impl IntoIterator<Item = f64>) -> usize {
     DATA.with_borrow_mut(|data| {
         data.clear();
         data.extend(values);
@@ -28,7 +29,7 @@ fn publish(values: impl IntoIterator<Item = f64>) -> usize {
 }
 
 // Reads the input as f64 values when it holds at most `limit` of them.
-fn values(limit: usize) -> Option<Vec<f64>> {
+pub(super) fn values(limit: usize) -> Option<Vec<f64>> {
     INPUT.with_borrow(|bytes| {
         let (chunks, rest) = bytes.as_chunks::<8>();
         (rest.is_empty() && chunks.len() <= limit)
@@ -270,6 +271,29 @@ fn element(nodes: &[f64]) -> Option<FieldElement> {
     }
 }
 
+/// Input: four or eight reference nodes. Output: face-local element node IDs
+/// followed by their pressure forces in xyz order. Zero means rejected.
+#[no_mangle]
+pub extern "C" fn field_face_pressure(
+    face: usize,
+    pressure: f64,
+    order: usize,
+    compiled_quirks: bool,
+) -> usize {
+    let Some(f) = values(24).and_then(|v| FieldFace::new(element(&v)?, face)) else {
+        return 0;
+    };
+    let Ok(q) = f.pressure_load(pressure, order, compiled_quirks) else {
+        return 0;
+    };
+    publish(
+        f.node_indices()
+            .into_iter()
+            .map(|i| i as f64)
+            .chain(q.into_iter().flat_map(|v| [v.x, v.y, v.z])),
+    )
+}
+
 /// Input: the four tetrahedron nodes (12 values) and their temperatures
 /// (4), or the eight hexahedron nodes (24) and theirs (8). Load kind 1 flux
 /// `a`; 2 convection with h = `a` and fluid temperature `b`; 3 radiation
@@ -362,7 +386,11 @@ fn element_loads(cursor: &mut &[f64]) -> Option<Vec<ElementLoad>> {
         .collect()
 }
 
-fn settings(max_iterations: usize, tolerance: f64, accept_terminated: bool) -> ImplicitSettings {
+pub(super) fn settings(
+    max_iterations: usize,
+    tolerance: f64,
+    accept_terminated: bool,
+) -> ImplicitSettings {
     ImplicitSettings {
         max_iterations,
         state_tolerance: tolerance,
@@ -372,7 +400,7 @@ fn settings(max_iterations: usize, tolerance: f64, accept_terminated: bool) -> I
 }
 
 // Steps and iterations within the limits of one call.
-fn budget(steps: usize, max_iterations: usize) -> bool {
+pub(super) fn budget(steps: usize, max_iterations: usize) -> bool {
     (1..=MAX_NEWTON_ITERATIONS).contains(&max_iterations)
         && steps
             .checked_mul(max_iterations)
@@ -544,6 +572,60 @@ fn thermal_model(
     }
 }
 
+pub(super) fn thermo_model(
+    v: &[f64],
+    iterations: usize,
+    compiled_quirks: bool,
+) -> Option<(usize, ThermoDeformationModel)> {
+    let (n, (nodes, elements, mut rest)) = mesh(v, 10, true)?;
+    // The temperature and the position solves of each iteration.
+    if !within_work(iterations, 4 * n) {
+        return None;
+    }
+    let loads = element_loads(&mut rest)?;
+    let (head, mut rest) = rest.split_at_checked(7)?;
+    let thermal = thermal_material(&mut rest)?;
+    let stress = parse(&mut rest, 0, compiled_quirks)?;
+    let pressure_loads = pressures(rest)?;
+    let mut material = ThermoelasticMaterial::new(stress, thermal);
+    if head[4] != 0. {
+        material.set_density(head[4]).ok()?;
+    }
+    material.set_expansion(head[5]).ok()?;
+    material.set_rest_temperature(head[6]).ok()?;
+    let mut m = ThermoDeformationModel::new(&material).ok()?;
+    m.set_compiled_quirks(compiled_quirks);
+    for c in nodes.as_chunks::<10>().0 {
+        let id = m.add_node(Vec3::new(c[0], c[1], c[2]), c[3]).ok()?;
+        m.set_temperature_fixed(id, c[4] != 0.).ok()?;
+        m.set_heat_load(id, c[5]).ok()?;
+        m.set_fixed(id, c[6] != 0.).ok()?;
+        m.set_load(id, Vec3::new(c[7], c[8], c[9])).ok()?;
+    }
+    for (ids, order) in elements {
+        let e = if ids.len() == 4 {
+            m.add_tetrahedron(std::array::from_fn(|i| ids[i])).ok()?
+        } else {
+            m.add_hexahedron(std::array::from_fn(|i| ids[i])).ok()?
+        };
+        if order != 0 {
+            m.set_quadrature_order(e, Some(order)).ok()?;
+        }
+    }
+    for load in loads {
+        m.add_element_load(load).ok()?;
+    }
+    for load in pressure_loads {
+        m.add_pressure(load).ok()?;
+    }
+    let points = count(head[0], usize::MAX)?;
+    if points != 0 {
+        m.set_automatic_gravity(Some((Vec3::new(head[1], head[2], head[3]), points)))
+            .ok()?;
+    }
+    Some((n, m))
+}
+
 /// ChFEModelThermoDeformation over a mesh of field elements, advanced as
 /// [field_thermal_model] (abstolS in mixed J and N s, as in the class).
 /// Input: the node count n, per node the reference position, the
@@ -572,51 +654,7 @@ pub extern "C" fn field_thermo_model(
             return None;
         }
         let v = values(MAX_MODEL_VALUES)?;
-        let (n, (nodes, elements, mut rest)) = mesh(&v, 10, true)?;
-        // The temperature and the position solves of each iteration.
-        if !within_work(steps * max_iterations, 4 * n) {
-            return None;
-        }
-        let loads = element_loads(&mut rest)?;
-        let (head, mut rest) = rest.split_at_checked(7)?;
-        let thermal = thermal_material(&mut rest)?;
-        let stress = parse(&mut rest, 0, compiled_quirks)?;
-        if !rest.is_empty() {
-            return None;
-        }
-        let mut material = ThermoelasticMaterial::new(stress, thermal);
-        if head[4] != 0. {
-            material.set_density(head[4]).ok()?;
-        }
-        material.set_expansion(head[5]).ok()?;
-        material.set_rest_temperature(head[6]).ok()?;
-        let mut m = ThermoDeformationModel::new(&material).ok()?;
-        m.set_compiled_quirks(compiled_quirks);
-        for c in nodes.as_chunks::<10>().0 {
-            let id = m.add_node(Vec3::new(c[0], c[1], c[2]), c[3]).ok()?;
-            m.set_temperature_fixed(id, c[4] != 0.).ok()?;
-            m.set_heat_load(id, c[5]).ok()?;
-            m.set_fixed(id, c[6] != 0.).ok()?;
-            m.set_load(id, Vec3::new(c[7], c[8], c[9])).ok()?;
-        }
-        for (ids, order) in elements {
-            let e = if ids.len() == 4 {
-                m.add_tetrahedron(std::array::from_fn(|i| ids[i])).ok()?
-            } else {
-                m.add_hexahedron(std::array::from_fn(|i| ids[i])).ok()?
-            };
-            if order != 0 {
-                m.set_quadrature_order(e, Some(order)).ok()?;
-            }
-        }
-        for load in loads {
-            m.add_element_load(load).ok()?;
-        }
-        let points = count(head[0], usize::MAX)?;
-        if points != 0 {
-            m.set_automatic_gravity(Some((Vec3::new(head[1], head[2], head[3]), points)))
-                .ok()?;
-        }
+        let (n, mut m) = thermo_model(&v, steps * max_iterations, compiled_quirks)?;
         let counts: Vec<usize> = (0..m.mechanics().element_count())
             .map(|e| m.mechanics().point_data(e).map_or(0, <[f64]>::len))
             .collect();

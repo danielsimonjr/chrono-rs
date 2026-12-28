@@ -22,7 +22,7 @@ pub enum Item {
     Joint(usize),
     Spring(usize),
     Torsion(usize),
-    /// A link between a mesh node and a body, an index of [System::mesh_link].
+    /// A mesh link, an index of [System::mesh_link] or [System::mesh_node_link].
     MeshLink(usize),
     Mesh(usize),
     /// A ChExternalDynamicsODE or ChExternalDynamicsDAE.
@@ -200,7 +200,7 @@ impl System {
             Item::Joint(i) => !removed.joints.contains(i),
             Item::Spring(i) => !removed.springs.contains(i),
             Item::Torsion(i) => !removed.torsion.contains(i),
-            Item::MeshLink(i) => self.mesh_link(*i).is_some(),
+            Item::MeshLink(i) => self.mesh_link_reaction(*i).is_some(),
             _ => true,
         };
         let (joints, springs, torsions) =
@@ -254,7 +254,7 @@ impl System {
             Item::Joint(i) => i < self.joints.len() && !removed.joints.contains(&i),
             Item::Spring(i) => i < self.springs.len() && !removed.springs.contains(&i),
             Item::Torsion(i) => i < self.torsion.len() && !removed.torsion.contains(&i),
-            Item::MeshLink(i) => self.mesh_link(i).is_some(),
+            Item::MeshLink(i) => self.mesh_link_reaction(i).is_some(),
             Item::Mesh(i) => self.mesh(i).is_some(),
             Item::External(i) => self.external_ids().contains(&i),
         }

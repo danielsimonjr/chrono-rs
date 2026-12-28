@@ -209,6 +209,7 @@ fn sensors_keep_their_reference_and_plain_noise_calls() {
         assert_eq!(s.kind(), kind);
     }
     let data = Vec3::new(1., 2., 3.);
+    assert_eq!(NoiseModel::none().add_noise(data), data);
     let mut walk = NoiseModel::random_walks_default(3, 7., 1., 10.).unwrap();
     assert_eq!(walk.add_noise(data), data);
     let mut normal = NoiseModel::normal(3, Vec3::X, Vec3::ZERO).unwrap();

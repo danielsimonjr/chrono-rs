@@ -71,11 +71,9 @@ pub fn pac02_file(pressure: f64) -> Option<usize> {
 /// [crate::wheel::Pac02Tire::from_json_with] and [super::tir]. `None` for a
 /// pressure that is not finite.
 ///
-/// The 70 psi file (65 to 82.5 psi) ends its `[DEFLECTION_LOAD_CURVE]` with a
-/// blank line, which `ChPac02Tire::LoadVerticalTable` passes to `std::stod`
-/// (ChPac02Tire.cpp:1451-1478): the compiled class throws
-/// `std::invalid_argument` in `Initialize`. The port reader skips the blank
-/// line, and refuses the file with `compiled_quirks` as the class does.
+/// The 70 psi file ends its `[DEFLECTION_LOAD_CURVE]` with a blank line.
+/// The current C++ and Rust readers skip it. `compiled_quirks` retains the
+/// load failure of the historical C++ build (47d2a9b0d1).
 pub fn pac02_json(pressure: f64) -> Option<String> {
     let file = PAC02_TIR[pac02_file(pressure)?];
     super::render("FEDA_Pac02Tire", false, |r| {

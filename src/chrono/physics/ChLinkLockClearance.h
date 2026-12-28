@@ -54,7 +54,7 @@ class ChApi ChLinkLockClearance : public ChLinkLockLock {
     double GetFriction() const { return c_friction; }
     void SetFriction(double mset) { c_friction = mset; }
     double GetRestitution() const { return c_restitution; }
-    void SetRestitution(double mset);
+    void SetRestitution(double mset);  ///< Normal impact restitution. Speeds below 0.15 m/s settle.
     double GetDiameter() const { return diameter; }
     void SetDiameter(double mset) { diameter = mset; }
 
@@ -63,7 +63,7 @@ class ChApi ChLinkLockClearance : public ChLinkLockLock {
     double GetRotationAngle() const;           // rotation of shafti in hole (relative)
     ChVector3d GetContactPosAbs() const;       // absolute contact point
     ChVector3d GetContactNormalAbs() const;    // absolute normal to contact
-    ChVector3d GetContactForceAbs() const;     // absolute force in contact
+    ChVector3d GetContactForceAbs() const;     // contact force on the hole in world coordinates
     double GetContactForceNormal() const;      // normal part of force
     double GetContactForceTangential() const;  // tangent part of force
     double GetContactSpeedTangential() const;  // tangent part of speed
@@ -76,6 +76,23 @@ class ChApi ChLinkLockClearance : public ChLinkLockLock {
 
     /// Method to allow deserialization of transient data from archives.
     virtual void ArchiveIn(ChArchiveIn& archive_in) override;
+
+  protected:
+    virtual void IntStateGather(const unsigned int off_x, ChState& x, const unsigned int off_v,
+                                ChStateDelta& v, double& T) override;
+    virtual void IntStateScatterReactions(const unsigned int off_L, const ChVectorDynamic<>& L) override;
+    virtual void ConstraintsFetch_react(double factor) override;
+    virtual void IntLoadConstraint_C(const unsigned int off_L, ChVectorDynamic<>& Qc, const double c, const double c_vel,
+                                     bool do_clamp, double recovery_clamp) override;
+    virtual void ConstraintsBiLoad_C(double factor, double recovery_clamp, bool do_clamp) override;
+
+  private:
+    double ReboundCorrection(double c, double c_vel, double recovery_clamp, bool do_clamp, bool incremental) const;
+
+    // Retain the incoming state across implicit iterations at the end of the step.
+    double initial_gap = 0;
+    double initial_speed = 0;
+    double initial_time = 0;
 };
 
 CH_CLASS_VERSION(ChLinkLockClearance, 0)

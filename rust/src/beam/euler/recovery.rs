@@ -156,8 +156,10 @@ impl Motion {
         let e = self.elements.get(element)?;
         let response = &self.responses[element];
         let frame = response.frames[0];
-        let [a, b] = shapes(e.length, eta)?;
-        let [ua, ra, ub, rb] = response.displacement;
+        // Geometry follows the original reference chord. Only elastic recovery uses the override.
+        let [a, b] = shapes(e.length + e.preload_extension, eta)?;
+        let [ua, ra, mut ub, rb] = response.displacement;
+        ub.x -= e.preload_extension;
         let (va, wa) = a.interpolate(ua, ra);
         let (vb, wb) = b.interpolate(ub, rb);
         let displacement = va + vb;

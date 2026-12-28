@@ -1,0 +1,53 @@
+name: C++ controlled brake release
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/brake-release.yml'
+      - 'src/chrono/physics/ChLinkLockBrake.*'
+      - 'src/chrono/physics/ChLinkLock.*'
+      - 'src/tests/rust/brake-release.sh'
+      - 'rust/tests/brake-release.csv'
+      - 'rust/tests/brake_release.*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: brake-release-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the shared C++ core
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libeigen3-dev libgtest-dev ninja-build
+          cmake -S . -B "$RUNNER_TEMP/cpp" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O0 -DNDEBUG" \
+            -DBUILD_SHARED_LIBS=ON -DBUILD_DEMOS=OFF -DBUILD_TESTING=OFF \
+            -DCH_USE_SIMD=OFF -DCH_ENABLE_OPENMP=OFF -DCH_USE_EIGEN_OPENMP=OFF \
+            -DEIGEN3_INCLUDE_DIR=/usr/include/eigen3
+          cmake --build "$RUNNER_TEMP/cpp" --target Chrono_core --parallel 3
+      - name: Check four hubs through lock and controlled release at 3000 and 4096 sweeps
+        run: |
+          bash src/tests/rust/brake-release.sh "$RUNNER_TEMP/cpp" "$RUNNER_TEMP/brake"
+          python3 - "$RUNNER_TEMP/brake/brake-release.csv" <<'PY'
+          import csv, math, sys
+          def read(path):
+              with open(path) as stream:
+                  return [list(map(float, row)) for row in csv.reader(stream)]
+          got = read(sys.argv[1])
+          ref = read("rust/tests/brake-release.csv")
+          assert len(got) == len(ref) == 64
+          for i, (a, b) in enumerate(zip(got, ref)):
+              assert len(a) == len(b) == 8
+              assert a[:5] == b[:5] and a[6] == b[6], (i, a, b)
+              for j in (5, 7):
+                  assert math.isclose(a[j], b[j], rel_tol=0, abs_tol=1e-12), (i, a, b)
+          PY

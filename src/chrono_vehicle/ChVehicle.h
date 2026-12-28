@@ -325,13 +325,13 @@ class CH_VEHICLE_API ChVehicle {
     );
 
     /// Construct a vehicle system using the specified ChSystem.
-    /// All physical components of the vehicle will be added to that system.
+    /// Pass nullptr to defer association until a co-simulation node supplies its system.
     ChVehicle(const std::string& name,  ///< [in] vehicle name
               ChSystem* system          ///< [in] containing mechanical system
     );
 
-    /// Set the associated Chrono system.
-    void SetSystem(ChSystem* sys) { m_system = sys; }
+    /// Associate an unattached, uninitialized vehicle with a non-owned Chrono system.
+    void SetSystem(ChSystem* sys);
 
     /// Calculate current vehicle inertia properties from subsystems.
     /// This function is called at the end of each vehicle state advance.

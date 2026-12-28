@@ -19,6 +19,7 @@
 #ifndef CH_OUTPUT_H
 #define CH_OUTPUT_H
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -85,7 +86,9 @@ class ChApi ChOutput {
     void Write(int frame, double time, const std::vector<const ChAssembly::Components*>& components);
 
     /// Write output for the given model components and channels.
-    /// The set of channels (names and order) must be the same at every call.
+    /// Selections for one mesh may span several component sets. HDF5 requires unambiguous dataset names.
+    /// SERIES fixes ordered component IDs and names, mesh and node identities, coordinate layouts and channel metadata.
+    /// A mismatch throws std::invalid_argument without appending a sample. Use a new database to begin a different series.
     void Write(int frame, double time, const std::vector<const ChAssembly::Components*>& components, const std::vector<Channel>& channels);
 
     static std::string GetFormatAsString(Format type);
@@ -139,10 +142,14 @@ class ChApi ChOutput {
 #endif
     virtual void WriteChannels(const std::vector<Channel>& channels) {}
 
+    // Check format-specific naming rules before writing a timestamp or allocating series buffers.
+    virtual void ValidatePaths(const std::vector<const ChAssembly::Components*>& components, const std::vector<Channel>& channels) const {}
+
   protected:
     // Data and functions for Mode::SERIES
 
     struct BodyBuffers {
+        int id;                       ///< component identifier
         std::string name;             ///< body name
         std::vector<double> pos;      ///< REF position
         std::vector<double> rot;      ///< REF orientation (Tait-Bryan extrinsic X-Y-Z angles)
@@ -151,12 +158,14 @@ class ChApi ChOutput {
     };
 
     struct ShaftBuffers {
+        int id;                   ///< component identifier
         std::string name;         ///< shaft name
         std::vector<double> pos;  ///< position or angle
         std::vector<double> vel;  ///< linear or angular velocity
     };
 
     struct JointBuffers {
+        int id;                       ///< component identifier
         std::string name;             ///< joint name
         std::vector<double> force1;   ///< reaction force on body 1
         std::vector<double> torque1;  ///< reaction torque on body 1
@@ -165,6 +174,7 @@ class ChApi ChOutput {
     };
 
     struct TSDABuffers {
+        int id;                      ///< component identifier
         std::string name;            ///< TSDA name
         std::vector<double> point1;  ///< position of point 1
         std::vector<double> point2;  ///< position of point 2
@@ -174,6 +184,7 @@ class ChApi ChOutput {
     };
 
     struct RSDABuffers {
+        int id;                      ///< component identifier
         std::string name;            ///< RSDA name
         std::vector<double> ang;     ///< angle
         std::vector<double> vel;     ///< angular velocity
@@ -181,7 +192,11 @@ class ChApi ChOutput {
     };
 
     struct MeshNodeBuffers {
+#ifdef CHRONO_FEA
+        std::weak_ptr<fea::ChNodeFEAbase> node;  ///< identity independent of reusable mesh indices
+#endif
         std::string mesh;             ///< mesh name
+        int mesh_id;                  ///< mesh identifier independent of its output name
         unsigned int id;              ///< node identifier
         bool has_rot;                 ///< node has orientation and angular velocity
         bool has_slope;               ///< node has a slope

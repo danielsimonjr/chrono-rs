@@ -320,7 +320,8 @@ impl Drive {
     /// DoStepDynamics alone does for ChLinkMotorRotationAngle and
     /// ChLinkMotorLinearPosition: a setpoint that changed since the previous
     /// step is then corrected toward its previous value while the row follows
-    /// the rate of the new one, until a step with NSC contacts updates afresh.
+    /// the rate of the new one. NSC contacts on the current or previous step
+    /// cause a fresh update, including the first step after separation.
     /// The first step always uses the new setpoint, as the C++ updates before
     /// it. On by default, as compiled; turn it off for a caller that runs
     /// ChSystem::Update after commanding the motor, which corrects toward the
@@ -925,7 +926,12 @@ impl Drive {
     /// the axes of body B, for the turn `held` of B relative to A in radians. `first` and `second` are the frames of
     /// A and B. The product keeps the signs of the body quaternions, as compiled, so it has a period of two turns.
     fn angular_residual(&self, neutral: Quat, held: f64, first: Frame, second: Frame) -> Quat {
-        let (sin, cos) = (0.5 * held).sin_cos();
+        let half = 0.5 * held;
+        let (sin, cos) = if cfg!(windows) {
+            crate::math::motor_sin_cos(half)
+        } else {
+            half.sin_cos()
+        };
         let axis = self.axis_a * sin;
         let turn = Quat::new(cos, axis.x, axis.y, axis.z);
         second.rotation.conjugate() * first.rotation * turn * neutral
@@ -942,7 +948,7 @@ impl Drive {
     }
 
     /// Append the row of the drive. `fresh` says that ChSystem ran an Update
-    /// at the start of the step (an NSC system with contacts does), which
+    /// at the start of the step (current or previous NSC contacts), which
     /// overrides [Self::set_stale_residual] for that step.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn append(

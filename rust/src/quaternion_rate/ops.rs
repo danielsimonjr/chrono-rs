@@ -156,9 +156,9 @@ impl Quat {
         if !angles.is_finite() {
             return None;
         }
-        let (sr, cr) = (0.5 * angles.x).sin_cos();
-        let (sp, cp) = (0.5 * angles.y).sin_cos();
-        let (sy, cy) = (0.5 * angles.z).sin_cos();
+        let (sr, cr) = crate::math::half_sin_cos(angles.x);
+        let (sp, cp) = crate::math::half_sin_cos(angles.y);
+        let (sy, cy) = crate::math::half_sin_cos(angles.z);
         Some(Self::new(
             cy * cr * cp + sy * sr * sp,
             cy * sr * cp - sy * cr * sp,
@@ -172,9 +172,9 @@ impl Quat {
         if !angles.is_finite() {
             return None;
         }
-        let (sp, cp) = (0.5 * angles.x).sin_cos();
-        let (sr, cr) = (0.5 * angles.y).sin_cos();
-        let (sy, cy) = (0.5 * angles.z).sin_cos();
+        let (sp, cp) = crate::math::half_sin_cos(angles.x);
+        let (sr, cr) = crate::math::half_sin_cos(angles.y);
+        let (sy, cy) = crate::math::half_sin_cos(angles.z);
         Some(Self::new(
             cy * cp * cr + sy * sp * sr,
             cy * cp * sr - sy * sp * cr,
@@ -198,18 +198,18 @@ impl Quat {
         if minus_sin.abs() > 1. + 8. * f64::EPSILON {
             return None;
         }
-        let pitch = -minus_sin.clamp(-1., 1.).asin();
+        let sine = minus_sin.clamp(-1., 1.);
         let roll_y = 2. * (y * z + w * x);
         let yaw_y = 2. * (x * y + z * w);
         Some(if xyz {
             Vec3::new(
-                roll_y.atan2(zz - yy - xx + ww),
-                pitch,
-                yaw_y.atan2(xx + ww - zz - yy),
+                crate::math::cardan_atan2(roll_y, zz - yy - xx + ww),
+                -crate::math::cardan_asin(sine),
+                crate::math::cardan_atan2(yaw_y, xx + ww - zz - yy),
             )
         } else {
             Vec3::new(
-                pitch,
+                -sine.asin(),
                 roll_y.atan2(-xx - yy + zz + ww),
                 yaw_y.atan2(xx - yy - zz + ww),
             )

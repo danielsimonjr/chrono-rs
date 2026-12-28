@@ -70,9 +70,10 @@ __device__ bool snap_to_face(const double3& A, const double3& B, const double3& 
     // Check if P in edge region of AB
     double vc = d1 * d4 - d3 * d2;
     if (vc <= 0 && d1 >= 0 && d3 <= 0) {
-        // Return projection of P onto AB
-        double v = d1 / (d1 - d3);
-        res = A + v * AB;  // barycentric coordinates (1-v,v,0)
+        // Subtract the perpendicular component from P. Reconstructing the
+        // parallel component can move an on-edge point by one ulp, producing
+        // a spurious unit tangent after normalizing sphere_pos - faceLoc.
+        res = P - Cross(AB, Cross(AP, AB)) / Dot(AB, AB);
         return true;
     }
 
@@ -89,8 +90,7 @@ __device__ bool snap_to_face(const double3& A, const double3& B, const double3& 
     double vb = d5 * d2 - d1 * d6;
     if (vb <= 0 && d2 >= 0 && d6 <= 0) {
         // Return projection of P onto AC
-        double w = d2 / (d2 - d6);
-        res = A + w * AC;  // barycentric coordinates (1-w,0,w)
+        res = P - Cross(AC, Cross(AP, AC)) / Dot(AC, AC);
         return true;
     }
 
@@ -98,8 +98,8 @@ __device__ bool snap_to_face(const double3& A, const double3& B, const double3& 
     double va = d3 * d6 - d5 * d4;
     if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) {
         // Return projection of P onto BC
-        double w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
-        res = B + w * (C - B);  // barycentric coordinates (0,1-w,w)
+        const double3 BC = C - B;
+        res = P - Cross(BC, Cross(BP, BC)) / Dot(BC, BC);
         return true;
     }
 
@@ -136,13 +136,17 @@ __device__ bool face_sphere_cd(const double3& A,           ///< First vertex of 
                                float& depth,               ///< penetration
                                double3& pt1                ///< contact point on triangle
 ) {
-    // Calculate face normal using RHR
-    double3 face_n = face_normal(A, B, C);
+    // A degenerate triangle has no oriented normal, including at an edge or vertex.
+    const double3 area = Cross(B - A, C - A);
+    const double twice_area = Length(area);
+    if (!(twice_area > 0) || !isfinite(twice_area))
+        return false;
+    const double3 face_n = area / twice_area;
 
     // Calculate signed height of sphere center above face plane
     float h = Dot(sphere_pos - A, face_n);
 
-    if (h >= radius || h <= -radius) {
+    if (!isfinite(h) || h >= radius || h <= -radius) {
         return false;
     }
 
@@ -158,20 +162,21 @@ __device__ bool face_sphere_cd(const double3& A,           ///< First vertex of 
         pt1 = faceLoc;
         return true;  // We are guarenteed contact by an earlier check of h
     } else {
-        // printf("EDGE CONTACT\n");
-        // Nearest point on the triangle is on an edge
-        {
-            double3 normal_d = sphere_pos - faceLoc;
-            normal = make_float3(normal_d.x, normal_d.y, normal_d.z);
-        }
-        // normal = make_float3(face_n.x, face_n.y, face_n.z);
-        // float dist = Length(sphere_pos - faceLoc);
-        float dist = Length(normal);
-        depth = dist - radius;
-        if (depth >= 0) {
+        // At exact coincidence the radial direction is undefined. Follow the face winding.
+        const double3 offset = sphere_pos - faceLoc;
+        normal = make_float3(offset.x, offset.y, offset.z);
+        const float dist = Length(normal);
+        if (!isfinite(dist) || dist >= radius)
             return false;
+        depth = dist - radius;
+        if (dist > 0) {
+            normal = (1.f / dist) * normal;
+        } else {
+            // Distinguish exact coincidence from underflow in the float squared distance.
+            const double separation = Length(offset);
+            const double3 direction = separation > 0 ? offset / separation : face_n;
+            normal = make_float3(direction.x, direction.y, direction.z);
         }
-        normal = (1.f / dist) * normal;
         pt1 = faceLoc;
         return true;
     }

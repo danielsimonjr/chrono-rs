@@ -16,9 +16,11 @@ thread_local! {
 }
 
 /// Install a new world from `reset` or an importer and return its number. A checkpoint restore keeps the number.
-pub(crate) fn install_world(world: System) -> u64 {
-    wheeled_sync::leave_world();
-    WORLD.with(|w| w.replace(world));
+pub(crate) fn install_world(mut world: System) -> u64 {
+    WORLD.with_borrow_mut(|previous| {
+        world.carry_standalone_train(previous);
+        *previous = world;
+    });
     WORLD_SOURCE.with(|n| {
         n.set(n.get() + 1);
         n.get()
@@ -521,6 +523,7 @@ mod fea_terrain;
 mod feeder;
 mod ffrf;
 mod field_draw;
+mod field_frame_system;
 mod field_generic;
 mod field_heat;
 mod field_nodes;

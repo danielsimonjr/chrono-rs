@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 #include "chrono/ChConfig.h"
 
@@ -69,7 +70,7 @@ ChVehicle::ChVehicle(const std::string& name, ChContactMethod contact_method)
 // Constructor for a ChVehicle using the specified Chrono ChSystem.
 ChVehicle::ChVehicle(const std::string& name, ChSystem* system)
     : m_name(name),
-      m_system(system),
+      m_system(nullptr),
       m_ownsSystem(false),
       m_output(false),
       m_output_initialized(false),
@@ -83,12 +84,19 @@ ChVehicle::ChVehicle(const std::string& name, ChSystem* system)
       m_realtime_force(false),
       m_RTF(0),
       m_initialized(false) {
-    // Set name of underlying system
-    if (system->GetName().empty())
-        system->SetName(name + "_system");
+    if (system)
+        SetSystem(system);
 
     // Assign vehicle tag
     SetVehicleTag();
+}
+
+void ChVehicle::SetSystem(ChSystem* sys) {
+    if (!sys || m_system || m_initialized || m_ownsSystem)
+        throw std::invalid_argument("Vehicle requires a non-null system and must be unattached and uninitialized");
+    if (sys->GetName().empty())
+        sys->SetName(m_name + "_system");
+    m_system = sys;
 }
 
 ChVehicle::~ChVehicle() {
@@ -208,6 +216,10 @@ void ChVehicle::Relocate(const ChVector2d& xy_pos, double yaw_angle) {
         body->SetPosDt(new_pos_dt);
         body->SetAngVelParent(new_ang_vel);
     }
+
+    // The links still cache forces and constraint frames from before the move.
+    // With no contacts, AdvanceDynamics would otherwise reuse them for one step.
+    m_system->ForceUpdate();
 }
 
 // -----------------------------------------------------------------------------

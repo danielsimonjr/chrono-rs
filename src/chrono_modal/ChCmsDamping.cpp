@@ -12,6 +12,9 @@
 // Authors: Alessandro Tasora
 // =============================================================================
 
+#include <algorithm>
+#include <stdexcept>
+
 #include "chrono_modal/ChCmsDamping.h"
 #include "chrono_modal/ChCmsAssembly.h"
 #include "chrono/physics/ChSystem.h"
@@ -24,7 +27,7 @@ using namespace fea;
 
 namespace modal {
 
-ChCmsDampingReductionR::ChCmsDampingReductionR(ChCmsAssembly& massembly) {
+ChCmsDampingReductionR::ChCmsDampingReductionR(ChCmsAssembly& massembly) : m_from_assembly(true) {
     massembly.GetSubassemblyMatrices(nullptr, &m_full_R, nullptr, nullptr);
 }
 
@@ -33,28 +36,51 @@ void ChCmsDampingFactorRmm::ComputeR(ChCmsAssembly& assembly,
                                      const ChMatrixDynamic<>& modal_K,
                                      const ChMatrixDynamic<>& Psi,
                                      ChMatrixDynamic<>& modal_R) const {
-    unsigned int n_mod_coords = assembly.GetNumCoordinatesModal();
-    unsigned int n_bou_coords = assembly.GetNumCoordinatesVelBoundary();
+    const Eigen::Index boundary = assembly.GetNumCoordinatesVelBoundary();
+    const auto& frequencies = assembly.GetUndampedFrequencies();
+    const Eigen::Index dynamic = assembly.GetNumCoordinatesModal() - (assembly.IsUsingStaticCorrection() ? 1 : 0);
+    if (dynamic < 0 || frequencies.size() < dynamic || modal_M.rows() < boundary + dynamic ||
+        modal_M.rows() != modal_M.cols())
+        throw std::invalid_argument("Inconsistent modal mass or dynamic frequency count");
 
-    ChVectorDynamic<> omegas = CH_2PI * assembly.GetUndampedFrequencies();
-    ChVectorDynamic<> zetas;
-    zetas.setZero(n_mod_coords);
-
-    if (this->m_damping_factors.size() == n_mod_coords)
-        zetas = this->m_damping_factors;
-    if (this->m_damping_factors.size() > n_mod_coords)
-        zetas = this->m_damping_factors.segment(0, n_mod_coords);
-    if (this->m_damping_factors.size() < n_mod_coords) {
-        zetas.segment(0, this->m_damping_factors.size()) = this->m_damping_factors;
-        for (unsigned int i = this->m_damping_factors.size(); i < n_mod_coords; ++i) {
-            zetas(i) = zetas(this->m_damping_factors.size() - 1);  // repeat last of user provided factors
-        }
-    }
-
+    // Static correction has no natural frequency. Leave its row and column zero.
     modal_R.setZero(modal_M.rows(), modal_M.cols());
+    if (m_damping_factors.size() == 0)
+        return;
+    for (Eigen::Index i = 0; i < dynamic; ++i) {
+        const double ratio = m_damping_factors(std::min(i, m_damping_factors.size() - 1));
+        modal_R(boundary + i, boundary + i) = 2 * (CH_2PI * frequencies(i) * ratio);
+    }
+}
 
-    modal_R.block(n_bou_coords, n_bou_coords, n_mod_coords, n_mod_coords) =
-        (2.0 * omegas.cwiseProduct(zetas)).asDiagonal();
+void ChCmsDampingReductionR::CheckSize(Eigen::Index n) const {
+    if (m_full_R.rows() != n || m_full_R.cols() != n)
+        throw std::invalid_argument("CMS damping must be square on the full velocity coordinates");
+}
+
+ChSparseMatrix ChCmsDampingReductionR::LocalMatrix(const ChCmsAssembly& assembly) const {
+    if (!m_from_assembly)
+        return m_full_R;
+    const auto L = assembly.FullVelocityTransform();
+    return L.transpose() * m_full_R * L;
+}
+
+void ChCmsDampingReductionR::ComputeR(ChCmsAssembly& assembly,
+                                      const ChMatrixDynamic<>& modal_M,
+                                      const ChMatrixDynamic<>& modal_K,
+                                      const ChMatrixDynamic<>& Psi,
+                                      ChMatrixDynamic<>& modal_R) const {
+    const Eigen::Index n = assembly.GetNumCoordinatesVelBoundary() + assembly.GetNumCoordinatesVelInternal();
+    CheckSize(n);
+    if (Psi.rows() < n || Psi.cols() != modal_M.cols())
+        throw std::invalid_argument("CMS projection must include the full velocity coordinates");
+
+    // The remaining rows of Psi transform internal constraint multipliers.
+    const auto velocities = Psi.topRows(n);
+    if (m_from_assembly)
+        modal_R = velocities.transpose() * (LocalMatrix(assembly) * velocities);
+    else
+        modal_R = velocities.transpose() * (m_full_R * velocities);
 }
 
 void ChCmsDampingFactorRayleigh::ComputeR(ChCmsAssembly& assembly,

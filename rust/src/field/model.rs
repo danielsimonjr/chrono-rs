@@ -33,6 +33,7 @@ use super::deformation::{
     internal_loads, internal_loads_with_data, krm, krm_with_data, point_tensors, Expansion,
     FieldElement, PointTensors,
 };
+use super::face::FieldFace;
 use super::fe_model::FieldModel;
 use super::node_field::{free_offsets, FieldData, FieldKind};
 use super::stress::{self, StressMaterial};
@@ -48,6 +49,8 @@ use crate::truss::{StaticAnalysis, StaticTolerance};
 pub const MAX_NODES: usize = 4_000;
 /// Most elements of one model.
 pub const MAX_ELEMENTS: usize = 2_000;
+/// Most pressure loads on one displacement field.
+pub const MAX_PRESSURES: usize = 6 * MAX_ELEMENTS;
 /// Most stored entries of the sparse LU factors, fill-in included. The
 /// solves factor in the approximate minimum degree order of the system,
 /// so the fill follows the mesh and not the node numbers. The factors
@@ -119,6 +122,21 @@ pub(super) struct Stretch {
     pub(super) temperatures: Vec<f64>,
 }
 
+/// Constant ChLoaderPressure on a displacement-field face.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FacePressure {
+    /// Element index returned by the model.
+    pub element: usize,
+    /// Local face index of the element.
+    pub face: usize,
+    /// Signed pressure in Pa, positive into the solid.
+    pub pressure: f64,
+    /// Triangle rule (1–5) or Gauss points per axis (1–10).
+    pub order: usize,
+    /// Use the historical face 3 Jacobian of ChFieldTetrahedron4Face.
+    pub compiled_quirks: bool,
+}
+
 /// ChFEModelDeformation with its ChFieldDisplacement3D.
 #[derive(Clone, Debug)]
 pub struct DeformationModel {
@@ -128,6 +146,8 @@ pub struct DeformationModel {
     velocities: Vec<Vec3>,
     fixed: Vec<bool>,
     loads: Vec<Vec3>,
+    // Each ChLoad retains its own reference face after removal of the volume element.
+    pressures: Vec<Vec<(usize, Vec3)>>,
     elements: Vec<Element>,
     gravity: Option<(Vec3, usize)>,
     time: f64,
@@ -152,6 +172,7 @@ impl DeformationModel {
             velocities: Vec::new(),
             fixed: Vec::new(),
             loads: Vec::new(),
+            pressures: Vec::new(),
             elements: Vec::new(),
             gravity: None,
             time: 0.,
@@ -448,8 +469,27 @@ impl DeformationModel {
         )
     }
 
+    /// Add a pressure load on a displacement-field face. Each call adds to
+    /// the existing loads. The force stays attached to its original nodes
+    /// even when the element leaves the model.
+    pub fn add_pressure(&mut self, load: FacePressure) -> Result<usize, Error> {
+        if self.pressures.len() >= MAX_PRESSURES {
+            return Err(Error::InvalidInput);
+        }
+        let e = self
+            .elements
+            .get(load.element)
+            .filter(|e| !e.removed)
+            .ok_or(Error::InvalidInput)?;
+        let face = FieldFace::new(e.shape, load.face).ok_or(Error::InvalidInput)?;
+        let q = face.pressure_load(load.pressure, load.order, load.compiled_quirks)?;
+        let nodes = face.node_indices().into_iter().map(|i| e.nodes[i]);
+        self.pressures.push(nodes.zip(q).collect());
+        Ok(self.pressures.len() - 1)
+    }
+
     /// IntLoadResidual_F of the system: per node the internal loads, the
-    /// automatic gravity and the nodal load, in N; zero at fixed nodes.
+    /// automatic gravity, nodal load and pressure, in N; zero at fixed nodes.
     pub fn residual(&self) -> Result<Vec<Vec3>, Error> {
         Ok(self.evaluate()?.0)
     }
@@ -469,6 +509,16 @@ impl DeformationModel {
             for (i, &n) in e.nodes.iter().enumerate() {
                 if !self.fixed[n] {
                     r[n] += Vec3::new(fi[3 * i], fi[3 * i + 1], fi[3 * i + 2]) + q[i];
+                }
+            }
+        }
+        for forces in &self.pressures {
+            for &(n, force) in forces {
+                if !self.fixed[n] {
+                    r[n] += force;
+                    if !r[n].is_finite() {
+                        return Err(Error::InvalidInput);
+                    }
                 }
             }
         }
@@ -492,12 +542,12 @@ impl DeformationModel {
     }
 
     // Offsets of the free nodes in the system vector.
-    fn offsets(&self) -> (Vec<Option<usize>>, usize) {
+    pub(super) fn offsets(&self) -> (Vec<Option<usize>>, usize) {
         free_offsets(self.fixed.iter().copied(), 3)
     }
 
     // k K + r R + m M over the free nodes.
-    fn assemble(
+    pub(super) fn assemble(
         &self,
         offsets: &[Option<usize>],
         size: usize,
@@ -529,7 +579,7 @@ impl DeformationModel {
         CsrMatrix::from_triplets(size, triplets).map_err(|_| Error::SolveFailed)
     }
 
-    fn solve(matrix: &CsrMatrix, rhs: &[f64]) -> Result<Vec<f64>, Error> {
+    pub(super) fn solve(matrix: &CsrMatrix, rhs: &[f64]) -> Result<Vec<f64>, Error> {
         let lu = matrix
             .factor_lu_ordered(MAX_FACTOR_ENTRIES)
             .map_err(|_| Error::SolveFailed)?;

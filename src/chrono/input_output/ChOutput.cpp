@@ -17,6 +17,8 @@
 // =============================================================================
 
 #include <numeric>
+#include <stdexcept>
+#include <type_traits>
 
 #include "chrono/input_output/ChOutput.h"
 #include "chrono/utils/ChUtils.h"
@@ -43,85 +45,135 @@ void ChOutput::Write(int frame, double time, const std::vector<const ChAssembly:
 }
 
 void ChOutput::Write(int frame, double time, const std::vector<const ChAssembly::Components*>& components, const std::vector<Channel>& channels) {
+    for (const auto* set : components) {
+        if (!set)
+            throw std::invalid_argument("Missing output component set");
+#ifdef CHRONO_FEA
+        for (const auto& selection : set->mesh_nodes) {
+            if (!selection.mesh || selection.nodes.size() != selection.node_ids.size())
+                throw std::invalid_argument("Invalid output mesh node selection");
+        }
+#endif
+    }
+
+    ValidatePaths(components, channels);
+
     switch (m_mode) {
-        case Mode::FRAMES:
+        case Mode::FRAMES: {
             WriteTimeStamp(frame, time);
 
-            for (auto c : components)
-                WriteBodies(c->bodies);
-            for (auto c : components)
-                WriteShafts(c->shafts);
-            for (auto c : components)
-                WriteJoints(c->joints);
-            for (auto c : components)
-                WriteCouples(c->couples);
-            for (auto c : components)
-                WriteBodyBodyLoads(c->bushings);
-            for (auto c : components)
-                WriteLinSprings(c->tsdas);
-            for (auto c : components)
-                WriteRotSprings(c->rsdas);
-            for (auto c : components)
-                WriteLinMotors(c->lin_motors);
-            for (auto c : components)
-                WriteRotMotors(c->rot_motors);
+            // One call per kind so a frame writer can create one dataset with the exact final extent.
+            auto write = [&](auto member, auto method) {
+                if (components.size() == 1) {
+                    (this->*method)(components.front()->*member);
+                    return;
+                }
+                std::decay_t<decltype(components.front()->*member)> all;
+                size_t count = 0;
+                for (const auto* set : components)
+                    count += (set->*member).size();
+                all.reserve(count);
+                for (const auto* set : components) {
+                    const auto& items = set->*member;
+                    all.insert(all.end(), items.begin(), items.end());
+                }
+                (this->*method)(all);
+            };
+            write(&ChAssembly::Components::bodies, &ChOutput::WriteBodies);
+            write(&ChAssembly::Components::shafts, &ChOutput::WriteShafts);
+            write(&ChAssembly::Components::joints, &ChOutput::WriteJoints);
+            write(&ChAssembly::Components::couples, &ChOutput::WriteCouples);
+            write(&ChAssembly::Components::bushings, &ChOutput::WriteBodyBodyLoads);
+            write(&ChAssembly::Components::tsdas, &ChOutput::WriteLinSprings);
+            write(&ChAssembly::Components::rsdas, &ChOutput::WriteRotSprings);
+            write(&ChAssembly::Components::lin_motors, &ChOutput::WriteLinMotors);
+            write(&ChAssembly::Components::rot_motors, &ChOutput::WriteRotMotors);
 #ifdef CHRONO_FEA
-            for (auto c : components)
-                WriteMeshNodes(c->mesh_nodes);
+            write(&ChAssembly::Components::mesh_nodes, &ChOutput::WriteMeshNodes);
 #endif
             if (!channels.empty())
                 WriteChannels(channels);
 
             break;
+        }
 
-        case Mode::SERIES:
-            if (!m_buf_allocated) {
-                size_t n_bodies = 0;
-                size_t n_shafts = 0;
-                size_t n_joints = 0;
-                size_t n_tsdas = 0;
-                size_t n_rsdas = 0;
-                for (auto c : components) {
-                    n_bodies += c->bodies.size();
-                    n_shafts += c->shafts.size();
-                    n_joints += c->joints.size();
-                    n_tsdas += c->tsdas.size();
-                    n_rsdas += c->rsdas.size();
+        case Mode::SERIES: {
+            // Compare the flattened sequence for each kind before appending any time or channel value.
+            auto check = [&](auto member, const auto& buffers) {
+                size_t n = 0;
+                for (const auto* set : components) {
+                    for (const auto& item : set->*member) {
+                        if (!item || (m_buf_allocated && (n >= buffers.size() || buffers[n].id != item->GetIdentifier() || buffers[n].name != item->GetName())))
+                            throw std::invalid_argument("Output SERIES component identity or order changed");
+                        ++n;
+                    }
                 }
+                if (m_buf_allocated && n != buffers.size())
+                    throw std::invalid_argument("Output SERIES component count changed");
+                return n;
+            };
+            auto n_bodies = check(&ChAssembly::Components::bodies, m_body_buf);
+            auto n_shafts = check(&ChAssembly::Components::shafts, m_shaft_buf);
+            auto n_joints = check(&ChAssembly::Components::joints, m_joint_buf);
+            auto n_tsdas = check(&ChAssembly::Components::tsdas, m_tsda_buf);
+            auto n_rsdas = check(&ChAssembly::Components::rsdas, m_rsda_buf);
+
+#ifdef CHRONO_FEA
+            std::vector<MeshNodeState> node_states;
+            std::vector<MeshNodeBuffers> initial_nodes;
+            for (const auto* set : components) {
+                for (const auto& mn : set->mesh_nodes) {
+                    auto mesh = GetMeshOutputName(*mn.mesh);
+                    for (size_t i = 0; i < mn.nodes.size(); ++i) {
+                        auto state = GetMeshNodeState(mn.nodes[i]);
+                        if (!state.supported)
+                            continue;
+                        if (m_buf_allocated) {
+                            if (node_states.size() >= m_node_buf.size())
+                                throw std::invalid_argument("Output SERIES node count changed");
+                            const auto& buf = m_node_buf[node_states.size()];
+                            if (buf.mesh_id != mn.mesh->GetIdentifier() || buf.mesh != mesh || buf.id != mn.node_ids[i] ||
+                                buf.node.lock() != mn.nodes[i] || buf.has_rot != state.has_rot || buf.has_slope != state.has_slope)
+                                throw std::invalid_argument("Output SERIES node identity or coordinates changed");
+                        } else {
+                            MeshNodeBuffers buf;
+                            buf.node = mn.nodes[i];
+                            buf.mesh = mesh;
+                            buf.mesh_id = mn.mesh->GetIdentifier();
+                            buf.id = mn.node_ids[i];
+                            buf.has_rot = state.has_rot;
+                            buf.has_slope = state.has_slope;
+                            initial_nodes.push_back(std::move(buf));
+                        }
+                        node_states.push_back(state);
+                    }
+                }
+            }
+            if (m_buf_allocated && node_states.size() != m_node_buf.size())
+                throw std::invalid_argument("Output SERIES node count changed");
+#endif
+
+            if (m_buf_allocated) {
+                if (channels.size() != m_channel_buf.size())
+                    throw std::invalid_argument("Output SERIES channel count changed");
+                for (size_t i = 0; i < channels.size(); ++i) {
+                    if (channels[i].name != m_channel_buf[i].name || channels[i].units != m_channel_buf[i].units)
+                        throw std::invalid_argument("Output SERIES channel name or units changed");
+                }
+            } else {
                 m_body_buf.resize(n_bodies);
                 m_shaft_buf.resize(n_shafts);
                 m_joint_buf.resize(n_joints);
                 m_tsda_buf.resize(n_tsdas);
                 m_rsda_buf.resize(n_rsdas);
-
 #ifdef CHRONO_FEA
-                // One buffer for each selected FEA mesh node of a supported type
-                for (auto c : components) {
-                    for (const auto& mn : c->mesh_nodes) {
-                        auto mesh_name = GetMeshOutputName(*mn.mesh);
-                        for (size_t i = 0; i < mn.nodes.size(); i++) {
-                            auto state = GetMeshNodeState(mn.nodes[i]);
-                            if (!state.supported)
-                                continue;
-                            MeshNodeBuffers buf;
-                            buf.mesh = mesh_name;
-                            buf.id = mn.node_ids[i];
-                            buf.has_rot = state.has_rot;
-                            buf.has_slope = state.has_slope;
-                            m_node_buf.push_back(buf);
-                        }
-                    }
-                }
+                m_node_buf = std::move(initial_nodes);
 #endif
-
-                // One buffer for each channel
                 for (const auto& channel : channels)
                     m_channel_buf.push_back({channel.name, channel.units, {}});
-
                 m_buf_allocated = true;
             }
 
-            ChAssertAlways(channels.size() == m_channel_buf.size());
             for (size_t i = 0; i < channels.size(); i++)
                 m_channel_buf[i].values.push_back(channels[i].value);
 
@@ -140,6 +192,7 @@ void ChOutput::Write(int frame, double time, const std::vector<const ChAssembly:
                     const auto& v = ref_frame.GetPosDt();
                     const auto w = ref_frame.GetAngVelParent();
                     auto& buf = m_body_buf[i_body++];
+                    buf.id = body->GetIdentifier();
                     buf.name = body->GetName();
                     buf.pos.insert(buf.pos.end(), {p.x(), p.y(), p.z()});
                     buf.rot.insert(buf.rot.end(), {r.x(), r.y(), r.z()});
@@ -149,6 +202,7 @@ void ChOutput::Write(int frame, double time, const std::vector<const ChAssembly:
 
                 for (const auto& shaft : c->shafts) {
                     auto& buf = m_shaft_buf[i_shaft++];
+                    buf.id = shaft->GetIdentifier();
                     buf.name = shaft->GetName();
                     buf.pos.push_back(shaft->GetPos());
                     buf.vel.push_back(shaft->GetPosDt());
@@ -160,6 +214,7 @@ void ChOutput::Write(int frame, double time, const std::vector<const ChAssembly:
                     const auto& f2 = joint->GetReaction2().force;
                     const auto& t2 = joint->GetReaction2().torque;
                     auto& buf = m_joint_buf[i_joint++];
+                    buf.id = joint->GetIdentifier();
                     buf.name = joint->GetName();
                     buf.force1.insert(buf.force1.end(), {f1.x(), f1.y(), f1.z()});
                     buf.torque1.insert(buf.torque1.end(), {t1.x(), t1.y(), t1.z()});
@@ -171,6 +226,7 @@ void ChOutput::Write(int frame, double time, const std::vector<const ChAssembly:
                     const auto& p1 = tsda->GetPoint1Abs();
                     const auto& p2 = tsda->GetPoint2Abs();
                     auto& buf = m_tsda_buf[i_tsda++];
+                    buf.id = tsda->GetIdentifier();
                     buf.name = tsda->GetName();
                     buf.point1.insert(buf.point1.end(), {p1.x(), p1.y(), p1.z()});
                     buf.point2.insert(buf.point2.end(), {p2.x(), p2.y(), p2.z()});
@@ -181,6 +237,7 @@ void ChOutput::Write(int frame, double time, const std::vector<const ChAssembly:
 
                 for (const auto& rsda : c->rsdas) {
                     auto& buf = m_rsda_buf[i_rsda++];
+                    buf.id = rsda->GetIdentifier();
                     buf.name = rsda->GetName();
                     buf.ang.push_back(rsda->GetAngle());
                     buf.vel.push_back(rsda->GetVelocity());
@@ -189,34 +246,28 @@ void ChOutput::Write(int frame, double time, const std::vector<const ChAssembly:
             }
 
 #ifdef CHRONO_FEA
-            size_t i_node = 0;
-            for (auto c : components) {
-                for (const auto& mn : c->mesh_nodes) {
-                    for (const auto& node : mn.nodes) {
-                        auto state = GetMeshNodeState(node);
-                        if (!state.supported)
-                            continue;
-                        auto& buf = m_node_buf[i_node++];
-                        const auto& p = state.pos;
-                        const auto& v = state.lin_vel;
-                        buf.pos.insert(buf.pos.end(), {p.x(), p.y(), p.z()});
-                        buf.lin_vel.insert(buf.lin_vel.end(), {v.x(), v.y(), v.z()});
-                        if (state.has_rot) {
-                            const auto r = state.rot.GetCardanAnglesXYZ();
-                            const auto& w = state.ang_vel;
-                            buf.rot.insert(buf.rot.end(), {r.x(), r.y(), r.z()});
-                            buf.ang_vel.insert(buf.ang_vel.end(), {w.x(), w.y(), w.z()});
-                        }
-                        if (state.has_slope) {
-                            const auto& d = state.slope;
-                            buf.slope.insert(buf.slope.end(), {d.x(), d.y(), d.z()});
-                        }
-                    }
+            for (size_t i = 0; i < node_states.size(); ++i) {
+                const auto& state = node_states[i];
+                auto& buf = m_node_buf[i];
+                const auto& p = state.pos;
+                const auto& v = state.lin_vel;
+                buf.pos.insert(buf.pos.end(), {p.x(), p.y(), p.z()});
+                buf.lin_vel.insert(buf.lin_vel.end(), {v.x(), v.y(), v.z()});
+                if (state.has_rot) {
+                    const auto r = state.rot.GetCardanAnglesXYZ();
+                    const auto& w = state.ang_vel;
+                    buf.rot.insert(buf.rot.end(), {r.x(), r.y(), r.z()});
+                    buf.ang_vel.insert(buf.ang_vel.end(), {w.x(), w.y(), w.z()});
+                }
+                if (state.has_slope) {
+                    const auto& d = state.slope;
+                    buf.slope.insert(buf.slope.end(), {d.x(), d.y(), d.z()});
                 }
             }
 #endif
 
             break;
+        }
     }
 }
 

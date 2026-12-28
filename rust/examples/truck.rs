@@ -1,5 +1,7 @@
 //! Replay the MAN 10t drive and coast maneuver. The Wasm checkpoint
 //! captures the persistent shaft loads in the middle of the steering sweep.
+#[path = "support/coupled.rs"]
+mod resume;
 use chrono_rs::{
     coupled::Couplings,
     joints::Solver,
@@ -63,7 +65,7 @@ fn main() {
         let input = 0.04 * (PI * f64::from(i) / 120.).sin().powi(2);
         let command = if i < 90 { 2400. } else { 0. };
         if i == 48 {
-            (links, world, train) = Couplings::restore(&bytes).expect("invalid checkpoint");
+            (links, world, train) = resume::restore(&bytes).expect("invalid checkpoint");
         } else {
             if i > 0 {
                 for arm in &car.steering {

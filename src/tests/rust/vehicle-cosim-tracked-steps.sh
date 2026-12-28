@@ -48,14 +48,6 @@ cat >"$tmp/tracked.cpp" <<'CPP'
 using namespace chrono;
 using namespace chrono::vehicle;
 
-// The node takes a vehicle without system, but ChVehicle::ChVehicle(name, system) reads the name of the system
-// (ChVehicle.cpp:87): build the vehicle in another one, then take it away.
-struct Vehicle : m113::M113_Vehicle_SinglePin {
-    Vehicle() : M113_Vehicle_SinglePin(false, DrivelineTypeTV::SIMPLE, BrakeType::SIMPLE, false, false, false, new ChSystemSMC) {
-        SetSystem(nullptr);
-    }
-};
-
 static FILE* csv = nullptr;
 
 static void put(const ChVector3d& v) {
@@ -131,7 +123,8 @@ int main(int argc, char** argv) {
     if (rank == MBS_NODE_RANK) {
         csv = std::fopen((out + ".csv").c_str(), "w");
         car = new ChVehicleCosimTrackedVehicleNode(
-            chrono_types::make_shared<Vehicle>(), chrono_types::make_shared<ChPowertrainAssembly>(
+            chrono_types::make_shared<m113::M113_Vehicle_SinglePin>(false, DrivelineTypeTV::SIMPLE, BrakeType::SIMPLE, false, false, false, nullptr),
+            chrono_types::make_shared<ChPowertrainAssembly>(
                          chrono_types::make_shared<m113::M113_EngineShafts>("Engine"),
                          chrono_types::make_shared<m113::M113_AutomaticTransmissionShafts>("Transmission")));
         car->SetInitialLocation(ChVector3d(5, 0, std::stod(argv[6])));
@@ -195,6 +188,7 @@ int main(int argc, char** argv) {
     }
     if (csv)
         std::fclose(csv);
+    delete node;
     MPI_Finalize();
     return 0;
 }
@@ -213,8 +207,31 @@ if [ ! -d "$obj" ]; then
     mkdir "$obj"
     xargs -a "$tmp/list" -P 4 -I{} sh -c 'o=$1; f=$2; shift 2; exec mpicxx "$@" -c "$f" -o "$o/$(basename "$f").o"' _ "$obj" {} "${flags[@]}"
 fi
-mpicxx "${flags[@]}" "$tmp/tracked.cpp" "$obj"/*.o -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_core -o "$tmp/tracked"
+if [[ -n ${MATCH_ARCHIVE:-} ]]; then
+    # Compare fresh runs with identical model objects, link order and exported
+    # inline definitions. The 100-iteration solve amplifies rounding differences.
+    old=$(realpath "$MATCH_ARCHIVE")
+    sed -n '/^cat >.*tracked.cpp/,/^CPP$/p' "$old/src/tests/rust/vehicle-cosim-tracked-steps.sh" | sed '1d;$d' > "$tmp/old.cpp"
+    build_driver() {
+        local name=$1 source=$2
+        mpicxx -I"$source/src" "${flags[@]}" -c "$tmp/$name.cpp" -o "$tmp/$name.o"
+        mpicxx -I"$source/src" "${flags[@]}" -O0 -UCH_API_COMPILE_MODELS -DCH_API_COMPILE_VEHICLE -rdynamic \
+            "$tmp/$name.o" "$source/src/chrono_vehicle/ChVehicle.cpp" "$source"/src/chrono_vehicle/cosim/ChVehicleCosim{TerrainNode,TrackedMBSNode}.cpp \
+            "$source/src/chrono_vehicle/cosim/mbs/ChVehicleCosimTrackedVehicleNode.cpp" "$obj"/*.o \
+            -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_core -o "$tmp/$name"
+    }
+    build_driver tracked "$root"
+    build_driver old "$old"
+else
+    mpicxx "${flags[@]}" "$tmp/tracked.cpp" "$obj"/*.o -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_core -o "$tmp/tracked"
+fi
 mpi=(mpirun --oversubscribe)
 [ "$(id -u)" = 0 ] && mpi+=(--allow-run-as-root)
-(cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" "${STEPS:-36}" "$tmp/run" "$root/data" "$tmp/vdata" "${MOVE:-0}" "${Z:-0.59}" "${MOVE_AT:-0}" > "$tmp/run.log")
-cp "$tmp/run.csv" "$out/vehicle-cosim-tracked-steps.csv"
+run_driver() {
+    (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/$1" "${STEPS:-36}" "$tmp/$1-output" "$root/data" "$tmp/vdata" "${MOVE:-0}" "${Z:-0.59}" "${MOVE_AT:-0}" > "$tmp/$1.log")
+    cp "$tmp/$1-output.csv" "$out/$2.csv"
+}
+run_driver tracked vehicle-cosim-tracked-steps
+if [[ -n ${MATCH_ARCHIVE:-} ]]; then
+    run_driver old before
+fi

@@ -312,6 +312,17 @@ pub extern "C" fn cosim_tracked_vehicle_open(
     true
 }
 
+/// Apply `SetChassisFixed` to the stepped node and its installed chassis before stepping.
+#[no_mangle]
+pub extern "C" fn cosim_tracked_vehicle_set_chassis_fixed(fixed: bool) -> bool {
+    with_stepped(|node| {
+        node.chassis_fixed = fixed;
+        node.vehicle.set_chassis_fixed(fixed);
+        Some(())
+    })
+    .is_some()
+}
+
 /// DATA receives the motion of the vehicle ([TrackedState]): 13 values for each body (position m, rotation
 /// w x y z, velocity m/s, angular velocity rad/s in world axes), then the shaft speeds (rad/s), of which
 /// there are 8. Returns the number of values, or 0 without a vehicle.

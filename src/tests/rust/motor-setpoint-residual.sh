@@ -19,7 +19,7 @@ build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
-root=$(setting CMAKE_HOME_DIRECTORY)
+root=$(cd "$(dirname "$0")/../../.." && pwd)
 compiler=$(setting CMAKE_CXX_COMPILER)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/motor-setpoint-residual.XXXXXXXX")
@@ -29,6 +29,9 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/physics/ChLinkMotorLinearPosition.h"
 #include "chrono/physics/ChLinkMotorRotationAngle.h"
 #include "chrono/physics/ChSystemNSC.h"
+#include "chrono/collision/ChCollisionShapeSphere.h"
+#include "chrono/physics/ChContactMaterialNSC.h"
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 
@@ -44,9 +47,28 @@ double schedule(int k) {
     return 0.5 - 0.02 * 40;
 }
 
-void run(int scene) {
+// Two independent pairs isolate the system-wide NSC update rule from the motor's own motion.
+// A tangential pass touches on step 1 for the first pair and step 4 for the second.
+void add_pass(ChSystemNSC& sys, double x, double y) {
+    auto mat = chrono_types::make_shared<ChContactMaterialNSC>();
+    mat->SetFriction(0);
+    for (bool fixed : {true, false}) {
+        auto sphere = chrono_types::make_shared<ChBody>();
+        sphere->SetFixed(fixed);
+        sphere->SetPos(fixed ? ChVector3d(x, 0, 0) : ChVector3d(x + 0.98, y, 0));
+        if (!fixed)
+            sphere->SetPosDt({0, 600, 0});
+        sphere->AddCollisionShape(chrono_types::make_shared<ChCollisionShapeSphere>(mat, 0.5));
+        sphere->EnableCollision(true);
+        sys.AddBody(sphere);
+    }
+}
+
+void run(int scene, std::ostream* contact = nullptr) {
     constexpr double dt = 1e-3;
     ChSystemNSC sys;
+    if (contact)
+        sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetGravitationalAcceleration(VNULL);
     sys.SetTimestepperType(ChTimestepper::Type::EULER_IMPLICIT_LINEARIZED);
     sys.SetSolverType(ChSolver::Type::PSOR);
@@ -74,6 +96,23 @@ void run(int scene) {
         linear->SetMotionFunction(f);
         sys.AddLink(linear);
     }
+    if (contact) {
+        add_pass(sys, 10, 0);
+        add_pass(sys, 20, -1.8);
+        int step = 0;
+        for (double command : {0., 0.0002, -0.0001, 0.00015, 0.00005, -0.0001}) {
+            f->SetSetpoint(command, sys.GetChTime());
+            if (!sys.DoStepDynamics(dt))
+                throw std::runtime_error("contact step failed");
+            ++step;
+            if (sys.GetNumContacts() != ((step == 1 || step == 4) ? 1 : 0))
+                throw std::runtime_error("unexpected contact schedule");
+            *contact << scene << ',' << step << ',' << sys.GetNumContacts() << ',' << command << ','
+                     << (scene == 0 ? angle->GetMotorAngle() : linear->GetMotorPos()) << ','
+                     << (scene == 0 ? body->GetAngVelParent().z() : body->GetPosDt().z()) << '\n';
+        }
+        return;
+    }
     auto vec = [](ChVector3d v) { std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z(); };
     for (int k = 1; k <= 90; ++k) {
         const double y = scene == 0 ? schedule(k) : 0.5 * schedule(k);
@@ -91,13 +130,21 @@ void run(int scene) {
     }
 }
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc != 2)
+        return 1;
+    std::ofstream contact(argv[1]);
+    contact.exceptions(std::ios::badbit | std::ios::failbit);
+    contact << std::setprecision(17);
+    for (int i = 0; i < 2; i++)
+        run(i, &contact);
+    contact.close();
     std::cout << std::setprecision(17);
     for (int i = 0; i < 2; i++)
         run(i);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
-    -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
+    -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-"$tmp/reference" > "$out/cpp.csv"
+"$tmp/reference" "$out/contact.csv" > "$out/cpp.csv"

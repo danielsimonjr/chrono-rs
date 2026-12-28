@@ -83,7 +83,7 @@ fn loads(l: &[Load]) -> Vec<f64> {
 // Largest absolute error of a group of values, with its bound. Measured: axes 2.2e-16, internal forces 2.0e-11 N (forces
 // up to 535 N), KRM 1.2e-12, KRM by differences 1.7e-8 (rounding over the step 1e-5 m), section pose 1.4e-15, section force
 // and torque 2.6e-11, section strain 1.5e-14, volume load 1.8e-15, tapered loads 2.4e-14, tapered forces 1.6e-12, tapered
-// wrench 1.8e-12, tapered strain 5.3e-16, IGA frames 4.4e-16, IGA stresses 2.8e-14, cable 2.3e-13.
+// wrench 1.8e-12, tapered strain 4.7e-16, IGA frames 6.6e-16, IGA stresses 4.2e-14, cable 2.3e-13.
 struct Worst(&'static str, f64, f64);
 impl Worst {
     fn add(&mut self, actual: &[f64], expected: &[f64]) {
@@ -153,9 +153,16 @@ fn euler_section(case: usize) -> MemberSection {
 }
 
 fn euler(case: usize) -> Motion {
+    scaled_euler(case, 1.)
+}
+
+fn scaled_euler(case: usize, scale: f64) -> Motion {
     let row = &rows(0, case)[0];
     let mut r = Reader(row);
-    let nodes = [r.pose(), r.pose()];
+    let mut nodes = [r.pose(), r.pose()];
+    if scale != 1. {
+        nodes[1].position = nodes[0].position + scale * (nodes[1].position - nodes[0].position);
+    }
     let member = Member {
         nodes: [0, 1],
         up: Vec3::Y,
@@ -172,7 +179,7 @@ fn imposed_rotation_and_rest_length() {
     let mut difference = Worst("KRM by differences", 0., 1e-7);
     let mut pose = Worst("section pose", 0., 1e-14);
     let mut wrench = Worst("section force and torque", 0., 1e-10);
-    let mut strain = Worst("section strain from the wrench", 0., 1e-13);
+    let mut strain = Worst("Euler section strain", 0., 1e-13);
     for case in 0..3 {
         let mut motion = euler(case);
         let rest = motion.rest_length(0).unwrap();
@@ -186,6 +193,14 @@ fn imposed_rotation_and_rest_length() {
             let nodes = [r.node(), r.node()];
             // The compiled element updates its axes with the new nodes after the setting; the axes that an imposed
             // rotation turns are those of the state before.
+            // The longer reference chord is a separate beam with no preload override.
+            let mut built;
+            let motion = if how == 2. {
+                built = scaled_euler(case, 1.02);
+                &mut built
+            } else {
+                &mut motion
+            };
             let target = (imposed.norm() > 0.5).then_some(imposed);
             if target != motion.imposed_rotation(0) {
                 assert!(motion.set_imposed_rotation(0, target));
@@ -198,10 +213,9 @@ fn imposed_rotation_and_rest_length() {
                     ..Default::default()
                 }
             ));
-            // how = 2 is an element that was built with the longer distance: the documented meaning of the setting.
-            if how != 0. {
+            if how == 1. {
                 assert!((length - 1.02 * rest).abs() < 1e-15);
-                assert!(motion.set_rest_length(0, length, how == 1.));
+                assert!(motion.set_rest_length(0, length, false));
             }
             assert!(motion.set_nodes(&nodes));
             assert!((motion.rest_length(0).unwrap() - length).abs() < 1e-15);
@@ -229,7 +243,8 @@ fn imposed_rotation_and_rest_length() {
                 let (f, t) = (r.vec(), r.vec());
                 wrench.add(&xyz(s.force), &xyz(f));
                 wrench.add(&xyz(s.torque), &xyz(t));
-                // The compiled section strain is empty. Without an imposed rotation the compiled wrench gives it:
+                strain.add(&xyz(motion.section_strain(0, eta).unwrap()), &r.take::<3>());
+                // Without imposed rotation the compiled wrench gives an independent check.
                 // F.x = E A e, and the bending moment about the centroid in the principal axes is (E Iyy ky, E Izz kz).
                 if target.is_none() {
                     let p = motion.member_section(0).unwrap();
@@ -244,12 +259,17 @@ fn imposed_rotation_and_rest_length() {
             }
             assert!(r.0.is_empty());
         }
+        assert!(motion.set_rest_length(0, rest, false));
+        strain.add(
+            &xyz(motion.section_strain(0, 0.25).unwrap()),
+            &rows(4, case)[0],
+        );
     }
 }
 
 #[test]
 fn compressed_beam_has_a_force() {
-    // E A (chord - length) / length on the undeformed chord, against nothing in the compiled class.
+    // E A (chord - length) / length on the undeformed chord, and zero preload in the historical class.
     let mut motion = euler(0);
     let (ea, l) = (
         motion.member_section(0).unwrap().ea,
@@ -302,7 +322,7 @@ fn euler_section_and_loads() {
         }
         let incoming = Vec3::new(1., 2., 3.);
         let compiled = motion.compiled_section_strain(0, 0.25, incoming).unwrap();
-        assert_eq!(xyz(compiled)[..], rows(4, case)[0][..]);
+        assert_eq!(compiled, incoming); // Historical no-op, before #489.
     }
 }
 
@@ -415,11 +435,12 @@ fn tapered_imposed_rotation() {
             .station(0.25, response.displacement)
             .unwrap();
         if k == 0 {
-            // EvaluateSectionStrain: the empty overload, then the six strains.
+            // Compare the three-component adapter with all six strains.
             let strains = &rows(11, 0)[0];
-            assert_eq!(station.compiled_axial_bending([1., 2., 3.]), strains[..3]);
+            assert_eq!(station.compiled_axial_bending([1., 2., 3.]), [1., 2., 3.]);
             let mut strain = Worst("tapered section strain", 0., 5e-15);
             strain.add(&station.strain, &strains[3..]);
+            strain.add(&station.axial_bending(), &strains[..3]);
             strain.add(
                 &station.axial_bending(),
                 &[strains[3], strains[7], strains[8]],
@@ -469,6 +490,22 @@ fn iga(plastic: bool) -> (Iga, Vec<Node>) {
 }
 
 #[test]
+fn iga_displacement_is_invariant_to_nodal_quaternion_signs() {
+    let (beam, nodes) = iga(false);
+    let mut alternate = nodes.clone();
+    for n in alternate.iter_mut().step_by(2) {
+        let q = n.frame.rotation;
+        n.frame.rotation = Quat::new(-q.w, -q.x, -q.y, -q.z);
+    }
+    for eta in [-1., 0., 0.25, 1.] {
+        let [u, turn] = beam.section_displacement(&nodes, eta).unwrap();
+        let [other_u, other_turn] = beam.section_displacement(&alternate, eta).unwrap();
+        assert_eq!(u, other_u);
+        assert!((turn - other_turn).norm() < 4e-15);
+    }
+}
+
+#[test]
 fn iga_sections() {
     let (beam, nodes) = iga(false);
     let mut worst = Worst("IGA frames and strains", 0., 4e-15);
@@ -509,13 +546,24 @@ fn iga_sections() {
         worst.add(&xyz(strain), &[row[1], row[5], row[6]]);
         let [f, t] = beam.section_force_torque(&nodes, row[0]).unwrap();
         stress.add(&[xyz(f), xyz(t)].concat(), &row[7..13]);
+        worst.add(&xyz(strain), &row[13..16]);
+        stress.add(&[xyz(f), xyz(t)].concat(), &row[16..]);
     }
-    // The compiled bodies of the three queries leave their arguments unchanged.
+    let off_grid = &rows(25, 0)[0];
+    let [u, turn] = beam.section_displacement(&nodes, 0.5).unwrap();
+    let [f, t] = beam.section_force_torque(&nodes, 0.5).unwrap();
+    worst.add(&[xyz(u), xyz(turn)].concat(), &off_grid[..6]);
+    stress.add(&[xyz(f), xyz(t)].concat(), &off_grid[6..12]);
+    worst.add(
+        &xyz(beam.section_strain(&nodes, 0.5).unwrap()),
+        &off_grid[12..],
+    );
+    // Historical compatibility retains the old no-op for explicitly requested quirks.
     let pair = [Vec3::new(1., 2., 3.), Vec3::new(4., 5., 6.)];
     let [u, turn] = beam.compiled_section(&nodes, 0.5, pair).unwrap();
     let [f, t] = beam.compiled_section(&nodes, 0.5, pair).unwrap();
     let strain = beam.compiled_section(&nodes, 0.5, pair[0]).unwrap();
-    assert_eq!([u, turn, f, t, strain].map(xyz).concat(), rows(25, 0)[0]);
+    assert_eq!(([u, turn], [f, t], strain), (pair, pair, pair[0]));
     assert!(beam.compiled_section(&nodes, 1.5, pair).is_none());
     assert!(beam.compiled_section(&nodes[1..], 0.5, pair).is_none());
     // The reference has no displacement and no strain.

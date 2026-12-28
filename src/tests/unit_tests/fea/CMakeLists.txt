@@ -14,6 +14,7 @@ set(TESTS
     utest_FEA_ANCFContact
     utest_FEA_compute_contact_mesh
     utest_FEA_beams_static
+    utest_FEA_beam_sections
 	utest_FEA_ANCFbeam_3243_Formulation
 	utest_FEA_ANCFbeam_3333_Formulation
 	utest_FEA_ANCFshell_3423_Formulation
@@ -29,6 +30,7 @@ set(TESTS
 if(CH_ENABLE_MODULE_FEA_MULTIPHYSICS)
   set(TESTS ${TESTS}
     utest_FEA_domain_deformation
+    utest_FEA_field_pressure
   )
 endif()
 

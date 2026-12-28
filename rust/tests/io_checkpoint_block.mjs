@@ -109,10 +109,14 @@ await assert.rejects(indexed.readIndexedBlocks(4, (_, b) => b.read()), /unread d
 assert.equal(indexed.getPosition(), 0);
 await assert.rejects(indexed.readIndexedBlocks(4, () => { throw new Error("load"); }), /load/);
 assert.equal(indexed.getPosition(), 0);
-for (const bad of ["x", "2 1 nope", "1 xabc", "1 xzz", "-1", "1 x+f", "1 1.5abc", "1 1e400", "1 -0.1e-400"]) {
+for (const bad of ["", "   ", "1 0 999", "0 x", "1 x123", "1 x1g", "x", "2 1 nope", "1 xabc", "1 xzz", "-1", "1 x+f", "1 1.5abc", "1 1e400", "1 -0.1e-400"]) {
     await assert.rejects(reader(bad), /Malformed checkpoint data block/, bad);
 }
-assert.equal((await reader("")).isAtEnd(), true);
+assert.equal((await reader("0")).isAtEnd(), true);
+assert.equal((await createCheckpointReader(module, "", { compiledQuirks: true })).isAtEnd(), true);
+const legacy = await createCheckpointReader(module, "1 0 999", { compiledQuirks: true });
+assert.equal(legacy.read(), 0);
+assert.ok(legacy.isAtEnd());
 assert.equal((await reader("1 2")).isAtEnd(), false);
 const row = await reader("4 1 2 0.5 0.25");
 assert.throws(() => row.readMatrix(2), /matrix dimensions do not match/);
@@ -131,6 +135,7 @@ assert.throws(() => limited.writeVector([1, 2]), RangeError);
 assert.throws(() => limited.writeBytes([1, 2]), RangeError);
 assert.throws(() => limited.writeValues(new Float64Array(1 << 20)), RangeError);
 assert.throws(() => limited.writeBlock("2 1"), RangeError);
+assert.throws(() => limited.writeBlock("1 0 999"), RangeError);
 assert.ok(limited.isEmpty());
 // The largest accepted writer: 2^20 entries, then one more is refused.
 limited.writeValues(new Float64Array((1 << 20) - 1));
@@ -183,7 +188,7 @@ for (const token of ["xaa", "-2.4999999999999998e-308"]) {
     }
 }
 // An indexed read inside another one: each returns to its own start.
-const twice = await reader("9 1 0 6 1 0 3 1 2 3 5");
+const twice = await reader("9 1 0 6 1 0 3 1 2 3");
 await assert.rejects(twice.readIndexedBlocks(1, (_, b) => b.readIndexedBlocks(1, (_, c) => c.read())), /unread data/);
 assert.equal(twice.getPosition(), 0);
 console.log(`io_checkpoint_block: ${entries} entries, ${out.length} values read, ${Object.keys(cases).length} failures; largest error 0`);

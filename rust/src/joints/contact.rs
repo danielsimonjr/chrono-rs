@@ -36,7 +36,10 @@ pub(crate) fn local_spin(body: &Body, spin: Vec3) -> Vec3 {
             return local_rate(q, derivative);
         }
     }
-    let q = rotation(body);
+    local_from_parent(rotation(body), spin)
+}
+
+fn local_from_parent(q: Quat, spin: Vec3) -> Vec3 {
     let Quat { w, x, y, z } = q;
     let Vec3 { x: a, y: b, z: c } = spin;
     let dw = 0.5 * (-a * x - b * y - c * z);
@@ -73,7 +76,7 @@ pub(crate) fn scatter(body: &mut Body, q: Quat, omega: Vec3, dt: f64) {
         } else {
             v.norm()
         };
-        let (s, c) = (theta * 0.5).sin_cos();
+        let (s, c) = crate::math::increment_sin_cos(theta * 0.5);
         (c, s / theta)
     } else {
         (1., 0.5)
@@ -95,7 +98,7 @@ pub(crate) fn scatter(body: &mut Body, q: Quat, omega: Vec3, dt: f64) {
     let derivative = Quat::new(dw, dx, dy, dz);
     body.orientation = next.normalized();
     body.angular_velocity = parent_rate(next, derivative);
-    body.rotation_state = Some((next, derivative));
+    body.rotation_state = Some((next, Some(derivative)));
 }
 
 fn parent_rate(q: Quat, derivative: Quat) -> Vec3 {
@@ -128,29 +131,49 @@ impl Body {
         Vec3::new(t.x * i.x.recip(), t.y * i.y.recip(), t.z * i.z.recip())
     }
 
-    pub(crate) fn rotation_state(&self) -> Option<(Quat, Quat)> {
-        let (q, d) = self.rotation_state?;
-        (self.raw_quaternion().is_some() && self.angular_velocity == parent_rate(q, d))
-            .then_some((q, d))
-    }
-
-    /// The raw quaternion of the last step while the orientation is that of the step. An angular velocity set since
-    /// then keeps it, as ChFrameMoving::SetAngVelParent keeps the quaternion that ChBody stores.
-    pub(crate) fn raw_quaternion(&self) -> Option<Quat> {
-        let (q, d) = self.rotation_state?;
+    /// A fixed body can become free again before the next step. A checkpoint
+    /// keeps the same rotation it would use after that transition.
+    pub(crate) fn retained_rotation(&self) -> Option<(Quat, Option<Quat>)> {
+        let (q, derivative) = self.rotation_state?;
+        ((q.norm() - 1.).abs() <= 1e-12 && self.orientation == q.normalized()).then_some(())?;
+        let Some(d) = derivative else {
+            return Some((q, None));
+        };
         let norm = d.norm();
         let dot = q.w * d.w + q.vector().dot(d.vector());
-        (!self.fixed
-            && (q.norm() - 1.).abs() <= 1e-12
-            && norm.is_finite()
-            && dot.abs() <= 1e-12 * norm
-            && self.orientation == q.normalized())
-        .then_some(q)
+        (norm.is_finite() && dot.abs() <= 1e-12 * norm).then_some(())?;
+        Some((q, (self.angular_velocity == parent_rate(q, d)).then_some(d)))
+    }
+
+    pub(crate) fn rotation_state(&self) -> Option<(Quat, Quat)> {
+        if self.fixed {
+            return None;
+        }
+        let (q, derivative) = self.retained_rotation()?;
+        Some((q, derivative?))
+    }
+
+    /// ChFrameMoving::SetAngVelParent changes the derivative without
+    /// normalizing the quaternion stored by ChBody.
+    pub(crate) fn raw_quaternion(&self) -> Option<Quat> {
+        if self.fixed {
+            return None;
+        }
+        Some(self.retained_rotation()?.0)
     }
 
     pub(crate) fn continue_rotation(&self, next: &mut Body, dt: f64) {
-        if let Some((q, d)) = self.rotation_state() {
-            scatter(next, q, local_rate(q, d), dt);
+        if self.fixed {
+            return;
+        }
+        if let Some((q, derivative)) = self.retained_rotation() {
+            // Recompute a stale derivative at q from the edited spin, even
+            // for a stopped body. The next contact needs the raw product.
+            let spin = match derivative {
+                Some(d) => local_rate(q, d),
+                None => local_from_parent(q, self.angular_velocity),
+            };
+            scatter(next, q, spin, dt);
         } else if self.mesh.is_some() && self.angular_velocity != Vec3::ZERO {
             // Initialize qdot before the first impact of a spinning mesh.
             scatter(
@@ -502,6 +525,49 @@ pub(super) fn accumulate(
 mod tests {
     use super::*;
     use crate::{geometry::Contact, math::Quat, solver::Psor};
+
+    #[test]
+    fn small_spin_increments_match_chrono() {
+        // ChQuaternion<double>::SetFromRotVec({2*x, 0, 0}), Linux x86_64.
+        // Compare the raw product, before normalizing Body::orientation.
+        let edge = 1.0_f64 / 64.;
+        for (x, i, r) in [
+            (1e-8, 1e-8, 1.),
+            // The scalar-cohesion slip row. Dropping the quartic term
+            // rounds the cosine down and changes the reported spin.
+            (
+                3.3333333047230955e-5,
+                3.333333304105812e-5,
+                0.9999999994444445,
+            ),
+            // Two half-angles observed during external_loads_turn_with_the_chassis.
+            // Rounding extended-precision sin/cos to double changes one bit.
+            (
+                0.002627156795578405,
+                0.002627153773494069,
+                0.9999965490255706,
+            ),
+            (
+                1.4995303640569781e-5,
+                1.4995303640007809e-5,
+                0.9999999998875705,
+            ),
+            (0.0012, 0.0011999997120000206, 0.9999992800000864),
+            (0.0045, 0.004499984812515377, 0.9999898750170859),
+            (edge.next_down(), 0.01562436422488337, 0.9998779321710066),
+            (edge, 0.015624364224883372, 0.9998779321710066),
+        ] {
+            let mut body = Body::new(1., Vec3::ZERO).unwrap();
+            for sign in [-1., 1.] {
+                let spin = Vec3::new(sign * 2. * x, 0., 0.);
+                scatter(&mut body, Quat::IDENTITY, spin, 1.);
+                let (raw, _) = body.rotation_state().unwrap();
+                assert_eq!(raw, Quat::new(r, sign * i, 0., 0.), "half-angle {x}");
+            }
+        }
+        let larger = std::hint::black_box(edge.next_up());
+        assert_eq!(crate::math::increment_sin_cos(larger), larger.sin_cos());
+    }
 
     /// ChBody integrates and collides at the quaternion as stored: a pose 4e-16 off unit stays raw, and the first
     /// increment is the raw product q_old * rel_q of ChBody::IntStateIncrement.

@@ -4559,14 +4559,21 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return { shafts, sleeping, fixed, total };
         },
         // ChSystem::AddShaft: inertia in kg m², angle in rad, speed in rad/s, applied torque in N m. The shafts step
-        // with the bodies in one solve; this train is apart from the standalone shaft train of createSystem.
+        // with the bodies in one solve. A coupled system shares these IDs with its train and vehicles.
         addShaft({ inertia = 1, angle = 0, speed = 0, torque = 0, fixed = false, ...rest } = {}) {
             check(Object.keys(rest).length === 0 && typeof fixed === "boolean");
             const i = wasm.system_shaft_add(inertia, angle, speed, torque, fixed);
             check(i >= 0);
+            if (coupled) counts.shafts = i + 1;
             return i;
         },
         systemShaft: shaft => readSystemShaft(shaft),
+        // Torque in N m of a shaft link, including one added through the vehicle's train.
+        shaftReaction(link) {
+            const value = wasm.shaft_read(index(link, 2 ** 31), 2);
+            check(Number.isFinite(value));
+            return value;
+        },
         setSystemShaft(shaft, values) {
             check(values && typeof values === "object");
             const { inertia, angle, speed, torque, fixed, ...rest } = { ...readSystemShaft(shaft), ...values };
@@ -4578,6 +4585,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         addShaftGear(a, b, ratio) {
             const i = wasm.system_shaft_gear(index(a, 2 ** 31), index(b, 2 ** 31), ratio);
             check(i >= 0);
+            if (coupled) counts.links = i + 1;
             return i;
         },
         addShaftBodyRotation(shaft, body, axis) {
@@ -4595,7 +4603,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         removeShaft(shaft) {
             check(wasm.system_shaft_remove(index(shaft, 2 ** 31)));
         },
-        removeAllShafts: () => wasm.system_shafts_remove_all(),
+        removeAllShafts() {
+            const removed = wasm.system_shafts_remove_all();
+            if (coupled) counts.shafts = counts.links = 0;
+            return removed;
+        },
         // ChSystem::GetLinks: the joints, springs, torsion links and mesh links as items { kind: "joint" | "spring" | "torsion" |
         // "meshLink", index }, in the order in which they were added. No link here can be disabled, so numLinksActive() counts all.
         links: () => itemList(wasm.system_item_list(false)),
@@ -6342,8 +6354,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 return { powerA, powerB, normal, sliding, rolling, spinning };
             });
         },
-        // Limit joint and NSC position recovery per row. Null restores
-        // the previous local settings. Prescribed rates remain independent.
+        // Null restores 0.6 m/s on joints and the local material and drive
+        // limits for NSC recovery. Prescribed rates remain independent.
         setMaxPenetrationRecoverySpeed(speed) {
             check((speed === null || Number.isFinite(speed)) &&
                 wasm.set_max_penetration_recovery_speed(speed !== null, speed ?? 0));
@@ -10222,6 +10234,8 @@ function sineFrame(frame) {
 // ChFsiSystem::DoStepDynamics (dt = 0: the step of the wrapper); state() gives the time, the step sizes, each FSI
 // body (multibody index, position, rotation, velocity, angular velocity, and the fluid force and torque of the last
 // exchange) and the markers. Throws with the reason for a wrapper that the readers or the builder refuse.
+// An explicit rigid wrapper permits 2^17 markers. Above 2^15 markers, allow 384 MiB for a fresh
+// instance and at most 2^23 neighbor entries per step. A rejected preflight preserves the live model.
 export async function createSphFsiFromYaml(source, wrapper, catalog = {}, { reference = ".", compiledQuirks = false } = {}) {
     const wasm = await instantiate(source);
     const markers = sphYamlInput(wasm, 1, "fsi.yaml", wrapper, catalog, reference, compiledQuirks);
@@ -15788,13 +15802,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             // ChWheeledVehicle::LockAxleDifferential: an axle from 0 (front) or -1 (every driven axle);
             // after disconnectDriveline the axle clutches are disabled and transmit nothing.
             lockAxleDifferential(axle, lock) {
-                check(Number.isInteger(axle) && axle >= -1 && typeof lock === "boolean");
+                check(int32(axle) && axle >= -1 && typeof lock === "boolean");
                 check(wasm.wheeled_sync_lock_differential(0, axle, lock ? 1 : 0));
             },
             // ChWheeledVehicle::LockCentralDifferential: which = -1 for every clutch between the axles. Two driven
             // axles have one, whatever which; for three and four see lockDrivelineCentral.
             lockCentralDifferential(lock, which = 0) {
-                check(typeof lock === "boolean" && Number.isInteger(which) && which >= -1);
+                check(typeof lock === "boolean" && int32(which) && which >= -1);
                 check(wasm.wheeled_sync_lock_differential(1, which, lock ? 1 : 0));
             },
             // ChWheeledVehicle::ApplyParkingBrake: lock (true) or free the spindles of the axles whose
@@ -17015,13 +17029,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         },
         // LockAxleDifferential(axle, lock): the index among the driven axles, front first, or -1 for all.
         lockDrivelineAxle(line, axle, lock) {
-            check(Number.isInteger(axle) && axle >= -1 && typeof lock === "boolean");
+            check(int32(axle) && axle >= -1 && typeof lock === "boolean");
             check(wasm.driveline_lock(lineHandle(line), false, axle, lock));
         },
         // LockCentralDifferential(which, lock): 4WD the central clutch, 6WD 0 hang-on and 1 central, 8WD 0 and 1 the
         // group clutches and 2 the central one, -1 all. Throws for a 2WD driveline.
         lockDrivelineCentral(line, which, lock) {
-            check(Number.isInteger(which) && which >= -1 && typeof lock === "boolean");
+            check(int32(which) && which >= -1 && typeof lock === "boolean");
             check(wasm.driveline_lock(lineHandle(line), true, which, lock));
         },
         // Disconnect: frees the wheels of the driveshaft. Returns the spindle torques (N·m) that the compiled
@@ -18261,7 +18275,7 @@ export async function createSensorManager(source) {
     const u64 = d => (BigInt(d[0]) << 32n) | BigInt(d[1]);
     const usageCode = usage => {
         const u = typeof usage === "string" ? usages.indexOf(usage) : usage;
-        check(Number.isInteger(u) && u >= 0 && u <= 0xFFFFFFFF);
+        check(uint32(u));
         return u;
     };
     const filterCode = f => {
@@ -18275,6 +18289,7 @@ export async function createSensorManager(source) {
         return 100 + b;
     };
     function describe(h, index) {
+        check(uint32(index));
         const n = wasm.sensor_describe(h, index);
         check(n > 0);
         const d = geometryResult(wasm, n);
@@ -18356,10 +18371,12 @@ export async function createSensorManager(source) {
         };
     }
     function writeBodies(bodies) {
-        check(Array.isArray(bodies));
-        writeVectors(wasm, wasm.mesh_values, ...bodies.map(b => [...vector(b.position), ...b.rotation,
-            ...vector(b.velocity), ...vector(b.angularVelocity), ...vector(b.acceleration),
-            ...vector(b.angularAcceleration)]));
+        check(Array.isArray(bodies) && bodies.length <= 32768);
+        writeVectors(wasm, wasm.mesh_values, ...bodies.map(b => {
+            check(b.rotation?.length === 4);
+            return [...vector(b.position), ...b.rotation, ...vector(b.velocity), ...vector(b.angularVelocity),
+                ...vector(b.acceleration), ...vector(b.angularAcceleration)];
+        }));
     }
     // A sensor before AddSensor: push filters, set the name, lock, read seeds.
     function pending(id) {
@@ -18398,7 +18415,7 @@ export async function createSensorManager(source) {
         };
     }
     function seed(h, index, usage, filter) {
-        check(Number.isInteger(filter) && filter >= 0 && filter <= 0xffffffff);
+        check(uint32(index) && uint32(filter));
         const r = wasm.sensor_seed(h, index, usageCode(usage), filter);
         if (r === 0) return null;
         if (r !== 1) throw new RangeError(`GetDeterministicSeed: ${r}`);
@@ -18422,6 +18439,7 @@ export async function createSensorManager(source) {
             rngManagerId: () => wasm.manager_rng_id(h),
             // AddSensor: the index, or an Error with the C++ message for an invalid filter graph.
             addSensor(sensor) {
+                check(uint32(sensor?.id));
                 const r = wasm.manager_add(h, sensor.id);
                 if (r >= 0) return r;
                 throw new Error(r <= -4 ? text() : errors[r]);
@@ -18449,19 +18467,21 @@ export async function createSensorManager(source) {
             numEngines: () => wasm.manager_get(h, 5),
             // GetEngine: the device and the sensor indices, or null.
             engine(index) {
+                check(uint32(index));
                 const n = wasm.manager_engine(h, index);
                 if (n < 1) return null;
                 const d = geometryResult(wasm, n);
                 return { device: d[0], sensors: Array.from(d.slice(1)) };
             },
             rendered(index) {
+                check(uint32(index));
                 check(wasm.manager_rendered(h, index) === 4);
                 const d = geometryResult(wasm, 4);
                 return { class: classes[d[0]], engine: d[1], launches: d[2], exposureStart: Number.isNaN(d[3]) ? null : d[3] };
             },
             // The getters and setters of a sensor of raySensor, as before AddSensor.
             raySensor(index) {
-                check(Number.isInteger(index) && index >= 0);
+                check(uint32(index));
                 // SetLag of a sensor in the manager; its queue keeps the size that AddSensor gave it.
                 const setLag = lag => {
                     check(Number.isFinite(lag));
@@ -18481,7 +18501,7 @@ export async function createSensorManager(source) {
                     launched: d[6 * i + 2], start: d[6 * i + 3], end: d[6 * i + 4], timeStamp: d[6 * i + 5] }));
             },
             buffer(index, time) {
-                check(Number.isInteger(index) && index >= 0 && Number.isFinite(time));
+                check(uint32(index) && Number.isFinite(time));
                 const r = wasm.manager_buffer(h, index, time);
                 if (r !== 7) return null;
                 const d = geometryResult(wasm, 7);
@@ -18492,11 +18512,23 @@ export async function createSensorManager(source) {
             // C++ pixel structs, row by row; `returns`, `dual`, `invalid` and `clusters` belong to lidar and radar
             // buffers. All queues hold 44 MiB at most.
             deliver(index, filter, launch, { width, height, data, returns = 0, dual = false, invalid = 0, clusters = [] }) {
-                check([index, filter, width, height, launch?.launched].every(v => Number.isInteger(v) && v >= 0 && v <= 0xffffffff));
+                check([index, filter, width, height, launch?.launched].every(uint32));
                 check(ArrayBuffer.isView(data) && Number.isFinite(launch.timeStamp) && Array.isArray(clusters));
                 if (data.byteLength + 28 * clusters.length > 44 * 2 ** 20) return false;
-                writeVectors(wasm, wasm.mesh_values, [returns, bit(dual), invalid],
-                    ...clusters.map(({ centroid, velocity, amplitude }) => [...vector(centroid), ...vector(velocity), amplitude]));
+                // Avoid expanding one JS argument per cluster. mesh_values holds at most 64 MiB of doubles.
+                const length = 3 + 7 * clusters.length;
+                if (length > 2 ** 23) return false;
+                check(Number.isFinite(returns) && Number.isFinite(invalid));
+                const meta = new Float64Array(length);
+                meta.set([returns, bit(dual), invalid]);
+                for (let i = 0; i < clusters.length; ++i) {
+                    const { centroid, velocity, amplitude } = clusters[i];
+                    check(Number.isFinite(amplitude));
+                    meta.set(vector(centroid), 3 + 7 * i);
+                    meta.set(vector(velocity), 6 + 7 * i);
+                    meta[9 + 7 * i] = amplitude;
+                }
+                writeVectors(wasm, wasm.mesh_values, meta);
                 writeBytes(wasm, new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
                 return wasm.manager_deliver(h, index, filter, width, height, launch.launched, launch.timeStamp) === 1;
             },
@@ -18504,7 +18536,7 @@ export async function createSensorManager(source) {
             // delivery, an Error with the C++ text without such an access filter. `data` holds the elements as bytes.
             mostRecentBuffer(index, buffer, time) {
                 const kind = buffers.indexOf(buffer);
-                check(Number.isInteger(index) && index >= 0 && kind >= 0 && Number.isFinite(time));
+                check(uint32(index) && kind >= 0 && Number.isFinite(time));
                 const n = wasm.manager_frame(h, index, kind, time);
                 if (n === 0) return null;
                 if (n < 0) throw new Error(text());
@@ -18578,7 +18610,7 @@ export async function createSensorManager(source) {
         dynamic({ kind, parent = 0, rate, time = 0, offset = {}, reference = [0, 0, 0], axis = 0,
             collectionWindow = 0, lag = 0, compiledQuirks = false, access = true }) {
             const { position = [0, 0, 0], rotation = [1, 0, 0, 0] } = offset;
-            check(kinds.includes(kind) && [0, 1, 2].includes(axis) && Number.isInteger(parent) && parent >= 0);
+            check(kinds.includes(kind) && [0, 1, 2].includes(axis) && uint32(parent));
             check([rate, time, collectionWindow, lag].every(Number.isFinite) && typeof access === "boolean");
             writeVectors(wasm, wasm.mesh_values, vector(position), rotation, vector(reference));
             return pending(wasm.sensor_new_dynamic(kinds.indexOf(kind), axis, parent, rate, time, collectionWindow, lag,
@@ -18587,7 +18619,7 @@ export async function createSensorManager(source) {
         // A ray-traced sensor of a class of `classes` (camera ... radar).
         rendered({ kind, parent = 0, rate, time = 0, collectionWindow = 0, lag = 0 }) {
             const c = classes.indexOf(kind);
-            check(c >= 5 && Number.isInteger(parent) && parent >= 0);
+            check(c >= 5 && uint32(parent));
             check([rate, time, collectionWindow, lag].every(Number.isFinite));
             return pending(wasm.sensor_new_rendered(c, parent, rate, time, collectionWindow, lag));
         },
@@ -18600,7 +18632,7 @@ export async function createSensorManager(source) {
         // radar { width, height, fov, verticalFov, maxDistance, near }.
         raySensor({ kind, parent = 0, rate, time = 0, width, height, ...o }) {
             const c = classes.indexOf(kind);
-            check(c >= 5 && Number.isInteger(parent) && parent >= 0 && [rate, time].every(Number.isFinite));
+            check(c >= 5 && uint32(parent) && [rate, time].every(Number.isFinite));
             const allowed = [["fov", "factor", "lens", "radial", "indirect", "denoiser", "integrator", "gamma", "fog"],
                 ["factor", "lens", "radial", "indirect", "denoiser", "integrator", "gamma", "fog", "filters", "motionBlur"],
                 ["fov", "maxDepth", "lens", "radial"], ["fov", "lens", "radial"], ["fov", "lens", "radial"],
@@ -25365,9 +25397,21 @@ function plasticParts(m) {
     return m.kind === "plastic" ? 1 : m.kind === "parallel" ? plasticParts(m.a) + plasticParts(m.b) : 0;
 }
 
+// Each displacement-field pressure is a constant in Pa on one reference face.
+function encodePressures(pressures, elements) {
+    check(Array.isArray(pressures) && pressures.length <= 12000);
+    if (!pressures.length) return [];
+    return [pressures.length, ...pressures.flatMap(({ element, face, pressure, order = 1, compiledQuirks = false }) => {
+        check(Number.isInteger(element) && element >= 0 && element < elements);
+        check(Number.isInteger(face) && face >= 0 && Number.isInteger(order) && order > 0);
+        check(Number.isFinite(pressure) && typeof compiledQuirks === "boolean");
+        return [element, face, pressure, order, compiledQuirks ? 1 : 0];
+    })];
+}
+
 // The model values of field_deformation_model and field_deformation_newton,
 // with the material already encoded.
-function modelValues(material, nodes, elements, { fixed, loads, gravity, density, compiledQuirks }) {
+function modelValues(material, nodes, elements, { fixed, loads, pressures, gravity, density, compiledQuirks }) {
     check(Array.isArray(nodes) && nodes.length <= 2000 && nodes.every(p => p?.length === 3));
     check(Array.isArray(elements) && elements.length <= 2000 && elements.every(e => e?.length === 4 || e?.length === 8));
     check(Array.isArray(fixed) && Array.isArray(loads) && loads.every(l => l?.length === 2 && l[1]?.length === 3));
@@ -25377,9 +25421,53 @@ function modelValues(material, nodes, elements, { fixed, loads, gravity, density
     const g = gravity === null ? [0, 0, 0, 0] : [gravity.points ?? 1, ...gravity.acceleration];
     check(g.length === 4);
     const values = [nodes.length, ...nodes.flatMap((p, i) => [...p, flags[i], ...force[i]]),
-        elements.length, ...elements.flatMap(e => [e.length, ...e]), ...g, density, ...material];
+        elements.length, ...elements.flatMap(e => [e.length, ...e]), ...g, density, ...material,
+        ...encodePressures(pressures, elements.length)];
     check(values.length <= 1 << 20 && values.every(v => typeof v === "number") && typeof compiledQuirks === "boolean");
     return values;
+}
+
+// Both model families use SI units, rotations in WXYZ order and local spin,
+// inertia and torque. Links take a node index, a body index and optionally
+// a local attachment {position, rotation}. Reactions are in link axes.
+// The resulting moment about the body center is in world axes.
+function runLinkedField(wasm, mesh, n, thermal, { bodies, bodyLinks, steps = 0, dt = 0, maxIterations = 6,
+    tolerance = 1e-10, acceptTerminated = true, compiledQuirks = false }) {
+    const zero = [0, 0, 0], identity = [1, 0, 0, 0];
+    check([bodies, bodyLinks].every(a => Array.isArray(a) && a.length > 0 && a.length <= 2000));
+    check(Number.isInteger(steps) && steps >= 0 && (steps + 1) * (3 + (thermal ? 7 : 6) * n +
+        13 * bodies.length + 18 * bodyLinks.length) <= 1 << 20);
+    check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 0xffffffff);
+    check(Number.isFinite(tolerance) && tolerance > 0 && Number.isFinite(dt) && (!steps || dt > 0));
+    check(typeof acceptTerminated === "boolean" && typeof compiledQuirks === "boolean");
+    const values = [bodies.length];
+    for (const { position, rotation = identity, velocity = zero, spin = zero, mass, inertia, fixed = false,
+        force = zero, torque = zero } of bodies) {
+        check([position, velocity, spin, inertia, force, torque].every(v => v?.length === 3));
+        check(rotation?.length === 4 && typeof fixed === "boolean");
+        values.push(...position, ...rotation, ...velocity, ...spin, mass, ...inertia, Number(fixed), ...force, ...torque);
+    }
+    values.push(bodyLinks.length);
+    for (const { node, body, local } of bodyLinks) {
+        check(local === undefined || (local?.position?.length === 3 && local?.rotation?.length === 4));
+        values.push(node, body, Number(local !== undefined), ...(local?.position ?? zero), ...(local?.rotation ?? identity));
+    }
+    const input = values.concat(mesh);
+    check(input.length <= 1 << 20 && input.every(Number.isFinite));
+    writeBytes(wasm, new Uint8Array(Float64Array.from(input).buffer));
+    const out = geometryResult(wasm, wasm.field_linked_model(thermal, steps, dt, maxIterations, tolerance,
+        acceptTerminated, compiledQuirks));
+    let at = 0;
+    const take = count => Array.from(out.subarray(at, at += count));
+    const point = () => take(3);
+    return Array.from({ length: steps + 1 }, () => ({
+        time: out[at++], iterations: out[at++], converged: out[at++] === 1,
+        positions: Array.from({ length: n }, point), velocities: Array.from({ length: n }, point),
+        ...(thermal ? { temperatures: take(n) } : {}),
+        bodies: bodies.map(() => ({ position: point(), rotation: take(4), velocity: point(), spin: point() })),
+        bodyLinks: bodyLinks.map(() => ({ localPosition: point(), position: point(), violation: point(),
+            reactionOnNode: point(), reactionOnBody: point(), moment: point() })),
+    }));
 }
 
 // Stress materials of the multiphysics FEA framework (ChMaterial3DStress):
@@ -25405,6 +25493,16 @@ export async function createFieldStressMaterial(source) {
     const encode = encodeStressMaterial;
     const matrix = (d, at) => Array.from({length: 6}, (_, i) => Array.from(d.slice(at + 6 * i, at + 6 * i + 6)));
     return {
+        // Nonlinear implicit Euler with ChLinkFieldFrame. bodies specifies position, mass,
+        // inertia and optionally rotation, velocity, spin, force, torque and fixed. bodyLinks
+        // specifies {node, body, local?}. orders contains [element, quadrature order] pairs.
+        linkedModel(material, nodes, elements, options = {}) {
+            const { fixed = [], loads = [], pressures = [], gravity = null, density = 0, orders = [], compiledQuirks = false } = options;
+            const mesh = modelValues(encode(material), nodes, elements, { fixed, loads, pressures, gravity, density, compiledQuirks });
+            check(Array.isArray(orders) && orders.length <= 2000 && orders.every(pair => Array.isArray(pair) &&
+                pair.length === 2 && Number.isInteger(pair[0]) && Number.isInteger(pair[1]) && pair[1] > 0));
+            return runLinkedField(wasm, [orders.length, ...orders.flat(), ...mesh], nodes.length, false, options);
+        },
         evaluate(material, F, l, { compiledQuirks = false } = {}) {
             check(typeof compiledQuirks === "boolean");
             const values = [...encode(material), ...rows(F, "F"),
@@ -25440,16 +25538,30 @@ export async function createFieldStressMaterial(source) {
             return { loads: Array.from(d.slice(0, size)),
                 jacobian: Array.from({ length: size }, (_, i) => Array.from(d.slice(size + size * i, size + size * (i + 1)))) };
         },
+        // ChLoaderPressure on a reference TET4 or HEX8 face. Positive pressure
+        // acts inwards. Forces are in N in the returned element-node order.
+        pressureLoad(nodes, face, pressure, order = 1, { compiledQuirks = false } = {}) {
+            check(Array.isArray(nodes) && [4, 8].includes(nodes.length));
+            check(nodes.every(p => p?.length === 3 && Array.from(p).every(Number.isFinite)));
+            check(Number.isInteger(face) && face >= 0 && face <= 5 && Number.isFinite(pressure));
+            check(Number.isInteger(order) && order > 0 && order <= 10 && typeof compiledQuirks === "boolean");
+            writeBytes(wasm, new Uint8Array(Float64Array.from(nodes.flatMap(p => Array.from(p))).buffer));
+            const d = geometryResult(wasm, wasm.field_face_pressure(face, pressure, order, compiledQuirks));
+            const n = d.length / 4;
+            return { nodes: Array.from(d.slice(0, n)),
+                forces: Array.from({ length: n }, (_, i) => Array.from(d.slice(n + 3 * i, n + 3 * i + 3))) };
+        },
         // ChFEModelDeformation over nodes [[x, y, z], ...] and elements of 4 or 8
         // node indices: `statics` DoStaticLinear solves, then `steps` linearized
         // implicit Euler steps of `dt`. Returns every state with time,
-        // positions, velocities and residual per node.
-        model(material, nodes, elements, { fixed = [], loads = [], gravity = null, density = 0,
+        // positions, velocities and residual per node. Both model and newton
+        // accept pressures [{element, face, pressure, order = 1, compiledQuirks = false}].
+        model(material, nodes, elements, { fixed = [], loads = [], pressures = [], gravity = null, density = 0,
             statics = 0, steps = 0, dt = 0, compiledQuirks = false } = {}) {
             check(Number.isInteger(statics) && Number.isInteger(steps) && statics >= 0 && steps >= 0);
             check((statics + steps + 1) * (1 + 9 * nodes.length) <= 1 << 20, "too many states");
             writeBytes(wasm, new Uint8Array(Float64Array.from(modelValues(encode(material), nodes, elements,
-                { fixed, loads, gravity, density, compiledQuirks })).buffer));
+                { fixed, loads, pressures, gravity, density, compiledQuirks })).buffer));
             const d = geometryResult(wasm, wasm.field_deformation_model(statics, steps, dt, compiledQuirks));
             const n = nodes.length, width = 1 + 9 * n;
             const points = at => Array.from({ length: n }, (_, i) => Array.from(d.slice(at + 3 * i, at + 3 * i + 3)));
@@ -25470,7 +25582,7 @@ export async function createFieldStressMaterial(source) {
         // its final state; compiledQuirks commits the trial of the last residual,
         // as the compiled solvers do. One call takes at most 6e8 iterations
         // times the square of the unknowns (3 per node).
-        newton(material, nodes, elements, { fixed = [], loads = [], gravity = null, density = 0,
+        newton(material, nodes, elements, { fixed = [], loads = [], pressures = [], gravity = null, density = 0,
             operations = [], compiledQuirks = false } = {}) {
             const kinds = { static: 1, residual: 2, implicit: 3, implicitStrict: 4, linear: 5, linearized: 6 };
             check(Array.isArray(operations) && operations.length <= 1000);
@@ -25480,7 +25592,7 @@ export async function createFieldStressMaterial(source) {
                 return [kinds[kind], maxIterations, tolerance, dt, ...(load === null ? [-1, 0, 0, 0] : [load[0], ...load[1]])];
             });
             check((operations.length + 1) * (3 + 9 * nodes.length) <= 1 << 20, "too many states");
-            const values = [...records, ...modelValues(encode(material), nodes, elements, { fixed, loads, gravity, density, compiledQuirks })];
+            const values = [...records, ...modelValues(encode(material), nodes, elements, { fixed, loads, pressures, gravity, density, compiledQuirks })];
             check(values.length <= 1 << 20 && values.every(v => typeof v === "number"));
             writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
             const d = geometryResult(wasm, wasm.field_deformation_newton(operations.length, compiledQuirks));
@@ -25577,7 +25689,7 @@ function thermalMesh(nodes, elements, temperatures, fixed, heat, orders, width, 
 // integrates {flux} | {convection, fluid} | {emissivity, environment} on a
 // face of a tetrahedron (4 nodes) or a hexahedron (8 nodes) and returns
 // {heat: [3 or 4 W], normal}; volumeSource(nodes, q, order) returns the heat
-// of the nodes. compiledQuirks reproduces the compiled face-3 Jacobian and
+// of the nodes. compiledQuirks reproduces the historical face-3 Jacobian and
 // the compiled radiation law.
 export async function createFieldHeat(source) {
     const wasm = await instantiate(source);
@@ -25693,7 +25805,8 @@ export async function createFieldHeat(source) {
         // heat in W into the node (node a). compiledViolation repeats the + offset
         // of ChLinkFieldField::GetConstraintViolation.
         model(material, nodes, elements, { temperatures, fixed = [], heat = [], orders = [], elementLoads = [], links = [], steps = 0,
-            dt = 0, maxIterations = 6, tolerance = 1e-10, acceptTerminated = true } = {}) {
+            dt = 0, maxIterations = 6, tolerance = 1e-10, acceptTerminated = true, pressures = [] } = {}) {
+            check(Array.isArray(pressures) && !pressures.length, "pressure requires a displacement field");
             const [mesh, n] = thermalMesh(nodes, elements, temperatures, fixed, heat, orders, 6);
             const { density = 1000, conductivity = 1, specificHeat = 1000 } = material ?? {};
             check(Array.isArray(links) && links.length <= 2000);
@@ -25748,24 +25861,31 @@ export async function createFieldHeat(source) {
             return found.faces();
         },
         // ChFEModelThermoDeformation: the options of model() plus fixedPositions,
-        // loads [[node, [fx, fy, fz]]], gravity {acceleration, points}, density (0
+        // loads [[node, [fx, fy, fz]]], pressures as in createFieldStressMaterial,
+        // gravity {acceleration, points}, density (0
         // keeps those of the parts), expansion (1/K), rest (K) and the stress
         // material of createFieldStressMaterial. Each state adds positions,
         // velocities and residual per node, and pointData as newton() of
         // createFieldStressMaterial: what CreateMaterialPointData gives each
         // integration point and PointUpdateEndStep commits after a step.
+        // With bodies and bodyLinks as for linkedModel, returns the linked trajectory
+        // (including temperatures) in place of the unconstrained residual and point data.
         thermoModel(material, stress, nodes, elements, { temperatures, fixed = [], heat = [], orders = [], elementLoads = [],
-            fixedPositions = [], loads = [], gravity = null, density = 0, expansion = 0, rest = 0, steps = 0, dt = 0,
-            maxIterations = 6, tolerance = 1e-10, acceptTerminated = true, compiledQuirks = false } = {}) {
+            fixedPositions = [], loads = [], pressures = [], gravity = null, density = 0, expansion = 0, rest = 0, steps = 0, dt = 0,
+            maxIterations = 6, tolerance = 1e-10, acceptTerminated = true, compiledQuirks = false, bodies, bodyLinks } = {}) {
             const [mesh, n] = thermalMesh(nodes, elements, temperatures, fixed, heat, orders, 10, fixedPositions, loads);
             const { density: rho = 1000, conductivity = 1, specificHeat = 1000 } = material ?? {};
             const g = gravity === null ? [0, 0, 0, 0] : [gravity.points ?? 1, ...gravity.acceleration];
             check(g.length === 4);
             const values = [...mesh, ...encodeElementLoads(elementLoads, elements.length), ...g, density, expansion, rest, rho, ...property(conductivity), ...property(specificHeat),
-                ...encodeStressMaterial(stress)];
+                ...encodeStressMaterial(stress), ...encodePressures(pressures, elements.length)];
             check(values.length <= 1 << 20 && values.every(v => typeof v === "number"));
             check(Number.isInteger(steps) && steps >= 0 && (steps + 1) * (3 + 11 * n) <= 1 << 20, "too many states");
             check(typeof acceptTerminated === "boolean" && typeof compiledQuirks === "boolean");
+            if (bodies !== undefined || bodyLinks !== undefined) {
+                return runLinkedField(wasm, values, n, true, { bodies, bodyLinks, steps, dt, maxIterations, tolerance,
+                    acceptTerminated, compiledQuirks });
+            }
             writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
             const out = geometryResult(wasm, wasm.field_thermo_model(steps, dt, maxIterations, tolerance, acceptTerminated, compiledQuirks));
             const counts = Array.from(out.subarray(0, elements.length)), d = out.subarray(elements.length);
@@ -26060,7 +26180,7 @@ export async function createNodeField(source) {
         // or "hexahedron") on 4 or 8 positions [x, y, z]: query() gives the
         // element queries, face(i, u, v) those of ChFieldTetrahedron4Face or
         // ChFieldHexahedron8Face i at face coordinates (u, v); compiledQuirks
-        // gives the tangents of face 2 on tetrahedron face 3, as compiled.
+        // gives the tangents of face 2 on tetrahedron face 3, as before #557.
         element(kind, positions) {
             const element = elementKinds[kind];
             check(element !== undefined, "element");
@@ -26746,7 +26866,7 @@ export async function createParticleFactory(source, seed = 5489) {
             setBoxLengths: v => trigger(4, triple(v)),
             // "nothing", "remove", "count", "massCount" or "massDistribution".
             setParticleEventProcessor(event, rows = 10, columns = 10) {
-                check(events.includes(event) && Number.isInteger(rows) && Number.isInteger(columns) && rows > 0 && columns > 0);
+                check(events.includes(event) && uint32(rows) && uint32(columns) && rows > 0 && columns > 0);
                 check(wasm.factory_processor_event(h, events.indexOf(event), rows, columns) === 1);
             },
             // Bodies { id, position, mass } with ids that stay the same.
@@ -32653,7 +32773,7 @@ export async function readHdf5(source, bytes, path, { kind = "dataset", compiled
 // joints: [{ id, name, values: [12], violations }], couples: [{ id, name, shafts: [2], values: [5] }],
 // bushings: [{ id, name, values: [6] }], tsdas: [{ id, name, values: [9] }],
 // rsdas: [{ id, name, values: [3] }], linMotors / rotMotors: [{ id, name, values: [3] }],
-// meshNodes: [{ mesh, nodes: [{ id, values: [6], rot: [7], slope: [3] }]}] } (a frame is
+// meshNodes: [{ mesh, meshId?, nodes: [{ id, values: [6], rot: [7], slope: [3] }]}] } (a frame is
 // position, quaternion, linear and angular velocity and acceleration; values are SI) and
 // channels [{ name, units, value }]; it returns false, changing nothing, when refused:
 // changed SERIES counts, a non-unit rotation, a document above 8 MiB or 2^19 values, more than 16384 sets,
@@ -36164,6 +36284,7 @@ function lockObject(wasm) {
                 constraintCt: Array.from({ length: m }, (_, j) => v[3 * j + 2]),
                 reactionForce: Array.from(v.slice(at, at + 3)), reactionTorque: Array.from(v.slice(at + 3, at + 6)),
                 residualCqL: Array.from(v.slice(at + 6, at + 18)), residualF: Array.from(v.slice(at + 18, at + 30)),
+                multipliers: Array.from(v.slice(at + 30)),
             };
         },
     };
@@ -40716,10 +40837,13 @@ export async function createCosimTrackedRank(source, trace, rank, vehicleJSON, f
 // default at `distance` along the normal), at most 4096 and none that names a sprocket. The vehicle finds the contacts of the shoes with the sprockets. advance(stepSize) refuses a step without a call of wheelContacts.
 // state() gives { bodies: [{ position, rotation, velocity, angularVelocity }], shaftSpeeds } (world axes, m, rad/s),
 // setState() takes the same, and contacts() the contacts of the last step with their forces, those of the sprockets first.
-export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0], yaw = 0, terrainHeight = 0, compiledQuirks = false } = {}) {
+// Set chassisFixed to hold the chassis at the initial pose under load.
+export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0], yaw = 0, terrainHeight = 0, compiledQuirks = false, chassisFixed = false } = {}) {
+    check(typeof chassisFixed === "boolean");
     check(Array.isArray(location) && location.length === 3 && [...location, yaw, terrainHeight].every(Number.isFinite) && typeof compiledQuirks === "boolean");
     const wasm = await instantiate(source);
     check(wasm.cosim_tracked_vehicle_open(...location, yaw, terrainHeight, compiledQuirks));
+    if (chassisFixed) check(wasm.cosim_tracked_vehicle_set_chassis_fixed(true));
     const vector = v => Array.isArray(v) && v.length === 3;
     return {
         state() {
@@ -40836,13 +40960,14 @@ export async function createDbpRig(source, options = {}) {
     check(wasm.dbp_rig_new(slipRig ? 0 : 1, act, slipRig ? baseVel : angVel, slipRig ? slip : forceRate,
         dbpWindow, slipWindow, delay, ramp, compiledQuirks));
     return {
-        /** False for a window below half a step or above 2^20 steps, a bad step or an infinite imposed speed. */
+        /** False for invalid filter windows, nonpositive step or radius, or nonfinite imposed speeds. */
         initialize: (radius, stepSize) => wasm.dbp_rig_initialize(radius, stepSize) !== 0,
         get angVel() { return wasm.dbp_rig_value(0); },
         get carrierSpeed() { return wasm.dbp_rig_value(1); },
         get timeDelay() { return wasm.dbp_rig_value(2); },
         get filteredSlip() { return wasm.dbp_rig_value(3); },
         get filteredDbp() { return wasm.dbp_rig_value(4); },
+        /** Speed and derivative of the motor, then its clone (historical clone with compiledQuirks). */
         motor: t => [0, 1, 2, 3].map(i => wasm.dbp_rig_motor(i, t)),
         slip: linVel => wasm.dbp_rig_slip(linVel),
         rawDbp: (motorForce, time) => wasm.dbp_rig_raw_dbp(motorForce, time),
@@ -43392,6 +43517,8 @@ export async function createAdmmSequence(source) {
 // in the frame of the items:
 // flat row-major M, K (n x n with n = 6 (boundaryItems + internalItems)) and Cq (boundary
 // constraints first), item positions and rotations (x y z w qx qy qz each) and the frame F0.
+// For damping kind "reduction-r", the full velocity matrix uses translations in F0 and local
+// angular velocities, matching ChCmsDampingReductionR with an external matrix.
 // `options.modes` holds the eigenvalues and mode shapes (of the internal items for Craig-Bampton,
 // of all items for Herting). Each state gives the reduced positions and velocities and the loads
 // on the internal items; the results are those of the reduction and of each state. `automaticGravity`
@@ -44592,6 +44719,13 @@ export async function createMbsYamlParser(source, files = {}, options = {}) {
         // { mesh, node } of a node counted from zero.
         findNodeXYZ: (mesh, node, instance = null) => pair(find(6, mesh, instance, node)),
         findNodeXYZrot: (mesh, node, instance = null) => pair(find(7, mesh, instance, node)),
+        // A NODE_NODE link, with world position difference in m and reactions in N.
+        nodePair(name, instance = null) {
+            put(name);
+            const d = numbers(answer(wasm.mbs_parser_node_pair(at(instance))));
+            return { nodes: [pair(d), pair(d.slice(2))], violation: d.slice(4, 7),
+                forces: [d.slice(7, 10), d.slice(10, 13)] };
+        },
         // A controller is { initialize?(parser, instance), synchronize?(time), advance?(step), getLoad() } with the load in N
         // or N m, or getActuation() for a motor. Each step calls the last three in this order.
         attachLoadController: (controller, name, instance) => attach(false, controller, name, instance),
@@ -44643,8 +44777,10 @@ export async function createMbsYamlParser(source, files = {}, options = {}) {
                 else if (list === 1) set.joints.push({ id, name, values: v.slice(0, 12), violations: v.slice(12) });
                 else if (list < 7) set[lists[list]].push({ id, name, values: v });
                 else {
-                    if (set.meshNodes.at(-1)?.mesh !== name) set.meshNodes.push({ mesh: name, nodes: [] });
-                    set.meshNodes.at(-1).nodes.push({ id, values: v.slice(0, 6), slope: v.slice(6) });
+                    const meshId = v[9], last = set.meshNodes.at(-1);
+                    if (last?.mesh !== name || last.meshId !== meshId)
+                        set.meshNodes.push({ mesh: name, meshId, nodes: [] });
+                    set.meshNodes.at(-1).nodes.push({ id, values: v.slice(0, 6), slope: v.slice(6, 9) });
                 }
             }
             return set;

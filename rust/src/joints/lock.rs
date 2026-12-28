@@ -519,6 +519,7 @@ pub struct LinkLock {
     compiled_quirks: bool,
     state: LockState,
     react: Vec<f64>,
+    limit_reactions: [[f64; 2]; 6],
     react_force: Vec3,
     react_torque: Vec3,
 }
@@ -551,6 +552,7 @@ impl LinkLock {
             compiled_quirks: false,
             state: LockState::default(),
             react: Vec::new(),
+            limit_reactions: [[0.; 2]; 6],
             react_force: Vec3::ZERO,
             react_torque: Vec3::ZERO,
         };
@@ -569,6 +571,7 @@ impl LinkLock {
     fn build_link(&mut self) {
         let n = self.mask.active();
         self.react = vec![0.; n];
+        self.limit_reactions = [[0.; 2]; 6];
         self.state.c = vec![0.; n];
         self.state.c_dt = vec![0.; n];
         self.state.c_dtdt = vec![0.; n];
@@ -1415,14 +1418,25 @@ impl LinkLock {
             return false;
         }
         self.react = l[..n].to_vec();
+        self.limit_reactions = [[0.; 2]; 6];
+        for (j, &(_, upper, dof)) in rows.iter().enumerate() {
+            self.limit_reactions[limit_index(dof)][usize::from(upper)] = l[n + j];
+        }
         self.react_force = force;
         self.react_torque = torque;
         true
     }
 
-    /// `IntStateGatherReactions`: the multipliers of the active rows of the mask.
+    /// `IntStateGatherReactions`: the mask multipliers followed by each active lower and upper stop.
+    /// The historical compiled class omitted the limit rows before #430.
     pub fn int_state_gather_reactions(&self) -> Vec<f64> {
-        self.react.clone()
+        let mut result = self.react.clone();
+        if !self.compiled_quirks {
+            for (_, upper, dof) in self.limit_rows() {
+                result.push(self.limit_reactions[limit_index(dof)][usize::from(upper)]);
+            }
+        }
+        result
     }
 
     /// The Jacobians of the unilateral rows of the active limits (`LoadConstraintJacobians`): body 1 and body 2 rows
@@ -1620,6 +1634,12 @@ impl LinkLock {
             }
             w.vec3(self.react_force)?;
             w.vec3(self.react_torque)?;
+            // Older archives end here and have no independent stop multipliers.
+            if self.limit_reactions.iter().flatten().any(|&v| v != 0.) {
+                for &v in self.limit_reactions.iter().flatten() {
+                    w.f64(v)?;
+                }
+            }
             Some(())
         })();
         debug_assert!(ok.is_some());
@@ -1714,6 +1734,11 @@ impl LinkLock {
         }
         link.react_force = r.vec3()?;
         link.react_torque = r.vec3()?;
+        if !r.done() {
+            for v in link.limit_reactions.iter_mut().flatten() {
+                *v = r.f64()?;
+            }
+        }
         r.done().then_some(link)
     }
 }

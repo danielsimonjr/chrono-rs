@@ -547,7 +547,8 @@ int main(int argc, char** argv) {
     RunLu();
 }
 CPP
-"${CXX:-$compiler}" -std=c++17 -O1 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
+read -ra flags <<< "${CHRONO_MODAL_CXXFLAGS:--O1 -DNDEBUG}"
+"${CXX:-$compiler}" -std=c++17 "${flags[@]}" -g0 -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$out/main.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_modal -lChrono_core -o "$out/modal-cms-system"
 if [ "${3:-}" = "--links" ]; then

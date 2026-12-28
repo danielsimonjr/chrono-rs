@@ -1,5 +1,7 @@
 //! Recreate the HMMWV launch from its JSON maps, then replay the Wasm
 //! checkpoint at one second through both upshifts and compare the CSV.
+#[path = "support/coupled.rs"]
+mod resume;
 use chrono_rs::{
     coupled::Couplings,
     math::Vec3,
@@ -48,7 +50,7 @@ fn main() {
         train.shafts[0].torque = -0.2 * train.shafts[0].speed;
         couplings.step(&mut world, &mut train, 0.002).unwrap();
         if i == 500 {
-            let (saved, scene, shafts) = Couplings::restore(&bytes).expect("invalid checkpoint");
+            let (saved, scene, shafts) = resume::restore(&bytes).expect("invalid checkpoint");
             assert!((world.time() - scene.time()).abs() < 1e-10);
             assert_eq!(train.shafts.len(), shafts.shafts.len());
             for (a, b) in train.shafts.iter().zip(&shafts.shafts) {

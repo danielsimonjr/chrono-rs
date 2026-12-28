@@ -379,13 +379,12 @@ impl Element {
 
 impl Station {
     /// `EvaluateSectionStrain` with one output vector: the extension, then the curvatures about Y and Z in 1/m, all at
-    /// the elastic center. The compiled body is empty; see [`Self::compiled_axial_bending`].
+    /// the elastic center.
     pub fn axial_bending(&self) -> [f64; 3] {
         [self.strain[0], self.strain[4], self.strain[5]]
     }
 
-    /// The compiled `EvaluateSectionStrain` with one output vector, which leaves `incoming` unchanged ("To be
-    /// completed").
+    /// Compatibility with the empty C++ one-vector overload before #492. Returns `incoming` unchanged.
     pub fn compiled_axial_bending(&self, incoming: [f64; 3]) -> [f64; 3] {
         incoming
     }

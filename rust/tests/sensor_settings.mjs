@@ -134,6 +134,10 @@ assert.throws(() => camera.setGamma(NaN), RangeError);
 assert.throws(() => camera.setLens("fisheye"), RangeError);
 assert.throws(() => camera.setFog(1), RangeError);
 assert.throws(() => camera.parentVelocities([]), RangeError);
+assert.throws(() => camera.parentVelocities([{ ...body, velocity: [NaN, 0, 0] }]), RangeError);
+assert.throws(() => camera.parentVelocities(new Array(32769).fill(body)), RangeError);
+assert.deepEqual(camera.parentVelocities(new Array(32768).fill(body)),
+    { translational: body.velocity, angular: body.angularVelocity });
 assert.deepEqual(camera.settings(), before);
 const base = cases[10][0];
 for (const bad of [{ width: 0 }, { width: 1.5 }, { width: 2 ** 21 }, { sampleRadius: 0 }, { sampleRadius: 2 ** 32 }, { mode: "best" },
@@ -148,7 +152,76 @@ for (const c of [5, 6, 7, 8, 9, 10, 11]) {
     if (c < 10) assert.equal(m.raySensor(index).settings().radial[0], Math.fround(0.01));
 }
 assert.equal(m.raySensor(7).settings(), null);
+// A JavaScript index above u32::MAX must never alias sensor zero.
+const original = m.raySensor(0).settings();
+for (const index of [2 ** 32, -1, 0.5, NaN]) {
+    assert.throws(() => m.raySensor(index).setGamma(1.1), RangeError);
+    assert.throws(() => sm.raySensor({ ...cases[5][0], parent: index }), RangeError);
+    assert.throws(() => sm.rendered({ kind: "camera", rate: 10, parent: index }), RangeError);
+    assert.throws(() => sm.dynamic({ kind: "gps", rate: 10, parent: index }), RangeError);
+    assert.deepEqual(m.raySensor(0).settings(), original);
+}
 // A sensor of `rendered` has no settings.
 assert.equal(sm.rendered({ kind: "camera", rate: 10 }).settings(), null);
 m.dispose();
+
+// Exercise the low-level descriptor and settings API before a sensor joins a manager.
+{
+    const { exports: w } = await WebAssembly.instantiate(module);
+    const put = values => {
+        const offset = w.mesh_values(values.length) >>> 0;
+        assert.ok(offset);
+        new Float64Array(w.memory.buffer, offset, values.length).set(values);
+    };
+    const get = n => {
+        assert.ok(n > 0);
+        return Array.from(new Float64Array(w.memory.buffer, w.output_buffer() >>> 0, n));
+    };
+    const descriptor = [2 ** 21, 1, 1, 0, 0, 0, 0, 0, 0, 5, 2.2, 1, 0];
+    for (const bad of [descriptor.slice(1), [2 ** 21 + 1, ...descriptor.slice(1)], [...descriptor, 0]]) {
+        put(bad);
+        assert.equal(w.sensor_new_ray(5, 0, 10, 0), -1);
+    }
+    put(descriptor);
+    assert.equal(w.sensor_new_ray(5, 0, NaN, 0), -1);
+    assert.equal(w.sensor_new_ray(5, 0, 10, 0), 0);
+    assert.equal(w.sensor_settings(-1, 1), -1);
+    put([1.5]);
+    assert.equal(w.sensor_change(-1, 0, 2), 1);
+    const current = get(w.sensor_settings(-1, 0));
+    assert.deepEqual(current.slice(0, 3), [5, 2 ** 21, 1]);
+    assert.equal(current.at(-3), 1.5);
+    for (const bad of [[NaN], [0], [1, 2]]) {
+        put(bad);
+        assert.equal(w.sensor_change(-1, 0, 2), 0);
+        assert.deepEqual(get(w.sensor_settings(-1, 0)), current);
+    }
+    const row = [...body.position, ...body.rotation, ...body.velocity, ...body.angularVelocity,
+        ...body.acceleration, ...body.angularAcceleration];
+    put(row.slice(1));
+    assert.equal(w.sensor_parent_velocities(-1, 0), -1);
+    put(row);
+    assert.equal(w.sensor_parent_velocities(-1, 1), -1);
+    assert.deepEqual(get(w.sensor_parent_velocities(-1, 0)), [...body.velocity, ...body.angularVelocity]);
+    put(new Float64Array(19 * 32769));
+    assert.equal(w.sensor_parent_velocities(-1, 0), -1);
+    const bodies = new Float64Array(19 * 32768);
+    bodies.set(row);
+    put(bodies);
+    assert.deepEqual(get(w.sensor_parent_velocities(-1, 0)), [...body.velocity, ...body.angularVelocity]);
+    put(descriptor);
+    for (let i = 1; i < 4096; ++i) assert.equal(w.sensor_new_ray(5, 0, 10, 0), i);
+    assert.equal(w.sensor_new_ray(5, 0, 10, 0), -1);
+    assert.equal(w.sensor_settings(-1, 4096), -1);
+    assert.deepEqual(get(w.sensor_settings(-1, 0)), current);
+    // A nonfinite parent velocity must not reach the public buffer.
+    row[7] = NaN;
+    put(row);
+    assert.equal(w.sensor_parent_velocities(-1, 0), -1);
+}
+{
+    const pool = await createSensorManager(module);
+    for (let i = 0; i < 4096; ++i) assert.equal(pool.raySensor(cases[5][0]).id, i);
+    assert.throws(() => pool.raySensor(cases[5][0]), RangeError);
+}
 console.log(`sensor_settings.mjs: ${rows} rows`);

@@ -8,7 +8,7 @@ impl Dem {
     /// Largest translational grain speed in m/s, including fixed grains with
     /// prescribed velocities. Like `compute_absv` and `get_max_vel`, this
     /// ignores angular velocity. The CPU solver stores velocities in f64.
-    /// Returns `None` without grains (the CUDA launch would have zero blocks)
+    /// Returns `None` without grains (the C++ query returns NaN without launching a kernel)
     /// or when the maximum cannot be represented as a finite speed.
     pub fn max_particle_speed(&self) -> Option<f64> {
         let speed = self

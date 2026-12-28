@@ -198,6 +198,7 @@ impl FeaPart {
         self.output
             .iter()
             .map(|(name, first, ids)| MeshNodes {
+                mesh_id: u32::try_from(*first).ok(),
                 mesh: name.clone(),
                 nodes: ids.iter().map(|id| state(*first, id)).collect(),
             })

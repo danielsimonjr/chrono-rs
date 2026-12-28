@@ -6,7 +6,7 @@
 //! largest entry of each compared group. All values are closed-form sums of
 //! at most a few dozen products; radiation raises a temperature difference
 //! to the fourth power, which can change the last bits of std::pow.
-//! Face 3 replays with `compiled_quirks` (the compiled Jacobian uses the
+//! Face 3 replays with `compiled_quirks` (the pre-#557 Jacobian uses the
 //! edges of face 2), radiation with `compiled_quirks` (−εσ(T − T_env)⁴).
 use chrono_rs::{
     field::heat::{

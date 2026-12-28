@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # bash link-lock-law.sh BUILD OUT
+# Use this generator against C++ at 47d2a9b0d1 for the historical compiled_quirks rows.
+# Case 2 is the corrected HeldPulley control. Its subclass also refreshes geometry on a nonvisual step.
 # The lock joints with a law, each evaluated by its Update on two moving bodies over 20 steps: ChLinkLockPulley,
 # ChLinkLockGear, ChLinkLockClearance and ChLinkLockBrake. Headerless cpp.csv with these row kinds:
 # Kind 0: 0, case, class (0 pulley, 1 gear, 2 clearance, 3 brake), 1 when a subclass keeps the imposed belt length, the
@@ -63,7 +65,12 @@ static void put_state(const ChLinkBase& link) {
 // ChLinkLockPulley without the reset of deltaC in ChLinkLockLock::UpdateTime: the belt length that Update imposes stays.
 class HeldPulley : public ChLinkLockPulley {
   public:
-    virtual void UpdateTime(double time) override { ChLinkLock::UpdateTime(time); }
+    void UpdateTime(double time) override { ChLinkLock::UpdateTime(time); }
+    // Retain the input flag in the trace. Before #507 the base class skipped the physical
+    // belt update on a nonvisual step, even when UpdateTime kept the imposed length.
+    void Update(double time, UpdateFlags flags) override {
+        ChLinkLockPulley::Update(time, flags | UpdateFlags::VISUAL_ASSETS);
+    }
 };
 
 static void run(int c) {

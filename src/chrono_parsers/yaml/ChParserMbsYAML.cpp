@@ -37,7 +37,6 @@
 
 #ifdef CHRONO_FEA
     #include "chrono/fea/ChBuilderBeam.h"
-
     #include "chrono/fea/ChBeamSectionEuler.h"
     #include "chrono/fea/ChBeamSectionCableANCF.h"
     #include "chrono/fea/ChBeamSectionCosserat.h"
@@ -84,11 +83,11 @@ using std::endl;
 namespace chrono {
 namespace parsers {
 
-ChParserMbsYAML::ChParserMbsYAML(bool verbose) : ChParserYAML(), m_loaded(false), m_solver_loaded(false), m_model_loaded(false), m_crt_instance(-1), m_vis_type(VisualizationType::NONE) {
+ChParserMbsYAML::ChParserMbsYAML(bool verbose) : ChParserYAML(), m_loaded(false), m_solver_loaded(false), m_model_loaded(false), m_vis_type(VisualizationType::NONE) {
     SetVerbose(verbose);
 }
 
-ChParserMbsYAML::ChParserMbsYAML(const std::string& yaml_filename, bool verbose) : ChParserYAML(), m_solver_loaded(false), m_model_loaded(false), m_crt_instance(-1), m_vis_type(VisualizationType::NONE) {
+ChParserMbsYAML::ChParserMbsYAML(const std::string& yaml_filename, bool verbose) : ChParserYAML(), m_solver_loaded(false), m_model_loaded(false), m_vis_type(VisualizationType::NONE) {
     SetVerbose(verbose);
     LoadFile(yaml_filename);
 }
@@ -1091,7 +1090,8 @@ std::shared_ptr<ChSystem> ChParserMbsYAML::CreateSystem() {
     if (!m_solver_loaded) {
         cerr << "[ChParserMbsYAML::CreateSystem] Warning: no YAML simulation file loaded." << endl;
         cerr << "Returning a default ChSystemNSC." << endl;
-        return chrono_types::make_shared<ChSystemNSC>();
+        m_sys = chrono_types::make_shared<ChSystemNSC>();
+        return m_sys;
     }
 
     // Create a Chrono system of specified type
@@ -1107,127 +1107,129 @@ std::shared_ptr<ChSystem> ChParserMbsYAML::CreateSystem() {
 
 // -----------------------------------------------------------------------------
 
+namespace {
+
+#ifdef CHRONO_FEA
+template <class Node, class MeshMap>
+std::shared_ptr<Node> FindBeamNode(const MeshMap& meshes, const std::string& name, int index, int instance) {
+    auto mesh = meshes.find(name);
+    if (mesh != meshes.end() && index >= 0 && static_cast<unsigned int>(index) < mesh->second->GetNumNodes()) {
+        if (auto node = std::dynamic_pointer_cast<Node>(mesh->second->GetNode(index)))
+            return node;
+    }
+    throw std::runtime_error("Invalid node index or type " + std::to_string(index) + " for mesh '" + name + "' in instance " + std::to_string(instance));
+}
+#endif
+
+template <class Map>
+typename Map::mapped_type FindNamed(const Map& items, const std::string& name, const char* reason) {
+    auto it = items.find(name);
+    if (it == items.end())
+        throw std::runtime_error(reason);
+    return it->second;
+}
+
+void AppendOutput(ChAssembly::Components& all, const ChAssembly::Components& part) {
+    auto append = [&](auto member) {
+        auto& dest = all.*member;
+        const auto& src = part.*member;
+        dest.insert(dest.end(), src.begin(), src.end());
+    };
+    append(&ChAssembly::Components::bodies);
+    append(&ChAssembly::Components::joints);
+    append(&ChAssembly::Components::bushings);
+    append(&ChAssembly::Components::constraints);
+    append(&ChAssembly::Components::tsdas);
+    append(&ChAssembly::Components::rsdas);
+    append(&ChAssembly::Components::loads);
+    append(&ChAssembly::Components::lin_motors);
+    append(&ChAssembly::Components::rot_motors);
+#ifdef CHRONO_FEA
+    append(&ChAssembly::Components::mesh_nodes);
+#endif
+}
+
+}  // namespace
+
 std::shared_ptr<ChBodyAuxRef> ChParserMbsYAML::FindBodyByName(const std::string& name) const {
-    return FindBodyByName(name, m_crt_instance);
+    return FindBodyByName(name, GetNumInstances() - 1);
 }
 
 std::shared_ptr<ChBodyAuxRef> ChParserMbsYAML::FindBodyByName(const std::string& name, int model_instance) const {
-    if (model_instance >= GetNumInstances()) {
-        cerr << "[ChParserMbsYAML::FindBodyByName] Error: incorrect model instance number" << endl;
+    if (model_instance < 0 || model_instance >= GetNumInstances())
         throw std::runtime_error("Incorrect model instance number");
-    }
-
-    auto b = m_body_params.find(name);
-    if (b != m_body_params.end())
-        return b->second.body[model_instance];
-
-    cerr << "[ChParserMbsYAML::FindBodyByName] Error: Cannot find body with name: " << name << endl;
-    throw std::runtime_error("Invalid body name");
+    return FindNamed(m_instances[model_instance].bodies, name, "Invalid body name");
 }
 
 std::vector<std::shared_ptr<ChBodyAuxRef>> ChParserMbsYAML::FindBodiesByName(const std::string& name) const {
-    auto b = m_body_params.find(name);
-    if (b != m_body_params.end())
-        return b->second.body;
-
-    std::vector<std::shared_ptr<ChBodyAuxRef>> empty;
-    return empty;
+    std::vector<std::shared_ptr<ChBodyAuxRef>> result;
+    for (const auto& instance : m_instances) {
+        auto it = instance.bodies.find(name);
+        if (it != instance.bodies.end())
+            result.push_back(it->second);
+    }
+    return result;
 }
 
 std::shared_ptr<ChLinkMotor> ChParserMbsYAML::FindMotorByName(const std::string& name) const {
-    return FindMotorByName(name, m_crt_instance);
+    return FindMotorByName(name, GetNumInstances() - 1);
 }
 
 std::shared_ptr<ChLinkMotor> ChParserMbsYAML::FindMotorByName(const std::string& name, int model_instance) const {
-    if (model_instance >= GetNumInstances()) {
-        cerr << "[ChParserMbsYAML::FindMotorByName] Error: incorrect model instance number" << endl;
+    if (model_instance < 0 || model_instance >= GetNumInstances())
         throw std::runtime_error("Incorrect model instance number");
-    }
-
-    auto m = m_motor_params.find(name);
-    if (m != m_motor_params.end())
-        return m->second.motor[model_instance];
-
-    cerr << "[ChParserMbsYAML::FindMotorByName] Error: Cannot find motor with name: " << name << endl;
-    throw std::runtime_error("Invalid motor name");
+    return FindNamed(m_instances[model_instance].motors, name, "Invalid motor name");
 }
 
 std::vector<std::shared_ptr<ChLinkMotor>> ChParserMbsYAML::FindMotorsByName(const std::string& name) const {
-    auto m = m_motor_params.find(name);
-    if (m != m_motor_params.end())
-        return m->second.motor;
-
-    std::vector<std::shared_ptr<ChLinkMotor>> empty;
-    return empty;
+    std::vector<std::shared_ptr<ChLinkMotor>> result;
+    for (const auto& instance : m_instances) {
+        auto it = instance.motors.find(name);
+        if (it != instance.motors.end())
+            result.push_back(it->second);
+    }
+    return result;
 }
 
 #ifdef CHRONO_FEA
-
 std::shared_ptr<fea::ChMesh> ChParserMbsYAML::FindMeshByName(const std::string& name) const {
-    return FindMeshByName(name, m_crt_instance);
+    return FindMeshByName(name, GetNumInstances() - 1);
 }
 
 std::shared_ptr<fea::ChMesh> ChParserMbsYAML::FindMeshByName(const std::string& name, int model_instance) const {
-    if (model_instance >= GetNumInstances()) {
-        cerr << "[ChParserMbsYAML::FindMeshByName] Error: incorrect model instance number" << endl;
+    if (model_instance < 0 || model_instance >= GetNumInstances())
         throw std::runtime_error("Incorrect model instance number");
-    }
-
-    auto b = m_beam_params.find(name);
-    if (b != m_beam_params.end())
-        return b->second.mesh[model_instance];
-    //// TODO
-    ////auto s = m_shell_params.find(name);
-    ////if (s != m_shell_params.end())
-    ////    return s->second.mesh[model_instance];
-
-    cerr << "[ChParserMbsYAML::FindMeshByName] Error: Cannot find FEA mesh with name: " << name << endl;
-    throw std::runtime_error("Invalid body name");
+    return FindNamed(m_instances[model_instance].meshes, name, "Invalid mesh name");
 }
 
 std::vector<std::shared_ptr<fea::ChMesh>> ChParserMbsYAML::FindMeshesByName(const std::string& name) const {
-    auto b = m_beam_params.find(name);
-    if (b != m_beam_params.end())
-        return b->second.mesh;
-    //// TODO
-    ////auto s = m_shell_params.find(name);
-    ////if (s != m_shell_params.end())
-    ////    return s->second.mesh;
-
-    std::vector<std::shared_ptr<fea::ChMesh>> empty;
-    return empty;
+    std::vector<std::shared_ptr<fea::ChMesh>> result;
+    for (const auto& instance : m_instances) {
+        auto it = instance.meshes.find(name);
+        if (it != instance.meshes.end())
+            result.push_back(it->second);
+    }
+    return result;
 }
 
 std::shared_ptr<fea::ChNodeFEAxyz> ChParserMbsYAML::FindNodeXYZ(const std::string& mesh_name, int node_index) const {
-    return FindNodeXYZ(mesh_name, node_index, m_crt_instance);
+    return FindNodeXYZ(mesh_name, node_index, GetNumInstances() - 1);
 }
 
 std::shared_ptr<fea::ChNodeFEAxyz> ChParserMbsYAML::FindNodeXYZ(const std::string& mesh_name, int node_index, int model_instance) const {
-    if (model_instance >= GetNumInstances()) {
-        cerr << "[ChParserMbsYAML::FindNodeXYZ] Error: incorrect model instance number" << endl;
-        throw std::runtime_error("Incorrect model instance number");
-    }
-    auto b = m_beam_params.find(mesh_name);
-    if (b != m_beam_params.end())
-        return b->second.nodesXYZ[node_index];
-    cerr << "[ChParserMbsYAML::FindNodeXYZ] Error: Cannot find FEA mesh with name: " << mesh_name << endl;
-    throw std::runtime_error("Invalid body name");
+    if (model_instance < 0 || model_instance >= GetNumInstances())
+        throw std::runtime_error("Invalid instance " + std::to_string(model_instance) + " for mesh '" + mesh_name + "'");
+    return FindBeamNode<fea::ChNodeFEAxyz>(m_instances[model_instance].meshes, mesh_name, node_index, model_instance);
 }
 
 std::shared_ptr<fea::ChNodeFEAxyzrot> ChParserMbsYAML::FindNodeXYZrot(const std::string& mesh_name, int node_index) const {
-    return FindNodeXYZrot(mesh_name, node_index, m_crt_instance);
+    return FindNodeXYZrot(mesh_name, node_index, GetNumInstances() - 1);
 }
 
 std::shared_ptr<fea::ChNodeFEAxyzrot> ChParserMbsYAML::FindNodeXYZrot(const std::string& mesh_name, int node_index, int model_instance) const {
-    if (model_instance >= GetNumInstances()) {
-        cerr << "[ChParserMbsYAML::FindNodeXYZrot] Error: incorrect model instance number" << endl;
-        throw std::runtime_error("Incorrect model instance number");
-    }
-    auto b = m_beam_params.find(mesh_name);
-    if (b != m_beam_params.end())
-        return b->second.nodesXYZrot[node_index];
-    cerr << "[ChParserMbsYAML::FindNodeXYZrot] Error: Cannot find FEA mesh with name: " << mesh_name << endl;
-    throw std::runtime_error("Invalid body name");
+    if (model_instance < 0 || model_instance >= GetNumInstances())
+        throw std::runtime_error("Invalid instance " + std::to_string(model_instance) + " for mesh '" + mesh_name + "'");
+    return FindBeamNode<fea::ChNodeFEAxyzrot>(m_instances[model_instance].meshes, mesh_name, node_index, model_instance);
 }
 
 #endif
@@ -1235,8 +1237,6 @@ std::shared_ptr<fea::ChNodeFEAxyzrot> ChParserMbsYAML::FindNodeXYZrot(const std:
 // -----------------------------------------------------------------------------
 
 int ChParserMbsYAML::Populate(ChSystem& sys, const ChFramed& model_frame, const std::string& model_prefix) {
-    m_crt_instance++;
-
     if (m_verbose) {
         cout << "\n-------------------------------------------------" << endl;
         cout << "\n[ChParserMbsYAML] Populate ChSystem\n" << endl;
@@ -1247,9 +1247,10 @@ int ChParserMbsYAML::Populate(ChSystem& sys, const ChFramed& model_frame, const 
         throw std::runtime_error("No YAML model loaded");
     }
 
-    // Create a load container for bushings and body forces
-    auto load_container = chrono_types::make_shared<ChLoadContainer>();
-    sys.Add(load_container);
+    // Build a complete, independent instance before changing the system or publishing any lookups.
+    Instance pending;
+    pending.system = &sys;
+    auto find_body = [&](const std::string& name) { return FindNamed(pending.bodies, name, "Invalid body name"); };
 
     // Create bodies
     if (m_verbose)
@@ -1265,17 +1266,24 @@ int ChParserMbsYAML::Populate(ChSystem& sys, const ChFramed& model_frame, const 
         body->SetFrameRefToAbs(model_frame * ChFramed(item.second.pos, item.second.rot));
         body->SetLinVel(item.second.lin_vel);
         body->SetAngVelLocal(item.second.ang_vel);
-        sys.AddBody(body);
-        item.second.body.push_back(body);
-        m_output_components.bodies.push_back(body);
+        if (item.second.geometry->HasCollision())
+            item.second.geometry->CreateCollisionShapes(body, 0, sys.GetContactMethod());
+        item.second.geometry->CreateVisualizationAssets(body, m_vis_type);
+        pending.items.push_back(body);
+        pending.bodies.emplace(item.first, body);
+        pending.output.bodies.push_back(body);
     }
+
+    // Register loads after bodies so reverse-order removal detaches all loads before their bodies.
+    auto load_container = chrono_types::make_shared<ChLoadContainer>();
+    pending.items.push_back(load_container);
 
     // Create joints (kinematic or bushings)
     if (m_verbose)
         cout << "create joints...                         " << m_joint_params.size() << endl;
     for (auto& item : m_joint_params) {
-        auto body1 = FindBodyByName(item.second.body1);
-        auto body2 = FindBodyByName(item.second.body2);
+        auto body1 = find_body(item.second.body1);
+        auto body2 = find_body(item.second.body2);
         auto joint = chrono_types::make_shared<ChJoint>(item.second.type,                 //
                                                         model_prefix + item.first,        //
                                                         body1,                            //
@@ -1283,52 +1291,51 @@ int ChParserMbsYAML::Populate(ChSystem& sys, const ChFramed& model_frame, const 
                                                         model_frame * item.second.frame,  //
                                                         item.second.bdata);
         if (joint->IsKinematic()) {
-            sys.AddLink(joint->GetAsLink());
-            m_output_components.joints.push_back(joint->GetAsLink());
+            pending.items.push_back(joint->GetAsLink());
+            pending.output.joints.push_back(joint->GetAsLink());
         } else {
             load_container->Add(joint->GetAsBushing());
-            m_output_components.bushings.push_back(joint->GetAsBushing());
+            pending.output.bushings.push_back(joint->GetAsBushing());
         }
-        item.second.joint.push_back(joint);
     }
 
     // Create distance constraints
     if (m_verbose)
         cout << "create distance constraints...           " << m_distcnstr_params.size() << endl;
     for (auto& item : m_distcnstr_params) {
-        auto body1 = FindBodyByName(item.second.body1);
-        auto body2 = FindBodyByName(item.second.body2);
+        auto body1 = find_body(item.second.body1);
+        auto body2 = find_body(item.second.body2);
 
         auto dist = chrono_types::make_shared<ChLinkDistance>();
         dist->SetName(model_prefix + item.first);
         dist->Initialize(body1, body2, false, model_frame * item.second.point1, model_frame * item.second.point2);
-        sys.AddLink(dist);
-        item.second.dist.push_back(dist);
-        m_output_components.constraints.push_back(dist);
+        pending.items.push_back(dist);
+        dist->AddVisualShape(chrono_types::make_shared<ChVisualShapeSegment>());
+        pending.output.constraints.push_back(dist);
     }
 
     // Create TSDAs
     if (m_verbose)
         cout << "create TSDAs...                          " << m_tsda_params.size() << endl;
     for (auto& item : m_tsda_params) {
-        auto body1 = FindBodyByName(item.second.body1);
-        auto body2 = FindBodyByName(item.second.body2);
+        auto body1 = find_body(item.second.body1);
+        auto body2 = find_body(item.second.body2);
         auto tsda = chrono_types::make_shared<ChLinkTSDA>();
         tsda->SetName(model_prefix + item.first);
         tsda->Initialize(body1, body2, false, model_frame * item.second.point1, model_frame * item.second.point2);
         tsda->SetRestLength(item.second.free_length);
         tsda->RegisterForceFunctor(item.second.force);
-        sys.AddLink(tsda);
-        item.second.tsda.push_back(tsda);
-        m_output_components.tsdas.push_back(tsda);
+        pending.items.push_back(tsda);
+        item.second.geometry->CreateVisualizationAssets(tsda);
+        pending.output.tsdas.push_back(tsda);
     }
 
     // Create RSDAs
     if (m_verbose)
         cout << "create RSDAs...                          " << m_rsda_params.size() << endl;
     for (auto& item : m_rsda_params) {
-        auto body1 = FindBodyByName(item.second.body1);
-        auto body2 = FindBodyByName(item.second.body2);
+        auto body1 = find_body(item.second.body1);
+        auto body2 = find_body(item.second.body2);
 
         ChMatrix33d rot;
         rot.SetFromAxisX(item.second.axis);
@@ -1339,16 +1346,15 @@ int ChParserMbsYAML::Populate(ChSystem& sys, const ChFramed& model_frame, const 
         rsda->Initialize(body1, body2, model_frame * ChFramed(item.second.pos, quat));
         rsda->SetRestAngle(item.second.free_angle);
         rsda->RegisterTorqueFunctor(item.second.torque);
-        sys.AddLink(rsda);
-        item.second.rsda.push_back(rsda);
-        m_output_components.rsdas.push_back(rsda);
+        pending.items.push_back(rsda);
+        pending.output.rsdas.push_back(rsda);
     }
 
     // Create body loads
     if (m_verbose)
         cout << "create body loads...                     " << m_bodyload_params.size() << endl;
     for (auto& item : m_bodyload_params) {
-        auto body = FindBodyByName(item.second.body);
+        auto body = find_body(item.second.body);
         std::shared_ptr<ChLoadCustom> load;
         switch (item.second.type) {
             case BodyLoadType::FORCE: {
@@ -1368,15 +1374,14 @@ int ChParserMbsYAML::Populate(ChSystem& sys, const ChFramed& model_frame, const 
         }
         load->SetName(model_prefix + item.first);
         load_container->Add(load);
-        item.second.load.push_back(load);
-        m_output_components.loads.push_back(load);
+        pending.output.loads.push_back(load);
     }
 
     // Create external body load controllers
     if (m_verbose)
         cout << "create external body load controllers... " << m_load_controller_params.size() << endl;
     for (auto& item : m_load_controller_params) {
-        auto body = FindBodyByName(item.second.body);
+        auto body = find_body(item.second.body);
         std::shared_ptr<ChLoadCustom> load;
         switch (item.second.type) {
             case BodyLoadType::FORCE:
@@ -1388,16 +1393,16 @@ int ChParserMbsYAML::Populate(ChSystem& sys, const ChFramed& model_frame, const 
         }
         load->SetName(model_prefix + item.first);
         load_container->Add(load);
-        item.second.load.push_back(load);
-        m_output_components.loads.push_back(load);
+        pending.controlled_loads.emplace(item.first, ControlledLoad{load, item.second.type, item.second.local_load});
+        pending.output.loads.push_back(load);
     }
 
     // Create motors
     if (m_verbose && !m_motor_params.empty())
         cout << "create motors...                         " << m_motor_params.size() << endl;
     for (auto& item : m_motor_params) {
-        auto body1 = FindBodyByName(item.second.body1);
-        auto body2 = FindBodyByName(item.second.body2);
+        auto body1 = find_body(item.second.body1);
+        auto body2 = find_body(item.second.body2);
 
         ChMatrix33d rot;
         rot.SetFromAxisX(item.second.axis);
@@ -1419,11 +1424,11 @@ int ChParserMbsYAML::Populate(ChSystem& sys, const ChFramed& model_frame, const 
                 }
                 motor->SetName(model_prefix + item.first);
                 motor->SetGuideConstraint(item.second.guide);
-                motor->SetMotorFunction(item.second.actuation_function);
+                motor->SetMotorFunction(std::shared_ptr<ChFunction>(item.second.actuation_function->Clone()));
                 motor->Initialize(body1, body2, model_frame * ChFramed(item.second.pos, quat));
-                sys.AddLink(motor);
-                item.second.motor.push_back(motor);
-                m_output_components.lin_motors.push_back(motor);
+                pending.items.push_back(motor);
+                pending.motors.emplace(item.first, motor);
+                pending.output.lin_motors.push_back(motor);
 
                 break;
             }
@@ -1443,11 +1448,11 @@ int ChParserMbsYAML::Populate(ChSystem& sys, const ChFramed& model_frame, const 
                 }
                 motor->SetName(model_prefix + item.first);
                 motor->SetSpindleConstraint(item.second.spindle);
-                motor->SetMotorFunction(item.second.actuation_function);
+                motor->SetMotorFunction(std::shared_ptr<ChFunction>(item.second.actuation_function->Clone()));
                 motor->Initialize(body1, body2, model_frame * ChFramed(item.second.pos, quat));
-                sys.AddLink(motor);
-                item.second.motor.push_back(motor);
-                m_output_components.rot_motors.push_back(motor);
+                pending.items.push_back(motor);
+                pending.motors.emplace(item.first, motor);
+                pending.output.rot_motors.push_back(motor);
 
                 break;
             }
@@ -1464,41 +1469,25 @@ int ChParserMbsYAML::Populate(ChSystem& sys, const ChFramed& model_frame, const 
         auto mesh = chrono_types::make_shared<fea::ChMesh>();
         mesh->SetName(model_prefix + item.first);
 
-        // Nodes of this beam instance, in order from the start to the end point
-        std::vector<std::shared_ptr<fea::ChNodeFEAbase>> beam_nodes;
-
-        switch (item.second.type) {
+        const auto& beam = item.second;
+        // The endpoints are positions in the cached model frame. The Euler up vector is a direction.
+        const auto start = model_frame * beam.start;
+        const auto end = model_frame * beam.end;
+        switch (beam.type) {
             case FEABeamType::EULER: {
+                auto section = std::dynamic_pointer_cast<fea::ChBeamSectionEuler>(beam.section);
+                if (!section)
+                    throw std::runtime_error("Invalid section for Euler beam");
                 fea::ChBuilderBeamEuler builder;
-                builder.BuildBeam(mesh,                                                                    // container FEA mesh
-                                  std::static_pointer_cast<fea::ChBeamSectionEuler>(item.second.section),  // cable section
-                                  item.second.num_elements,                                                // number of cable elements
-                                  item.second.start,                                                       // point A (start of beam)
-                                  item.second.end,                                                         // point B (end of beam)
-                                  item.second.up                                                           // beam up direction
-                );
-                for (const auto& n : builder.GetLastBeamNodes()) {
-                    item.second.nodesXYZrot.push_back(n);
-                    beam_nodes.push_back(n);
-                }
-                for (const auto& e : builder.GetLastBeamElements())
-                    item.second.elements.push_back(e);
+                builder.BuildBeam(mesh, section, beam.num_elements, start, end, model_frame.TransformDirectionLocalToParent(beam.up));
                 break;
             }
             case FEABeamType::ANCF_CABLE: {
+                auto section = std::dynamic_pointer_cast<fea::ChBeamSectionCableANCF>(beam.section);
+                if (!section)
+                    throw std::runtime_error("Invalid section for ANCF cable");
                 fea::ChBuilderCableANCF builder;
-                builder.BuildBeam(mesh,                                                                        // container FEA mesh
-                                  std::static_pointer_cast<fea::ChBeamSectionCableANCF>(item.second.section),  // cable section
-                                  item.second.num_elements,                                                    // number of cable elements
-                                  item.second.start,                                                           // point A (start of beam)
-                                  item.second.end                                                              // point B (end of beam)
-                );
-                for (const auto& n : builder.GetLastBeamNodes()) {
-                    item.second.nodesXYZ.push_back(n);
-                    beam_nodes.push_back(n);
-                }
-                for (const auto& e : builder.GetLastBeamElements())
-                    item.second.elements.push_back(e);
+                builder.BuildBeam(mesh, section, beam.num_elements, start, end);
                 break;
             }
             case FEABeamType::ANCF_3243: {
@@ -1523,8 +1512,8 @@ int ChParserMbsYAML::Populate(ChSystem& sys, const ChFramed& model_frame, const 
             }
         }
 
-        sys.AddMesh(mesh);
-        item.second.mesh.push_back(mesh);
+        pending.items.push_back(mesh);
+        pending.meshes.emplace(item.first, mesh);
 
         // Register the selected beam nodes for output
         if (item.second.output_all_nodes || !item.second.output_nodes.empty()) {
@@ -1533,18 +1522,18 @@ int ChParserMbsYAML::Populate(ChSystem& sys, const ChFramed& model_frame, const 
             std::vector<int> ids = item.second.output_nodes;
             if (item.second.output_all_nodes) {
                 ids.clear();
-                for (int id = 1; id <= (int)beam_nodes.size(); id++)
+                for (int id = 1; id <= static_cast<int>(mesh->GetNumNodes()); id++)
                     ids.push_back(id);
             }
             for (auto id : ids) {
-                if (id < 1 || id > (int)beam_nodes.size()) {
-                    cerr << "Invalid output node " << id << " for beam '" << item.first << "' (valid range: 1 to " << beam_nodes.size() << ")" << endl;
+                if (id < 1 || id > static_cast<int>(mesh->GetNumNodes())) {
+                    cerr << "Invalid output node " << id << " for beam '" << item.first << "' (valid range: 1 to " << mesh->GetNumNodes() << ")" << endl;
                     throw std::runtime_error("Invalid beam output node");
                 }
-                mesh_nodes.nodes.push_back(beam_nodes[id - 1]);
+                mesh_nodes.nodes.push_back(mesh->GetNodes()[id - 1]);
                 mesh_nodes.node_ids.push_back(id);
             }
-            m_output_components.mesh_nodes.push_back(mesh_nodes);
+            pending.output.mesh_nodes.push_back(mesh_nodes);
         }
     }
 
@@ -1569,28 +1558,37 @@ int ChParserMbsYAML::Populate(ChSystem& sys, const ChFramed& model_frame, const 
         cout << "create FEA constraints...                " << m_beam_params.size() << endl;
 
     for (auto& item : m_fea_constraint_params) {
+        const auto& [mesh_name, id] = item.second.node1;
+        const int index = id > 0 ? id - 1 : -1;  // YAML uses one-based indices.
         switch (item.second.type) {
             case FEAConstraintType::NODE_FRAME: {
-                auto node = FindNodeXYZ(item.second.node1.first, item.second.node1.second - 1);
-                auto body = FindBodyByName(item.second.body);
+                auto node = FindBeamNode<fea::ChNodeFEAxyz>(pending.meshes, mesh_name, index, GetNumInstances());
+                auto body = find_body(item.second.body);
                 auto constraint = chrono_types::make_shared<fea::ChLinkNodeFrame>();
-                constraint->Initialize(std::static_pointer_cast<fea::ChNodeFEAxyz>(node), body);
-                sys.Add(constraint);
+                constraint->Initialize(node, body);
+                pending.items.push_back(constraint);
                 break;
             }
             case FEAConstraintType::NODESLOPE_FRAME: {
-                auto node = FindNodeXYZ(item.second.node1.first, item.second.node1.second - 1);
-                auto body = FindBodyByName(item.second.body);
+                auto node = FindBeamNode<fea::ChNodeFEAxyzD>(pending.meshes, mesh_name, index, GetNumInstances());
+                auto body = find_body(item.second.body);
                 const auto& dir = item.second.direction;
                 auto constraint = chrono_types::make_shared<fea::ChLinkNodeSlopeFrame>();
-                constraint->Initialize(std::static_pointer_cast<fea::ChNodeFEAxyzD>(node), body);
+                constraint->Initialize(node, body);
                 constraint->SetDirectionInBodyCoords(dir);
-                sys.Add(constraint);
+                pending.items.push_back(constraint);
                 break;
             }
             case FEAConstraintType::NODE_NODE: {
-                //// TODO
-                throw std::runtime_error("NOT YET IMPLEMENTED");
+                const auto& [mesh2, id2] = item.second.node2;
+                const int index2 = id2 > 0 ? id2 - 1 : -1;
+                auto node1 = FindBeamNode<fea::ChNodeFEAxyz>(pending.meshes, mesh_name, index, GetNumInstances());
+                auto node2 = FindBeamNode<fea::ChNodeFEAxyz>(pending.meshes, mesh2, index2, GetNumInstances());
+                if (node1 == node2)
+                    throw std::runtime_error("Identical endpoints for NODE_NODE constraint '" + item.first + "'");
+                auto constraint = chrono_types::make_shared<fea::ChLinkNodeNode>();
+                constraint->Initialize(node1, node2);
+                pending.items.push_back(constraint);
                 break;
             }
             case FEAConstraintType::NODE_FACE: {
@@ -1606,56 +1604,50 @@ int ChParserMbsYAML::Populate(ChSystem& sys, const ChFramed& model_frame, const 
     if (m_verbose)
         cout << endl;
 
-    // Create body collision models
-    for (auto& item : m_body_params) {
-        if (item.second.geometry->HasCollision())
-            item.second.geometry->CreateCollisionShapes(item.second.body[m_crt_instance], 0, sys.GetContactMethod());
-    }
-
-    // Create visualization assets
-    for (auto& item : m_body_params)
-        item.second.geometry->CreateVisualizationAssets(item.second.body[m_crt_instance], m_vis_type);
-    for (auto& item : m_tsda_params)
-        item.second.geometry->CreateVisualizationAssets(item.second.tsda[m_crt_instance]);
-    for (auto& item : m_distcnstr_params)
-        item.second.dist[m_crt_instance]->AddVisualShape(chrono_types::make_shared<ChVisualShapeSegment>());
 #ifdef CHRONO_FEA
-    CreateFEAVisualizationAssets();
+    CreateFEAVisualizationAssets(pending);
 #endif
 
-    return m_crt_instance;
+    auto output = m_output_components;
+    AppendOutput(output, pending.output);
+    m_instances.reserve(m_instances.size() + 1);
+    try {
+        for (const auto& item : pending.items)
+            sys.Add(item);
+    } catch (...) {
+        // A system can reject registration after attaching some objects, including the last one.
+        for (auto it = pending.items.rbegin(); it != pending.items.rend(); ++it) {
+            if ((*it)->GetSystem() == &sys)
+                sys.Remove(*it);
+        }
+        throw;
+    }
+
+    m_instances.push_back(std::move(pending));
+    m_output_components = std::move(output);
+    return GetNumInstances() - 1;
 }
 
 void ChParserMbsYAML::Depopulate(ChSystem& sys, int instance_index) {
-    for (auto& item : m_body_params) {
-        ChAssertAlways(item.second.body.size() > instance_index);
-        sys.Remove(item.second.body[instance_index]);
-        item.second.body.erase(item.second.body.begin() + instance_index);
+    if (instance_index < 0 || instance_index >= GetNumInstances())
+        throw std::runtime_error("Incorrect model instance number");
+    const auto& removed = m_instances[instance_index];
+    if (removed.system != &sys)
+        throw std::runtime_error("Model instance belongs to a different system");
+
+    ChAssembly::Components output;
+    for (const auto& instance : m_instances) {
+        if (&instance != &removed)
+            AppendOutput(output, instance.output);
     }
 
-    for (auto& item : m_joint_params) {
-        ChAssertAlways(item.second.joint.size() > instance_index);
-        ChJoint::Remove(item.second.joint[instance_index]);
-        item.second.joint.erase(item.second.joint.begin() + instance_index);
+    // Reverse registration order detaches FEA constraints before meshes and links before bodies.
+    for (auto it = removed.items.rbegin(); it != removed.items.rend(); ++it) {
+        if ((*it)->GetSystem() == &sys)
+            sys.Remove(*it);
     }
-
-    for (auto& item : m_distcnstr_params) {
-        ChAssertAlways(item.second.dist.size() > instance_index);
-        sys.Remove(item.second.dist[instance_index]);
-        item.second.dist.erase(item.second.dist.begin() + instance_index);
-    }
-
-    for (auto& item : m_tsda_params) {
-        ChAssertAlways(item.second.tsda.size() > instance_index);
-        sys.Remove(item.second.tsda[instance_index]);
-        item.second.tsda.erase(item.second.tsda.begin() + instance_index);
-    }
-
-    for (auto& item : m_rsda_params) {
-        ChAssertAlways(item.second.rsda.size() > instance_index);
-        sys.Remove(item.second.rsda[instance_index]);
-        item.second.rsda.erase(item.second.rsda.begin() + instance_index);
-    }
+    m_instances.erase(m_instances.begin() + instance_index);
+    m_output_components = std::move(output);
 }
 
 // -----------------------------------------------------------------------------
@@ -1666,27 +1658,18 @@ void ChParserMbsYAML::AttachLoadController(std::shared_ptr<ChLoadController> con
         throw std::runtime_error("No MBS model loaded");
     }
 
-    // Check that parameters for a controller with this base name were specified in the input YAML file
-    auto c = m_load_controller_params.find(name);
-    if (c == m_load_controller_params.end()) {
-        cerr << "[ChParserMbsYAML::AttachLoadController] Error: cannot find controller with name: " << name << endl;
-        throw std::runtime_error("Invalid controller name");
-    }
-
     // Check the model instance number
-    if (model_instance >= GetNumInstances()) {
+    if (model_instance < 0 || model_instance >= GetNumInstances()) {
         cerr << "[ChParserMbsYAML::AttachLoadController] Error: incorrect model instance number" << endl;
         throw std::runtime_error("Incorrect model instance number");
     }
 
-    // Initialize the provided controller
+    auto& instance = m_instances[model_instance];
+    auto& attached = instance.load_controllers;
+    if (!controller || !instance.controlled_loads.count(name) || attached.count(name))
+        throw std::runtime_error("Invalid or duplicate load controller");
     controller->Initialize(*this, model_instance);
-
-    LoadController load_controller;
-    load_controller.controller = controller;
-    load_controller.model_instance = model_instance;
-
-    m_load_controllers.insert({name, load_controller});
+    attached.emplace(name, std::move(controller));
 }
 
 void ChParserMbsYAML::AttachMotorController(std::shared_ptr<ChMotorController> controller, const std::string& name, int model_instance) {
@@ -1695,93 +1678,75 @@ void ChParserMbsYAML::AttachMotorController(std::shared_ptr<ChMotorController> c
         throw std::runtime_error("No MBS model loaded");
     }
 
-    // Check that a motor with this base name was specified in the input YAML file
-    auto c = m_motor_params.find(name);
-    if (c == m_motor_params.end()) {
-        cerr << "[ChParserMbsYAML::AttachMotorController] Error: cannot find motor with name: " << name << endl;
-        throw std::runtime_error("Invalid motor name");
-    }
-
-    // Check that the motor was flag as externally actuated
-    if (!c->second.has_controller) {
-        cerr << "[ChParserMbsYAML::AttachMotorController] Error: the motor " << name << " is not externally controlled" << endl;
-        throw std::runtime_error("Invalid motor");
-    }
-
     // Check the model instance number
-    if (model_instance >= GetNumInstances()) {
+    if (model_instance < 0 || model_instance >= GetNumInstances()) {
         cerr << "[ChParserMbsYAML::AttachMotorController] Error: incorrect model instance number" << endl;
         throw std::runtime_error("Incorrect model instance number");
     }
 
-    // Initialize the provided controller
+    auto& instance = m_instances[model_instance];
+    auto& attached = instance.motor_controllers;
+    auto motor = instance.motors.find(name);
+    if (!controller || motor == instance.motors.end() || attached.count(name))
+        throw std::runtime_error("Invalid or duplicate motor controller");
+    if (!std::dynamic_pointer_cast<ChFunctionSetpoint>(motor->second->GetMotorFunction()))
+        throw std::runtime_error("Motor is not externally controlled");
     controller->Initialize(*this, model_instance);
+    attached.emplace(name, std::move(controller));
+}
 
-    MotorController motor_controller;
-    motor_controller.controller = controller;
-    motor_controller.model_instance = model_instance;
-    motor_controller.motor = FindMotorByName(name);
-    m_motor_controllers.insert({name, motor_controller});
+void ChParserMbsYAML::ControlledLoad::Apply(const ChVector3d& value) const {
+    switch (type) {
+        case BodyLoadType::FORCE:
+            std::static_pointer_cast<ChLoadBodyForce>(load)->SetForce(value, local_load);
+            break;
+        case BodyLoadType::TORQUE:
+            std::static_pointer_cast<ChLoadBodyTorque>(load)->SetTorque(value, local_load);
+            break;
+    }
 }
 
 void ChParserMbsYAML::ApplyLoadControllerLoads(const LoadControllerLoads& controller_loads) {
-    for (const auto& controller_load : controller_loads) {
-        const auto& name = controller_load.first;
-        const auto& load = controller_load.second;
-
-        // Find the controllers with this base name
-        auto c = m_load_controller_params.find(name);
-        if (c == m_load_controller_params.end()) {
-            cerr << "[ChParserMbsYAML::ApplyLoadControllerLoads] Error: cannot find controller with name: " << name << endl;
+    for (const auto& [name, value] : controller_loads) {
+        bool found = false;
+        for (const auto& instance : m_instances) {
+            auto it = instance.controlled_loads.find(name);
+            if (it == instance.controlled_loads.end())
+                continue;
+            it->second.Apply(value);
+            found = true;
+        }
+        // Continue to allow a broadcast before the first instance of a known controller is populated.
+        if (!found && !m_load_controller_params.count(name))
             throw std::runtime_error("Invalid controller name");
-        }
-        auto type = c->second.type;
-        bool local_load = c->second.local_load;
-        auto& body_loads = c->second.load;
-
-        // Set the load to controllers from all model instances
-        for (auto& body_load : body_loads) {
-            switch (type) {
-                case BodyLoadType::FORCE: {
-                    auto body_load_F = std::dynamic_pointer_cast<ChLoadBodyForce>(body_load);
-                    body_load_F->SetForce(load, local_load);
-                    break;
-                }
-                case BodyLoadType::TORQUE: {
-                    auto body_load_T = std::dynamic_pointer_cast<ChLoadBodyTorque>(body_load);
-                    body_load_T->SetTorque(load, local_load);
-                    break;
-                }
-            }
-        }
     }
 }
 
 void ChParserMbsYAML::ApplyMotorControllerActuations(const MotorControllerActuations& controller_actuations) {
-    double time = m_sys->GetChTime();
-
-    for (const auto& controller_actuation : controller_actuations) {
-        const auto& name = controller_actuation.first;
-        double actuation = controller_actuation.second;
-
-        // Find the motor with this base name
-        auto c = m_motor_params.find(name);
-        if (c == m_motor_params.end()) {
-            cerr << "[ChParserMbsYAML::ApplyMotorControllerLoads] Error: cannot find motor with name: " << name << endl;
-            throw std::runtime_error("Invalid motor name");
+    for (const auto& [name, actuation] : controller_actuations) {
+        bool installed = false;
+        bool controlled = false;
+        for (const auto& instance : m_instances) {
+            auto it = instance.motors.find(name);
+            if (it == instance.motors.end())
+                continue;
+            installed = true;
+            const auto& motor = it->second;
+            // Each instance owns its function. A caller can replace it after population.
+            auto function = std::dynamic_pointer_cast<ChFunctionSetpoint>(motor->GetMotorFunction());
+            if (!function)
+                continue;
+            controlled = true;
+            if (auto* system = motor->GetSystem())
+                function->SetSetpoint(actuation, system->GetChTime());
         }
-
-        // Ensure this is a controlled motor
-        if (!c->second.has_controller) {
-            cerr << "[ChParserMbsYAML::ApplyMotorControllerLoads] Error: the motor " << name << " is not externally controlled" << endl;
-            throw std::runtime_error("Invalid motor");
+        if (!installed) {
+            // Allow a broadcast before the first instance of a known controller is populated.
+            auto spec = m_motor_params.find(name);
+            controlled = spec != m_motor_params.end() && spec->second.has_controller;
         }
-
-        // Set the actuation function value for the named motor in all model instances
-        for (auto& motor : c->second.motor) {
-            auto function = std::static_pointer_cast<ChFunctionSetpoint>(motor->GetMotorFunction());
-            function->SetSetpoint(time, actuation);
-        }
+        if (!controlled)
+            throw std::runtime_error("Invalid or uncontrolled motor");
     }
 }
 
@@ -1789,49 +1754,30 @@ void ChParserMbsYAML::DoStepDynamics() {
     double time = m_sys->GetChTime();
     double time_step = m_sim.integrator.time_step;
 
-    // Process load controllers
-    for (auto& load_controller : m_load_controllers) {
-        // Model instance
-        int model_instance = load_controller.second.model_instance;
+    for (auto& instance : m_instances) {
+        if (instance.system != m_sys.get())
+            continue;
 
-        // Find parameters for this controller
-        const auto& name = load_controller.first;
-        auto c = m_load_controller_params.find(name);
-        ChAssertAlways(c != m_load_controller_params.end());
-        auto type = c->second.type;
-        bool local_load = c->second.local_load;
-        auto& body_load = c->second.load[model_instance];
-
-        // Synchronize at current time and advance controller dynamics
-        load_controller.second.controller->Synchronize(time);
-        load_controller.second.controller->Advance(time_step);
-
-        // Apply controller loads
-        auto load = load_controller.second.controller->GetLoad();
-
-        switch (type) {
-            case BodyLoadType::FORCE: {
-                auto body_load_F = std::dynamic_pointer_cast<ChLoadBodyForce>(body_load);
-                body_load_F->SetForce(load, local_load);
-                break;
-            }
-            case BodyLoadType::TORQUE: {
-                auto body_load_T = std::dynamic_pointer_cast<ChLoadBodyTorque>(body_load);
-                body_load_T->SetTorque(load, local_load);
-                break;
-            }
+        // Process load controllers
+        for (auto& load_controller : instance.load_controllers) {
+            load_controller.second->Synchronize(time);
+            load_controller.second->Advance(time_step);
+            instance.controlled_loads.at(load_controller.first).Apply(load_controller.second->GetLoad());
         }
-    }
 
-    // Process motor controllers
-    for (auto& motor_controller : m_motor_controllers) {
-        motor_controller.second.controller->Synchronize(time);
-        motor_controller.second.controller->Advance(time_step);
+        // Process motor controllers
+        for (auto& motor_controller : instance.motor_controllers) {
+            motor_controller.second->Synchronize(time);
+            motor_controller.second->Advance(time_step);
 
-        // Set controller actuation
-        auto actuation = motor_controller.second.controller->GetActuation();
-        auto function = std::static_pointer_cast<ChFunctionSetpoint>(motor_controller.second.motor->GetMotorFunction());
-        function->SetSetpoint(actuation, time);
+            // Set controller actuation
+            auto actuation = motor_controller.second->GetActuation();
+            auto motor = instance.motors.at(motor_controller.first);
+            auto function = std::dynamic_pointer_cast<ChFunctionSetpoint>(motor->GetMotorFunction());
+            if (!function)
+                throw std::runtime_error("Controlled motor no longer has a setpoint function");
+            function->SetSetpoint(actuation, time);
+        }
     }
 
     // Advance multibody system dynamics
@@ -1844,7 +1790,8 @@ void ChParserMbsYAML::DoStepDynamics() {
 
 void ChParserMbsYAML::WriteOutput(int frame, double time) {
     ChParserYAML::WriteOutput(frame, time);
-    m_output_db->Write(frame, time, m_output_components);
+    if (m_output_db)
+        m_output_db->Write(frame, time, m_output_components);
 }
 
 // -----------------------------------------------------------------------------
@@ -2729,7 +2676,7 @@ ChParserMbsYAML::FEAConstraintType ChParserMbsYAML::ReadFEAConstraintType(const 
     throw std::runtime_error("Unknown FEA constraint type");
 }
 
-void ChParserMbsYAML::CreateFEAVisualizationAssets() {
+void ChParserMbsYAML::CreateFEAVisualizationAssets(const Instance& instance) {
     // Visualization of FEA beams
     for (auto& item : m_beam_params) {
         const auto& vis_settings = item.second.visualization;
@@ -2742,8 +2689,7 @@ void ChParserMbsYAML::CreateFEAVisualizationAssets() {
             vis->SetColormapRange(vis_settings.data_range);
             vis->SetSmoothFaces(vis_settings.smooth_faces);
             vis->SetWireframe(vis_settings.wireframe);
-            for (auto& mesh : item.second.mesh)
-                mesh->AddVisualShapeFEA(vis);
+            instance.meshes.at(item.first)->AddVisualShapeFEA(vis);
         }
 
         if (vis_settings.glyph_type != ChVisualShapeFEA::GlyphType::NONE) {
@@ -2752,8 +2698,7 @@ void ChParserMbsYAML::CreateFEAVisualizationAssets() {
             vis->SetFEMglyphType(vis_settings.glyph_type);
             vis->SetSymbolsThickness(vis_settings.glyph_size);
             vis->SetDefaultSymbolsColor(vis_settings.glyph_color);
-            for (auto& mesh : item.second.mesh)
-                mesh->AddVisualShapeFEA(vis);
+            instance.meshes.at(item.first)->AddVisualShapeFEA(vis);
         }
     }
 

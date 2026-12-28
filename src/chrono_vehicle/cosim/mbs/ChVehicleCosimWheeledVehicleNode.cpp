@@ -19,6 +19,8 @@
 //
 // =============================================================================
 
+#include <stdexcept>
+
 #include <fstream>
 #include <algorithm>
 #include <cmath>
@@ -67,15 +69,18 @@ ChVehicleCosimWheeledVehicleNode::ChVehicleCosimWheeledVehicleNode(const std::st
     m_vehicle = chrono_types::make_shared<WheeledVehicle>(m_system, vehicle_json);
     auto engine = ReadEngineJSON(engine_json);
     auto transmission = ReadTransmissionJSON(transmission_json);
+    if (!engine || !transmission)
+        throw std::invalid_argument("Co-simulation requires a valid engine and transmission");
     m_powertrain = chrono_types::make_shared<ChPowertrainAssembly>(engine, transmission);
     m_terrain = chrono_types::make_shared<ChTerrain>();
 }
 
 ChVehicleCosimWheeledVehicleNode::ChVehicleCosimWheeledVehicleNode(std::shared_ptr<ChWheeledVehicle> vehicle, std::shared_ptr<ChPowertrainAssembly> powertrain)
     : ChVehicleCosimWheeledMBSNode(), m_num_spindles(0), m_init_yaw(0) {
-    // Ensure the vehicle system has a null ChSystem
-    if (vehicle->GetSystem())
-        return;
+    if (!vehicle || vehicle->GetSystem())
+        throw std::invalid_argument("Co-simulation requires a non-null vehicle constructed with a null system");
+    if (!powertrain || !powertrain->GetEngine() || !powertrain->GetTransmission())
+        throw std::invalid_argument("Co-simulation requires a powertrain with an engine and transmission");
 
     m_vehicle = vehicle;
     m_powertrain = powertrain;
@@ -85,7 +90,10 @@ ChVehicleCosimWheeledVehicleNode::ChVehicleCosimWheeledVehicleNode(std::shared_p
     m_vehicle->SetSystem(m_system);
 }
 
-ChVehicleCosimWheeledVehicleNode::~ChVehicleCosimWheeledVehicleNode() {}
+ChVehicleCosimWheeledVehicleNode::~ChVehicleCosimWheeledVehicleNode() {
+    // The caller can retain the shared vehicle after this node releases its system.
+    m_vehicle->m_system = nullptr;
+}
 
 // -----------------------------------------------------------------------------
 

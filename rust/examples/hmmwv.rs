@@ -1,4 +1,6 @@
 //! Resume the HMMWV turn under braking and compare the last 100 ms with Wasm.
+#[path = "support/coupled.rs"]
+mod resume;
 use chrono_rs::{
     brake::brake_state,
     coupled::Couplings,
@@ -15,7 +17,7 @@ fn main() {
     let bytes = fs::read(args.next().expect("expected HMMWV checkpoint")).unwrap();
     let csv = fs::read_to_string(args.next().expect("expected hmmwv.csv")).unwrap();
     let (mut couplings, mut world, mut train) =
-        Couplings::restore(&bytes).expect("invalid HMMWV checkpoint");
+        resume::restore(&bytes).expect("invalid HMMWV checkpoint");
     let mut rows = csv.lines();
     let full = match rows.next().unwrap().split(',').nth(7) {
         Some("arm_deg") => true,

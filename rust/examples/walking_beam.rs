@@ -1,5 +1,7 @@
 //! Rebuild the MTV 6x4 and resume its Wasm checkpoint during a left spindle
 //! load pulse. Measure both walking beams relative to the rear chassis.
+#[path = "support/coupled.rs"]
+mod resume;
 use chrono_rs::{
     coupled::Couplings,
     joints::Solver,
@@ -71,7 +73,7 @@ fn main() {
         let input = 0.02 * (1. - (PI * f64::from(i.min(24)) / 24.).cos());
         let load = if i > 24 && i <= 72 { 50000. } else { 0. };
         if i == 48 {
-            (links, world, train) = Couplings::restore(&bytes).expect("invalid checkpoint");
+            (links, world, train) = resume::restore(&bytes).expect("invalid checkpoint");
         } else if i > 0 {
             assert!(set_steering(&mut world, actuator, input));
             world

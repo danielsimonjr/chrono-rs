@@ -11,7 +11,7 @@
 //! differentials of their 4WD driveline to the rear axle
 //! (UAZBUS_Vehicle.cpp:125-127); their descriptions drive axles 0 and 1, the
 //! documented default, and [chrono_rs::vehicle_models::compiled_json] gives
-//! [1, 1] with `compiled_quirks`, which the readers refuse. The positions and
+//! [1, 1] with `compiled_quirks` for the shaft readers. The positions and
 //! masses do not depend on it. UAZBUS_Vehicle also builds the front brake
 //! classes on its rear axle (UAZBUS_Vehicle.cpp:89-90, 95-96); the description
 //! has the rear classes, and `compiled_json` gives the compiled brakes with
@@ -338,7 +338,7 @@ fn model_vehicles_match_cpp() {
 }
 
 #[test]
-fn compiled_vehicle_values_are_refused() {
+fn compiled_vehicle_values_connect_both_boxes_to_the_rear() {
     let rows = rows();
     let list = catalog();
     let parts = parts(&list);
@@ -360,7 +360,31 @@ fn compiled_vehicle_values_are_refused() {
             ),
             default
         );
-        assert!(ShaftVehicleSpec::from_json(&compiled, &parts).is_none());
+        let spec = ShaftVehicleSpec::from_json(&compiled, &parts).unwrap();
+        let mut scene = Scene::new();
+        let car = spec
+            .install(
+                &mut scene.world,
+                &mut scene.train,
+                &mut scene.links,
+                origin(),
+                0.,
+                [0.; 4],
+            )
+            .unwrap();
+        assert_eq!(car.driven, [1, 1], "{name}");
+        assert_eq!(car.line.differentials.len(), 3);
+        for &id in &car.line.differentials[1..] {
+            let (ids, _) = scene.train.links[id].planetary_parts().unwrap();
+            assert_eq!(ids[1..], car.rear.shafts(), "{name}");
+        }
+        for invalid in ["[1,0]", "[0,0]", "[1,1.5]", "[1,-1]", "[2,2]", "[1]"] {
+            let malformed = compiled.replace("[1.0,1.0]", invalid);
+            assert!(
+                ShaftVehicleSpec::from_json(&malformed, &parts).is_none(),
+                "{name} {invalid}"
+            );
+        }
         assert_eq!(vehicle_models::compiled_json(name, false), Some(default));
     }
     assert_eq!(
@@ -410,16 +434,9 @@ fn table(text: &str) -> Vec<Vec<f64>> {
         .collect()
 }
 
-/// The spec of a variant; `compiled_quirks` gives the parts that the class
-/// builds, with the driven axles of the description: the readers refuse the
-/// compiled [1, 1], which the test checks on its own.
+/// The description or the exact compiled variant, including its driven axles.
 fn spec(name: &str, compiled_quirks: bool) -> ShaftVehicleSpec {
-    let text = vehicle_models::compiled_json(name, compiled_quirks)
-        .unwrap()
-        .replace(
-            "\"Suspension Indexes\":[1.0,1.0]",
-            "\"Suspension Indexes\":[0.0,1.0]",
-        );
+    let text = vehicle_models::compiled_json(name, compiled_quirks).unwrap();
     let mut files = vehicle_models::input_files(name).unwrap();
     for brake in ["UAZBUS_BrakeSimpleFront", "UAZBUS_BrakeShaftsFront"] {
         if text.contains(brake) {
@@ -573,8 +590,7 @@ fn vehicle_descriptions_name_table_parts() {
         ]
     );
     assert!(vehicle_models::input_files("UAZBUS_Unknown").is_none());
-    // A part missing from the catalog, or a repeated driven axle as compiled
-    // in UAZBUS_Vehicle.cpp, is rejected.
+    // UAZBUS_Vehicle.cpp attaches two differentials to the rear axle.
     let text = vehicle_models::json("UAZBUS_Vehicle").unwrap();
     let mut parts: BTreeMap<&str, &str> = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
     assert!(ShaftVehicleSpec::from_json(&text, &parts).is_some());
@@ -583,7 +599,10 @@ fn vehicle_descriptions_name_table_parts() {
         "\"Suspension Indexes\":[1.0,1.0]",
     );
     assert_ne!(twice, text);
-    assert!(ShaftVehicleSpec::from_json(&twice, &parts).is_none());
+    assert_eq!(
+        ShaftVehicleSpec::from_json(&twice, &parts).unwrap().driven,
+        [1, 1]
+    );
     // The rear brakes: the rear classes by default, the front classes of
     // UAZBUS_Vehicle.cpp with compiled_quirks.
     let torques = |text: &str| {
@@ -594,13 +613,9 @@ fn vehicle_descriptions_name_table_parts() {
         })
     };
     let quirk = vehicle_models::compiled_json("UAZBUS_Vehicle", true).unwrap();
-    // The compiled driven axles [1, 1] are refused; the brakes are read with
-    // the driven axles of the description.
-    assert_eq!(quirk.matches("\"Suspension Indexes\":[1.0,1.0]").count(), 1);
-    assert!(ShaftVehicleSpec::from_json(&quirk, &parts).is_none());
-    let quirk = quirk.replace(
-        "\"Suspension Indexes\":[1.0,1.0]",
-        "\"Suspension Indexes\":[0.0,1.0]",
+    assert_eq!(
+        ShaftVehicleSpec::from_json(&quirk, &parts).unwrap().driven,
+        [1, 1]
     );
     assert_eq!(
         vehicle_models::compiled_json("UAZBUS_Vehicle", false).unwrap(),
@@ -622,9 +637,7 @@ fn vehicle_descriptions_name_table_parts() {
     assert!(ShaftVehicleSpec::from_json(&text, &parts).is_none());
 }
 
-// The compiled Duro_Vehicle and U401_Vehicle stepped 200 times (settle, throttle from step 50, steering from step
-// 120) by models-vehicles-run.sh. The port has no ChWheeledVehicle step yet, so the table is not replayed; it shows
-// what the driven indexes [1, 1] do: both differentials of ChShaftsDriveline4WD sit on the rear axle shafts.
+// Check the C++ identities independently of the full Rust replay below.
 #[test]
 fn compiled_run_drives_only_the_rear_axle() {
     let rows: Vec<Vec<f64>> = include_str!("models-vehicles-run.csv")
@@ -646,4 +659,153 @@ fn compiled_run_drives_only_the_rear_axle() {
         }
         assert!(run[200][22] > 600.);
     }
+}
+
+// The 200-step runs of models-vehicles-run.sh. Read the transmitted torques,
+// including the locking clutches, from the first differential matching the
+// requested axle (ChShaftsDriveline4WD.cpp:234–253).
+fn truck_row(
+    m: &chrono_rs::vehicle_models::wrapper::ModelVehicle,
+    step: usize,
+    omitted_mass: f64,
+) -> Vec<f64> {
+    let (v, t) = (&m.vehicle, &m.train);
+    let line = &v.car.line;
+    let frame = m.ref_frame().unwrap().frame;
+    let (p, q) = (frame.position, frame.rotation);
+    let mut row = vec![
+        step as f64,
+        0.001 * step as f64,
+        p.x,
+        p.y,
+        p.z,
+        q.w,
+        q.x,
+        q.y,
+        q.z,
+        v.speed(&m.world).unwrap(),
+    ];
+    row.extend(v.spindle_omegas(t).unwrap());
+    row.push(v.driveshaft_speed(t).unwrap());
+    row.extend(line.carriers.iter().map(|&id| t.shafts[id].speed));
+    let torques = if step == 0 {
+        row.extend([0.; 2]);
+        vec![0.; 4]
+    } else {
+        for &id in &line.differentials[1..] {
+            row.push(t.links[id].planetary_torques(t.reactions[id]).unwrap()[1]);
+        }
+        line.spindle_torques(t).unwrap()
+    };
+    for i in 0..2 {
+        let pair = v.car.driven.iter().position(|&a| a == i);
+        row.extend(pair.map_or([0.; 2], |j| [torques[2 * j], torques[2 * j + 1]]));
+    }
+    row.push(match v.power {
+        Some(power) => t.shafts[power.engine_motor].speed,
+        None => v.simple_powertrain().unwrap().queries().motor_speed,
+    });
+    // C++ GetMass omits the Duro stabilizer and the two U401 Panhard rods.
+    row.push(m.mass().unwrap() - omitted_mass);
+    row
+}
+
+fn replay_trucks(table: &str, sweeps: usize) {
+    use chrono_rs::{
+        joints::Solver,
+        physics::{BbContactSettings, CompiledQuirks},
+        terrain::Terrain,
+        vehicle_core::DriverCommands,
+        vehicle_models::wrapper::{
+            BrakeType, EngineKind, TireKind, TransmissionKind, VehicleModel,
+        },
+    };
+    let rows: Vec<Vec<f64>> = table
+        .lines()
+        .map(|line| line.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect();
+    assert_eq!(rows.len(), 402);
+    let limits: Vec<_> = include_str!("support/models-vehicles-run.tsv")
+        .lines()
+        .skip(1)
+        .map(|line| {
+            let mut fields = line.split_ascii_whitespace();
+            let quantity = fields.next().unwrap();
+            let limit = fields
+                .nth(usize::from(sweeps == 4096))
+                .unwrap()
+                .parse::<f64>()
+                .unwrap();
+            (quantity, limit)
+        })
+        .collect();
+    assert_eq!(limits.len(), 25);
+    for (variant, (name, omitted_mass)) in [("Duro", 90.), ("U401", 30.)].into_iter().enumerate() {
+        let mut source = VehicleModel::new(name).unwrap();
+        source.set_tire_type(TireKind::TMeasy);
+        source.set_brake_type(BrakeType::Shafts);
+        if variant == 0 {
+            source.set_engine_type(EngineKind::Shafts);
+            source.set_transmission_type(TransmissionKind::AutomaticShafts);
+        }
+        source.set_compiled_quirks(true);
+        assert!(source.set_init_position(origin()));
+        let mut m = source.initialize().unwrap();
+        m.world.joint_solver = Solver::ChronoBb;
+        assert!(m.world.set_bb_contact_settings(BbContactSettings {
+            max_iterations: sweeps,
+            ..Default::default()
+        }));
+        assert!(m.world.set_max_penetration_recovery_speed(Some(0.6)));
+        m.world.set_compiled_quirks(CompiledQuirks {
+            revolute_spherical_jacobian: true,
+            ..Default::default()
+        });
+        *m.world.wheel_terrain_mut() = Terrain::flat(0., f64::from(0.9f32)).unwrap();
+        assert_eq!(m.vehicle.car.driven, [1, 1], "{name} driven axles");
+        let mut worst = [0f64; 25];
+        let mut at = [0usize; 25];
+        for i in 0..=200 {
+            let expected = &rows[201 * variant + i];
+            assert_eq!(expected[..2], [variant as f64, i as f64]);
+            let actual = truck_row(&m, i, omitted_mass);
+            assert_eq!((expected.len(), actual.len()), (26, 25));
+            assert_eq!(actual[19..21], [0., 0.], "{name} step {i} front torques");
+            assert_eq!(actual[15], actual[16], "{name} step {i} carrier speeds");
+            assert_eq!(actual[17], actual[18], "{name} step {i} reaction torques");
+            assert_eq!(
+                actual[21..23],
+                [-actual[17], -actual[18]],
+                "{name} step {i} rear torques"
+            );
+            for (c, &(quantity, limit)) in limits.iter().enumerate() {
+                let delta = (expected[c + 1] - actual[c]).abs();
+                assert!(
+                    delta <= limit,
+                    "{name} {sweeps} sweeps step {i} {quantity} error {delta} exceeds {limit}"
+                );
+                if delta > worst[c] {
+                    (worst[c], at[c]) = (delta, i);
+                }
+            }
+            if i < 200 {
+                let mut input = DriverCommands::default();
+                assert!(input.set_throttle(if i >= 50 { 1. } else { 0. }));
+                assert!(input.set_steering(if i >= 120 { 0.5 } else { 0. }));
+                m.synchronize(&input).unwrap();
+                m.advance(1e-3).unwrap();
+            }
+        }
+        eprintln!("{name} {sweeps} sweeps, largest errors {worst:?} at {at:?}");
+    }
+}
+
+#[test]
+fn truck_runs_at_150_sweeps_smoke_test() {
+    replay_trucks(include_str!("models-vehicles-run.csv"), 150);
+}
+
+#[test]
+fn truck_runs_match_all_rows_at_4096_sweeps() {
+    replay_trucks(include_str!("models-vehicles-run-converged.csv"), 4096);
 }

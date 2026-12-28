@@ -192,7 +192,11 @@ pub(super) fn build(
         } else {
             (TAU * i as f64) / circumference as f64
         };
-        let (sin, cos) = phi.sin_cos();
+        let (sin, cos) = if spec.lugs.is_some() {
+            crate::math::turn_sin_cos(phi)
+        } else {
+            phi.sin_cos()
+        };
         for j in 0..columns {
             let mut node;
             match (&spec.geometry, &curve) {
@@ -375,7 +379,8 @@ fn lug_point(
 ) -> Result<TireNode, Error> {
     let ([xp, yp], _) = curve.at(t)?;
     let r = spec.rim_radius + xp + height;
-    let local = Vec3::new(r * alpha.cos(), yp, r * alpha.sin());
+    let (sin, cos) = crate::math::turn_sin_cos(alpha);
+    let local = Vec3::new(r * cos, yp, r * sin);
     let mut node = TireNode::new(NodeKind::Point, frame.point(local));
     node.velocity = frame.point_speed(local);
     if !node.position.is_finite() || !node.velocity.is_finite() {
@@ -393,14 +398,13 @@ fn add_lugs(
 ) -> Result<(), Error> {
     mesh.lug_material = Some([lugs.young, lugs.poisson, lugs.density, lugs.damping]);
     let shells = mesh.elements.len();
-    let copy = TAU / lugs.copies as f64;
     for p in 0..lugs.copies {
         let phi = (TAU * p as f64) / lugs.copies as f64;
         for ribbon in &lugs.ribbons {
             let mut previous: Option<[usize; 4]> = None;
             for point in ribbon {
-                let alpha_a = phi + point.va * copy;
-                let alpha_b = phi + point.vb * copy;
+                let alpha_a = crate::math::lug_angle(phi, lugs.copies, point.va);
+                let alpha_b = crate::math::lug_angle(phi, lugs.copies, point.vb);
                 let corners = [
                     lug_point(spec, curve, frame, point.ua, alpha_a, 0.)?,
                     lug_point(spec, curve, frame, point.ub, alpha_b, 0.)?,
@@ -435,7 +439,9 @@ fn add_lugs(
 }
 
 /// `AttachNodeToShell`: the triangle (A, B, C) or (C, D, A) of the Reissner
-/// shells that fits the point best.
+/// shells that fits the point best. On an exact tie keep the first triangle in element
+/// order, ABC before CDA, as in C++. For shared edges an epsilon tie would reorder real
+/// C++ choices. Sample both shells and lugs with the same portable circular arithmetic.
 fn attach(mesh: &TireMesh, shells: usize, point: Vec3) -> [usize; 3] {
     let mut best = 1e23;
     let mut nodes = [0; 3];

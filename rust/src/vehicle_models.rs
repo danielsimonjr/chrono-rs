@@ -499,27 +499,15 @@ pub(crate) fn compiled_input_files(
 /// The path of the driven axles in the description of a vehicle.
 pub(crate) const DRIVEN_AXLES: &str = "Driveline|Suspension Indexes";
 
-/// The description of the vehicle class `class` with `edits` and, with `compiled_quirks`, the values of the compiled
-/// class ([compiled_json]) except its driven axles, and the axles that the compiled class drives where they differ:
-/// `[1, 1]`, which the readers of [crate::wheeled] refuse in a file. None for an unknown class.
+/// The vehicle class with the requested option edits and the driven axles of [compiled_json].
 pub(crate) fn compiled_vehicle(
     class: &str,
     compiled_quirks: bool,
     edits: &[Edit],
-) -> Option<(String, Option<Vec<usize>>)> {
-    let text = render(class, compiled_quirks, |r| match edited(r, edits) {
-        Some(row) => value(&row),
-        None => (r.path == DRIVEN_AXLES).then(|| value(r)).flatten(),
-    })?;
-    let chosen = edits.iter().any(|e| e.0 == DRIVEN_AXLES);
-    let driven = rows()
-        .filter(|_| compiled_quirks && !chosen)
-        .find(|r| r.class == class && r.path == DRIVEN_AXLES && r.kind == b'V');
-    let driven = match driven {
-        Some(r) => Some(numbers(r.value)?.iter().map(|&x| x as usize).collect()),
-        None => None,
-    };
-    Some((text, driven))
+) -> Option<String> {
+    render(class, compiled_quirks, |r| {
+        edited(r, edits).and_then(|row| value(&row))
+    })
 }
 
 // [input_files] with owned names, for a description whose parts are chosen.
@@ -599,9 +587,8 @@ pub fn tracked_json(class: &str, brake: BrakeType, compiled_quirks: bool) -> Opt
 ///   `Duro_Vehicle::Initialize` and `U401_Vehicle::Initialize` pass the
 ///   indexes [1, 1], which connect both differentials to the rear axle and
 ///   leave the front axle undriven. The default holds the front and rear axles
-///   [0, 1]; the compiled [1, 1] is refused by
-///   [crate::wheeled::ShaftVehicleSpec::from_json], because a driveline drives
-///   each axle once.
+///   [0, 1]. [crate::wheeled::ShaftVehicleSpec::from_json] accepts [1, 1]
+///   for 4WD shafts on two axles, including the compiled UAZBUS.
 /// - Their `GetWheelbase` returns 2.3 m, the ChWheeledVehicle "vehicle
 ///   wheelbase", while the axles are 3.88 m (Duro) and 1.72 m (U401) apart.
 ///   The default holds the axle distance; the compiled value is 2.3 m.

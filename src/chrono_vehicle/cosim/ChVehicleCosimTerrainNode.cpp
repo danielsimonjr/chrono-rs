@@ -42,7 +42,7 @@ namespace vehicle {
 // Construction of the base terrain node.
 // -----------------------------------------------------------------------------
 ChVehicleCosimTerrainNode::ChVehicleCosimTerrainNode(double length, double width)
-    : ChVehicleCosimBaseNode("TERRAIN"), m_dimX(length), m_dimY(width), m_load_mass(50), m_interface_type(InterfaceType::BODY) {}
+    : ChVehicleCosimBaseNode("TERRAIN"), m_dimX(length), m_dimY(width), m_num_objects(0), m_load_mass(50), m_interface_type(InterfaceType::BODY) {}
 
 // -----------------------------------------------------------------------------
 
@@ -104,6 +104,8 @@ void ChVehicleCosimTerrainNode::Initialize() {
 
         MPI_Status status;
         MPI_Recv(&m_num_objects, 1, MPI_INT, MBS_NODE_RANK, 0, MPI_COMM_WORLD, &status);
+        if (m_num_objects <= 0 || !cosim::detail::ObjectCount(m_num_objects))
+            cosim::detail::AbortObjectCount();
 
         std::vector<double> all_locations(3 * m_num_objects);
         MPI_Recv(all_locations.data(), 3 * m_num_objects, MPI_DOUBLE, MBS_NODE_RANK, 0, MPI_COMM_WORLD, &status);
@@ -183,7 +185,7 @@ void ChVehicleCosimTerrainNode::InitializeTireData() {
         }
 
         // Set size of collision model for this tire
-        m_aabb[i] = m_geometry[0]->CalculateAABB();
+        m_aabb[i] = m_geometry[i]->CalculateAABB();
 
         // Resize mesh state vectors (if used)
         if (m_interface_type == InterfaceType::MESH) {

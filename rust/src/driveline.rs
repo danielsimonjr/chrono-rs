@@ -143,24 +143,21 @@ impl ShaftDriveline {
         chassis: usize,
         axles: &[usize],
     ) -> Option<Self> {
-        // src/chrono_models/vehicle/mrole/driveline/mrole_Driveline*WD.cpp
-        let parameters = match axles.len() {
-            2 => Parameters {
-                axle_limit: 1000.,
-                ..WHEELED
-            },
-            4 | 6 => WHEELED,
-            8 => Parameters {
-                ratios: [-0.1; 4],
-                axle_limit: 3000.,
-                center_limit: 5000.,
-                group_inertia: 0.5,
-                group_limit: 5000.,
-                ..WHEELED
-            },
-            _ => return None,
-        };
-        Self::assemble(world, train, couplings, chassis, axles, parameters)
+        use std::sync::OnceLock;
+        // Resolve each built-in description once. Only the immutable parameters
+        // are shared. Shaft IDs, speeds and lock state belong to each install.
+        static SPECS: [OnceLock<Option<ShaftSpec>>; 4] = [const { OnceLock::new() }; 4];
+        let wheels = axles.len();
+        if !matches!(wheels, 2 | 4 | 6 | 8) {
+            return None;
+        }
+        SPECS[wheels / 2 - 1]
+            .get_or_init(|| {
+                let text = crate::vehicle_models::json(&format!("mrole_Driveline{wheels}WD"))?;
+                ShaftSpec::from_json(&text)
+            })
+            .as_ref()?
+            .install(world, train, couplings, chassis, axles)
     }
 
     fn assemble(

@@ -1,5 +1,7 @@
 //! Resume the moving axle at step 60 and check every remaining Wasm sample.
-use chrono_rs::{coupled::Couplings, math::Vec3};
+#[path = "support/coupled.rs"]
+mod resume;
+use chrono_rs::math::Vec3;
 use std::{env, fs};
 
 fn main() {
@@ -7,7 +9,7 @@ fn main() {
     let bytes = fs::read(args.next().expect("expected axle checkpoint")).unwrap();
     let csv = fs::read_to_string(args.next().expect("expected articulation.csv")).unwrap();
     let (mut couplings, mut world, mut train) =
-        Couplings::restore(&bytes).expect("invalid axle checkpoint");
+        resume::restore(&bytes).expect("invalid axle checkpoint");
     // Skip the header and the samples at steps 0, 5, ..., 55.
     let mut rows = csv.lines().skip(1 + 60 / 5);
     let mut worst = 0_f64;

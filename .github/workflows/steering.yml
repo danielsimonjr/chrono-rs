@@ -1,0 +1,151 @@
+name: HMMWV Pitman steering comparisons
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/steering.yml'
+      - 'rust/src/vehicle_models/wrapper.rs'
+      - 'rust/src/wheeled.rs'
+      - 'rust/src/wheeled/**'
+      - 'rust/src/steering/pitman.rs'
+      - 'rust/src/steering/pitman/**'
+      - 'rust/src/drive.rs'
+      - 'rust/src/math.rs'
+      - 'rust/src/math/turn.rs'
+      - 'rust/src/wheel/tmeasy.rs'
+      - 'rust/src/joints.rs'
+      - 'rust/src/joints/contact.rs'
+      - 'rust/src/joints/rev_sph.rs'
+      - 'rust/src/physics.rs'
+      - 'rust/src/wasm.rs'
+      - 'rust/src/wasm/wheeled.rs'
+      - 'rust/web/chrono.mjs'
+      - 'rust/tests/support/pitman.*'
+      - 'rust/tests/support/wheeled_windows.*'
+      - 'rust/tests/support/wheeled-windows.tsv'
+      - 'rust/tests/relocate-*.csv'
+      - 'rust/tests/steering-*.csv'
+      - 'src/chrono_vehicle/ChVehicle.*'
+      - 'src/tests/rust/wheeled-windows.cpp'
+      - 'src/tests/rust/wheeled-relocate.sh'
+      - 'src/tests/rust/wheeled-sync.sh'
+      - 'src/tests/rust/wheeled-high-sweep.sh'
+      - 'data/vehicle/hmmwv/**/*.json'
+      - 'rust/tests/models_wrapper.*'
+      - 'rust/tests/models-wrapper.csv'
+      - 'rust/tests/rev_sph_jacobian.*'
+      - 'rust/tests/rev-sph-jacobian.csv'
+      - 'rust/tests/wheeled_chassis_loads.*'
+      - 'rust/tests/wheeled-chassis-loads.csv'
+      - 'rust/tests/wheeled_relocate.*'
+      - 'rust/tests/wheeled-relocate.csv'
+      - 'rust/tests/wheeled_sync.*'
+      - 'rust/tests/wheeled-sync*.csv'
+      - 'rust/tests/wheeled_reverse.*'
+      - 'rust/tests/wheeled-reverse.csv'
+      - 'src/chrono/physics/ChLinkRevoluteSpherical.cpp'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pitman-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_DEV_OPT_LEVEL: 1
+  CHRONO_PITMAN_PAIRS: "1"
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare the ordinary and compiled rows against the same C++ fixtures
+        shell: bash
+        run: |
+          set -eo pipefail
+          cargo test --locked --no-fail-fast --test rev_sph_jacobian --test models_wrapper \
+            --test wheeled_chassis_loads --test wheeled_relocate --test wheeled_reverse --test wheeled_sync \
+            -- --nocapture --test-threads=1 2>&1 | tee pitman.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pitman-${{ matrix.os }}
+          path: pitman.log
+  # The regular Rust workflow already exercises these Wasm tests on every PR.
+  # Manual dispatch additionally captures both controls and their extrema.
+  wasm:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Record paired WebAssembly measurements
+        shell: bash
+        run: |
+          set -eo pipefail
+          cargo build --locked --release --target wasm32-unknown-unknown
+          for scene in rev_sph_jacobian models_wrapper wheeled_chassis_loads wheeled_relocate wheeled_reverse wheeled_sync; do
+            node "rust/tests/$scene.mjs" target/wasm32-unknown-unknown/release/chrono_rs.wasm 2>&1 | tee -a pitman.log
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pitman-wasm
+          path: pitman.log
+
+  high-sweep-control:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: [native, wasm]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare the isolated 16384-sweep control with the ordinary limits
+        run: bash src/tests/rust/wheeled-high-sweep.sh "${{ matrix.target }}"
+
+  relocation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the shared vehicle library with the BB solver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libeigen3-dev ninja-build
+          cmake -S . -B "$RUNNER_TEMP/cpp" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O1 -ffp-contract=off -DNDEBUG" \
+            -DBUILD_SHARED_LIBS=ON -DBUILD_DEMOS=OFF -DBUILD_TESTING=OFF \
+            -DCH_ENABLE_MODULE_FEA=ON -DCH_ENABLE_MODULE_VEHICLE=ON -DCH_ENABLE_YAML=OFF -DCMAKE_DISABLE_FIND_PACKAGE_MPI=ON \
+            -DCH_USE_SIMD=OFF -DCH_ENABLE_OPENMP=OFF -DCH_USE_EIGEN_OPENMP=OFF \
+            -DEIGEN3_INCLUDE_DIR=/usr/include/eigen3
+          cmake --build "$RUNNER_TEMP/cpp" --target Chrono_vehicle --parallel 3
+      - name: Compare relocation with an explicit refresh before the first solve
+        env:
+          OMP_NUM_THREADS: 1
+        run: |
+          set -euo pipefail
+          for run in windows refresh; do
+            bash src/tests/rust/wheeled-relocate.sh "$RUNNER_TEMP/cpp" "$RUNNER_TEMP/$run" "--$run" 4096
+          done
+          cd "$RUNNER_TEMP"
+          diff -r windows refresh
+          test "$(wc -l <windows/relocate-4096.csv)" -eq 82
+          test "$(wc -l <windows/relocate-4096-state.csv)" -eq 83
+          test "$(wc -l <windows/relocate-4096-forces.csv)" -eq 16
+          test "$(wc -l <windows/relocate-4096-reactions.csv)" -eq 5

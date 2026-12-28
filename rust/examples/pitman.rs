@@ -1,4 +1,6 @@
 //! Sweep the full HMMWV front axle, resuming the Wasm checkpoint mid-turn.
+#[path = "support/coupled.rs"]
+mod resume;
 use chrono_rs::{
     axle::DoubleSpec,
     coupled::Couplings,
@@ -62,8 +64,7 @@ fn main() {
         let input = command(i);
         if i == 160 {
             // The saved state already includes the step at t = 32 ms.
-            (couplings, world, train) =
-                Couplings::restore(&bytes).expect("invalid Pitman checkpoint");
+            (couplings, world, train) = resume::restore(&bytes).expect("invalid Pitman checkpoint");
         } else if i > 0 {
             assert!(set_steering(&mut world, pitman.actuator, input));
             couplings.step(&mut world, &mut train, 0.0002).unwrap();
