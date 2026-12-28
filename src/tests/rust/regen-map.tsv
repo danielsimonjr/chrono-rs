@@ -1319,6 +1319,7 @@ models-cars3-wrappers.csv	models-cars3-wrappers		wrappers.csv
 models-sedan-driver.csv	models-sedan-driver		driver.csv
 models-vehicles-bodies.csv	models-vehicles		bodies.csv
 models-vehicles-run.csv	models-vehicles-run		run.csv
+models-vehicles-run-converged.csv	models-vehicles-run	4096	run.csv
 models-tire-output.csv	models-tire-output		visual.csv
 models-tire-plots.txt	models-tire-output		plots.txt
 models-truck-hardpoints.csv	models-truck-logs		hardpoints.csv

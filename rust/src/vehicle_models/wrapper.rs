@@ -964,14 +964,10 @@ impl VehicleModel {
             return Some(manifest);
         }
         let edits = self.edits(class);
-        let (text, driven) = super::compiled_vehicle(class, self.compiled_quirks, &edits)?;
+        let text = super::compiled_vehicle(class, self.compiled_quirks, &edits)?;
         let files = super::compiled_input_files(class, self.compiled_quirks, &edits)?;
         let catalog = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        let mut manifest = Manifest::read(&text, &catalog)?;
-        if let Some(driven) = driven {
-            manifest.set_driven(driven);
-        }
-        Some(manifest)
+        Manifest::read(&text, &catalog)
     }
 
     /// The parts of the vehicle class that follow the options beyond its description.
@@ -1110,18 +1106,6 @@ impl Manifest {
         let torsion = || TorsionTruckSpec::from_json(text, files).map(Self::Torsion);
         let shafts = || two().or_else(model).or_else(multi);
         shafts().or_else(torsion).or_else(walking).or_else(simple)
-    }
-
-    /// The axles that the differentials turn, in the order of the driveline.
-    fn set_driven(&mut self, axles: Vec<usize>) {
-        *match self {
-            Self::Two(s) => &mut s.driven,
-            Self::Model(s) => &mut s.driven,
-            Self::Multi(s) => &mut s.driven,
-            Self::Torsion(s) => &mut s.vehicle.driven,
-            Self::Walking(s) => &mut s.vehicle.driven,
-            Self::Simple(s) => &mut s.driven,
-        } = axles;
     }
 
     /// The suspension of every axle with its location in the chassis frame.

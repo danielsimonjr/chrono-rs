@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Usage: bash models-vehicles-run.sh BUILD OUT (shared Chrono_core and Chrono_vehicle)
+# Usage: bash models-vehicles-run.sh BUILD OUT [SWEEPS] (shared Chrono_core and Chrono_vehicle)
+# Optional SWEEPS sets the Barzilai-Borwein iteration limit. Omit for the default of 150.
 # Steps the compiled Duro_Vehicle and U401_Vehicle classes (BrakeType::SHAFTS, NSC) on a flat RigidTerrain patch
 # (friction 0.9f) with Synchronize and Advance for 200 steps of 1 ms from rest at (0, 0, 0.5), Initialize as their
 # classes do, with the driven suspension indexes [1, 1] of Duro_Vehicle.cpp:255-256 and U401_Vehicle.cpp:125-126.
@@ -27,6 +28,8 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/models-vehicles-run.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cat > "$tmp/main.cpp" <<'CPP'
 #include <cstdio>
+#include <string>
+#include "chrono/solver/ChIterativeSolver.h"
 #include <memory>
 #include "chrono_vehicle/ChPowertrainAssembly.h"
 #include "chrono_vehicle/terrain/RigidTerrain.h"
@@ -44,7 +47,7 @@ using namespace chrono;
 using namespace chrono::vehicle;
 
 template <typename V, typename E, typename T, typename Tire>
-static void run(int variant) {
+static void run(int variant, int sweeps) {
     V vehicle(false, BrakeType::SHAFTS, SteeringTypeWV::PITMAN_ARM, ChContactMethod::NSC);
     vehicle.Initialize(ChCoordsys<>(ChVector3d(0, 0, 0.5), QUNIT), 0);
     auto engine = chrono_types::make_shared<E>("Engine");
@@ -55,6 +58,8 @@ static void run(int variant) {
         for (auto& wheel : axle->GetWheels())
             vehicle.InitializeTire(chrono_types::make_shared<Tire>("Tire"), wheel, VisualizationType::NONE);
     auto sys = vehicle.GetSystem();
+    if (sweeps > 0)
+        sys->GetSolver()->AsIterative()->SetMaxIterations(sweeps);
     RigidTerrain terrain(sys);
     auto mat = chrono_types::make_shared<ChContactMaterialNSC>();
     mat->SetFriction(0.9f);
@@ -92,10 +97,11 @@ static void run(int variant) {
     }
 }
 
-int main() {
-    run<duro::Duro_Vehicle, duro::Duro_EngineShafts, duro::Duro_AutomaticTransmissionShafts, duro::Duro_TMeasyTire>(0);
+int main(int argc, char** argv) {
+    const int sweeps = argc > 1 ? std::stoi(argv[1]) : 0;
+    run<duro::Duro_Vehicle, duro::Duro_EngineShafts, duro::Duro_AutomaticTransmissionShafts, duro::Duro_TMeasyTire>(0, sweeps);
     run<unimog::U401_Vehicle, unimog::U401_EngineSimpleMap, unimog::U401_AutomaticTransmissionSimpleMap,
-        unimog::U401_TMeasyTire>(1);
+        unimog::U401_TMeasyTire>(1, sweeps);
 }
 CPP
 models="$root/src/chrono_models/vehicle"
@@ -103,7 +109,12 @@ sources=()
 for f in "$models"/duro/*.cpp "$models"/unimog/*.cpp; do
     case "$f" in */Duro.cpp | */U401.cpp) ;; *) sources+=("$f") ;; esac
 done
-"${CXX:-$compiler}" -std=c++17 -O1 -DNDEBUG -fno-access-control -DCH_API_COMPILE_MODELS -I"$root/src" \
+arch=
+if [[ -r "$build/build.ninja" ]]; then
+    arch=$(grep -m1 -o -E -- '-march=[A-Za-z0-9_-]+' "$build/build.ninja" || true)
+fi
+read -r -a flags <<< "${GEN_ARCH_FLAGS-$arch}"
+"${CXX:-$compiler}" -std=c++17 -ffp-contract=off "${flags[@]}" -O1 -DNDEBUG -fno-access-control -DCH_API_COMPILE_MODELS -I"$root/src" \
     -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$tmp/main.cpp" "${sources[@]}" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/run"
-"$tmp/run" | grep -v -e '^Loaded' -e '^Buggy' > "$out/run.csv"
+"$tmp/run" "${@:3}" | grep -v -e '^Loaded' -e '^Buggy' > "$out/run.csv"
