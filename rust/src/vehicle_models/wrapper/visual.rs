@@ -99,6 +99,41 @@ pub struct VehicleShapes {
 }
 
 impl VehicleShapes {
+    pub(crate) fn add_suspension(
+        &mut self,
+        part: VehiclePart,
+        shapes: crate::axle::VisualShapes,
+    ) -> Option<()> {
+        self.cylinders(part, &shapes.cylinders)?;
+        for s in shapes.spheres {
+            let item = ShapeItem {
+                frame: Frame::new(s.center, Quat::IDENTITY),
+                radius: s.radius,
+                ..ShapeItem::default()
+            };
+            self.push(part, s.body, item);
+        }
+        self.boxes(part, &shapes.boxes);
+        self.links
+            .extend(shapes.links.into_iter().map(|link| (part, link)));
+        Some(())
+    }
+
+    pub(crate) fn add_tire(
+        &mut self,
+        body: usize,
+        tire: &TireVisual,
+        vis: VisualizationType,
+    ) -> Option<()> {
+        // The wheel test rig always mounts the left wheel at zero offset.
+        let mut spindle = SpindleVisual::new(Side::Left, 0.)?;
+        spindle.add_tire(tire, vis)?;
+        for (_, shape) in spindle.shapes() {
+            self.push(VehiclePart::Tire, body, spindle_item(shape.clone()));
+        }
+        Some(())
+    }
+
     fn push(&mut self, part: VehiclePart, body: usize, item: ShapeItem) {
         self.bodies.push(VehicleShape { part, body, item });
     }
@@ -347,18 +382,7 @@ impl VehicleModel {
             // The lost stabilizer point is one of the class DeDionAxle that reads a file; the axles of the Duro have it.
             let quirks = self.compiled_quirks && matches!(spec, SuspensionSpec::Rigid(_));
             let shapes = spec.visual_shapes(world, axle, frame, draw, quirks)?;
-            out.cylinders(part, &shapes.cylinders)?;
-            for s in shapes.spheres {
-                let item = ShapeItem {
-                    frame: Frame::new(s.center, Quat::IDENTITY),
-                    radius: s.radius,
-                    ..ShapeItem::default()
-                };
-                out.push(part, s.body, item);
-            }
-            out.boxes(part, &shapes.boxes);
-            out.links
-                .extend(shapes.links.into_iter().map(|link| (part, link)));
+            out.add_suspension(part, shapes)?;
         }
         Some(())
     }

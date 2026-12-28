@@ -16761,17 +16761,12 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             // its mesh; with compiledQuirks no hulls, and nothing for a chassis without contact shapes.
             car.visualShapes = (types = {}) => {
                 check(types && typeof types === "object");
-                const parts = ["chassis", "suspension", "steering", "wheel", "tire", "chassisRear", "antirollBar",
-                    "subchassis", "trailerSuspension", "trailerWheel", "trailerTire"];
-                const settable = parts.filter(p => p !== "antirollBar");
+                const settable = vehicleShapeParts.filter(p => p !== "antirollBar");
                 const names = ["none", "primitives", "mesh", "collision"];
                 check(Object.entries(types).every(([k, v]) => settable.includes(k) && names.includes(v)));
                 writeText(wasm, input);
                 const n = wasm.vehicle_model_visuals(...settable.map(k => names.indexOf(types[k] ?? "none")));
-                check(n > 0);
-                const { bodies, links } = JSON.parse(pathString(wasm, n));
-                const named = list => list.map(s => ({ ...s, part: parts[s.part] }));
-                return { bodies: named(bodies), links: named(links) };
+                return readVehicleShapes(wasm, n);
             };
             return car;
         },
@@ -41362,6 +41357,16 @@ function wheelTestRigSettings(wasm, options) {
     if (steeringFeedback !== undefined) check(wasm.wheel_test_rig_feedback(true, steeringFeedback));
 }
 
+const vehicleShapeParts = ["chassis", "suspension", "steering", "wheel", "tire", "chassisRear", "antirollBar",
+    "subchassis", "trailerSuspension", "trailerWheel", "trailerTire"];
+
+function readVehicleShapes(wasm, n) {
+    check(n > 0);
+    const { bodies, links } = JSON.parse(pathString(wasm, n));
+    const named = list => list.map(s => ({ ...s, part: vehicleShapeParts[s.part] }));
+    return { bodies: named(bodies), links: named(links) };
+}
+
 function wheelRigVisuals(wasm, size) {
     const v = geometryResult(wasm, size);
     const bodies = ["rig_ground", "rig_carrier", "rig_chassis", "rig_slip", "rig_rack"];
@@ -41469,6 +41474,8 @@ export async function createWheelRigModel(source, files, options = {}) {
     const data = n => Array.from(geometryResult(wasm, n));
     return {
         visualization() { return wheelRigVisuals(wasm, wasm.wheel_rig_model_visuals()); },
+        // Local tire and suspension shapes with body IDs, and link shapes with TSDA or distance IDs.
+        assemblyVisuals() { return readVehicleShapes(wasm, wasm.wheel_rig_model_assembly_visuals()); },
         // Advance(step) in s, at most 4096 substeps of the rig: { dropDone, outputEnabled }.
         advance(step) {
             check(Number.isFinite(step) && step > 0);
