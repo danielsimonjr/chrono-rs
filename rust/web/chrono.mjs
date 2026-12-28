@@ -41078,7 +41078,7 @@ export async function createFeaTire(source, tire) {
             return v.flatMap((x, i) => (i % 2 ? [] : [[x, v[i + 1]]]));
         },
         // ChFEATire::ReportTireForce from the reactions { force, moment } of the rim connections on the wheel, in link
-        // axes: point, force (N) and moment (N m) in world axes.
+        // axes: wheel center, force (N) and moment (N m) about that center, all in world axes.
         rimForce(reactions, frame = {}, offset = 0) {
             check(Array.isArray(reactions) && reactions.every(r => r?.force?.length === 3 && r?.moment?.length === 3));
             writeVectors(wasm, wasm.mesh_values, frameValues(frame), [offset], ...reactions.flatMap(r => [r.force, r.moment]));
@@ -41111,9 +41111,12 @@ export async function createFeaTire(source, tire) {
             for (let i = 1 + v[0]; i < v.length; i += 4) lugs.push(Array.from(v.slice(i, i + 4)));
             return { rim, lugs };
         },
-        mass(compiledQuirks = false) {
-            check(typeof compiledQuirks === "boolean");
-            const v = read(wasm.tire_fea_mass(compiledQuirks));
+        // By default the mesh reports world COM and inertia about the world origin.
+        // Pass the spindle frame and signed offset for tire-local COM and centroidal inertia.
+        mass(compiledQuirks = false, frame = null, offset = 0) {
+            check(typeof compiledQuirks === "boolean" && Number.isFinite(offset));
+            if (frame !== null) writeVectors(wasm, wasm.mesh_values, frameValues(frame), [offset]);
+            const v = read(frame === null ? wasm.tire_fea_mass(compiledQuirks) : wasm.tire_fea_wheel_mass(compiledQuirks));
             return v && { mass: v[0], com: Array.from(v.slice(1, 4)), inertia: Array.from(v.slice(4, 13)),
                 nodeMasses: v.slice(13) };
         },
