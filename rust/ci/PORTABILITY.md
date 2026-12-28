@@ -47,3 +47,9 @@ cargo test --locked --test wheeled_chassis_loads external_loads_turn_with_the_ch
 The [Windows replay](https://github.com/danielsimonjr/chrono-rs/actions/runs/52222724803/job/161492211531) also failed the `slip` row of [scalar-cohesion.csv](../tests/scalar-cohesion.csv) with a 0.01 s step, friction 0.5, cohesion impulse 0.25 N s, speed 0.125 m/s and slip speed 0.01 m/s. The solved local angular speed gives a half-angle of 3.3333333047230955e-5 rad.
 
 At this angle, evaluating `1 - x²/2` gives the binary64 cosine `0x3fefffffffb3a520`. Compiled `ChQuaternion<double>::SetFromRotVec` gives `0x3fefffffffb3a521`. In a Linux control the shorter approximation reproduced the exact Windows angular velocity of 0.00666666660944619 rad/s. The fixed polynomial retained the C++ result of 0.006666666609446191 rad/s. The test compares this value exactly after one step and checks checkpoint replay. Run it with `cargo test --locked --test scalar_cohesion`.
+
+### Axis-angle updates outside direct contact
+
+The [Windows steering run](https://github.com/danielsimonjr/chrono-rs/actions/runs/52250792749/job/161581356600) still exceeded the chassis velocity bound after only the contact update used the polynomial. The joint solver also advances bodies outside direct contact via `Quat::from_axis_angle`. The Linux chassis control still executed 46,784 paired sine and cosine calls. Both paths now share the same small-angle evaluation. The quarter-turn special case and large-angle fallback are unchanged.
+
+The Linux loaded spread remained 0.000061762 m/s after this change. The wrapper, chassis, relocation and reverse controls passed with their existing tolerances. Run `cargo test --locked --lib joint_steps_use_the_compiled_small_half_angles` to check the non-contact path against the signed C++ samples.

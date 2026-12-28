@@ -61,21 +61,6 @@ fn local_rate(q: Quat, derivative: Quat) -> Vec3 {
     )
 }
 
-// The contact solver can retain a different BB iterate after a one-bit
-// change to the previous attitude. Keep the common small increments
-// independent of the host sincos implementation. Use an
-// odd/even Taylor pair through degrees nine and eight for |x| <= 1/64.
-// The first omitted cosine term is below 2.4e-25.
-fn increment_sin_cos(x: f64) -> (f64, f64) {
-    if x.abs() > 1. / 64. {
-        return x.sin_cos();
-    }
-    let z = x * x;
-    let s = -1. / 6. + z * (1. / 120. + z * (-1. / 5040. + z / 362880.));
-    let c = 0.5 + z * (-1. / 24. + z * (1. / 720. - z / 40320.));
-    (x + (x * z) * s, 1. - z * c)
-}
-
 // IntStateIncrement then IntStateScatter. Form the rotation increment
 // from a local rotation vector. Scatter angular velocity at the updated
 // attitude via SetAngVelLocal and GetAngVelParent.
@@ -88,7 +73,7 @@ pub(crate) fn scatter(body: &mut Body, q: Quat, omega: Vec3, dt: f64) {
         } else {
             v.norm()
         };
-        let (s, c) = increment_sin_cos(theta * 0.5);
+        let (s, c) = crate::math::increment_sin_cos(theta * 0.5);
         (c, s / theta)
     } else {
         (1., 0.5)
@@ -558,7 +543,7 @@ mod tests {
             }
         }
         let larger = std::hint::black_box(edge.next_up());
-        assert_eq!(increment_sin_cos(larger), larger.sin_cos());
+        assert_eq!(crate::math::increment_sin_cos(larger), larger.sin_cos());
     }
 
     /// ChBody integrates and collides at the quaternion as stored: a pose 4e-16 off unit stays raw, and the first
