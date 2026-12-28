@@ -9,6 +9,7 @@ on:
       - 'rust/src/wheeled/**'
       - 'rust/src/steering/pitman.rs'
       - 'rust/src/steering/pitman/**'
+      - 'rust/src/drive.rs'
       - 'rust/src/math.rs'
       - 'rust/src/math/turn.rs'
       - 'rust/src/wheel/tmeasy.rs'

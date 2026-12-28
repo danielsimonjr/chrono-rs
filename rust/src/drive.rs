@@ -925,7 +925,12 @@ impl Drive {
     /// the axes of body B, for the turn `held` of B relative to A in radians. `first` and `second` are the frames of
     /// A and B. The product keeps the signs of the body quaternions, as compiled, so it has a period of two turns.
     fn angular_residual(&self, neutral: Quat, held: f64, first: Frame, second: Frame) -> Quat {
-        let (sin, cos) = (0.5 * held).sin_cos();
+        let half = 0.5 * held;
+        let (sin, cos) = if cfg!(windows) {
+            crate::math::motor_sin_cos(half)
+        } else {
+            half.sin_cos()
+        };
         let axis = self.axis_a * sin;
         let turn = Quat::new(cos, axis.x, axis.y, axis.z);
         second.rotation.conjugate() * first.rotation * turn * neutral

@@ -284,7 +284,12 @@ impl TMeasyModel {
         // ChFunctionSineStep blends on signed forward speed.
         let u = ((vx - 1.) / 2.).clamp(0., 1.);
         let tau = std::f64::consts::TAU;
-        let blend = u - (tau * u).sin() / tau;
+        let wave = if cfg!(windows) {
+            crate::math::turn_sin_cos(tau * u).0
+        } else {
+            (tau * u).sin()
+        };
+        let blend = u - wave / tau;
         let fx = (1. - blend) * slow[0] + blend * fast[0];
         let fy = (1. - blend) * slow[1] + blend * fast[1];
         let gamma = camber_angle(axle.dot(normal), axle.dot(lateral));
