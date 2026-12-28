@@ -104,8 +104,52 @@ fn state(model: &Model, body: usize) -> Vec<f64> {
 }
 
 #[test]
+fn cylindrical_motor_uses_the_same_phase_samples_on_all_targets() {
+    use chrono_rs::mbs_yaml::{sample_function, utils::FunctionSpec};
+    let model = build("cylindrical_joint").unwrap();
+    let motor = FunctionSpec::Sine {
+        amplitude: 0.5,
+        frequency: 0.5,
+        phase: 0.,
+        shift: 0.,
+    };
+    // Sample before the step. Accumulate the same binary64 clock as ChSystem.
+    // Sine values rounded from 75-digit evaluations at the binary64 phases.
+    // The speed column comes from ChFunctionSine::GetDer at the same times.
+    let mut t = 0.;
+    for step in 0..400 {
+        let expected = match step {
+            100 => Some((0x3fa0_1512_2df7_585d, 1.5700212336298927)),
+            359 => Some((0x3fbc_cfb2_ceca_8554, 1.560816612198951)),
+            393 => Some((0x3fbf_86d5_946b_a401, 1.5588393062199015)),
+            _ => None,
+        };
+        if let Some((bits, expected_speed)) = expected {
+            let [position, speed] = sample_function(&motor, t).unwrap();
+            assert_eq!((position * 2.).to_bits(), bits, "step {step}");
+            assert_eq!(model.command(&model.motors[0], t), Some(position));
+            assert_eq!(speed, expected_speed, "step {step}");
+        }
+        t += 1e-4;
+    }
+    // Sine functions have no phase limit. Retain the general path outside
+    // the two-turn range of the shared circular sampler.
+    let [position, speed] = sample_function(&motor, 5.).unwrap();
+    let [value, rate, ..] = chrono_rs::functions::sine(5., 0.5, 0.5, 0., 0.);
+    assert_eq!([position, speed], [value, rate]);
+    assert!(sample_function(&motor, f64::NAN).is_none());
+}
+
+#[test]
 fn models_move_as_the_cpp_parser_builds_them() {
-    let csv = include_str!("mbs-yaml-build.csv");
+    replay(include_str!("mbs-yaml-build.csv"));
+    if let Some(path) = std::env::var_os("CHRONO_MBS_YAML_REFERENCE") {
+        eprintln!("Replaying regenerated C++ trajectory {path:?}");
+        replay(&std::fs::read_to_string(path).unwrap());
+    }
+}
+
+fn replay(csv: &str) {
     let all: Vec<Vec<&str>> = csv.lines().map(|l| l.split(',').collect()).collect();
     for (index, name) in WRAPPERS.iter().enumerate() {
         let id = index.to_string();

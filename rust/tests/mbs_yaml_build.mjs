@@ -13,7 +13,8 @@ const VELOCITY_GAPS = { cylindrical_joint: 5e-11, synthetic: 3e-9 };
 // model frame: parseMbsYaml builds at the identity frame, so only the native test replays it.
 const wrappers = ["slider_crank_reduced", "cylindrical_joint", "bushing", "inverted_pendulum_load",
     "inverted_pendulum_motor", "synthetic", null, "point_joints", "spindles"];
-const rows = (await read("mbs-yaml-build.csv")).trim().split("\n").map(line => line.split(","));
+const csv = process.argv[3] ? await readFile(process.argv[3], "utf8") : await read("mbs-yaml-build.csv");
+const rows = csv.trim().split("\n").map(line => line.split(","));
 for (const [index, name] of wrappers.entries()) {
     if (name === null) continue;
     const scene = await read(`mbs-build-${name}.yaml`);
@@ -30,6 +31,13 @@ for (const [index, name] of wrappers.entries()) {
         continue;
     }
     const sim = await parseMbsYaml(source, scene, catalog, { compiledQuirks: true });
+    // ChFunctionSine(0.5, 0.5) at the accumulated ChSystem clock.
+    // The first mismatch drove the position constraint one step later.
+    const commands = new Map([
+        [100, 0.015705379539064136],
+        [359, 0.05627211355500586],
+        [393, 0.061575579040273005],
+    ]);
     let next = 0, worst = 0;
     for (let step = 0; step <= 400; step++) {
         let state;
@@ -39,11 +47,22 @@ for (const [index, name] of wrappers.entries()) {
             if (sim.motors.some(m => m.name === "cart_controller")) sim.setActuation("cart_controller", 5 * Math.cos(10 * t));
             state = sim.step();
         } else state = sim.state();
+        if (name === "cylindrical_joint" && commands.has(step)) {
+            assert.equal(state.motors[0].command, commands.get(step), `motor command at step ${step}`);
+            assert.equal(sim.command("ground_pendulum_motor", state.time), commands.get(step));
+        }
         if (step % 20) continue;
         for (let k = 0; k < sim.bodies.length; k++) {
             const row = mine[next++];
             assert.equal(row[1], String(step));
             const b = state.bodies[Number(row[2])];
+            // Independently regenerated with GCC 14.2 and native SIMD (#556).
+            // The historical row alone cannot detect one-ulp drift in the motor command.
+            if (name === "cylindrical_joint" && step === 340 && row[2] === "1") {
+                const regenerated = 1.5618703858284433;
+                assert.ok(Math.abs(b.velocity[0] - regenerated) <= VELOCITY_GAPS.cylindrical_joint,
+                    `cylindrical_joint step 340 vx ${b.velocity[0]} vs ${regenerated}`);
+            }
             const actual = [state.time, ...b.position, ...b.rotation, ...b.velocity, ...b.angularVelocity];
             actual.forEach((value, column) => {
                 const tolerance = column >= 8 && VELOCITY_GAPS[name] ? VELOCITY_GAPS[name] : TOLERANCE;

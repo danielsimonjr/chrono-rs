@@ -143,7 +143,22 @@ pub fn sample_function(spec: &FunctionSpec, t: f64) -> Option<[f64; 2]> {
             frequency,
             phase,
             shift,
-        } => functions::sine(t, *amplitude, *frequency, *phase, *shift),
+        } => functions::sine_rate_with(
+            t,
+            *amplitude,
+            std::f64::consts::TAU * frequency,
+            *phase,
+            *shift,
+            |angle| {
+                // One ulp of motor position can select another Barzilai-Borwein iterate.
+                // Use the same circular samples as the tire grid within its reduction range.
+                if angle.abs() <= 2. * std::f64::consts::TAU {
+                    crate::math::turn_sin_cos(angle)
+                } else {
+                    angle.sin_cos()
+                }
+            },
+        ),
         FunctionSpec::Ramp { intercept, slope } => functions::ramp(t, *intercept, *slope),
         FunctionSpec::Data(points) => {
             let table = Interpolator::new(points.iter().map(|p| (p[0], p[1])).collect(), false)?;
