@@ -1,0 +1,82 @@
+name: Vulkan device lifecycle
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/vulkan-lifecycle.yml'
+      - 'rust/gpu/lifecycle.py'
+      - 'rust/gpu/test_lifecycle.py'
+      - 'rust/gpu/Cargo.toml'
+      - 'rust/gpu/src/device.rs'
+      - 'rust/gpu/src/device/lifecycle.rs'
+      - 'rust/gpu/Cargo.lock'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vulkan-lifecycle-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  lavapipe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 270
+    defaults:
+      run:
+        working-directory: rust/gpu
+    env:
+      RUST_BACKTRACE: full
+      WGPU_BACKEND: vulkan
+      CHRONO_GPU_ADAPTER: software
+      LP_NUM_THREADS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check failure handling and run counts
+        run: python3 -m unittest test_lifecycle
+      - name: Record the runner, loader and selected software driver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+          mkdir -p results "$RUNNER_TEMP/runtime"
+          chmod 700 "$RUNNER_TEMP/runtime"
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          test -s "$icd"
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/runtime" >> "$GITHUB_ENV"
+          {
+            uname -a
+            cat /etc/os-release
+            echo "runner $ImageOS $ImageVersion"
+            rustc -vV
+            dpkg-query -W libvulkan1 mesa-vulkan-drivers
+            ldconfig -p | grep libvulkan
+            echo "ICD $icd"
+            cat "$icd"
+            echo "WGPU_DEBUG=${WGPU_DEBUG-unset} WGPU_BACKEND=$WGPU_BACKEND LP_NUM_THREADS=$LP_NUM_THREADS"
+            cargo tree --locked | grep -E 'wgpu v|ash v'
+          } | tee results/versions.txt
+      - name: Build the library test binary once
+        run: |
+          cargo test --locked --lib --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/build.jsonl"
+          binary=$(jq -r 'select(.reason=="compiler-artifact" and .target.name=="chrono_gpu" and .executable!=null) | .executable' "$RUNNER_TEMP/build.jsonl")
+          test -x "$binary"
+          echo "TEST_BINARY=$binary" >> "$GITHUB_ENV"
+      - name: Compare locked releases with the usual application lifecycle
+        run: python3 lifecycle.py "$TEST_BINARY" results --controls 20 --runs 1000 --timeout 90
+      - name: Summarize the measurements
+        if: always()
+        run: |
+          if test -f results/summary.json; then
+            echo '### Lavapipe device lifecycle' >> "$GITHUB_STEP_SUMMARY"
+            echo '```json' >> "$GITHUB_STEP_SUMMARY"
+            cat results/summary.json >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lavapipe-lifecycle
+          path: rust/gpu/results
+          if-no-files-found: warn

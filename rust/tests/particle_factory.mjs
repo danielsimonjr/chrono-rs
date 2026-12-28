@@ -261,6 +261,15 @@ for (let k = 0; k < 5; k++) {
     const p = f.processor();
     p.setParticleEventProcessor("massDistribution");
     assert.deepEqual(p.state().massDistribution.map(row => row.length), Array(10).fill(10));
+    p.setParticleEventProcessor("massDistribution", 100, 100);
+    const state = p.state();
+    assert.equal(state.massDistribution.length, 100);
+    assert.equal(state.massDistribution[99].length, 100);
+    for (const n of [101, 2 ** 32 + 1]) {
+        assert.throws(() => p.setParticleEventProcessor("massDistribution", n, 1), RangeError);
+        assert.throws(() => p.setParticleEventProcessor("massDistribution", 1, n), RangeError);
+        assert.deepEqual(p.state(), state);
+    }
 }
 assert.equal(compared, 281);
 
@@ -310,6 +319,163 @@ assert.equal(compared, 281);
     big.setEventTrigger({ rectangle: [2, 2], margin: 1 });
     const cloud = Array.from({ length: 100_000 }, (_, id) => ({ id, mass: 1, position: [0, 0, 0.5] }));
     assert.equal(big.processParticles(cloud).ids.length, 100_000);
+    const state = big.state();
+    assert.throws(() => big.processParticles([...cloud, cloud[0]]), RangeError);
+    assert.deepEqual(big.state(), state);
     assert(f.memoryBytes() < 96 * 1024 * 1024, `${f.memoryBytes()}`);
+}
+
+// The same changing margins as in the C++ generator, at each strict boundary.
+{
+    const f = await createParticleFactory(module);
+    for (const position of [[0.6, 0, 0.05], [0, -0.6, 0.05], [0, 0, 0.1]]) {
+        for (const [margin, next, hits] of [[0.1, 1, 0], [1, 0.1, 1]]) {
+            const p = f.processor();
+            p.setEventTrigger({ rectangle: [1, 1], margin });
+            assert.equal(p.processParticles([{ id: 4, position, mass: 1 }]).processed, 0);
+            p.setMargin(next);
+            assert.equal(p.processParticles([{ id: 4, position: [0, 0, -0.05], mass: 1 }]).processed, hits);
+        }
+    }
+}
+
+// Exercise the raw ABI independently. One control stream sees only successful calls.
+{
+    const { exports: w } = await WebAssembly.instantiate(module);
+    const { exports: control } = await WebAssembly.instantiate(module);
+    const put = values => {
+        const offset = w.mesh_values(values.length) >>> 0;
+        assert.ok(offset);
+        new Float64Array(w.memory.buffer, offset, values.length).set(values);
+    };
+    const get = n => {
+        assert.ok(n > 0);
+        return Array.from(new Float64Array(w.memory.buffer, w.output_buffer() >>> 0, n));
+    };
+    const pose = [0, 0, 0, 1, 0, 0, 0];
+    assert.equal(w.factory_seed(0xffffffff), 1);
+    assert.equal(control.factory_seed(0xffffffff), 1);
+    for (const seed of [-1, 2 ** 32, NaN]) assert.equal(w.factory_seed(seed), 0);
+    assert.equal(w.factory_creator(6), -1);
+    assert.equal(w.factory_creator(0), 0);
+    assert.equal(w.factory_creator(3), 1);
+    assert.equal(w.factory_creator(5), 2);
+    for (let i = 3; i < 128; ++i) assert.equal(w.factory_creator(0), i);
+    assert.equal(w.factory_creator(0), -1);
+    for (let i = 0; i < 32; ++i) {
+        assert.equal(w.factory_source(), i);
+        assert.equal(w.factory_processor(), i);
+    }
+    assert.equal(w.factory_source(), -1);
+    assert.equal(w.factory_processor(), -1);
+
+    const table = Array.from({ length: 1000 }, (_, i) => [i + 1, 1]).flat();
+    put(table);
+    assert.equal(w.factory_law(5, 0, 0), 1);
+    put([...table, 1001, 1]);
+    assert.equal(w.factory_law(5, 0, 0), 0);
+    put([1]);
+    assert.equal(w.factory_law(6, 0, 0), 0);
+    assert.equal(w.factory_law(0, 3, 0), 1);
+    assert.equal(w.factory_law(0, NaN, 0), 0);
+    assert.equal(w.factory_creator_law(128, 1), 0);
+    assert.equal(w.factory_creator_law(0, 2), 0);
+    assert.equal(w.factory_creator_law(0, 1), 1);
+    assert.equal(w.factory_creator_set(1, 2, 1024), 1);
+    assert.equal(w.factory_creator_set(1, 2, 1025), 0);
+    assert.equal(w.factory_creator_add(2, 0, NaN), 0);
+    for (let i = 0; i < 128; ++i) assert.equal(w.factory_creator_add(2, 0, 1), 1);
+    const shares = get(w.factory_creator_shares(2));
+    assert.equal(shares.length, 129);
+    assert.equal(w.factory_creator_add(2, 0, 1), 0);
+    assert.equal(w.factory_creator_shares(128), 0);
+    assert.deepEqual(get(w.factory_creator_shares(2)), shares);
+    put([...pose, 0]);
+    assert.equal(w.factory_generate(0), 0);
+    put(pose);
+    assert.equal(w.factory_generate(128), 0);
+    assert.equal(w.factory_draw(), control.factory_draw());
+    assert.ok(w.factory_generate(0) > 0);
+
+    assert.equal(w.factory_source_creator(0, 0), 1);
+    assert.equal(w.factory_source_creator(0, 128), 0);
+    assert.equal(w.factory_source_set(0, 0, 1e9), 1);
+    assert.equal(w.factory_source_set(0, 0, NaN), 0);
+    put([1, 2, ...pose]);
+    assert.equal(w.factory_source_position(0, 1), 1);
+    put([1, 2, ...pose, 0]);
+    assert.equal(w.factory_source_position(0, 1), 0);
+    put([1, 0, 0]);
+    assert.equal(w.factory_source_velocity(0, 0, 1), 1);
+    put([1, 0, 0, 0]);
+    assert.equal(w.factory_source_velocity(0, 0, 1), 0);
+    assert.deepEqual(get(w.factory_source_sample(0, 1)), [3, 0, 0]);
+    const source = get(w.factory_source_state(0));
+    assert.equal(w.factory_source_state(32), 0);
+    assert.equal(w.factory_seed(7), 1);
+    assert.equal(control.factory_seed(7), 1);
+    assert.equal(w.factory_source_sample(0, 4), 0);
+    const owner = [...pose, 0, 0, 0, 0, 0, 0];
+    put([...owner, 0]);
+    assert.equal(w.factory_source_emit(0, 1), 0);
+    put(owner);
+    assert.equal(w.factory_source_emit(0, NaN), 0);
+    assert.deepEqual(get(w.factory_source_state(0)), source);
+    assert.equal(w.factory_draw(), control.factory_draw());
+    put(owner);
+    const births = get(w.factory_source_emit(0, 1));
+    assert.deepEqual(births.slice(0, 2), [0, 4096]);
+    assert.equal(get(w.factory_source_state(0))[1], 4096);
+
+    put([1, 1, 1, ...pose, 0]);
+    assert.equal(w.factory_processor_trigger(0, 1), 1);
+    assert.equal(w.factory_processor_event(0, 4, 100, 100), 1);
+    const bins = get(w.factory_processor_state(0));
+    assert.equal(bins.length, 10011);
+    assert.equal(w.factory_processor_event(0, 4, 101, 1), 0);
+    assert.equal(w.factory_processor_event(0, 4, 1, 101), 0);
+    put([2, 2, 2, ...pose, 1, 0]);
+    assert.equal(w.factory_processor_trigger(0, 1), 0);
+    assert.deepEqual(get(w.factory_processor_state(0)), bins);
+    assert.equal(w.factory_processor_event(0, 2, 1, 1), 1);
+    const bodies = new Float64Array(100001 * 5);
+    for (let i = 0; i < 100001; ++i) {
+        bodies[5 * i] = i;
+        bodies[5 * i + 4] = 1;
+    }
+    put(bodies.subarray(0, 500000));
+    assert.equal(w.factory_processor_run(0), 100001);
+    const counted = get(w.factory_processor_state(0));
+    assert.equal(counted[7], 100000);
+    put(bodies);
+    assert.equal(w.factory_processor_run(0), 0);
+    assert.equal(w.factory_processor_state(32), 0);
+    assert.deepEqual(get(w.factory_processor_state(0)), counted);
+}
+
+// The wrapper rejects invalid inputs without advancing the same seed or consuming a handle.
+{
+    const f = await createParticleFactory(module, 0xffffffff);
+    const control = await createParticleFactory(module, 0xffffffff);
+    for (const n of [-1, 2 ** 32, NaN]) assert.throws(() => f.setSeed(n), RangeError);
+    const sphere = f.spheres(), mix = f.families();
+    const table = Array.from({ length: 1000 }, (_, i) => [i + 1, 1]);
+    sphere.setDiameterDistribution({ continuum: table });
+    assert.throws(() => sphere.setDiameterDistribution({ continuum: [...table, [1001, 1]] }), RangeError);
+    for (let i = 0; i < 128; ++i) mix.addFamily(sphere, 1);
+    assert.throws(() => mix.addFamily(sphere, 1), RangeError);
+    assert.equal(mix.getObtainedPercentuals().length, 128);
+    f.convexHulls().setNpoints(1024);
+    for (let i = 3; i < 128; ++i) assert.equal(f.spheres().handle, i);
+    assert.throws(() => f.spheres(), RangeError);
+    const source = f.emitter();
+    for (let i = 1; i < 32; ++i) f.emitter();
+    for (let i = 0; i < 32; ++i) f.processor();
+    assert.throws(() => f.emitter(), RangeError);
+    assert.throws(() => f.processor(), RangeError);
+    assert.throws(() => source.setParticlesPerSecond(NaN), RangeError);
+    assert.throws(() => source.emitParticles(-1), RangeError);
+    assert.equal(source.getTotCreatedParticles(), 0);
+    assert.equal(f.get(), control.get());
 }
 console.log(`particle_factory: ${compared} rows, largest scaled error ${largest}`);

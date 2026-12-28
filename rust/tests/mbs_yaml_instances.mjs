@@ -262,6 +262,33 @@ for (const number of [7, 8]) {
     near(spins(applied), [0.3, 0.3]);
 }
 
+// Unit cable and poses shared with utest_PARSERS_mbs_instances.cpp and the native replay.
+{
+    const cable = CABLES.replace("end_point: [0.5,", "end_point: [1,").replace("location: [0.6,", "location: [1,");
+    const parser = await load(cable, 0, false);
+    const a = Math.cos(0.35) * Math.SQRT1_2, b = Math.sin(0.35) * Math.SQRT1_2;
+    const poses = [{}, {}, { position: [2, 3, 4] }, { position: [2, 3, 4], rotation: [a, b, b, a] }];
+    for (const [i, pose] of poses.entries()) {
+        parser.populate(pose, `${i}_`);
+        const slope = i === 3 ? [0, 1, 0] : [1, 0, 0];
+        for (let n = 0; n <= 4; ++n) {
+            const { mesh, node } = parser.findNodeXYZ("cable", n, i);
+            assert.equal(mesh, i);
+            assert.equal(node, n);
+            const x = parser.meshNodes(mesh)[node];
+            for (let j = 0; j < 3; ++j) {
+                const expected = (pose.position?.[j] ?? 0) + slope[j] * n * 0.25;
+                assert.ok(Math.abs(x.position[j] - expected) < 1e-12);
+                assert.ok(Math.abs(x.slope[j] - slope[j]) < 1e-12);
+            }
+        }
+        assert.throws(() => parser.findNodeXYZrot("cable", 0, i), RangeError);
+    }
+    parser.depopulate(0);
+    parser.populate({}, "new_");
+    assert.equal(parser.findMeshesByName("cable").length, 4);
+}
+
 // By default the beams of an instance stand in its model frame. A turn about gravity keeps the problem the same.
 {
     const parser = await load(CABLES, 0, false), size = Math.hypot(0.5, 1, 9.81);

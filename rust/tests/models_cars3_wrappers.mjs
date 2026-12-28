@@ -1,7 +1,7 @@
 // The wrapper classes of the car models through Wasm, against the same table (models-cars3-wrappers.csv) and with the same
 // tolerances as rust/tests/models_cars3_wrappers.rs: from the compiled state of each row, 20 steps with 4096 solver sweeps
-// against the next row. The compiled G500 drives its rear axle twice, which a vehicle file cannot say: it is built through
-// addVehicleModel here, whose replay is models_fleet_wrappers.mjs.
+// against the next row. The compiled G500 drives its rear axle twice. The addVehicleModel replay of this vehicle
+// is in models_fleet_wrappers.mjs.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem, createVehicleModels } from "../web/chrono.mjs";

@@ -69,6 +69,60 @@ assert.deepEqual(interleave(loaded.lin_motors[2]), values.linear);
 assert.deepEqual(loaded.items[0].v, values.odes);
 assert.deepEqual(loaded.items[0].x, [0, 0]);
 
+// Individual lists can be empty. A full component still needs its joint block.
+{
+    const file = await createCheckpointFile(module, "COMPONENT");
+    file.saveBodies([]);
+    const read = await open("COMPONENT", file.writeFile());
+    assert.deepEqual(read.loadBodies([]), []);
+    assert.throws(() => read.load({}));
+}
+
+// Reuse one reader across A, B and A. An invalid header must leave the pending input untouched.
+{
+    const system = await createCheckpointFile(module, "SYSTEM");
+    for (const name of ["system-start", "system-rigid", "system-start"]) {
+        const fresh = await open("SYSTEM", cases[name]);
+        system.readFile(cases[name]);
+        assert.throws(() => system.readFile("SYSTEM\n99\n1\n"));
+        assert.equal(system.getTime(), fresh.getTime());
+        assert.deepEqual(system.loadState(), fresh.loadState());
+        assert.throws(() => system.loadState());
+    }
+    const changed = structuredClone(loaded);
+    changed.bodies[0].position[0] = 9;
+    changed.shafts[0] = [2, -4];
+    changed.rsdas[0].turns = 5;
+    const writer = await createCheckpointFile(module, "COMPONENT");
+    writer.setTime(2.25);
+    writer.save(changed);
+    const reader = await createCheckpointFile(module, "COMPONENT");
+    for (const text of [every, writer.writeFile(), every]) {
+        const fresh = await open("COMPONENT", text);
+        reader.readFile(text);
+        for (const invalid of ["COMPONENT\n99\n1\n", "COMPONENT\n99\n1 0\n", "COMPONENT\n1e-400\n0 0\n1 0\n"])
+            assert.throws(() => reader.readFile(invalid));
+        assert.equal(reader.getTime(), fresh.getTime());
+        assert.deepEqual(reader.load(components()), fresh.load(components()));
+        assert.throws(() => reader.load(components()));
+    }
+}
+for (const row of ["1-2", "1+2", "1.5.2", "1 1e-400", "1e400 2"]) {
+    const reader = await open("COMPONENT", `COMPONENT\n0\n1 1\n${row}\n1 0\n`);
+    assert.throws(() => reader.loadShafts([[7, -4]]), RangeError, row);
+}
+{
+    const reader = await open("COMPONENT", "COMPONENT\n+5e-324\n1 1\n-5e-324 0e-400\n1 0\n");
+    assert.equal(reader.getTime(), Number.MIN_VALUE);
+    assert.deepEqual(reader.loadShafts([[0, 0]]), [[-Number.MIN_VALUE, 0]]);
+}
+for (const line of ["1 0junk", "1 0 999", "bad", "4 1 0 1 x123", "4 1 0 1 x1g"]) {
+    const reader = await open("COMPONENT", `COMPONENT\n0\n0 0\n${line}\n`);
+    const joints = [["xab"]];
+    assert.throws(() => reader.loadJoints(joints), /Malformed checkpoint data block/, line);
+    assert.deepEqual(joints, [["xab"]]);
+}
+
 // One list after another gives the same file.
 {
     const c = components();

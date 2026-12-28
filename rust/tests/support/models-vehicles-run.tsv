@@ -1,0 +1,26 @@
+# After the variant, quantity and absolute limits at 150 and 4096 BB sweeps.
+step 0 0
+time 2e-16 2e-16
+x 0.001 4e-6
+y 0.001 4e-6
+z 0.001 4e-6
+e0 4e-6 2e-8
+e1 0.001 2e-6
+e2 3e-4 2e-6
+e3 3e-4 2e-7
+speed 0.1 5e-5
+FL 3 0.002
+FR 3 0.002
+RL 0.6 5e-4
+RR 0.6 5e-4
+driveshaft 1 0.002
+front-carrier 0.3 4e-4
+rear-carrier 0.3 4e-4
+front-differential-torque 3000 2
+rear-differential-torque 3000 2
+FL-torque 0 0
+FR-torque 0 0
+RL-torque 3000 2
+RR-torque 3000 2
+engine 5 0.004
+mass 1e-9 1e-9

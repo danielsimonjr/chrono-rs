@@ -79,3 +79,26 @@ fn write_live_assembly() {
     s.write_output(7, &mut hdf).unwrap();
     assert!(hdf.finish().unwrap().starts_with(b"\x89HDF"));
 }
+
+#[test]
+fn swapping_joints_cannot_mix_series_with_the_same_slot_names() {
+    let mut s = System::new(Vec3::ZERO);
+    let a = s.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    let b = s.add_body(Body::new(1., Vec3::X).unwrap());
+    for length in [1., 2.] {
+        s.joints.push(Joint::Distance {
+            a,
+            b,
+            length,
+            mode: Mode::Rod,
+        });
+    }
+    let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Series, false).unwrap();
+    s.write_output(0, &mut db).unwrap();
+    let before = db.finish().unwrap();
+    s.joints.swap(0, 1);
+    assert!(s.write_output(1, &mut db).is_err());
+    assert_eq!(db.finish().unwrap(), before);
+    s.joints.swap(0, 1);
+    s.write_output(1, &mut db).unwrap();
+}

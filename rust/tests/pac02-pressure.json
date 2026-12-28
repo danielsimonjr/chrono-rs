@@ -1,0 +1,22 @@
+{
+    "Name": "Pac02 pressure regression",
+    "Type": "Tire",
+    "Template": "Pac02Tire",
+    "Mass": 10, "Inertia": [1, 1, 1], "Coefficient of Friction": 0.8,
+    "Use Mode": 4,
+    "Dimension": { "Unloaded Radius": 0.5, "Width": 0.25 },
+    "Vertical": { "Vertical Stiffness": 200000, "Nominal Wheel Load": 5000, "QFZ3": 10, "QPFZ1": 0.5 },
+    "Scaling Factors": { "LIP": 1.25 },
+    "Longitudinal Coefficients": {
+        "PCX1": 1.5, "PDX1": 1, "PDX2": -0.05, "PDX3": 25, "PEX1": 0.1, "PKX1": 25,
+        "PPX1": 0.1, "PPX2": 0.2, "PPX3": 0.3, "PPX4": 0.4
+    },
+    "Lateral Coefficients": {
+        "PCY1": 1.5, "PDY1": 1, "PKY1": -10, "PKY2": 1,
+        "PPY1": 0.5, "PPY2": 0.6, "PPY3": 0.7, "PPY4": 0.8
+    },
+    "Rolling Coefficients": { "QSY1": 0.01, "QSY2": 0.002, "QSY8": 1 },
+    "Overturning Coefficients": { "QSX2": 0.1 },
+    "Aligning Coefficients": { "QDZ1": 0.1 },
+    "Tire Conditions": { "Inflation Pressure": 300000, "Nominal Inflation Pressure": 200000 }
+}

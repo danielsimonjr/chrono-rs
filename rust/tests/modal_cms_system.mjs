@@ -354,7 +354,7 @@ const s = await scene();
         }
     }
     assert.equal(m.items.supportsCheckpoint(), rows("10")[0].split(",")[2] === "1");
-    // SaveReducedModel after the steps, IntLoadLumpedMass_Md (Chrono's error estimate with compiledQuirks, the
+    // SaveReducedModel after the steps, IntLoadLumpedMass_Md (the historical estimate with compiledQuirks, the
     // upper off-diagonal sum of the modal mass otherwise), ForceToRest, then LoadReducedModel brings the state back.
     const archive = m.items.saveReducedModel();
     for (const line of rows("6")) {
@@ -364,10 +364,12 @@ const s = await scene();
         q.done();
         const quirk = m.items.lumpedMass({ c: 0.7, fill, err: 0.5, compiledQuirks: true });
         compare(`lumped mass ${fill}`, quirk.md, md, 1e-8);
-        compare(`lumped mass error ${fill}`, [quirk.err], [err], 1e-8);
+        const archived = quirk.md.slice(1).reduce((sum, value) => sum + value, 0.5);
+        compare(`archived lumping error ${fill}`, [quirk.err], [archived], 1e-12);
+        assert.ok(Math.abs(quirk.err - err) > 1);
         const own = m.items.lumpedMass({ c: 0.7, fill, err: 0.5 });
         assert.deepEqual(own.md, quirk.md);
-        assert.ok(Math.abs(own.err - err) > 1);
+        compare(`lumped mass error ${fill}`, [own.err], [err], 1e-8);
     }
     assert.throws(() => m.items.lumpedMass({ c: NaN }));
     {

@@ -75,12 +75,24 @@ impl Trigger {
         }
         let a = local(frame, previous)?;
         let b = local(frame, current)?;
+        if margin.is_some_and(|m| !within_margin(a, [width, height], m)) {
+            return Some(None);
+        }
         Some(crossing_local(a, b, [width, height], margin))
     }
 }
 
-/// Crossing of a segment in the axes of the rectangle, near it at both ends.
-pub(super) fn near_crossing(a: Vec3, b: Vec3, size: [f64; 2], margin: f64) -> Option<[f64; 2]> {
+pub(super) fn within_margin(p: Vec3, [width, height]: [f64; 2], margin: f64) -> bool {
+    p.z.abs() < margin && p.x.abs() < width * 0.5 + margin && p.y.abs() < height * 0.5 + margin
+}
+
+/// The processor already checked the upper end with the previous scan's margin.
+pub(super) fn crossing_from_cached(
+    a: Vec3,
+    b: Vec3,
+    size: [f64; 2],
+    margin: f64,
+) -> Option<[f64; 2]> {
     crossing_local(a, b, size, Some(margin))
 }
 
@@ -89,14 +101,8 @@ fn crossing_local(a: Vec3, b: Vec3, size: [f64; 2], margin: Option<f64>) -> Opti
     if a.z <= 0. || b.z > 0. {
         return None;
     }
-    // The demo's ChParticleEventFlowInRectangle caches an upper
-    // position only inside a strict margin, and tests the lower one too.
-    if let Some(m) = margin {
-        let near =
-            |p: Vec3| p.z.abs() < m && p.x.abs() < width * 0.5 + m && p.y.abs() < height * 0.5 + m;
-        if !near(a) || !near(b) {
-            return None;
-        }
+    if margin.is_some_and(|m| !within_margin(b, size, m)) {
+        return None;
     }
     // Match Chrono's division order at the strict footprint edges.
     // Keep the scaled full-segment calculation for uncached detectors

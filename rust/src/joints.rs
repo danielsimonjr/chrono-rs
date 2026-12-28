@@ -874,10 +874,11 @@ pub(crate) fn project_stiff(
     dt: f64,
 ) -> Result<Projection, StepFailure> {
     let laps = &mut Laps::off();
+    let fresh = contacts.as_ref().is_some_and(|c| !c.hits.is_empty());
     crate::timer::run_now(async {
         Some(
             project_phases(
-                solver, links, None, shafts, contacts, previous, bodies, dt, laps,
+                solver, links, None, shafts, contacts, fresh, previous, bodies, dt, laps,
             )
             .await,
         )
@@ -894,6 +895,9 @@ pub(crate) async fn project_phases(
     history: Option<(&[RowMultipliers], &[usize])>,
     mut shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
     contacts: Option<ContactStep<'_>>,
+    // Includes the first free step after NSC contact, even though that
+    // projection must have no contact rows or contact solver.
+    fresh: bool,
     previous: &[Body],
     bodies: &mut [Body],
     dt: f64,
@@ -934,9 +938,6 @@ pub(crate) async fn project_phases(
             inv.extend([1.0 / i.x, 1.0 / i.y, 1.0 / i.z]);
         }
     }
-    // ChSystem::AdvanceDynamics updates afresh before the step when an NSC
-    // system has contacts, so motors then load the residual of this pose.
-    let fresh = contacts.as_ref().is_some_and(|c| !c.hits.is_empty());
     let mut constraints = Vec::new();
     let mut drives = Vec::new();
     let mut sliders = Vec::new();

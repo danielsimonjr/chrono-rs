@@ -222,3 +222,22 @@ fn bad_frames_and_filters_are_refused() {
     );
     assert_eq!(m.num_sensors(), 1);
 }
+
+#[test]
+fn lag_threshold_uses_the_two_adjacent_f32_times() {
+    let mut base = Sensor::new(0, 2., Frame::IDENTITY, 0.).unwrap();
+    assert!(base.set_lag(0.5));
+    let mut queue = LagQueue::new(&base).unwrap();
+    assert_eq!(queue.capacity(), 2);
+    queue.push(0.25_f32);
+    queue.push(0.5);
+    queue.push(1.);
+    // ChFilterAccess.h uses (stamp + lag) - 1e-7 and converts the clock to float.
+    // For a deadline of 1, this lies between the two preceding representable times.
+    let after = 1_f32.next_down();
+    let before = after.next_down();
+    assert_eq!(queue.deliver(f64::from(before), 0.5, |s| *s), None);
+    assert_eq!(queue.deliver(f64::from(after), 0.5, |s| *s), Some(&0.5));
+    assert_eq!(queue.deliver(1.25, 0.5, |s| *s), Some(&0.5));
+    assert_eq!(queue.deliver(1.5, 0.5, |s| *s), Some(&1.));
+}

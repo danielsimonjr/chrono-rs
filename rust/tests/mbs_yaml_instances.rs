@@ -723,6 +723,41 @@ fn controllers_drive_their_instance_by_default() {
     }
 }
 
+/// Same unit cable and poses as utest_PARSERS_mbs_instances.cpp. Check positions and slopes before stepping.
+#[test]
+fn cable_instances_use_local_nodes() {
+    let cable = CABLES
+        .replace("end_point: [0.5,", "end_point: [1,")
+        .replace("location: [0.6,", "location: [1,");
+    let mut model = load(&cable, 0, false);
+    let origin = Vec3::new(2., 3., 4.);
+    let turned = Quat::from_axis_angle(Vec3::Z, std::f64::consts::FRAC_PI_2)
+        * Quat::from_axis_angle(Vec3::X, 0.7);
+    let poses = [
+        Frame::IDENTITY,
+        Frame::IDENTITY,
+        Frame::new(origin, Frame::IDENTITY.rotation),
+        Frame::new(origin, turned),
+    ];
+    for (i, pose) in poses.into_iter().enumerate() {
+        assert_eq!(model.populate(pose, &format!("{i}_")).unwrap(), i);
+        let mesh = model.find_mesh("cable", None).unwrap();
+        assert_eq!(mesh, i);
+        for n in 0..=4 {
+            assert_eq!(model.find_node_xyz("cable", n, Some(i)).unwrap(), (mesh, n));
+            let x = model.system().mesh(mesh).unwrap().node(n).unwrap().0;
+            let slope = if i == 3 { Vec3::Y } else { Vec3::X };
+            let expected = pose.position + slope * (n as f64 * 0.25);
+            assert!((Vec3::new(x[0], x[1], x[2]) - expected).norm() < 1e-12);
+            assert!((Vec3::new(x[3], x[4], x[5]) - slope).norm() < 1e-12);
+        }
+        assert!(model.find_node_xyzrot("cable", 0, None).is_err());
+    }
+    model.depopulate(0).unwrap();
+    assert_eq!(model.num_instances(), 3);
+    assert_eq!(model.populate(Frame::IDENTITY, "new_").unwrap(), 3);
+}
+
 /// By default the beams of an instance stand in its model frame, with the bodies on their own nodes: a turned instance is
 /// the turned motion of one at the origin.
 #[test]

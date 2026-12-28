@@ -9,11 +9,9 @@
 //! one group per component with `(N)` or `(N, 3)` data sets, written by
 //! [OutputHdf5::finish] as the C++ destructor writes them.
 //!
-//! With several component sets, C++ `getDataSet` reopens the data set that the first
-//! set created and writes the next set over it with the first set's length: records
-//! of the second set replace the first ones, and a shorter second set is read past
-//! its end. Here every set's records are kept by default; [OutputHdf5::compiled_quirks]
-//! reproduces the overwrite and refuses the shorter set.
+//! Both writers keep all records in input order and zero any padding. For older
+//! C++ files [OutputHdf5::compiled_quirks] reproduces the overwrite of the first
+//! set by later sets, refusing shorter sets that would have been read past their end.
 //!
 //! A `FRAMES` write is refused with [OutputError::Size] when the file would pass
 //! [MAX_BYTES], counted as [GROUP_BYTES] per group, [OBJECT_BYTES] per data set and
@@ -96,7 +94,7 @@ impl OutputHdf5 {
         }
     }
 
-    /// Reuse a frame's data set for later component sets as compiled C++ does.
+    /// Reuse a frame's data set for later component sets as the legacy C++ writer did.
     pub fn compiled_quirks(mut self, on: bool) -> Self {
         self.quirks = on;
         self
@@ -115,7 +113,41 @@ impl OutputHdf5 {
         channels: &[Channel],
     ) -> Result<(), OutputError> {
         check_size(sets, channels)?;
+        // A SERIES path is created once, at finish. Reject ambiguous names
+        // before any samples are buffered. Later calls must match this schema.
+        if self.mode == OutputMode::Frames || self.series.time.is_empty() {
+            let mut meshes = std::collections::BTreeMap::new();
+            let mut nodes = std::collections::BTreeSet::new();
+            for m in sets.iter().flat_map(|set| &set.mesh_nodes) {
+                if !valid_name(&m.mesh)
+                    || meshes
+                        .insert(&m.mesh, m.mesh_id)
+                        .is_some_and(|id| id != m.mesh_id)
+                    || (self.mode == OutputMode::Series
+                        && m.nodes.iter().any(|n| !nodes.insert((&m.mesh, n.id))))
+                {
+                    return Err(OutputError::Components);
+                }
+            }
+        }
         if self.mode == OutputMode::Series {
+            if self.series.time.is_empty() {
+                fn unique<'a>(mut names: impl Iterator<Item = &'a str>) -> bool {
+                    let mut seen = std::collections::BTreeSet::new();
+                    names.all(|s| valid_name(s) && seen.insert(s))
+                }
+                macro_rules! validate_names {
+                    ($($kind:ident),+) => {
+                        $(if !unique(sets.iter().flat_map(|set| set.$kind.iter().map(|v| v.name.as_str()))) {
+                            return Err(OutputError::Components);
+                        })+
+                    };
+                }
+                validate_names!(bodies, shafts, joints, tsdas, rsdas);
+                if !unique(channels.iter().map(|c| c.name.as_str())) {
+                    return Err(OutputError::Channels);
+                }
+            }
             return self.series.record(time, sets, channels);
         }
         let group = format!("Frames/Frame_{frame:06}");
