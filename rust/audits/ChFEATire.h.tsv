@@ -18,4 +18,4 @@ CreateContactSurface()	107	rust/src/tire_fea/links.rs TireAssembly::contact	crea
 CreateRimConnections()	112	rust/src/tire_fea/links.rs TireMesh::rim_connections	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Attachment points and link rotations against the compiled links, and their violations after a motion.
 InitializeInertiaProperties()	128	rust/src/tire_fea/analysis.rs mass_properties	createFeaTire mass	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — ComputeMassProperties.
 UpdateInertiaProperties()	131	rust/src/tire_fea/analysis.rs mass_properties	createFeaTire mass	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Same computation in the current node state.
-Initialize()	134	rust/src/tire_fea.rs TireSpec::build	createFeaTire build	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — CreateMesh in a moving wheel frame; pressure fallback in effective_pressure.
+Initialize()	134	rust/src/tire_fea/links.rs TireSpec::assemble	createFeaTire assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Signed wheel offsets, moving nodes and rim anchors in tire-fea-mounts.csv.

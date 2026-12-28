@@ -1,0 +1,77 @@
+name: C++ FEA tire mounts and pressure
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/fea-tires.yml'
+      - 'src/chrono/fea/ChMeshFileLoader.*'
+      - 'src/chrono_vehicle/wheeled_vehicle/ChWheel.*'
+      - 'src/chrono_vehicle/wheeled_vehicle/tire/*FEATire.*'
+      - 'src/chrono_vehicle/wheeled_vehicle/tire/*ToroidalTire.*'
+      - 'data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp'
+      - 'data/vehicle/hmmwv/tire/HMMWV_SolidFEATire.json'
+      - 'src/tests/unit_tests/vehicle/utest_VEH_fea_tires.cpp'
+      - 'src/tests/rust/tire-fea-links.sh'
+      - 'rust/tests/tire-fea-mounts.csv'
+      - 'rust/tests/tire_fea.*'
+      - 'rust/tests/solid_tire.*'
+      - 'rust/src/tire_fea/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fea-tires-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  tires:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the shared C++ vehicle and FEA libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libeigen3-dev libgtest-dev ninja-build
+          cmake -S . -B "$RUNNER_TEMP/cpp" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O0 -DNDEBUG" \
+            -DBUILD_SHARED_LIBS=ON -DBUILD_DEMOS=OFF -DBUILD_TESTING=OFF \
+            -DCH_ENABLE_MODULE_VEHICLE=ON -DCH_ENABLE_MODULE_FEA=ON -DCH_USE_SIMD=OFF \
+            -DCH_ENABLE_OPENMP=OFF -DCH_USE_EIGEN_OPENMP=OFF \
+            -DEIGEN3_INCLUDE_DIR=/usr/include/eigen3
+          cmake --build "$RUNNER_TEMP/cpp" --target Chrono_vehicle --parallel 3
+      - name: Test moving toroidal tires and constrained solid tire pressure steps
+        run: |
+          g++ -std=c++17 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -Isrc -I"$RUNNER_TEMP/cpp" \
+            -Isrc/chrono/collision/bullet -Isrc/chrono_thirdparty/yaml-cpp/include -isystem /usr/include/eigen3 \
+            src/tests/unit_tests/vehicle/utest_VEH_fea_tires.cpp \
+            -L"$RUNNER_TEMP/cpp/lib" -Wl,-rpath,"$RUNNER_TEMP/cpp/lib" \
+            -lChrono_vehicle -lChrono_core -lgtest_main -lgtest -pthread -o "$RUNNER_TEMP/test-tires"
+          # The default Chrono::Vehicle data path is ../data/vehicle.
+          cd "$GITHUB_WORKSPACE/src"
+          "$RUNNER_TEMP/test-tires"
+      - name: Regenerate the shared Rust and WebAssembly tire reference
+        env:
+          CPLUS_INCLUDE_PATH: ${{ github.workspace }}/src/chrono_thirdparty/yaml-cpp/include
+        run: |
+          bash src/tests/rust/tire-fea-links.sh "$RUNNER_TEMP/cpp" "$RUNNER_TEMP/tire"
+          python3 - "$RUNNER_TEMP/tire/mounts.csv" <<'PY'
+          import csv
+          import math
+          import sys
+
+          def table(path):
+              with open(path, newline="") as f:
+                  return [list(map(float, row)) for row in csv.reader(f)]
+
+          baseline = table("rust/tests/tire-fea-mounts.csv")
+          current = table(sys.argv[1])
+          assert len(baseline) == len(current) == 1653
+          for i, (a, b) in enumerate(zip(baseline, current), 1):
+              assert a[:3] == b[:3] and len(a) == len(b), i
+              for j, (old, new) in enumerate(zip(a, b)):
+                  tol = 1e-10 if a[1] == 5 else 1e-12
+                  assert math.isclose(new, old, rel_tol=0, abs_tol=tol), (i, j, old, new)
+          PY

@@ -58,7 +58,7 @@ the cited Rust items, browser bindings and tests.
 | --- | --- | --- |
 | Source coverage | [#408](https://github.com/danielsimonjr/chrono-rs/pull/408) added 596 entries from 19 previously omitted files. The expanded review found 201 open entries across 33,734 declarations. | Review numerical behavior even for entries with named tests. |
 | Multicore math | [#417](https://github.com/danielsimonjr/chrono-rs/pull/417) reduced that count to 104. Focused Rust and Wasm tests replay 20 vector, 28 helper and 12 compact-operation samples. | Keep scalar and SIMD differences explicit. The C++ AVX padding defect in [#422](https://github.com/danielsimonjr/chrono-rs/issues/422) has no stable numerical result to reproduce. |
-| Shell tires | [#411](https://github.com/danielsimonjr/chrono-rs/pull/411) passed seven native tests and the Wasm tire suite. The five small C++ tire fixtures cover eight material coefficients. | Five of 400 lug connections choose the other triangle at a distance tie. See also [#406](https://github.com/danielsimonjr/chrono-rs/issues/406) for wheel offset behavior. |
+| Shell tires | [#411](https://github.com/danielsimonjr/chrono-rs/pull/411) covered eight material coefficients. [Moving tire mounts](#moving-tire-mounts-and-solid-tires) covers the signed offsets in #406 and the node rates in #533. | Five of 400 lug connections choose the other triangle at a distance tie. |
 | Checkpoints | [#415](https://github.com/danielsimonjr/chrono-rs/pull/415) passed five focused Wasm component round trips, including rejected reads. | [Five ASCII exchanges passed](https://github.com/danielsimonjr/chrono-rs/actions/runs/52166881310/job/161312579956). The vehicle restores its spindle separately. |
 | FEDA | [#421](https://github.com/danielsimonjr/chrono-rs/pull/421) adds the wrapper and a 25-sample C++ shock reference. | Compare whole-vehicle initialization, transmission, synchronization and advance. Track collision selection in [#419](https://github.com/danielsimonjr/chrono-rs/issues/419) and ride height in [#420](https://github.com/danielsimonjr/chrono-rs/issues/420). |
 
@@ -179,6 +179,40 @@ priority gaps include general C++ archive interchange, joint drift in
 rotated scenes and full vehicle maneuvers. The [core](#core-library),
 [simulation](#simulation-modules-and-models) and [integration](#backends-tools-and-external-integrations)
 tables give the next acceptance check for each area.
+
+### Moving tire mounts and solid tires
+
+The original C++ revision `47d2a9b0d1` failed six [vehicle tests](../src/tests/unit_tests/vehicle/utest_VEH_fea_tires.cpp).
+Its generic Abaqus importer passed the named-set control. At `b4c80bdf11`,
+both toroidal families use the signed moving wheel frame and transport
+their directors. The initial velocity error at zero offset fell from
+4.528 m/s to less than 2 × 10⁻¹⁵ m/s. The explicit port compatibility
+option preserves the historical zero rates and spindle-centered mounts.
+
+| C++ maximum absolute residual | ANCF | Reissner |
+| --- | ---: | ---: |
+| Signed offset position (m) | 1.66e-16 | 1.66e-16 |
+| Signed offset velocity (m/s) | 5.36e-16 | 5.36e-16 |
+| Initial rim constraint | 5.53e-16 | 1.74e-16 |
+| Rigid motion velocity (m/s) | 1.81e-15 | 1.81e-15 |
+| Director rate (1/s) | 1.28e-15 | 3.57e-15 |
+| Rim constraint after a 1e-7 s step | 8.54e-14 | 8.21e-14 |
+
+The HMMWV tire (#423) retains 11,171 tetrahedra and 548 pressure faces.
+Filtering 839 unsupported internal nodes and 112 unsupported rim nodes
+leaves 3,548 supported nodes, 291 internal members and 39 rim links. Both
+the one-cell and HMMWV tires passed a constrained C++ pressure step of
+1e-6 s with relative MINRES errors below 1e-9. The paired solid tire
+tests check import counts and pressure faces in both behaviors.
+
+The [CI recipe](../.github/workflows/fea-tires.yml) builds the shared
+vehicle and FEA modules and runs the native tests. Local checks used
+GCC 14.2, C++17, `-O0 -DNDEBUG -march=native -fopenmp` with one thread,
+the shared C++ core and the wheel and tire translation units. Recreate
+the [1,653 mount rows](tests/tire-fea-mounts.csv) with
+`bash src/tests/rust/tire-fea-links.sh BUILD OUT`. Run
+`cargo test --test tire_fea --test solid_tire` and the two corresponding
+`.mjs` tests with the Wasm binary path as their first argument.
 
 ### Work by dependency
 
@@ -530,8 +564,9 @@ verify hardware GPU results or establish convergence across all systems.
 | [direct-diagnostics](tests/direct-diagnostics.csv) | 4 × 17/21/993 | Direct solve diagnostics, rank loss and factor reuse on two wheel snapshots | [Rust](tests/direct_diagnostics.rs) · [Wasm](tests/direct_diagnostics.mjs) | [Generator](../src/tests/rust/direct-diagnostics.sh) |
 | [multicore-contact](tests/multicore-contact.csv) | 24 × 175/279/435 | Sliding, spinning and cohesive impulse projection on supplied contacts | [Rust](tests/multicore_contact.rs) · [Wasm](tests/multicore_contact.mjs) | [Generator](../src/tests/rust/multicore-contact.sh) |
 | [tire-sweep](tests/tire-sweep.csv) | 513 × 21 | Single-point, four-point and envelope tire geometry through terrain transitions | [Rust](tests/tire_sweep.rs) · [Wasm](tests/tire_sweep.mjs) | [Generator](../src/tests/rust/tire-sweep.sh) |
-| [tire-fea-links](tests/tire-fea-links.csv) | 2026 × 6/8/9/11/12/15/21 | ChFEATire::Initialize of the five small tires of tire-fea on a real wheel: the default switches, pressure, contact material and node cloud, the triangles of GetSurfaceMesh and of a TRIANGLE_MESH contact surface, the rim connections with their constraint violations after a motion, and ReportTireForce for set reactions | [Rust](tests/tire_fea.rs) · [Wasm](tests/tire_fea.mjs) | [Generator](../src/tests/rust/tire-fea-links.sh) |
-| [tire-fea](tests/tire-fea.csv) | 5315 × 4/7/9/11/12/13/15/16/19/21/22/23/26 | ANCFTire (4 and 8 nodes), ReissnerTire with lugs, ANCFToroidalTire, ReissnerToroidalTire and the HMMWV ANCF, ANCF4 lumped and Reissner classes in a rotated, moving wheel frame: node states, element layers, rim nodes, lug links, mass and inertia, pressure loads and internal forces at a perturbed state | [Rust](tests/tire_fea.rs) · [Wasm](tests/tire_fea.mjs) | [Generator](../src/tests/rust/tire-fea.sh) |
+| [tire-fea-mounts](tests/tire-fea-mounts.csv) | 1653 × 11/12/15 | Five FEA tires at three signed offsets. Node positions and velocities, slope rates or angular velocities, rim anchors and reaction moments | [Rust](tests/tire_fea.rs) · [Wasm](tests/tire_fea.mjs) | [Generator](../src/tests/rust/tire-fea-links.sh) |
+| [tire-fea-links](tests/tire-fea-links.csv) | 2026 × 6/8/9/11/12/15/21 | Historical ChFEATire::Initialize at `47d2a9b0d1` with five spindle-centered tires. Covers the default switches, pressure, contact material and node cloud, the triangles of GetSurfaceMesh and of a TRIANGLE_MESH contact surface, the rim connections with their constraint violations after a motion, and ReportTireForce for set reactions | [Rust](tests/tire_fea.rs) · [Wasm](tests/tire_fea.mjs) | [Generator](../src/tests/rust/tire-fea-links.sh) |
+| [tire-fea](tests/tire-fea.csv) | 5315 × 4/7/9/11/12/13/15/16/19/21/22/23/26 | Historical C++ `47d2a9b0d1`. ANCFTire (4 and 8 nodes), ReissnerTire with lugs, ANCFToroidalTire, ReissnerToroidalTire and the HMMWV ANCF, ANCF4 lumped and Reissner classes in a rotated, moving wheel frame: node states, element layers, rim nodes, lug links, mass and inertia, pressure loads and internal forces at a perturbed state | [Rust](tests/tire_fea.rs) · [Wasm](tests/tire_fea.mjs) | [Generator](../src/tests/rust/tire-fea.sh) |
 | [tire-estimate-inertia](tests/tire-estimate-inertia.csv) | 48 × 8 | Static ChTire::EstimateInertia for twelve passenger, truck and small tires with thickness factors 1, 2, 2.5 and 3, one heavier than its solid section (compiled mode only); the documented spin inertia is compared where the factor is 2 | [Rust](tests/tire_estimate_inertia.rs) · [Wasm](tests/tire_estimate_inertia.mjs) | [Generator](../src/tests/rust/tire-estimate-inertia.sh) |
 | [tire-queries](tests/tire-queries.csv) | 241 × 3/5/7/8/35 | The queries of one HMMWV wheel over FlatTerrain at 40 prescribed states with a tire step of 0.4 ms in steps of 2 ms: ReportTireForceLocal with its frame, GetDeflection, GetTireOmega, the grip saturations of ChPac02Tire and the internal states of the TMeasy, Fiala, Pac89, Pac02 and TMsimple tires, the numbers of their WriteCheckpoint files, the slips of a RigidTire, GetMeshVertexStates of its contact mesh and one step of a bare rim under ChWheel::Synchronize(TerrainForce). The WritePlots files of the Fiala, TMeasy and TMsimple tires are in [tire-plots.txt](tests/tire-plots.txt) | [Rust](tests/tire_queries.rs) · [Wasm](tests/tire_queries.mjs) | [Generator](../src/tests/rust/tire-queries.sh) |
 | [tire-visual](tests/tire-visual.csv) | 91 × 4/29 | The spindle visualization assets of the JSON Wheel and the JSON TMeasyTire, FialaTire, Pac89Tire, Pac02Tire, TMsimpleTire and RigidTire with a cylinder and a contact mesh (HMMWV): GetVisualizationWidth and GetRadius, then per tire, wheel offset 0 and 0.1 m, left and right side and PRIMITIVES, MESH or COLLISION the shapes ChWheel and the tire add (kind, frame, cylinder radius and height), the mesh file names and the count after RemoveVisualizationAssets | [Rust](tests/tire_visual.rs) · [Wasm](tests/tire_visual.mjs) | [Generator](../src/tests/rust/tire-visual.sh) |
