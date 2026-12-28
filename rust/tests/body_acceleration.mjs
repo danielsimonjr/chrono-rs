@@ -45,12 +45,13 @@ function near(actual, expected) {
     near(world.accelerationToWorld(b, p, v, a), A);
     near(world.accelerationToLocal(b, P, V, A), a);
 
-    near(world.imu(b).accelerometer, [6, 7, 8]);
+    // The IMU reports in the frame yawed +90 degrees about Z.
+    near(world.imu(b).accelerometer, [7, -6, 8]);
     near(world.imu(b).gyroscope, [0, 0, 2]);
-    near(world.imu(b, undefined, undefined, p).accelerometer, [4, -7, 10]);
-    near(world.imu(b, zero, undefined, p).accelerometer, [-2, -14, 2]);
-    near(world.imu(b, undefined, zero, p).accelerometer, [10, -1, 8]);
-    near(world.imu(b, zero, zero, p).accelerometer, [4, -8, 0]);
+    near(world.imu(b, undefined, undefined, p).accelerometer, [-7, -4, 10]);
+    near(world.imu(b, zero, undefined, p).accelerometer, [-14, 2, 2]);
+    near(world.imu(b, undefined, zero, p).accelerometer, [-1, -10, 8]);
+    near(world.imu(b, zero, zero, p).accelerometer, [-8, -4, 0]);
     const saved = world.checkpoint();
     world.setAcceleration(b, zero);
     world.setAngularAcceleration(b, zero);

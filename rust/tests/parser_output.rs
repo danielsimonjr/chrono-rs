@@ -162,8 +162,7 @@ fn the_base_parser_matches_the_compiled_class() {
         calls += check_frames(rows, "frame.", &mut p);
         let file = p.output_file().unwrap().map(|f| f.0);
         assert_eq!(file.unwrap_or_default(), rows["WriteOutput"], "{name}");
-        // A second parser of the process goes on with the static counters of the first one.
-        assert!(second.set_frames(p.frames()));
+        // The second parser uses independent counters.
         calls += check_frames(rows, "second.", &mut second);
     }
     assert_eq!(calls, 6 * 2 * 14);
@@ -184,6 +183,47 @@ fn a_second_parser_starts_at_its_first_frame() {
     assert_eq!(second.output_due(0.), Some(0));
     assert!(!second.set_frames([-1, 0]));
     assert_eq!(second.frames(), [0, 0]);
+}
+
+#[test]
+fn independent_output_and_render_rates() {
+    let load = |fps, extension| {
+        let yaml = format!("output:\n  format: ASCII\n  fps: {fps}\nvisualization:\n  render_fps: {fps}\n  output:\n    save_images: true\n    image_type: {extension}\n");
+        ParserYaml::load("test", &yaml, false).unwrap()
+    };
+    let mut a = load(10, "png");
+    let mut b = load(20, "bmp");
+    a.set_output_dir("a", |_| true).unwrap();
+    b.set_output_dir("b", |_| true).unwrap();
+    assert_eq!(a.output_due(0.), Some(0));
+    a.output_done();
+    assert_eq!(
+        a.render(true, 0.),
+        RenderFrame::Draw(Some("a/images/img_00001.png".into()))
+    );
+    assert_eq!(b.render(false, 0.), RenderFrame::Stop);
+    assert_eq!(b.frames(), [0, 0]);
+    assert_eq!(b.output_due(0.), Some(0));
+    b.output_done();
+    assert_eq!(
+        b.render(true, 0.),
+        RenderFrame::Draw(Some("b/images/img_00001.bmp".into()))
+    );
+    assert_eq!(a.output_due(0.05), None);
+    assert_eq!(a.render(true, 0.05), RenderFrame::Wait);
+    assert_eq!(b.output_due(0.05), Some(1));
+    assert_eq!(
+        b.render(true, 0.05),
+        RenderFrame::Draw(Some("b/images/img_00002.bmp".into()))
+    );
+    assert_eq!(a.output_due(0.1), Some(1));
+    assert_eq!(
+        a.render(true, 0.1),
+        RenderFrame::Draw(Some("a/images/img_00002.png".into()))
+    );
+    assert_eq!(ParserYaml::default().output_due(0.), None);
+    assert!(a.set_frames([0, 0]));
+    assert_eq!(a.output_due(0.), Some(0));
 }
 
 /// The image directory of a parser with a visualization block is the `images` subdirectory of the

@@ -434,7 +434,7 @@ fn ride_height_and_damper_mode_select_the_parts() {
     assert_eq!([pressure(&v), f64::from(v.ride_height())], [at(1), 1.]);
     v.set_ride_height(7);
     assert_eq!([pressure(&v), f64::from(v.ride_height())], [at(2), 2.]);
-    // The compiled setter comes after the constructor has built the springs.
+    // The historical setter ran after the constructor had built the springs.
     v.compiled_quirks = true;
     assert_eq!([pressure(&v), f64::from(v.ride_height())], [at(1), 1.]);
     v.damper_mode = 1;
@@ -890,6 +890,26 @@ fn feda_reports_each_frequency_selective_shock() {
             for side in 0..2 {
                 let query = stand.car.shock_query(&stand.world, axle, side).unwrap();
                 assert_eq!(query.force, -100. - (2 * axle + side) as f64);
+            }
+        }
+    }
+}
+
+#[test]
+fn setter_matches_direct_construction_on_both_feda_suspensions() {
+    for damper in 1..=3 {
+        let at = |height| FedaVehicle::new(BrakeType::Simple, height, damper);
+        for height in [-4, 0, 1, 2, 9] {
+            let mut vehicle = at(1);
+            vehicle.set_ride_height(height);
+            for archived in [false, true] {
+                vehicle.compiled_quirks = archived;
+                let expected = if archived { 1 } else { height.clamp(0, 2) };
+                let direct = at(expected).spec().unwrap();
+                let actual = vehicle.spec().unwrap();
+                for axle in ["FEDA_DoubleWishboneFront", "FEDA_DoubleWishboneRear"] {
+                    assert_eq!(actual.files()[axle], direct.files()[axle]);
+                }
             }
         }
     }

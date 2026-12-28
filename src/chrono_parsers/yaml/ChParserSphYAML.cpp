@@ -949,7 +949,8 @@ fsi::sph::ShiftingMethod ChParserSphYAML::ReadShiftingMethod(const YAML::Node& a
         return fsi::sph::ShiftingMethod::DIFFUSION;
     if (val == "DIFFUSION_XSPH")
         return fsi::sph::ShiftingMethod::DIFFUSION_XSPH;
-    return fsi::sph::ShiftingMethod::XSPH;
+    throw std::runtime_error("particle_shifting.shifting_method: unknown value '" + a.as<std::string>() +
+                             "'; valid values: NONE, PPST, XSPH, PPST_XSPH, DIFFUSION, DIFFUSION_XSPH");
 }
 
 fsi::sph::ViscosityMethod ChParserSphYAML::ReadViscosityMethod(const YAML::Node& a) {

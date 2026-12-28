@@ -243,10 +243,25 @@ pub(super) fn build(
                     } else {
                         node.slope = dir;
                     }
+                    // Before #533 the toroidal builders started at rest even on a moving wheel.
+                    if !compiled_quirks {
+                        node.velocity = frame.point_speed(local);
+                        if kind == NodeKind::Frame {
+                            node.angular_velocity =
+                                node.rotation.rotate_back(frame.angular_velocity);
+                        } else {
+                            node.slope_velocity = frame.angular_velocity.cross(dir);
+                        }
+                    }
                 }
                 _ => return Err(Error::InvalidInput),
             }
-            if !node.position.is_finite() || !node.slope.is_finite() || !node.velocity.is_finite() {
+            if !node.position.is_finite()
+                || !node.slope.is_finite()
+                || !node.velocity.is_finite()
+                || !node.angular_velocity.is_finite()
+                || !node.slope_velocity.is_finite()
+            {
                 return Err(Error::InvalidProfile);
             }
             nodes.push(node);

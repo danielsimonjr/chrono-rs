@@ -87,6 +87,9 @@ class CH_MODELS_API FEDA_DoubleWishboneFront : public ChDoubleWishbone {
         ) override;
 
   private:
+    friend class FEDA_Vehicle;
+    void ConfigureRideHeight(int mode);
+
     virtual const ChVector3d getLocation(PointId which) override;
 
     std::shared_ptr<ChLinkTSDA::ForceFunctor> m_springForceCB;
@@ -185,6 +188,9 @@ class CH_MODELS_API FEDA_DoubleWishboneRear : public ChDoubleWishbone {
         ) override;
 
   private:
+    friend class FEDA_Vehicle;
+    void ConfigureRideHeight(int mode);
+
     virtual const ChVector3d getLocation(PointId which) override;
 
     std::shared_ptr<ChLinkTSDA::ForceFunctor> m_springForceCB;

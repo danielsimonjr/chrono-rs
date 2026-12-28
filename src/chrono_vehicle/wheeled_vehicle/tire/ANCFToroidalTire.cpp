@@ -66,6 +66,8 @@ void ANCFToroidalTire::CreateMesh(const ChFrameMoving<>& wheel_frame, VehicleSid
 
             auto node = chrono_types::make_shared<ChNodeFEAxyzD>(loc, dir);
             node->SetMass(0);
+            node->SetPosDt(wheel_frame.PointSpeedLocalToParent(ChVector3d(x, y, z)));
+            node->SetSlope1Dt(wheel_frame.GetAngVelParent().Cross(dir));
             m_mesh->AddNode(node);
         }
     }

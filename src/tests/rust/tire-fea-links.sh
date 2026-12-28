@@ -15,7 +15,12 @@
 #   5 ReportTireForce with the reactions (10 + k, -5 k, 3) N (and (0.1 k, 0.2, -0.3 k) N m) set on link k: point,
 #     force and moment
 #   6 those reactions on the wheel in link axes (GetReactionOnBody of the two ANCF links, GetReaction2): force, moment
-# The offset does not move the mesh: ChFEATire::Initialize creates it in the spindle frame.
+# OUT/mounts.csv repeats the anchor and reaction rows 3 and 5 after #406 and records
+# each node's position, velocity and slope derivative or local angular velocity.
+# Codes 7/8/9 are signed offsets +0.1/-0.1/0 m. Record 10 gives mass, tire-local
+# center and row-major centroidal inertia for +0.1 m. Moments in record 5 are
+# taken about the reported wheel center. The original spindle-centered links.csv
+# before #406 is pinned to commit 47d2a9b0d1 in rust/tests/tire-fea-links.csv.
 set -euo pipefail
 build=$(realpath "${1:?Provide shared Chrono build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -115,7 +120,7 @@ struct Mount {
     ChSystemSMC sys;
     std::shared_ptr<ChSpindle> spindle = chrono_types::make_shared<ChSpindle>();
     std::shared_ptr<ChWheel> wheel;
-    Mount(std::shared_ptr<ChFEATire> tire) {
+    Mount(std::shared_ptr<ChFEATire> tire, double offset = -0.1) {
         auto f = WheelFrame();
         spindle->SetPos(f.GetPos());
         spindle->SetRot(f.GetRot());
@@ -123,10 +128,29 @@ struct Mount {
         spindle->SetAngVelParent(f.GetAngVelParent());
         sys.AddBody(spindle);
         wheel = chrono_types::make_shared<vehicle::Wheel>(GetVehicleDataFile("hmmwv/wheel/HMMWV_Wheel.json"));
-        wheel->Initialize(nullptr, spindle, RIGHT, -0.1);
+        wheel->Initialize(nullptr, spindle, RIGHT, offset);
         tire->Initialize(wheel);
     }
 };
+
+static void rates(int id, int record, const ChFEATire& tire) {
+    unsigned int i = 0;
+    for (const auto& node : tire.GetMesh()->GetNodes()) {
+        std::printf("%d,%d,%u", id, record, i++);
+        if (auto n = std::dynamic_pointer_cast<ChNodeFEAxyzrot>(node)) {
+            put(n->GetPos());
+            put(n->GetPosDt());
+            put(n->GetAngVelLocal());
+        } else {
+            auto xyz = std::dynamic_pointer_cast<ChNodeFEAxyz>(node);
+            auto d = std::dynamic_pointer_cast<ChNodeFEAxyzD>(node);
+            put(xyz->GetPos());
+            put(xyz->GetPosDt());
+            put(d ? d->GetSlope1Dt() : VNULL);
+        }
+        std::printf("\n");
+    }
+}
 
 static void faces(int id, int record, ChFEATire& tire, ChContactSurfaceMesh& surface) {
     size_t i = 0;
@@ -148,6 +172,19 @@ int main(int argc, char** argv) {
         auto tire = make(id);
         const bool flags[] = {tire->IsPressureEnabled(), tire->IsContactEnabled(), tire->IsRimConnectionEnabled()};
         Mount m(tire);
+        rates(id, 7, *tire);
+        std::printf("%d,10,0", id);
+        put(tire->GetMass());
+        put(tire->GetCOMFrame().GetPos());
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+                put(tire->GetInertia()(i, j));
+        std::printf("\n");
+        for (int record : {8, 9}) {
+            auto other = make(id);
+            Mount other_mount(other, record == 8 ? 0.1 : 0.);
+            rates(id, record, *other);
+        }
         auto mat = tire->GetContactMaterial();
         auto cloud = std::dynamic_pointer_cast<ChContactSurfaceNodeCloud>(tire->GetContactSurface());
         std::printf("%d,0,0", id);
@@ -238,4 +275,6 @@ read -r -a arch <<< "${GEN_ARCH_FLAGS-$march -D_ENABLE_EXTENDED_ALIGNED_STORAGE}
 "${CXX:-$compiler}" -std=c++17 -O1 -DNDEBUG -fno-access-control -DEIGEN_DONT_PARALLELIZE "${arch[@]}" -I"$tmp" -I"$root/src" \
     -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$tmp/main.cpp" -L"$build/lib" \
     -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/links"
-"$tmp/links" "$root" | grep '^[0-9]' > "$out/links.csv"
+"$tmp/links" "$root" | grep '^[0-9]' > "$tmp/all.csv"
+awk -F, '$2 < 7' "$tmp/all.csv" > "$out/links.csv"
+awk -F, '$2 == 3 || $2 == 5 || $2 >= 7' "$tmp/all.csv" > "$out/mounts.csv"

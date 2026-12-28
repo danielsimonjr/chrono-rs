@@ -1,0 +1,50 @@
+name: C++ GPS route regressions
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/gps-routes.yml'
+      - 'src/chrono/core/ChBezierCurve.*'
+      - 'src/chrono_synchrono/utils/SynGPSTools.*'
+      - 'src/tests/rust/synchrono-gps.sh'
+      - 'rust/tests/synchrono-gps.csv'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gps-routes-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  routes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Configure Chrono headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libeigen3-dev
+          cmake -S . -B "$RUNNER_TEMP/cpp" -DBUILD_DEMOS=OFF -DBUILD_TESTING=OFF \
+            -DCH_ENABLE_MODULE_VEHICLE=ON -DCH_USE_SIMD=OFF -DEIGEN3_INCLUDE_DIR=/usr/include/eigen3
+      - name: Check routes with and without assertions
+        env:
+          EIGEN3_INCLUDE_DIR: /usr/include/eigen3
+        run: bash src/tests/rust/synchrono-gps.sh "$RUNNER_TEMP/cpp" "$RUNNER_TEMP/gps"
+      - name: Compare freshly compiled C++ results with the Rust and Wasm fixture
+        run: |
+          python3 - "$RUNNER_TEMP/gps/synchrono-gps.csv" <<'PY'
+          import csv, math, sys
+          with open(sys.argv[1]) as run, open('rust/tests/synchrono-gps.csv') as fixture:
+              for i, (actual, expected) in enumerate(zip(csv.reader(run), csv.reader(fixture), strict=True), 1):
+                  if actual[0] != expected[0]:
+                      raise ValueError(f"Record {i} has a different kind")
+                  # Match the integration tests' tolerances. Counts and flags are exact.
+                  rel, absolute = {'curve': (0, 1e-11), 'point': (1e-11, 1e-11),
+                                   'crossing': (0, 1e-5)}.get(actual[0], (0, 0))
+                  for a, b in zip(actual[1:], expected[1:], strict=True):
+                      if not math.isclose(float(a), float(b), rel_tol=rel, abs_tol=absolute):
+                          raise ValueError(f"Record {i} differs: {actual} vs {expected}")
+          PY

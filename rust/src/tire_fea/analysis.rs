@@ -9,7 +9,9 @@
 //! nodes, then the curvature force (N m²) of the 8-node ones, or force and
 //! torque (N m) of the Reissner nodes.
 
-use super::{Error, LayerMaterial, NodeKind, Region, Shell, TireElement, TireMesh, TireNode};
+use super::{
+    Error, LayerMaterial, NodeKind, Region, Shell, TireElement, TireMesh, TireNode, WheelFrame,
+};
 use crate::fea::step::{pressure_load, PressureShell};
 use crate::hexa;
 use crate::math::Vec3;
@@ -18,9 +20,9 @@ use crate::shell_ancf_3833::{self, Method};
 use crate::shell_reissner::{self, Layer as ReissnerLayer, Node as ReissnerNode};
 use std::f64::consts::PI;
 
-/// Result of `ChMesh::ComputeMassProperties`: the mass (kg), the centre of
-/// mass (m) and the inertia tensor about the origin of the absolute frame
-/// (kg m²), with the lumped node masses and the mass of every element.
+/// Mass (kg), centre of mass (m), inertia (kg m²) and lumped masses.
+/// [`mass_properties`] reports the world centre and inertia about the world origin.
+/// [`wheel_mass_properties`] reports the wheel-local centre and centroidal inertia.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MassProperties {
     pub mass: f64,
@@ -320,6 +322,36 @@ pub fn mass_properties(mesh: &TireMesh, compiled_quirks: bool) -> Result<MassPro
         node_masses,
         element_masses,
     })
+}
+
+/// `ChFEATire::UpdateInertiaProperties` for the current mesh. The wheel centre
+/// lies at the signed `offset` along the spindle Y axis. As in [`mass_properties`],
+/// `compiled_quirks` selects the compiled element lumping, including zero mass
+/// for Reissner shells. A massless tire has zero local centre.
+pub fn wheel_mass_properties(
+    mesh: &TireMesh,
+    frame: &WheelFrame,
+    offset: f64,
+    compiled_quirks: bool,
+) -> Result<MassProperties, Error> {
+    if !frame.is_valid() || !offset.is_finite() {
+        return Err(Error::InvalidInput);
+    }
+    let mut mp = mass_properties(mesh, compiled_quirks)?;
+    if mp.mass != 0. {
+        let center = mp.com;
+        mp.com = frame.local(center - frame.point(Vec3::Y * offset));
+        // Remove the parallel-axis contribution, then rotate the tensor to tire axes.
+        let axes = [Vec3::X, Vec3::Y, Vec3::Z].map(|v| frame.direction(v));
+        let rows = mp.inertia.map(|[x, y, z]| Vec3::new(x, y, z));
+        mp.inertia = axes.map(|u| {
+            axes.map(|v| {
+                let jv = Vec3::new(rows[0].dot(v), rows[1].dot(v), rows[2].dot(v));
+                u.dot(jv) - mp.mass * center.cross(u).dot(center.cross(v))
+            })
+        });
+    }
+    Ok(mp)
 }
 
 /// The element connectivity of a mesh: node indices in range, four nodes

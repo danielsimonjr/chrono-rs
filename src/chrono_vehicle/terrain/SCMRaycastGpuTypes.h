@@ -34,6 +34,7 @@ struct RaycastVertex {
 struct RaycastFace {
     int32_t i0, i1, i2;
     int32_t body_slot;
+    double radius = 0;  ///< Swept radius of the shape owning this face, excluding the body envelope.
 };
 
 /// Per-body absolute world transform (position + row-major 3x3 rotation), one per body_slot.
@@ -48,7 +49,7 @@ struct RaycastBodyTransform {
     double bx1, by1, bz1;
 };
 
-/// Per-body margin (collision envelope + swept-sphere radius), one per body_slot.
+/// Per-body margin (collision envelope), one per body_slot.
 /// Applied to the winning hit's point along its (outward-oriented) triangle normal.
 struct RaycastBodyMargin {
     double margin;

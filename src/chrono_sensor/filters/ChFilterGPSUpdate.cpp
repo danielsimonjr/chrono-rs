@@ -46,7 +46,7 @@ CH_SENSOR_API void ChFilterGPSUpdate::Apply() {
     m_bufferOut->Buffer[0].Altitude = coords.z();
     m_bufferOut->Buffer[0].Time = ch_time;
     m_bufferOut->LaunchedCount = m_GPSSensor->GetNumLaunches();
-    m_bufferOut->TimeStamp = last_ch_time;
+    m_bufferOut->TimeStamp = ch_time;
 }
 
 CH_SENSOR_API void ChFilterGPSUpdate::Initialize(std::shared_ptr<ChSensor> pSensor,

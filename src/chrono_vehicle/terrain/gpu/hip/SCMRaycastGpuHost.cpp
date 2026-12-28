@@ -153,7 +153,7 @@ struct ScmRaycastGpuContext {
     std::size_t cap_queries_f = 0;
     std::size_t cap_results_f = 0;
 
-    // Faces (indices + body_slot) are precision-independent -- always int32_t, one shared buffer.
+    // The face indices, slot and swept radius share the RaycastFace layout in both precisions.
     RaycastFace* d_faces = nullptr;
     std::size_t cap_faces = 0;
 
