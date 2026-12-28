@@ -68,13 +68,20 @@ for (const [variant, name] of [[0, "Duro_Vehicle"], [1, "U401_Vehicle"]]) {
     assert.equal(JSON.parse(models.compiledJson(name, true)).Wheelbase, r[7]);
     compare(name, r, sim.world.massProperties().mass, sim.world.state(car.chassis.body).position,
         where(sim.world, [car.front, car.rear]));
-    // The compiled indexes [1, 1] drive the rear axle twice: refused, with the system unchanged.
     const compiled = models.compiledJson(name, true);
-    assert.ok(compiled.includes("\"Suspension Indexes\":[1.0,1.0]"));
     assert.equal(models.compiledJson(name), models.json(name));
+    const rear = sim.addWheeledVehicle(compiled, parts, { position });
+    assert.deepEqual(rear.driven, [1, 1], name);
+    assert.equal(rear.line.differentials.length, 3);
+    for (const id of rear.line.differentials.slice(1))
+        assert.deepEqual(sim.train.phasedPlanetaryState(id).shafts.slice(1), rear.rear.shafts, name);
     const before = sim.checkpoint();
-    assert.throws(() => sim.addWheeledVehicle(compiled, parts, { position }), RangeError);
-    assert.deepEqual(sim.checkpoint(), before);
+    for (const indexes of [[1, 0], [0, 0], [1, 1.5], [1, -1], [2, 2], [1]]) {
+        const bad = JSON.parse(compiled);
+        bad.Driveline["Suspension Indexes"] = indexes;
+        assert.throws(() => sim.addWheeledVehicle(JSON.stringify(bad), parts, { position }), RangeError);
+        assert.deepEqual(sim.checkpoint(), before);
+    }
 }
 assert.throws(() => models.compiledJson("Unknown_Vehicle", true), RangeError);
 assert.throws(() => models.compiledJson("Duro_Vehicle", 1));
@@ -117,9 +124,8 @@ const close = (actual, expected, label) => {
 };
 
 for (const [variant, mass, wheelbase, , , axleCount, ...rest] of vehicles) {
-    // The compiled parts, with the driven axles of the description: the compiled [1, 1] is refused below.
     const name = variants[variant - 5], parts = {};
-    const manifest = models.compiledJson(name, true).replace('"Suspension Indexes":[1.0,1.0]', '"Suspension Indexes":[0.0,1.0]');
+    const manifest = models.compiledJson(name, true);
     const [link, compiled] = [rest.slice(0, 3), rest.slice(3, 5)];
     assert.equal(axleCount, 2);
     for (const [, part] of manifest.matchAll(/Input File":"([^"]+)"/g)) parts[part] = models.json(part);
@@ -134,12 +140,7 @@ for (const [variant, mass, wheelbase, , , axleCount, ...rest] of vehicles) {
     close(own.reduce((sum, b) => sum + b[2], 0), mass, `${name} bodies`);
     world.state(car.steering.link).position.forEach((x, k) => close(x, link[k], `${name} steering link ${k}`));
     const driven = [0, 1].map(i => car.driven[i] ?? -1);
-    if (name.startsWith("UAZBUS_Vehicle")) {
-        assert.deepEqual(compiled, [1, 1]);
-        assert.deepEqual(driven, [0, 1]);
-    } else {
-        assert.deepEqual(driven, compiled, name);
-    }
+    assert.deepEqual(driven, compiled, name);
     const spindles = [car.front.spindles, car.rear.spindles];
     let seen = 0;
     for (const [, axle, wheel, ...p] of wheels.filter(w => w[0] === variant)) {
@@ -166,8 +167,7 @@ for (const [variant, mass, wheelbase, , , axleCount, ...rest] of vehicles) {
 // The rear brakes of UAZBUS_Vehicle: the rear classes (1500 N.m) by default, the front classes
 // (1600 N.m) that UAZBUS_Vehicle.cpp builds with compiledQuirks.
 for (const [quirks, rear] of [[false, 1500], [true, 1600]]) {
-    const manifest = models.compiledJson("UAZBUS_Vehicle", quirks)
-        .replace('"Suspension Indexes":[1.0,1.0]', '"Suspension Indexes":[0.0,1.0]'), parts = {};
+    const manifest = models.compiledJson("UAZBUS_Vehicle", quirks), parts = {};
     for (const [, part] of manifest.matchAll(/Input File":"([^"]+)"/g)) parts[part] = models.json(part);
     const system = await createShaftCoupledSystem(module, [0, 0, 0]);
     const car = system.addWheeledVehicle(manifest, parts, { position: [0, 0, 0] });
@@ -176,16 +176,6 @@ for (const [quirks, rear] of [[false, 1500], [true, 1600]]) {
         return system.world.brakeState(id).capacity;
     });
     assert.deepEqual(capacity, [1600, 1600, rear, rear]);
-}
-// The compiled driven axles of UAZBUS_Vehicle drive the rear axle twice: refused, with the system unchanged.
-{
-    const manifest = models.compiledJson("UAZBUS_Vehicle", true), parts = {};
-    assert.ok(manifest.includes('"Suspension Indexes":[1.0,1.0]'));
-    for (const [, part] of manifest.matchAll(/Input File":"([^"]+)"/g)) parts[part] = models.json(part);
-    const system = await createShaftCoupledSystem(module, [0, 0, 0]);
-    const before = system.checkpoint();
-    assert.throws(() => system.addWheeledVehicle(manifest, parts, { position: [0, 0, 0] }), RangeError);
-    assert.deepEqual(system.checkpoint(), before);
 }
 assert.equal(models.compiledJson("CityBus_Vehicle", true), models.json("CityBus_Vehicle"));
 // mrole_VehicleReduced: GetWheelbase gives 4.225 m (compiled), the axles are 3.378 m apart (default).
@@ -207,13 +197,59 @@ assert.throws(() => models.compiledJson("UAZBUS_Vehicle", 1));
     assert.throws(() => system.addWheeledVehicle(manifest, parts, { position: [0, 0, 0] }));
 }
 console.log(`${count} values, largest error ${worst.toExponential(2)}`);
-// models-vehicles-run.csv: the compiled Duro_Vehicle and U401_Vehicle stepped 200 times. Not replayed (the port has no
-// ChWheeledVehicle step); both differentials of the compiled driveline drive the rear axle, the front spindles none.
-const run = (await readFile(new URL("models-vehicles-run.csv", import.meta.url), "utf8"))
-    .trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(run.length, 402);
-for (const r of run) {
-    assert.equal(r.length, 26);
-    assert.deepEqual([r[20], r[21], r[16] - r[17], r[18] - r[19]], [0, 0, 0, 0]);
-    assert.deepEqual([r[22], r[23]], [-r[18], -r[19]]);
+
+// A default smoke replay and the matched 4096-sweep control. The left and
+// right spindle torques use the first matching differential, as in
+// ChShaftsDriveline4WD::GetSpindleTorque. Both locking clutches are open.
+const limits = (await readFile(new URL("support/models-vehicles-run.tsv", import.meta.url), "utf8"))
+    .trim().split("\n").slice(1).map(line => line.split(/\s+/));
+assert.equal(limits.length, 25);
+for (const [sweeps, file] of [[150, "models-vehicles-run.csv"], [4096, "models-vehicles-run-converged.csv"]]) {
+    const table = (await readFile(new URL(file, import.meta.url), "utf8"))
+        .trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(table.length, 402);
+    for (const [variant, name, omittedMass] of [[0, "Duro", 90], [1, "U401", 30]]) {
+        const sim = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+        const { world, train } = sim;
+        world.setJointSolver("chrono-bb");
+        world.setBbContactSettings({ maxIterations: sweeps });
+        world.setMaxPenetrationRecoverySpeed(0.6);
+        world.resetWheelTerrain(0, Math.fround(0.9));
+        const options = { tire: "tmeasy", position: [0, 0, 0.5], compiledQuirks: true, brake: "shafts" };
+        if (variant === 0) Object.assign(options, { engine: "shafts", transmission: "automaticShafts" });
+        const car = sim.addVehicleModel(name, options);
+        world.setCompiledQuirks({ revoluteSphericalJacobian: true });
+        const peak = Array(25).fill(0), at = peak.slice();
+        // The two shaft differentials follow the central planetary and locking clutches.
+        const boxes = [2, 4].map(link => train.phasedPlanetaryState(link).shafts);
+        for (const shafts of boxes) assert.deepEqual(shafts.slice(1), [2, 3], name + " rear shafts");
+        for (let i = 0; i <= 200; ++i) {
+            const s = car.state();
+            const carriers = boxes.map(([id]) => train.state(id).speed);
+            const reactions = [2, 4].map(link => i ? train.planetaryTorques(link) : [0, 0, 0]);
+            const spindle = [0, 1].flatMap(axle => {
+                const k = boxes.findIndex(shafts => shafts[1] === 2 * axle);
+                return k < 0 ? [0, 0] : reactions[k].slice(1).map(t => -t);
+            });
+            const actual = [i, i*1e-3, ...s.position, ...s.rotation, s.speed, ...s.spindleOmegas, s.driveshaftSpeed,
+                ...carriers, ...reactions.map(t => t[1]), ...spindle, s.engineSpeed, s.mass - omittedMass];
+            const expected = table[201 * variant + i];
+            assert.equal(expected.length, 26);
+            assert.deepEqual(expected.slice(0, 2), [variant, i]);
+            for (const r of [expected.slice(1), actual]) {
+                assert.deepEqual([r[19], r[20], r[15] - r[16], r[17] - r[18]], [0, 0, 0, 0]);
+                assert.ok(r[21] === -r[17] && r[22] === -r[18]);
+            }
+            for (const [k, [quantity, smoke, converged]] of limits.entries()) {
+                const delta = Math.abs(actual[k] - expected[k + 1]);
+                const limit = Number(sweeps === 150 ? smoke : converged);
+                assert.ok(delta <= limit, `${name} ${sweeps} sweeps step ${i} ${quantity} error ${delta} exceeds ${limit}`);
+                if (delta > peak[k]) [peak[k], at[k]] = [delta, i];
+            }
+            if (i === 200) break;
+            car.synchronize({ throttle: i >= 50 ? 1 : 0, steering: i >= 120 ? 0.5 : 0 });
+            car.advance(1e-3);
+        }
+        console.log(name, sweeps, peak.map((v, j) => v.toExponential(3) + "@" + at[j]).join(" "));
+    }
 }
