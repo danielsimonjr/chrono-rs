@@ -44493,7 +44493,8 @@ export async function createShaftGearChain(source, options) {
 // CreateSystem and Populate). Resolve exact filenames in memory. Each step consumes the
 // configured fixed interval. A part that cannot be built throws a RangeError that
 // names it. `options.compiledQuirks` builds and steps as the compiled C++ does (initial
-// velocities of the COM frame, silent fallbacks, the load lag) instead of as documented.
+// velocities of the COM frame, silent fallbacks, the load lag, cached lock Jacobians
+// and PSOR's HHT mass scaling). A terminated Newton step throws and leaves state unchanged.
 export async function parseMbsYaml(source, scene, catalog, options = {}) {
     const quirks = options?.compiledQuirks ?? false;
     check(typeof quirks === "boolean");
@@ -44572,8 +44573,35 @@ export async function parseMbsYaml(source, scene, catalog, options = {}) {
         setCompiledQuirks(on) {
             check(typeof on === "boolean" && wasm.mbs_yaml_set_compiled_quirks(on));
         },
+        // Read the installed method, Newton settings (when applicable) and latest solve counts.
+        integrator() {
+            const data = geometryResult(wasm, wasm.mbs_yaml_integrator());
+            check(data.length === 1 || data.length === 11);
+            const [id, alpha, maxIterations, relativeTolerance, stateTolerance, multiplierTolerance,
+                modified, control, iterations, setups, solves] = data;
+            const type = timestepperTypes[id];
+            if (data.length === 1) return { type };
+            const counts = { iterations, setups, solves };
+            if (type === "EULER_IMPLICIT_PROJECTED") return { type, counts };
+            const hht = type === "HHT" ? { alpha, modifiedNewton: !!modified, stepControl: !!control } : {};
+            return { type, counts, maxIterations, relativeTolerance, stateTolerance, multiplierTolerance, ...hht };
+        },
+        // Joint gaps and reaction multipliers in scalar equation order.
+        constraintState() {
+            const data = geometryResult(wasm, wasm.mbs_yaml_constraint_state());
+            const n = data[0];
+            check(data.length === 1 + 2 * n);
+            return { gaps: Array.from(data.subarray(1, 1 + n)), reactions: Array.from(data.subarray(1 + n)) };
+        },
         state: () => snapshot(wasm.mbs_yaml_state()),
-        step: () => snapshot(wasm.mbs_yaml_step()),
+        step() {
+            const size = wasm.mbs_yaml_step();
+            if (!size) {
+                const [id] = geometryResult(wasm, wasm.mbs_yaml_integrator());
+                throw new RangeError(`integrator ${timestepperTypes[id]} step failed (end time, invalid input or solver non-convergence)`);
+            }
+            return snapshot(size);
+        },
     };
 }
 

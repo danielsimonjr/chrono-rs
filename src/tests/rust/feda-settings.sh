@@ -21,7 +21,11 @@ run_feda() {
         -DCH_API_COMPILE_MODELS -I"$tree/src" -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" \
         -I"$build" -isystem "$eigen" "$here/feda-settings.cpp" "$tree"/src/chrono_models/vehicle/feda/*.cpp \
         -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/probe"
-    "$tmp/probe" "$root/data/vehicle" "$mode" "$out/$mode.csv"
+    local extra=()
+    if [[ $mode == current ]]; then
+        extra+=("$out/models-feda-rolling.csv")
+    fi
+    "$tmp/probe" "$root/data/vehicle" "$mode" "$out/$mode.csv" "${extra[@]}"
     awk -F, '$1 == "tire" && NF == 7 {tires++} $1 == "spring" && NF == 12 {springs++}
         END {exit tires != 96 || springs != 20 || NR != 116}' "$out/$mode.csv"
 }
@@ -29,3 +33,4 @@ if [[ -n ${3:-} ]]; then
     run_feda archived "$(realpath "$3")"
 fi
 run_feda current "$root"
+awk -F, 'NF != 14 || $1 != NR - 1 {bad=1} END {exit bad || NR != 101}' "$out/models-feda-rolling.csv"
