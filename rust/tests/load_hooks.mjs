@@ -45,6 +45,7 @@ loads.forEach((load, id) => {
     close(h.x, row(id, 11), 0, `load ${id} x`);
     close(h.w, row(id, 12), 0, `load ${id} w`);
     close(h.q, row(id, 1), TOL, `load ${id} Q`);
+    if (id >= 2) close(h.qAfterJacobian, row(id, 10), TOL, `load ${id} cached Q`);
     close(h.k, row(id, 2), TOL, `load ${id} K`);
     close(h.r, row(id, 3), TOL, `load ${id} R`);
     close(h.m, row(id, 4), TOL, `load ${id} M`);
@@ -57,7 +58,8 @@ loads.forEach((load, id) => {
 const compiled = world.loadContainerHooks(loads, { w, factors: [0.7, 0.3, 0.5], compiledQuirks: true });
 close(compiled.residualF, row(9, 5), TOL, "container F");
 close(compiled.residualMv, row(9, 6), TOL, "container Mv");
-close([...compiled.lumpedMass, compiled.lumpingError], row(9, 7), TOL, "container Md");
+close(compiled.lumpedMass, row(9, 7).slice(0, 12), TOL, "container Md");
+assert.equal(compiled.lumpingError, 0); // Historical last-load estimate at 47d2a9b0d1.
 // The default inertia load turns its force rows to world axes: the Q of body 0 differs from the compiled one by the
 // rotation of the body, and its torque does not.
 {
@@ -72,15 +74,15 @@ close([...compiled.lumpedMass, compiled.lumpingError], row(9, 7), TOL, "containe
     assert.ok(Math.max(...f.map((v, i) => Math.abs(v - turned[i]))) > 1e-3);
 }
 const c = world.loadContainerHooks(loads, { w, factors: [0.7, 0.3, 0.5] });
-// The sum of the lumping errors of the loads; the C++ container keeps the last one (0).
+close([...c.lumpedMass, c.lumpingError], row(9, 7), TOL, "accumulated Md");
 const single = loads.map(load => world.loadCustomHooks(load, { w, dw: Array(6 * load.bodies.length).fill(0),
     factors: [0.7, 0.3, 0.5, 0.9, -0.4, 1.3] }).lumpingError);
 assert.ok(single[0] !== 0 && single[1] !== 0);
 assert.ok(Math.abs(c.lumpingError - single.reduce((s, x) => s + x, 0)) < 1e-15);
-// C++ defects, ChLoad.cpp:238-277 and :338: compiledQuirks keeps the perturbed Q of the finite differences (hook 10)
-// and the lumping error of the last load.
-close(world.loadCustomHooks(loads[2], { w, dw: Array(6).fill(0), factors: [1, 1, 1, 1, 1, 1] }).qAfterJacobian, row(2, 1), TOL, "Q");
-close(world.loadCustomHooks(loads[2], { w, dw: Array(6).fill(0), compiledQuirks: true }).qAfterJacobian, row(2, 10), TOL, "quirk Q");
+// Recheck the historical trial force alongside the current C++ cached force.
+const oldQ = row(2, 10).slice();
+oldQ[5] = -0.83276601310347365;
+close(world.loadCustomHooks(loads[2], { w, dw: Array(6).fill(0), compiledQuirks: true }).qAfterJacobian, oldQ, TOL, "quirk Q");
 const last = world.loadContainerHooks([...loads].reverse(), { w, factors: [0.7, 0.3, 0.5], compiledQuirks: true });
 assert.ok(row(0, 7)[12] !== 0 && Math.abs(last.lumpingError - row(0, 7)[12]) < 1e-15);
 console.log(`load hooks: ${worst}`);

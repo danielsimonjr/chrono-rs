@@ -142,12 +142,12 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 24 | 5610 | 28100 | 99.9% |
-| Rust items | 9 | 5615 | 28110 | 99.97% |
-| JavaScript items | 9 | 5646 | 28079 | 99.97% |
-| Tests | 24 | 5642 | 28068 | 99.9% |
+| Entries | 24 | 5611 | 28100 | 99.9% |
+| Rust items | 9 | 5616 | 28110 | 99.97% |
+| JavaScript items | 9 | 5647 | 28079 | 99.97% |
+| Tests | 24 | 5643 | 28068 | 99.9% |
 
-The 1607 audits have 33734 entries.
+The 1607 audits have 33735 entries.
 Individual audits cover 1506 headers and 100 CUDA files. Embedded library folder audits: 1.
 <!-- audits:end -->
 
@@ -1217,7 +1217,7 @@ adjustment. These comparisons used CPU Cycles in Blender 4.3.2.
 | [core-loaders](tests/core-loaders.csv) | 712 × 5/8/9/11/12/14/15/17/18/20/21/24/26/32/33/38/50/56/59/62/66/71/78/79/82/83/89/100/104/133/146/227/578 | ChLoad with the loaders of ChLoaderU.h, ChLoaderUV.h and ChLoaderUVW.h (distributed with 1 to 10 points, atomic, ChLoaderForceOnSurface, ChLoaderGravity) on an ANCF cable, a hexahedron and its faces, a tetrahedron and its faces, a BST shell, two kinds of nodes and two bodies: Q at two states, the counts and blocks, K and R by differences, the residual and mass hooks, the KRM block and the increment, also behind fixed nodes; the triangle prism as compiled and with its thickness points; two custom loads with a mass matrix behind an inactive block | [Rust](tests/core_loaders.rs) · [Wasm](tests/core_loaders.mjs) | [Generator](../src/tests/rust/core-loaders.sh) |
 | [core-node-loads](tests/core-node-loads.csv) | 80 × 8/11/22/25/34/35/38/41/49/55/60/70/119/277 | The load objects of ChLoadsNodeXYZ.h on ChNodeFEAxyz and ChBody: ChLoadNodeXYZ with its loader and Clone, ChLoadNodeXYZForceAbs with four modulations, the spring and bushing classes between two nodes and between a node and a body, and classes derived from ChLoadNodeXYZForce, ChLoadNodeXYZNodeXYZ and ChLoadNodeXYZBody, plain and stiff, with fixed participants, on a ChNodeFEAxyzD and with the default and an own application frame: Q and GetForce after Update and at the state, the frames, K and R by differences, the KRM block and the residual | [Rust](tests/core_node_loads.rs) · [Wasm](tests/core_node_loads.mjs) | [Generator](../src/tests/rust/core-node-loads.sh) |
 | [core-load-modulation](tests/core-load-modulation.csv) | 31 × 50 | SetModulationFunction of ChLoadBodyForce, ChLoadBodyTorque and ChLoadBodyBodyTorque with a ChFunctionPoly345, a ChFunctionInterp, a product of a sine and a ramp and a ChFunctionRepeat set between two steps, and on a fixed body: GetForce, GetTorque and the motion of three bodies over 30 steps | [Rust](tests/core_load_modulation.rs) · [Wasm](tests/core_load_modulation.mjs) | [Generator](../src/tests/rust/core-load-modulation.sh) |
-| [load-hooks](tests/load-hooks.csv) | 59 × 4/7/9/10/11/15/16/17/39/147 | The hooks of ChLoadCustom, ChLoadCustomMultiple, ChLoadBodyInertia and ChLoadContainer and the ChLoadable of ChBody at one state of a ChSystemNSC with two free bodies and a fixed one: Q, K, R, M (analytic and finite-difference), the residual, Mv, Md and the lumping error, the KRM block and the state increment of an added inertia on a free and on a fixed body, a stiff spring on one body and a spring-damper between two | [Rust](tests/load_hooks.rs) · [Wasm](tests/load_hooks.mjs) | [Generator](../src/tests/rust/load-hooks.sh) |
+| [load-hooks](tests/load-hooks.csv) | 59 × 4/7/9/10/11/15/16/17/39/147 | The hooks of ChLoadCustom, ChLoadCustomMultiple, ChLoadBodyInertia and ChLoadContainer and the ChLoadable of ChBody at one state of a ChSystemNSC with two free bodies and a fixed one: Q, K, R, M (analytic and finite-difference), the residual, Mv, Md and the lumping error, the KRM block and the state increment of an added inertia on a free and on a fixed body, a stiff spring on one body and a spring-damper between two. The regenerated C++ rows check the unperturbed force and accumulated error. Separate compatibility checks retain the behavior at 47d2a9b0d1 (#486, #488, #490, #496) | [Rust](tests/load_hooks.rs) · [Wasm](tests/load_hooks.mjs) | [Generator](../src/tests/rust/load-hooks.sh) |
 | [mesh-channel-split](tests/mesh-channel-split.csv) | 10 × 90/106/107/112/126/152/258/387/420/648 | Edge subdivision and marked refinement with corner attributes and seams | [Rust](tests/mesh_channel_split.rs) · [Wasm](tests/mesh_channel_split.mjs) | [Generator](../src/tests/rust/mesh-channel-split.sh) |
 | [mesh-repair](tests/mesh-repair.csv) | 7 × 65/71/100/112/130/216 | Weld maps, collapsed and repeated faces and component winding corrections | [Rust](tests/mesh_repair.rs) · [Wasm](tests/mesh_repair.mjs) | [Generator](../src/tests/rust/mesh-repair.sh) |
 | [static-relaxing](tests/static-relaxing.csv) | 300 × 41 | Rest resets, retained reactions and time rewind through dynamic relaxation | [Rust](tests/static_relaxing.rs) · [Wasm](tests/static_relaxing.mjs) | [Generator](../src/tests/rust/slider-assembly.sh) |
