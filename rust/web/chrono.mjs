@@ -34898,7 +34898,7 @@ export async function createMulticoreCompact(source) {
 }
 
 // Packed XYZW or quaternion WXYZ, with the same arithmetic for both.
-// compiledQuirks selects simd_non.h subtraction and half-away rounding.
+// compiledQuirks selects legacy scalar subtraction, half-away rounding and length clamping.
 export async function createMulticoreVectors(source, { precision = "f64", compiledQuirks = false } = {}) {
     check((precision === "f32" || precision === "f64") && typeof compiledQuirks === "boolean");
     const wasm = await instantiate(source);
