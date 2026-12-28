@@ -47,7 +47,7 @@ const fs = require("node:fs");
         await page.waitForFunction(() => parseFloat(document.querySelector("#time").value) > 0.23);
         await page.getByText("Pause").click();
         await page.getByText("Reset").click();
-        await page.getByText("0.000 s").waitFor();
+        await time.filter({hasText: /^0\.000 s$/}).waitFor();
         await page.setViewportSize({width: 375, height: 760});
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375);
         await page.getByText("Step 1 ms").click();
