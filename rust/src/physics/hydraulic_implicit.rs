@@ -359,6 +359,7 @@ impl System {
         self.trial_contact_reactions.clear();
         self.contact_meter = self.trial_contact_work(dt)?;
         self.applied = Some(Applied::start(&self.bodies, self.gravity, false));
+        self.previous_nsc_contact = false;
         self.contact_reports.clear();
         self.contact_loads.clear();
         self.contact_moments.clear();
