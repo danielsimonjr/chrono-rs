@@ -1,11 +1,14 @@
 set(TESTS
     utest_VEH_destructors
     utest_VEH_tire_contact
-    utest_VEH_fea_tires
     utest_VEH_scm_backend
     utest_VEH_scm
     utest_VEH_scm_gpu_fallback
 )
+
+if(CH_ENABLE_MODULE_FEA)
+    list(APPEND TESTS utest_VEH_fea_tires)
+endif()
 
 set(UTILS
    ../ut_utils.h)

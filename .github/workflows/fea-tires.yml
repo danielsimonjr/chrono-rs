@@ -4,16 +4,27 @@ on:
     paths:
       - '.github/workflows/fea-tires.yml'
       - 'src/chrono/fea/ChMeshFileLoader.*'
+      - 'src/chrono/fea/ChMesh.*'
+      - 'src/chrono/physics/ChMassProperties.*'
+      - 'src/chrono_vehicle/ChPart.*'
+      - 'src/chrono_vehicle/utils/ChVehicleUtilsJSON.*'
+      - 'src/chrono_vehicle/wheeled_vehicle/ChSpindle.*'
       - 'src/chrono_vehicle/wheeled_vehicle/ChWheel.*'
-      - 'src/chrono_vehicle/wheeled_vehicle/tire/*FEATire.*'
-      - 'src/chrono_vehicle/wheeled_vehicle/tire/*ToroidalTire.*'
-      - 'data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp'
-      - 'data/vehicle/hmmwv/tire/HMMWV_SolidFEATire.json'
+      - 'src/chrono_vehicle/wheeled_vehicle/ChTire.*'
+      - 'src/chrono_vehicle/wheeled_vehicle/tire/**'
+      - 'src/chrono_vehicle/wheeled_vehicle/wheel/**'
+      - 'data/vehicle/**/tire/**'
+      - 'data/vehicle/**/wheel/**'
+      - 'src/tests/unit_tests/vehicle/CMakeLists.txt'
       - 'src/tests/unit_tests/vehicle/utest_VEH_fea_tires.cpp'
+      - 'src/tests/rust/tire-fea.sh'
       - 'src/tests/rust/tire-fea-links.sh'
+      - 'rust/tests/tire-fea-links.csv'
+      - 'rust/src/wasm/tire_fea.rs'
       - 'rust/tests/tire-fea-mounts.csv'
       - 'rust/tests/tire_fea.*'
       - 'rust/tests/solid_tire.*'
+      - 'rust/src/tire_fea.rs'
       - 'rust/src/tire_fea/**'
   workflow_dispatch:
 
@@ -68,10 +79,10 @@ jobs:
 
           baseline = table("rust/tests/tire-fea-mounts.csv")
           current = table(sys.argv[1])
-          assert len(baseline) == len(current) == 1653
+          assert len(baseline) == len(current) == 1658
           for i, (a, b) in enumerate(zip(baseline, current), 1):
               assert a[:3] == b[:3] and len(a) == len(b), i
               for j, (old, new) in enumerate(zip(a, b)):
-                  tol = 1e-10 if a[1] == 5 else 1e-12
+                  tol = 1e-10 if a[1] in (5, 10) else 1e-12
                   assert math.isclose(new, old, rel_tol=0, abs_tol=tol), (i, j, old, new)
           PY

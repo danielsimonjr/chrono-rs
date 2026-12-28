@@ -127,7 +127,7 @@ pub struct TireAssembly {
 }
 
 impl WheelFrame {
-    fn local(&self, v: Vec3) -> Vec3 {
+    pub(super) fn local(&self, v: Vec3) -> Vec3 {
         let axes = [Vec3::X, Vec3::Y, Vec3::Z].map(|e| self.direction(e));
         Vec3::new(axes[0].dot(v), axes[1].dot(v), axes[2].dot(v))
     }
@@ -273,9 +273,8 @@ impl TireMesh {
 /// wheel at the wheel centre `offset` m along the spindle Y axis. A reaction
 /// is the force in N and moment in N·m on the wheel at the attachment point;
 /// the force of an ANCF link is in wheel axes, its moment and both of a fixed
-/// link in the axes of the link rotation. The moments are about the spindle
-/// centre while the reported point is the wheel centre, as in C++. Returns
-/// None when the counts differ or a value is not finite.
+/// link in the axes of the link rotation. The reported moment is about the
+/// wheel centre. Returns None when the counts differ or a value is not finite.
 pub fn rim_force(
     connections: &[RimConnection],
     reactions: &[[Vec3; 2]],
@@ -297,7 +296,7 @@ pub fn rim_force(
             frame.direction(force)
         };
         total.force += force;
-        total.moment += frame.direction(c.point).cross(force) + turned(moment);
+        total.moment += frame.direction(c.point - Vec3::Y * offset).cross(force) + turned(moment);
     }
     let finite = [total.point, total.force, total.moment]
         .iter()

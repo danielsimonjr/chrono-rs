@@ -182,12 +182,22 @@ tables give the next acceptance check for each area.
 
 ### Moving tire mounts and solid tires
 
-The original C++ revision `47d2a9b0d1` failed six [vehicle tests](../src/tests/unit_tests/vehicle/utest_VEH_fea_tires.cpp).
+The original C++ revision `47d2a9b0d1` failed six of the original seven [vehicle tests](../src/tests/unit_tests/vehicle/utest_VEH_fea_tires.cpp).
 Its generic Abaqus importer passed the named-set control. At `b4c80bdf11`,
 both toroidal families use the signed moving wheel frame and transport
 their directors. The initial velocity error at zero offset fell from
 4.528 m/s to less than 2 × 10⁻¹⁵ m/s. The explicit port compatibility
 option preserves the historical zero rates and spindle-centered mounts.
+
+The current C++ suite also checks mass aggregation and moments at the
+wheel center. The two additional tests passed with a translated, rotated
+spindle. `ChMesh` reports inertia about the world origin. The tire removes
+the parallel-axis contribution and rotates the centroidal tensor into
+wheel axes before `ChPart` aggregates it. Five fresh rows compare the
+local centers and tensors with Rust and Wasm using C++ element lumping.
+Reissner lumping still gives zero mass in that mode. The signed wheel
+offset enters the moment about the spindle once, through the reported
+application point. The historical fixture retains its spindle moments.
 
 | C++ maximum absolute residual | ANCF | Reissner |
 | --- | ---: | ---: |
@@ -209,7 +219,7 @@ The [CI recipe](../.github/workflows/fea-tires.yml) builds the shared
 vehicle and FEA modules and runs the native tests. Local checks used
 GCC 14.2, C++17, `-O0 -DNDEBUG -march=native -fopenmp` with one thread,
 the shared C++ core and the wheel and tire translation units. Recreate
-the [1,653 mount rows](tests/tire-fea-mounts.csv) with
+the [1,658 mount rows](tests/tire-fea-mounts.csv) with
 `bash src/tests/rust/tire-fea-links.sh BUILD OUT`. Run
 `cargo test --test tire_fea --test solid_tire` and the two corresponding
 `.mjs` tests with the Wasm binary path as their first argument.
@@ -564,7 +574,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [direct-diagnostics](tests/direct-diagnostics.csv) | 4 × 17/21/993 | Direct solve diagnostics, rank loss and factor reuse on two wheel snapshots | [Rust](tests/direct_diagnostics.rs) · [Wasm](tests/direct_diagnostics.mjs) | [Generator](../src/tests/rust/direct-diagnostics.sh) |
 | [multicore-contact](tests/multicore-contact.csv) | 24 × 175/279/435 | Sliding, spinning and cohesive impulse projection on supplied contacts | [Rust](tests/multicore_contact.rs) · [Wasm](tests/multicore_contact.mjs) | [Generator](../src/tests/rust/multicore-contact.sh) |
 | [tire-sweep](tests/tire-sweep.csv) | 513 × 21 | Single-point, four-point and envelope tire geometry through terrain transitions | [Rust](tests/tire_sweep.rs) · [Wasm](tests/tire_sweep.mjs) | [Generator](../src/tests/rust/tire-sweep.sh) |
-| [tire-fea-mounts](tests/tire-fea-mounts.csv) | 1653 × 11/12/15 | Five FEA tires at three signed offsets. Node positions and velocities, slope rates or angular velocities, rim anchors and reaction moments | [Rust](tests/tire_fea.rs) · [Wasm](tests/tire_fea.mjs) | [Generator](../src/tests/rust/tire-fea-links.sh) |
+| [tire-fea-mounts](tests/tire-fea-mounts.csv) | 1658 × 11/12/15/16 | Five FEA tires at three signed offsets. Node positions and velocities, slope rates or angular velocities, rim anchors, moments at the wheel center, local centers of mass and centroidal inertia | [Rust](tests/tire_fea.rs) · [Wasm](tests/tire_fea.mjs) | [Generator](../src/tests/rust/tire-fea-links.sh) |
 | [tire-fea-links](tests/tire-fea-links.csv) | 2026 × 6/8/9/11/12/15/21 | Historical ChFEATire::Initialize at `47d2a9b0d1` with five spindle-centered tires. Covers the default switches, pressure, contact material and node cloud, the triangles of GetSurfaceMesh and of a TRIANGLE_MESH contact surface, the rim connections with their constraint violations after a motion, and ReportTireForce for set reactions | [Rust](tests/tire_fea.rs) · [Wasm](tests/tire_fea.mjs) | [Generator](../src/tests/rust/tire-fea-links.sh) |
 | [tire-fea](tests/tire-fea.csv) | 5315 × 4/7/9/11/12/13/15/16/19/21/22/23/26 | Historical C++ `47d2a9b0d1`. ANCFTire (4 and 8 nodes), ReissnerTire with lugs, ANCFToroidalTire, ReissnerToroidalTire and the HMMWV ANCF, ANCF4 lumped and Reissner classes in a rotated, moving wheel frame: node states, element layers, rim nodes, lug links, mass and inertia, pressure loads and internal forces at a perturbed state | [Rust](tests/tire_fea.rs) · [Wasm](tests/tire_fea.mjs) | [Generator](../src/tests/rust/tire-fea.sh) |
 | [tire-estimate-inertia](tests/tire-estimate-inertia.csv) | 48 × 8 | Static ChTire::EstimateInertia for twelve passenger, truck and small tires with thickness factors 1, 2, 2.5 and 3, one heavier than its solid section (compiled mode only); the documented spin inertia is compared where the factor is 2 | [Rust](tests/tire_estimate_inertia.rs) · [Wasm](tests/tire_estimate_inertia.mjs) | [Generator](../src/tests/rust/tire-estimate-inertia.sh) |

@@ -17,7 +17,9 @@
 #   6 those reactions on the wheel in link axes (GetReactionOnBody of the two ANCF links, GetReaction2): force, moment
 # OUT/mounts.csv repeats the anchor and reaction rows 3 and 5 after #406 and records
 # each node's position, velocity and slope derivative or local angular velocity.
-# Codes 7/8/9 are signed offsets +0.1/-0.1/0 m. The original spindle-centered links.csv
+# Codes 7/8/9 are signed offsets +0.1/-0.1/0 m. Record 10 gives mass, tire-local
+# center and row-major centroidal inertia for +0.1 m. Moments in record 5 are
+# taken about the reported wheel center. The original spindle-centered links.csv
 # before #406 is pinned to commit 47d2a9b0d1 in rust/tests/tire-fea-links.csv.
 set -euo pipefail
 build=$(realpath "${1:?Provide shared Chrono build directory}")
@@ -171,6 +173,13 @@ int main(int argc, char** argv) {
         const bool flags[] = {tire->IsPressureEnabled(), tire->IsContactEnabled(), tire->IsRimConnectionEnabled()};
         Mount m(tire);
         rates(id, 7, *tire);
+        std::printf("%d,10,0", id);
+        put(tire->GetMass());
+        put(tire->GetCOMFrame().GetPos());
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+                put(tire->GetInertia()(i, j));
+        std::printf("\n");
         for (int record : {8, 9}) {
             auto other = make(id);
             Mount other_mount(other, record == 8 ? 0.1 : 0.);

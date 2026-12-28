@@ -159,6 +159,70 @@ TEST(FEATires, ReissnerOffsets) {
     CheckOffsets<ReissnerToroidalTire>();
 }
 
+struct MeasuredTire : ANCFToroidalTire {
+    using ANCFToroidalTire::ANCFToroidalTire;
+    using ChPart::AddInertiaProperties;
+};
+
+TEST(FEATires, VehicleAggregationCountsWheelOffsetOnce) {
+    Mount centered(LEFT, 0., false);
+    auto reference = Attach<MeasuredTire>(centered, false);
+    ASSERT_GT(reference->GetMass(), 0.);
+    for (bool moving : {false, true}) {
+        for (auto side : {LEFT, RIGHT}) {
+            Mount mount(side, 0.1, moving);
+            auto tire = Attach<MeasuredTire>(mount, false);
+            EXPECT_LE(tire->GetCOMFrame().GetPos().Length(), 1e-12);
+            EXPECT_LE((tire->GetInertia() - reference->GetInertia()).norm(), 1e-10);
+            EXPECT_LE((tire->GetTireInertia() - reference->GetTireInertia()).Length(), 1e-10);
+
+            double mass;
+            ChVector3d center;
+            ChMatrix33<> world;
+            tire->GetMesh()->ComputeMassProperties(mass, center, world);
+            ChVector3d first_moment(0);
+            ChMatrix33<> inertia(0.);
+            tire->AddInertiaProperties(first_moment, inertia);
+            EXPECT_LE((first_moment / mass - mount.wheel->GetPos()).Length(), 1e-12);
+            EXPECT_LE((first_moment / mass - center).Length(), 1e-12);
+            EXPECT_LE((inertia - world).norm(), 1e-10);
+        }
+    }
+}
+
+template <class Tire>
+void CheckRimMoment() {
+    Mount mount(RIGHT, 0.1, true);
+    auto tire = Attach<Tire>(mount, false);
+    for (auto& link : mount.system.GetLinks()) {
+        auto point = std::dynamic_pointer_cast<ChLinkNodeFrame>(link);
+        if (!point && !std::dynamic_pointer_cast<ChLinkMateGeneric>(link))
+            continue;
+        ChVectorDynamic<> lambda(6);
+        lambda << 1., 2., 3., 0., 0., 0.;
+        link->IntStateScatterReactions(0, lambda);
+        const auto frame = point ? point->GetFrameNodeAbs() : link->GetFrame2Abs();
+        const auto reaction = link->GetReaction2();
+        const auto force = frame.TransformDirectionLocalToParent(reaction.force);
+        const auto couple = frame.TransformDirectionLocalToParent(reaction.torque);
+        const auto load = tire->ReportTireForce(nullptr);
+        // Reconstruct the moment about the spindle from the reported application point.
+        const auto arm = load.point - mount.spindle->GetPos();
+        const auto direct = Vcross(frame.GetPos() - mount.spindle->GetPos(), force) + couple;
+        ASSERT_GT(Vcross(arm, force).Length(), 1e-4);
+        EXPECT_LE((load.point - mount.wheel->GetPos()).Length(), 1e-12);
+        EXPECT_LE((load.force - force).Length(), 1e-12);
+        EXPECT_LE((load.moment + Vcross(arm, load.force) - direct).Length(), 1e-12);
+        return;
+    }
+    FAIL() << "No rim connection";
+}
+
+TEST(FEATires, MomentAtWheelCenter) {
+    CheckRimMoment<ANCFToroidalTire>();
+    CheckRimMoment<ReissnerToroidalTire>();
+}
+
 template <class Tire>
 void CheckRates() {
     double max_speed = 0, max_rotation = 0;

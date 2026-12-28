@@ -457,7 +457,9 @@ fn initialized_tires_match_cpp() {
             .collect();
         let total = links::rim_force(&cloud.rim, &reactions, &wheel, 0.1).unwrap();
         let want = &link_rows(id, 5)[0];
-        let found = [total.point, total.force, total.moment];
+        // The historical fixture reports the moment about the spindle.
+        let spindle = total.moment + (total.point - wheel.position).cross(total.force);
+        let found = [total.point, total.force, spindle];
         for (a, b) in found.iter().flat_map(|v| [v.x, v.y, v.z]).zip(want) {
             worst[1] = worst[1].max(close(a, *b, LINK_FORCE, "tire force"));
         }
@@ -470,7 +472,7 @@ fn initialized_tires_match_cpp() {
 fn moving_mounts_match_cpp() {
     let original = table();
     let rows = read_table(include_str!("tire-fea-mounts.csv"));
-    assert_eq!(rows.values().map(Vec::len).sum::<usize>(), 1653);
+    assert_eq!(rows.values().map(Vec::len).sum::<usize>(), 1658);
     for id in 0..5 {
         let s = spec(id);
         let frame = frame(&original, id);
@@ -518,12 +520,20 @@ fn moving_mounts_match_cpp() {
                     assert_eq!(c.node, row[0] as usize);
                     assert!((c.point - v3(&row[1..4])).norm() < GEOMETRY, "rim {k}");
                 }
-                // Moving the application points changes the moment about the spindle by dx cross F.
+                // ChMesh's compiled lumping omits the Reissner and lug masses.
+                let mp = analysis::wheel_mass_properties(mesh, &frame, offset, true).unwrap();
+                let mut values = vec![mp.mass, mp.com.x, mp.com.y, mp.com.z];
+                values.extend(mp.inertia.into_iter().flatten());
+                let expected = &rows[&(id, 10)][0].1;
+                assert_eq!(values.len(), expected.len());
+                for (got, want) in values.iter().zip(expected) {
+                    close(*got, *want, MASS * mp.mass.max(1.), "wheel mass properties");
+                }
+                // The anchors and application point move together, preserving the moment.
                 let old = &link_rows(id, 5)[0];
                 let now = &rows[&(id, 5)][0].1;
                 let dx = frame.direction(Vec3::Y * offset);
-                let moment = v3(&old[6..]) + dx.cross(v3(&old[3..6]));
-                assert!((moment - v3(&now[6..])).norm() < LINK_FORCE);
+                assert!((v3(&old[6..]) - v3(&now[6..])).norm() < LINK_FORCE);
                 assert!((v3(&now[3..6]) - v3(&old[3..6])).norm() < LINK_FORCE);
                 assert!((v3(&now[..3]) - frame.position - dx).norm() < GEOMETRY);
                 // Re-express the fixed-link reactions in the port's node frames. In

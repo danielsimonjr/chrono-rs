@@ -226,6 +226,10 @@ console.log(report.join("\n"));
 // ChFEATire::Initialize, the rim connections and ReportTireForce (tire-fea-links.csv, tire-fea-links.sh).
 const linkCsv = (await readFile(new URL("tire-fea-links.csv", import.meta.url), "utf8")).trim().split("\n")
     .map(l => l.split(",").map(Number));
+const add = (a, b) => a.map((x, i) => x + b[i]);
+const sub = (a, b) => a.map((x, i) => x - b[i]);
+const scale = (a, k) => a.map(x => x * k);
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const linkRows = (id, record) => linkCsv.filter(r => r[0] === id && r[1] === record).map(r => r.slice(3));
 for (let id = 0; id < 5; id++) {
     const t = await tire(id);
@@ -248,7 +252,9 @@ for (let id = 0; id < 5; id++) {
     assert.ok(t.rimViolations(frame).every(([gap]) => Math.hypot(...gap) < 1e-12));
     const reactions = linkRows(id, 6).map(r => ({ force: r.slice(0, 3), moment: r.slice(3) }));
     const total = t.rimForce(reactions, frame, 0.1);
-    [...total.point, ...total.force, ...total.moment]
+    // The archived reactions were reported about the spindle.
+    const spindle = add(total.moment, cross(sub(total.point, frame.position), total.force));
+    [...total.point, ...total.force, ...spindle]
         .forEach((x, i) => close(x, linkRows(id, 5)[0][i], 1e-10, "tire force"));
     assert.throws(() => t.rimForce(reactions.slice(1), frame), RangeError);
     // A refused tire keeps the mesh.
@@ -262,12 +268,8 @@ for (let id = 0; id < 5; id++) {
 // Signed wheel offsets, node rates and force moment arms after #406 and #533.
 const mounts = (await readFile(new URL("tire-fea-mounts.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(mounts.length, 1653);
+assert.equal(mounts.length, 1658);
 const mountRows = (id, record) => mounts.filter(r => r[0] === id && r[1] === record);
-const add = (a, b) => a.map((x, i) => x + b[i]);
-const sub = (a, b) => a.map((x, i) => x - b[i]);
-const scale = (a, k) => a.map(x => x * k);
-const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const rotate = (q, v) => {
     const axis = q.slice(1);
     return add(v, scale(cross(axis, add(scale(v, q[0]), cross(axis, v))), 2));
@@ -303,13 +305,18 @@ for (let id = 0; id < 5; id++) {
                 assert.equal(c.node, row[3]);
                 assert.ok(vectorError(c.point, row.slice(4, 7)) < 1e-12);
             }
+            const mp = t.mass(true, frame, offset);
+            const expected = mountRows(id, 10)[0].slice(3);
+            const properties = [mp.mass, ...mp.com, ...mp.inertia];
+            assert.equal(properties.length, expected.length);
+            properties.forEach((x, i) => close(x, expected[i], 1e-12 * Math.max(1, mp.mass), "wheel mass properties"));
             const dx = rotate(frame.rotation, [0, offset, 0]);
             const old = linkRows(id, 5)[0];
             const now = mountRows(id, 5)[0].slice(3);
             const force = old.slice(3, 6);
             assert.ok(vectorError(now.slice(0, 3), add(frame.position, dx)) < 1e-12);
             assert.ok(vectorError(now.slice(3, 6), force) < 1e-10);
-            assert.ok(vectorError(now.slice(6), add(old.slice(6), cross(dx, force))) < 1e-10);
+            assert.ok(vectorError(now.slice(6), old.slice(6)) < 1e-10);
             // Translate the C++ fixed-link axes to the port's node frames for the same physical reactions.
             const reactions = linkRows(id, 6).map((row, k) => {
                 const { fixed, rotation } = a.rim[k];

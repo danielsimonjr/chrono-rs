@@ -308,9 +308,30 @@ pub extern "C" fn tire_fea_links() -> usize {
 /// `ComputeMassProperties`: mass, COM, inertia (row-major), then the node masses.
 #[no_mangle]
 pub extern "C" fn tire_fea_mass(compiled_quirks: bool) -> usize {
+    tire_mass(None, compiled_quirks)
+}
+
+/// Tire-local COM and centroidal inertia for the spindle frame and signed
+/// wheel offset in DATA. Output layout as in `tire_fea_mass`.
+#[no_mangle]
+pub extern "C" fn tire_fea_wheel_mass(compiled_quirks: bool) -> usize {
+    let input = DATA.take();
+    let Some((frame, [offset])) = wheel_frame(&input) else {
+        return 0;
+    };
+    tire_mass(Some((frame, *offset)), compiled_quirks)
+}
+
+fn tire_mass(wheel: Option<(WheelFrame, f64)>, compiled_quirks: bool) -> usize {
     MESH.with_borrow(|mesh| {
         let mesh = mesh.as_ref()?;
-        let mp = analysis::mass_properties(mesh, compiled_quirks).ok()?;
+        let mp = match wheel {
+            Some((frame, offset)) => {
+                analysis::wheel_mass_properties(mesh, &frame, offset, compiled_quirks)
+            }
+            None => analysis::mass_properties(mesh, compiled_quirks),
+        }
+        .ok()?;
         Some(write(|d| {
             d.try_reserve_exact(13 + mp.node_masses.len()).ok()?;
             d.extend([mp.mass, mp.com.x, mp.com.y, mp.com.z]);
