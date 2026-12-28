@@ -231,6 +231,110 @@ fn handler_messages_equal_the_cpp_codec_bytes() {
 }
 
 #[test]
+fn sensor_frames_keep_acquisition_time_and_use_acquired_shape() {
+    let schema = Schema::standard();
+    let mut camera = CameraHandler::new(0., "camera", "/camera", 640, 480).unwrap();
+    for (time, acquired, width, height) in [
+        (1.10, 1., 640, 480),
+        (1.11, 1., 640, 480),
+        (1.25, 1.25, 320, 240),
+    ] {
+        let dimensions = (width != 640).then_some((width, height));
+        let pixels: Vec<u8> = (0..width * height)
+            .flat_map(|i| [(i % width) as u8, (i / width) as u8, (i >> 16) as u8, 255])
+            .collect();
+        let frame = camera
+            .advance_frame(time, 0.01, Some(&pixels), 1, acquired, dimensions)
+            .unwrap()
+            .unwrap();
+        let image = schema.decode(&frame.type_name, &frame.bytes).unwrap();
+        assert_eq!(image.i64("header.stamp.sec"), Some(1));
+        assert_eq!(
+            image.u64("header.stamp.nanosec"),
+            Some(if width == 640 { 0 } else { 250_000_000 })
+        );
+        assert_eq!(image.u64("width"), Some(width.into()));
+        assert_eq!(image.u64("height"), Some(height.into()));
+        assert_eq!(image.u64("step"), Some((4 * width).into()));
+        assert_eq!(image.blob("data").unwrap(), pixels);
+    }
+
+    let mut cloud = LidarHandler::new(
+        LidarMessage::PointCloud2,
+        0.,
+        10.,
+        "lidar",
+        "/cloud",
+        2,
+        2,
+        1.,
+        25.,
+    )
+    .unwrap();
+    let points: Vec<f32> = (1..=32).map(|i| i as f32).collect();
+    assert!(cloud
+        .advance_cloud_frame(1., 0., None, 1, 0., true)
+        .unwrap()
+        .is_none());
+    for n in [8, 4, 2, 0] {
+        let data = &points[..4 * n];
+        let frame = cloud
+            .advance_cloud_frame(1.1, 0.01, Some(data), 1, 1., true)
+            .unwrap()
+            .unwrap();
+        let msg = schema.decode(&frame.type_name, &frame.bytes).unwrap();
+        assert_eq!(msg.i64("header.stamp.sec"), Some(1));
+        assert_eq!(msg.u64("header.stamp.nanosec"), Some(0));
+        assert_eq!(msg.u64("width"), Some(n as u64));
+        assert_eq!(msg.u64("height"), Some(1));
+        assert_eq!(msg.u64("point_step"), Some(16));
+        assert_eq!(msg.u64("row_step"), Some(16 * n as u64));
+        assert_eq!(
+            msg.blob("data").unwrap(),
+            data.iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect::<Vec<_>>()
+        );
+    }
+    assert!(cloud
+        .advance_cloud_frame(1.1, 0., Some(&points[..3]), 1, 0., true)
+        .is_err());
+    assert!(cloud
+        .advance_cloud_frame(1.1, 0., Some(&[0.; 36]), 1, 0., true)
+        .is_err());
+    let organized = cloud
+        .advance_cloud(1., 0., Some(&points[..16]), 1)
+        .unwrap()
+        .unwrap();
+    let msg = schema
+        .decode(&organized.type_name, &organized.bytes)
+        .unwrap();
+    assert_eq!((msg.u64("width"), msg.u64("height")), (Some(2), Some(2)));
+
+    let mut scan = LidarHandler::new(
+        LidarMessage::LaserScan,
+        0.,
+        10.,
+        "lidar",
+        "/scan",
+        2,
+        1,
+        1.,
+        25.,
+    )
+    .unwrap();
+    for time in [1.10, 1.11] {
+        let frame = scan
+            .advance_scan_frame(time, 0.01, Some((&[1., 2.], &[0.1, 0.2])), 1, 1., 0.0625)
+            .unwrap()
+            .unwrap();
+        let msg = schema.decode(&frame.type_name, &frame.bytes).unwrap();
+        assert_eq!(msg.i64("header.stamp.sec"), Some(0));
+        assert_eq!(msg.u64("header.stamp.nanosec"), Some(937_500_000));
+    }
+}
+
+#[test]
 fn cpp_messages_decode_to_the_set_values() {
     let schema = Schema::standard();
     let c = cpp();

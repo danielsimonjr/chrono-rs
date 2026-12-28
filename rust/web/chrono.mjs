@@ -39381,6 +39381,12 @@ function rosCall(wasm, json, payload = new Uint8Array(0), run) {
 // [{ parent, parentName, parentFrame, frame: { position, rotation }, childFrame }] and
 // `urdf` with `urdfBodies`, then takes `bodies` (frames) in advance. robotModel takes
 // `model`, or `urdf`, `directory` and `compiledQuirks` (RobotModelHandler::from_urdf).
+// Camera and lidar advance() accept acquisitionTime (collection end in seconds,
+// defaults to time). LaserScan subtracts collectionWindow for its first ray.
+// Camera width and height are pixels after filtering, independent of ray sampling.
+// Supply both on advance() for resized frames. For PointCloud2 use compacted: true
+// with the returned XYZI tuples only, including an empty payload for an all-miss scan.
+// Without compacted, the payload is an organized width by height grid.
 export async function createRosHandler(source, description) {
     const wasm = await instantiate(source);
     const call = (json, payload, run) => rosCall(wasm, json, payload, run);

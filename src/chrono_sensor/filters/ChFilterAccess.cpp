@@ -343,25 +343,30 @@ CH_SENSOR_API void ChFilterAccess<SensorHostDepthBuffer, UserDepthBufferPtr>::Ap
 
 template <>
 CH_SENSOR_API void ChFilterAccess<SensorHostXYZIBuffer, UserXYZIBufferPtr>::Apply() {
-    // create a new buffer to push to the lag buffer list
+    const auto count = m_bufferIn->Beam_return_count;
     std::shared_ptr<SensorHostXYZIBuffer> tmp_buffer;
-    if (m_empty_lag_buffers.size() > 0) {
+    if (!m_empty_lag_buffers.empty()) {
         tmp_buffer = m_empty_lag_buffers.top();
         m_empty_lag_buffers.pop();
     } else {
         tmp_buffer = chrono_types::make_shared<SensorHostXYZIBuffer>();
-        std::shared_ptr<PixelXYZI[]> b(cudaHostMallocHelper<PixelXYZI>(m_bufferIn->Width * m_bufferIn->Height),
-                                       cudaHostFreeHelper<PixelXYZI>);
-        tmp_buffer->Buffer = std::move(b);
+    }
+    // The previous compacted width is a lower bound on reusable storage.
+    // Keep a non-null buffer even for a completed scan with no hits.
+    if (!tmp_buffer->Buffer || tmp_buffer->Width < count) {
+        tmp_buffer->Buffer = std::shared_ptr<PixelXYZI[]>(cudaHostMallocHelper<PixelXYZI>(std::max(1u, count)),
+                                                         cudaHostFreeHelper<PixelXYZI>);
     }
 
-    tmp_buffer->Width = m_bufferIn->Beam_return_count;
+    tmp_buffer->Width = count;
     tmp_buffer->Height = 1;
     tmp_buffer->LaunchedCount = m_bufferIn->LaunchedCount;
     tmp_buffer->TimeStamp = m_bufferIn->TimeStamp;
+    CopyAccessSpecificMetadata(*tmp_buffer, *m_bufferIn);
 
-    cudaMemcpyAsync(tmp_buffer->Buffer.get(), m_bufferIn->Buffer.get(),
-                    m_bufferIn->Width * m_bufferIn->Height * sizeof(PixelXYZI), cudaMemcpyDeviceToHost, m_cuda_stream);
+    if (count > 0)
+        cudaMemcpyAsync(tmp_buffer->Buffer.get(), m_bufferIn->Buffer.get(), count * sizeof(PixelXYZI),
+                        cudaMemcpyDeviceToHost, m_cuda_stream);
 
     {  // lock in this scope before pushing to lag buffer queue
         std::lock_guard<std::mutex> lck(m_mutexBufferAccess);
@@ -525,7 +530,7 @@ size_t VulkanAccessCapacityCount(const SensorHostXYZIBuffer& buffer) {
 }
 
 size_t VulkanAccessElementCount(const SensorHostXYZIBuffer& buffer) {
-    return static_cast<size_t>(buffer.Beam_return_count > 0 ? buffer.Beam_return_count : VulkanAccessCapacityCount(buffer));
+    return buffer.Beam_return_count;  // Zero is an empty compacted cloud.
 }
 
 size_t VulkanAccessElementCount(const SensorHostRadarBuffer& buffer) {
@@ -587,7 +592,8 @@ void CopyVulkanAccessMetadata(SensorHostRadarXYZBuffer& dst, const SensorHostRad
         const size_t count = VulkanAccessElementCount(*m_bufferIn);                                                \
         const size_t capacity = VulkanAccessCapacityCount(*m_bufferIn);                                            \
         const bool resize_buffer = !tmp_buffer->Buffer || tmp_buffer->Width != m_bufferIn->Width ||                \
-                                   tmp_buffer->Height != m_bufferIn->Height;                                       \
+                                   tmp_buffer->Height != m_bufferIn->Height ||                                     \
+                                   VulkanAccessCapacityCount(*tmp_buffer) != capacity;                            \
         tmp_buffer->Width = m_bufferIn->Width;                                                                    \
         tmp_buffer->Height = m_bufferIn->Height;                                                                  \
         tmp_buffer->LaunchedCount = m_bufferIn->LaunchedCount;                                                    \

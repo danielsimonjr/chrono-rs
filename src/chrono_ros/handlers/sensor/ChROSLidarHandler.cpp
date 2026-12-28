@@ -26,8 +26,10 @@
 
 #include "chrono_sensor/filters/ChFilterAccess.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <vector>
 
 using namespace chrono::sensor;
@@ -81,8 +83,6 @@ bool ChROSLidarHandler::InitPointCloud2(ChROSBridge& bridge) {
     if (!ChROSSensorHandlerUtilities::CheckSensorHasFilter<ChFilterXYZIAccess, ChFilterXYZIAccessName>(m_lidar)) {
         return false;
     }
-    m_width = m_lidar->GetWidth();
-    m_height = m_lidar->GetHeight();
     m_publisher = bridge.CreatePublisher(m_topic_name, "sensor_msgs/msg/PointCloud2", ChROSQoS::SensorData());
     return true;
 }
@@ -95,13 +95,18 @@ void ChROSLidarHandler::TickPointCloud2(double time) {
     }
 
     const unsigned int point_step = static_cast<unsigned int>(sizeof(PixelXYZI));  // 16 (x,y,z,intensity)
-    const unsigned int row_step = point_step * m_width;
+    // ChFilterPCfromDepth packs all positive-intensity returns, including dual returns.
+    // An all-miss frame has a real buffer and zero points.
+    const unsigned int width = buffer->Beam_return_count;
+    if (width > std::numeric_limits<uint32_t>::max() / point_step)
+        return;
+    const unsigned int row_step = point_step * width;
 
     auto msg = m_publisher->NewMessage();
     msg.SetString("header.frame_id", m_lidar->GetName());
-    msg.SetTime("header.stamp", time);
-    msg.SetUInt("height", m_height);
-    msg.SetUInt("width", m_width);
+    msg.SetTime("header.stamp", buffer->TimeStamp);
+    msg.SetUInt("height", 1);
+    msg.SetUInt("width", width);
     msg.SetBool("is_bigendian", false);
     msg.SetBool("is_dense", true);
     msg.SetUInt("point_step", point_step);
@@ -119,7 +124,7 @@ void ChROSLidarHandler::TickPointCloud2(double time) {
 
     // data is uint8[], element count == byte count. Zero-copy (buffer alive
     // until Publish() returns in this Tick).
-    msg.SetBlob("data", buffer->Buffer.get(), static_cast<size_t>(row_step) * m_height);
+    msg.SetBlob("data", buffer->Buffer.get(), row_step);
     m_publisher->Publish(msg);
 }
 
@@ -148,7 +153,8 @@ void ChROSLidarHandler::TickLaserScan(double time) {
 
     auto msg = m_publisher->NewMessage();
     msg.SetString("header.frame_id", m_lidar->GetName());
-    msg.SetTime("header.stamp", time);
+    // The sensor stores collection end, while LaserScan stamps its first ray.
+    msg.SetTime("header.stamp", std::max(0.0, static_cast<double>(buffer->TimeStamp) - m_lidar->GetCollectionWindow()));
     // The kernel samples both endpoints. A single beam uses the index-zero direction.
     msg.SetDouble("angle_min", -hfov / 2.0);
     msg.SetDouble("angle_max", width > 1 ? hfov / 2.0 : -hfov / 2.0);

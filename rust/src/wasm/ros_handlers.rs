@@ -60,6 +60,13 @@ fn quad(v: &Value, key: &str) -> Option<[f64; 4]> {
     ])
 }
 
+fn optional_number(call: &Value, key: &str, default: f64) -> Result<f64, HandlerError> {
+    match call.get(key) {
+        None => Ok(default),
+        Some(v) => v.as_f64().ok_or(HandlerError::InvalidSample),
+    }
+}
+
 fn floats(bytes: &[u8]) -> Vec<f32> {
     bytes
         .as_chunks::<4>()
@@ -456,28 +463,43 @@ fn run(
         }
         Handler::Camera(h) => {
             let data = (!payload.is_empty()).then_some(payload);
+            let dimensions = if call.get("width").is_some() || call.get("height").is_some() {
+                let dimension = |key| {
+                    let n = num(call, key)?;
+                    (n == f64::from(n as u32)).then_some(n as u32)
+                };
+                Some((
+                    dimension("width").ok_or(bad.clone())?,
+                    dimension("height").ok_or(bad.clone())?,
+                ))
+            } else {
+                None
+            };
+            let acquired = optional_number(call, "acquisitionTime", time)?;
             (
                 none,
-                h.advance(time, dt, data, subscribers)?
+                h.advance_frame(time, dt, data, subscribers, acquired, dimensions)?
                     .into_iter()
                     .collect(),
             )
         }
         Handler::Lidar(h) => {
+            if !payload.len().is_multiple_of(4) {
+                return Err(bad);
+            }
+            let acquired = optional_number(call, "acquisitionTime", time)?;
             let values = floats(payload);
-            let message = if values.is_empty() {
-                None
+            let publication = if call.get("row").is_some() {
+                let row = (!values.is_empty()).then(|| values.split_at(values.len() / 2));
+                let window = optional_number(call, "collectionWindow", 0.)?;
+                h.advance_scan_frame(time, dt, row, subscribers, acquired, window)?
             } else {
-                Some(values)
-            };
-            let publication = match (&message, call.get("row").is_some()) {
-                (Some(v), true) => {
-                    let (ranges, intensities) = v.split_at(v.len() / 2);
-                    h.advance_scan(time, dt, Some((ranges, intensities)), subscribers)?
-                }
-                (Some(v), false) => h.advance_cloud(time, dt, Some(v), subscribers)?,
-                (None, true) => h.advance_scan(time, dt, None, subscribers)?,
-                (None, false) => h.advance_cloud(time, dt, None, subscribers)?,
+                let compacted = match call.get("compacted") {
+                    None => false,
+                    Some(v) => v.as_bool().ok_or(bad)?,
+                };
+                let cloud = (compacted || !values.is_empty()).then_some(values.as_slice());
+                h.advance_cloud_frame(time, dt, cloud, subscribers, acquired, compacted)?
             };
             (none, publication.into_iter().collect())
         }

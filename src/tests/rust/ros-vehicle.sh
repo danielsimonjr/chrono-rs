@@ -65,12 +65,17 @@ struct Scan : ChROSHandler {
     bool online, ready;
     std::string name;
     std::string GetName() const {return name;}
+    double window = 0;
+    double acquisition = -1;
+    double GetCollectionWindow() const {return window;}
     float GetHFOV() const {return 2.3f;}
     double GetUpdateRate() const {return 200.;} // sensor rate, not the handler rate
     float GetMaxDistance() const {return 80.5f;}
     void Tick(double time) override {
         if (!online || !ready) return;
         auto m_lidar=this;
+        struct {double TimeStamp;} frame{acquisition < 0 ? time : acquisition};
+        auto buffer=&frame;
         MessageBuilder msg(scan_schema());
 CPP
 sed -n '/void ChROSLidarHandler::TickLaserScan/,/^}/{
@@ -135,6 +140,16 @@ cat >> "$file" <<'CPP'
 
 int main() {
     if (QoSSpec::SensorData().depth!=5) return 1;
+    Scan retained(1);
+    retained.online = retained.ready = true;
+    retained.acquisition = 1.0;
+    retained.window = 0.0625;
+    for (double time : {1.10, 1.11}) {
+        retained.bytes.clear();
+        retained.Tick(time);
+        MessageReader msg(scan_schema(), retained.bytes.data(), retained.bytes.size());
+        if (msg.GetUInt("header.stamp.sec") || msg.GetUInt("header.stamp.nanosec") != 937500000) return 7;
+    }
     // Reconstruct each ray from the decoded scan and compare to the point-cloud kernel.
     for (unsigned n : {0, 1, 2, 3, 1024}) {
         Scan scan(1);

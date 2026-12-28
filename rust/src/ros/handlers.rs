@@ -874,7 +874,7 @@ impl CameraHandler {
         Ok(())
     }
 
-    /// `width` and `height` are the size after the sample factor.
+    /// `width` and `height` are post-filter pixel dimensions. Ray sampling does not divide them.
     pub fn new(
         rate: f64,
         frame_id: &str,
@@ -909,8 +909,27 @@ impl CameraHandler {
         rgba: Option<&[u8]>,
         subscribers: usize,
     ) -> Result<Option<Publication>, HandlerError> {
-        let step = self.width * 4;
-        if rgba.is_some_and(|d| d.len() != step as usize * self.height as usize) {
+        self.advance_frame(time, dt, rgba, subscribers, time, None)
+    }
+
+    /// Publish a retained frame stamped at acquisition. Supply the acquired
+    /// dimensions when an image filter changes the configured size.
+    pub fn advance_frame(
+        &mut self,
+        time: f64,
+        dt: f64,
+        rgba: Option<&[u8]>,
+        subscribers: usize,
+        acquisition_time: f64,
+        dimensions: Option<(u32, u32)>,
+    ) -> Result<Option<Publication>, HandlerError> {
+        stamp(acquisition_time).ok_or(HandlerError::InvalidTime)?;
+        let (width, height) = dimensions.unwrap_or((self.width, self.height));
+        let step = width.checked_mul(4).ok_or(HandlerError::InvalidSample)?;
+        if width == 0
+            || height == 0
+            || rgba.is_some_and(|d| d.len() as u64 != u64::from(step) * u64::from(height))
+        {
             return Err(HandlerError::InvalidSample);
         }
         if !tick(&mut self.clock, time, dt)? || subscribers == 0 {
@@ -920,9 +939,9 @@ impl CameraHandler {
             return Ok(None);
         };
         let mut m = builder("sensor_msgs/msg/Image")?;
-        header(&mut m, "", &self.frame_id, time)?;
-        m.set_u64("height", self.height.into())?;
-        m.set_u64("width", self.width.into())?;
+        header(&mut m, "", &self.frame_id, acquisition_time)?;
+        m.set_u64("height", height.into())?;
+        m.set_u64("width", width.into())?;
         m.set_string("encoding", "rgba8")?;
         m.set_u64("step", step.into())?;
         m.set_bytes("data", data)?;
@@ -1068,12 +1087,12 @@ impl LidarHandler {
         })
     }
 
-    /// Point cloud: `xyzi` holds `width * height` points of four float32 values.
     /// The topic, for ChROSPublisher::GetSubscriptionCount of the caller.
     pub fn topic(&self) -> &str {
         &self.topic
     }
 
+    /// Organized point cloud: `xyzi` holds `width * height` points of four float32 values.
     pub fn advance_cloud(
         &mut self,
         time: f64,
@@ -1081,13 +1100,40 @@ impl LidarHandler {
         xyzi: Option<&[f32]>,
         subscribers: usize,
     ) -> Result<Option<Publication>, HandlerError> {
+        self.advance_cloud_frame(time, dt, xyzi, subscribers, time, false)
+    }
+
+    /// A compacted ChFilterPCfromDepth frame contains only the returned XYZI
+    /// tuples, up to two per beam. Some(&[]) is an all-miss scan, None is warm-up.
+    pub fn advance_cloud_frame(
+        &mut self,
+        time: f64,
+        dt: f64,
+        xyzi: Option<&[f32]>,
+        subscribers: usize,
+        acquisition_time: f64,
+        compacted: bool,
+    ) -> Result<Option<Publication>, HandlerError> {
         if self.kind != LidarMessage::PointCloud2 {
             return Err(HandlerError::Config);
         }
-        let count = self.width as usize * self.height as usize;
-        if xyzi.is_some_and(|d| d.len() != count * 4) {
-            return Err(HandlerError::InvalidSample);
-        }
+        stamp(acquisition_time).ok_or(HandlerError::InvalidTime)?;
+        let beams = u64::from(self.width) * u64::from(self.height);
+        let (width, height) = if let Some(data) = xyzi {
+            let points = (data.len() / 4) as u64;
+            if !data.len().is_multiple_of(4) || points > u64::from(u32::MAX / 16) {
+                return Err(HandlerError::InvalidSample);
+            }
+            if compacted && points <= beams.saturating_mul(2) {
+                (points as u32, 1)
+            } else if !compacted && points == beams {
+                (self.width, self.height)
+            } else {
+                return Err(HandlerError::InvalidSample);
+            }
+        } else {
+            (self.width, self.height)
+        };
         if !tick(&mut self.clock, time, dt)? || subscribers == 0 {
             return Ok(None);
         }
@@ -1096,13 +1142,13 @@ impl LidarHandler {
         };
         let point_step: u64 = 16;
         let mut m = builder("sensor_msgs/msg/PointCloud2")?;
-        header(&mut m, "", &self.frame_id, time)?;
-        m.set_u64("height", self.height.into())?;
-        m.set_u64("width", self.width.into())?;
+        header(&mut m, "", &self.frame_id, acquisition_time)?;
+        m.set_u64("height", height.into())?;
+        m.set_u64("width", width.into())?;
         m.set_bool("is_bigendian", false)?;
         m.set_bool("is_dense", true)?;
         m.set_u64("point_step", point_step)?;
-        m.set_u64("row_step", point_step * u64::from(self.width))?;
+        m.set_u64("row_step", point_step * u64::from(width))?;
         for (i, field) in ["x", "y", "z", "intensity"].into_iter().enumerate() {
             let f = m.append("fields")?;
             f.set_string("name", field)?;
@@ -1129,6 +1175,24 @@ impl LidarHandler {
         row: Option<(&[f32], &[f32])>,
         subscribers: usize,
     ) -> Result<Option<Publication>, HandlerError> {
+        self.advance_scan_frame(time, dt, row, subscribers, time, 0.)
+    }
+
+    /// Sensor timestamps mark collection end. LaserScan reports the first ray.
+    pub fn advance_scan_frame(
+        &mut self,
+        time: f64,
+        dt: f64,
+        row: Option<(&[f32], &[f32])>,
+        subscribers: usize,
+        acquisition_time: f64,
+        collection_window: f64,
+    ) -> Result<Option<Publication>, HandlerError> {
+        stamp(acquisition_time).ok_or(HandlerError::InvalidTime)?;
+        if !collection_window.is_finite() || collection_window < 0. {
+            return Err(HandlerError::InvalidTime);
+        }
+        let first_ray = (acquisition_time - collection_window).max(0.);
         if self.kind != LidarMessage::LaserScan {
             return Err(HandlerError::Config);
         }
@@ -1144,7 +1208,7 @@ impl LidarHandler {
         };
         let bytes = laser_scan(
             &self.frame_id,
-            time,
+            first_ray,
             self.hfov,
             width,
             self.max_distance,

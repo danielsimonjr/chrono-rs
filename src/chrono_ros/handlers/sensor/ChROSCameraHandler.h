@@ -59,10 +59,6 @@ class CH_ROS_API ChROSCameraHandler : public ChROSHandler {
     std::shared_ptr<chrono::sensor::ChCameraSensor> m_camera;
     const std::string m_topic_name;
     std::shared_ptr<ChROSPublisher> m_publisher;
-
-    unsigned int m_width = 0;   ///< image width  (sensor width  / supersample factor)
-    unsigned int m_height = 0;  ///< image height (sensor height / supersample factor)
-    unsigned int m_step = 0;    ///< row stride in bytes (4 * width for rgba8)
 };
 
 /// @} ros_sensor_handlers

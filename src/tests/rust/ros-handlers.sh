@@ -24,6 +24,8 @@ cat > "$out/reference.cpp" <<'CPP'
 #include "chrono_sensor/utils/ChGPSUtils.cpp"
 #include "chrono/core/ChQuaternion.h"
 #include <array>
+#include <cstring>
+#include <limits>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -102,12 +104,16 @@ static int32_t add(Schema& s, const std::string& name, std::map<std::string, int
     return index;
 }
 
-static MessageBuilder make(const std::string& type) {
+static std::shared_ptr<Schema> make_schema(const std::string& type) {
     auto schema = std::make_shared<Schema>();
     std::map<std::string, int32_t> done;
     int32_t root = add(*schema, type, done);
     schema->Finalize(root);
-    return MessageBuilder(schema);
+    return schema;
+}
+
+static MessageBuilder make(const std::string& type) {
+    return MessageBuilder(make_schema(type));
 }
 
 static std::ofstream g_hex("ros-handlers.hex"), g_csv("ros-handlers.csv");
@@ -160,8 +166,100 @@ echo '};' >> "$out/reference.cpp"
 sed -n '/static constexpr.*COVARIANCE_TYPE_APPROXIMATED/p' "$sensor/ChROSGPSHandler.cpp" >> "$out/reference.cpp"
 cat >> "$out/reference.cpp" <<'CPP'
 
+// Feed retained access buffers to the production Image and PointCloud2 Tick
+// bodies. Only the sensor and publisher are stand-ins. Decode the real CDR.
+struct PixelRGBA8 { uint8_t rgba[4]; };
+struct PixelXYZI { float x, y, z, intensity; };
+template<class Pixel> struct Frame {
+    unsigned Width, Height, Beam_return_count = 0;
+    float TimeStamp = 1.f;
+    std::shared_ptr<Pixel[]> Buffer;
+};
+using UserRGBA8BufferPtr = std::shared_ptr<Frame<PixelRGBA8>>;
+using UserXYZIBufferPtr = std::shared_ptr<Frame<PixelXYZI>>;
+template<class T> struct Source {
+    T sample;
+    unsigned factor = 1;
+    unsigned GetSampleFactor() const { return factor; }
+    std::string GetName() const { return "retained"; }
+    template<class P> P GetMostRecentBuffer() { return sample; }
+};
+struct FramePublisher {
+    std::shared_ptr<Schema> schema;
+    std::vector<uint8_t> bytes;
+    int GetSubscriptionCount() const { return 1; }
+    MessageBuilder NewMessage() { return MessageBuilder(schema); }
+    void Publish(const MessageBuilder& msg) { bytes.clear(); msg.SerializeTo(bytes); }
+    MessageReader Read() const { return MessageReader(schema, bytes.data(), bytes.size()); }
+};
+struct FrameHandler {
+    Source<UserRGBA8BufferPtr>* m_camera;
+    Source<UserXYZIBufferPtr>* m_lidar;
+    FramePublisher* m_publisher;
+    void Tick(double);
+    void TickPointCloud2(double);
+};
+CPP
+sed -n '/^void ChROSCameraHandler::Tick(/,/^}/ {s/ChROSCameraHandler::/FrameHandler::/;p;}' \
+    "$sensor/ChROSCameraHandler.cpp" >> "$out/reference.cpp"
+sed -n '/static constexpr.*POINTFIELD_FLOAT32/p; /^void ChROSLidarHandler::TickPointCloud2(/,/^}/ {
+    s/ChROSLidarHandler::/FrameHandler::/
+    s/auto field =/auto\& field =/
+    p
+}' "$sensor/ChROSLidarHandler.cpp" >> "$out/reference.cpp"
+cat >> "$out/reference.cpp" <<'CPP'
+static bool frames() {
+    Source<UserRGBA8BufferPtr> camera{std::make_shared<Frame<PixelRGBA8>>()};
+    Source<UserXYZIBufferPtr> lidar{std::make_shared<Frame<PixelXYZI>>()};
+    FramePublisher publisher{make_schema("sensor_msgs/msg/Image")};
+    FrameHandler handler{&camera, &lidar, &publisher};
+    auto& image = *camera.sample;
+    for (auto factor : {1u, 2u}) {
+        camera.factor = factor;
+        for (auto w : {640u, 320u}) {
+            image.Width = w;
+            image.Height = w * 3 / 4;
+            unsigned n = w * image.Height;
+            image.Buffer.reset(new PixelRGBA8[n]);
+            for (unsigned i = 0; i < n; ++i)
+                image.Buffer[i] = {{uint8_t(i % w), uint8_t(i / w), uint8_t(i >> 16), 255}};
+            for (double t : {1.10, 1.11}) {
+                handler.Tick(t);
+                auto msg = publisher.Read();
+                auto data = msg.GetBlob("data");
+                if (msg.GetUInt("width") != w || msg.GetUInt("height") != image.Height ||
+                    msg.GetUInt("step") != 4*w || msg.GetString("encoding") != "rgba8" ||
+                    msg.GetUInt("header.stamp.sec") != 1 || msg.GetUInt("header.stamp.nanosec") ||
+                    data.count != 4*n || std::memcmp(data.data, image.Buffer.get(), data.count)) return false;
+            }
+        }
+    }
+    publisher.schema = make_schema("sensor_msgs/msg/PointCloud2");
+    auto& cloud = *lidar.sample;
+    cloud.Buffer.reset(new PixelXYZI[8]);
+    for (unsigned i = 0; i < 8; ++i)
+        cloud.Buffer[i] = {float(i), float(i+1), -float(i), 0.5f};
+    for (unsigned n : {8u, 4u, 2u, 0u}) {
+        cloud.Beam_return_count = n;
+        // Grid dimensions (host renderers) or already compacted dimensions (OptiX).
+        for (bool compact : {false, true}) {
+            cloud.Width = compact ? n : 2;
+            cloud.Height = compact ? 1 : 2;
+            handler.TickPointCloud2(compact ? 1.10 : 1.11);
+            auto msg = publisher.Read();
+            auto data = msg.GetBlob("data");
+            if (msg.GetUInt("width") != n || msg.GetUInt("height") != 1 || msg.GetUInt("point_step") != 16 ||
+                msg.GetUInt("row_step") != 16*n || msg.GetUInt("header.stamp.sec") != 1 ||
+                msg.GetUInt("header.stamp.nanosec") || data.count != 16*n ||
+                (n && std::memcmp(data.data, cloud.Buffer.get(), data.count))) return false;
+        }
+    }
+    return true;
+}
+
 int main(int argc, char** argv) {
     parse(argv[1]);
+    if (!frames()) return 1;
     {  // ChROSClockHandler::Tick
         auto m = make("rosgraph_msgs/msg/Clock");
         m.SetTime("clock", 12.345678901);
