@@ -28,8 +28,12 @@ const PRESSURE_PA: f64 = 150e3;
 type Table = BTreeMap<(usize, usize), Vec<(usize, Vec<f64>)>>;
 
 fn table() -> Table {
+    read_table(include_str!("tire-fea.csv"))
+}
+
+fn read_table(csv: &str) -> Table {
     let mut t = Table::new();
-    for line in include_str!("tire-fea.csv").lines() {
+    for line in csv.lines() {
         let v: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
         t.entry((v[0] as usize, v[1] as usize))
             .or_default()
@@ -453,13 +457,136 @@ fn initialized_tires_match_cpp() {
             .collect();
         let total = links::rim_force(&cloud.rim, &reactions, &wheel, 0.1).unwrap();
         let want = &link_rows(id, 5)[0];
-        let found = [total.point, total.force, total.moment];
+        // The historical fixture reports the moment about the spindle.
+        let spindle = total.moment + (total.point - wheel.position).cross(total.force);
+        let found = [total.point, total.force, spindle];
         for (a, b) in found.iter().flat_map(|v| [v.x, v.y, v.z]).zip(want) {
             worst[1] = worst[1].max(close(a, *b, LINK_FORCE, "tire force"));
         }
         assert!(links::rim_force(&cloud.rim, &reactions[1..], &wheel, 0.).is_none());
     }
     eprintln!("violation {:e}, force {:e}", worst[0], worst[1]);
+}
+
+#[test]
+fn moving_mounts_match_cpp() {
+    let original = table();
+    let rows = read_table(include_str!("tire-fea-mounts.csv"));
+    assert_eq!(rows.values().map(Vec::len).sum::<usize>(), 1658);
+    for id in 0..5 {
+        let s = spec(id);
+        let frame = frame(&original, id);
+        let mut worst = 0f64;
+        for (record, offset) in [(7, 0.1), (8, -0.1), (9, 0.)] {
+            let assembly = s
+                .assemble(&frame, offset, &TireOptions::default(), false)
+                .unwrap();
+            let mesh = &assembly.mesh;
+            assert_eq!(mesh.nodes.len(), rows[&(id, record)].len());
+            for (i, r) in &rows[&(id, record)] {
+                let node = &mesh.nodes[*i];
+                let rate = if node.kind == NodeKind::Frame {
+                    node.angular_velocity
+                } else {
+                    node.slope_velocity
+                };
+                for (got, want) in [
+                    (node.position, v3(&r[..3])),
+                    (node.velocity, v3(&r[3..6])),
+                    (rate, v3(&r[6..9])),
+                ] {
+                    worst = worst.max((got - want).norm());
+                }
+                let rigid =
+                    frame.velocity + frame.angular_velocity.cross(node.position - frame.position);
+                assert!(
+                    (node.velocity - rigid).norm() < GEOMETRY,
+                    "tire {id} node {i}"
+                );
+            }
+            assert!(
+                worst < GEOMETRY,
+                "tire {id}, offset {offset}, error {worst:e}"
+            );
+            for c in &assembly.rim {
+                for error in mesh.rim_violation(c, &frame).unwrap() {
+                    assert!(error.norm() < GEOMETRY);
+                }
+            }
+            if record == 7 {
+                let anchors = &rows[&(id, 3)];
+                assert_eq!(anchors.len(), assembly.rim.len());
+                for (c, (k, row)) in assembly.rim.iter().zip(anchors) {
+                    assert_eq!(c.node, row[0] as usize);
+                    assert!((c.point - v3(&row[1..4])).norm() < GEOMETRY, "rim {k}");
+                }
+                // ChMesh's compiled lumping omits the Reissner and lug masses.
+                let mp = analysis::wheel_mass_properties(mesh, &frame, offset, true).unwrap();
+                let mut values = vec![mp.mass, mp.com.x, mp.com.y, mp.com.z];
+                values.extend(mp.inertia.into_iter().flatten());
+                let expected = &rows[&(id, 10)][0].1;
+                assert_eq!(values.len(), expected.len());
+                for (got, want) in values.iter().zip(expected) {
+                    close(*got, *want, MASS * mp.mass.max(1.), "wheel mass properties");
+                }
+                // The anchors and application point move together, preserving the moment.
+                let old = &link_rows(id, 5)[0];
+                let now = &rows[&(id, 5)][0].1;
+                let dx = frame.direction(Vec3::Y * offset);
+                assert!((v3(&old[6..]) - v3(&now[6..])).norm() < LINK_FORCE);
+                assert!((v3(&now[3..6]) - v3(&old[3..6])).norm() < LINK_FORCE);
+                assert!((v3(&now[..3]) - frame.position - dx).norm() < GEOMETRY);
+                // Re-express the fixed-link reactions in the port's node frames. In
+                // particular, profile Reissner frames rotate with the wheel in Rust.
+                let reactions: Vec<_> = link_rows(id, 6)
+                    .iter()
+                    .zip(&assembly.rim)
+                    .zip(anchors)
+                    .map(|((r, c), (_, a))| {
+                        let pair = [v3(&r[..3]), v3(&r[3..])];
+                        if !c.fixed {
+                            return pair;
+                        }
+                        let q = Quat::new(a[4], a[5], a[6], a[7]);
+                        pair.map(|v| c.rotation.rotate_back(q.rotate(v)))
+                    })
+                    .collect();
+                let total = links::rim_force(&assembly.rim, &reactions, &frame, offset).unwrap();
+                assert!((total.force - v3(&now[3..6])).norm() < LINK_FORCE);
+                assert!((total.moment - v3(&now[6..])).norm() < LINK_FORCE);
+            }
+        }
+        eprintln!("mount {id} max node state error {worst:e}");
+    }
+}
+
+#[test]
+fn toroidal_rigid_transport() {
+    let original = table();
+    for id in [2, 4] {
+        let s = spec(id);
+        let combined = frame(&original, id);
+        for (translation, spin) in [(0., 0.), (1., 0.), (0., 1.), (0., -1.), (1., 1.)] {
+            let frame = WheelFrame {
+                velocity: translation * combined.velocity,
+                angular_velocity: spin * combined.angular_velocity,
+                ..combined
+            };
+            let mesh = s.build(&frame, false).unwrap();
+            assert_eq!(mesh.nodes.len(), 30);
+            for node in &mesh.nodes {
+                let rigid =
+                    frame.velocity + frame.angular_velocity.cross(node.position - frame.position);
+                assert!((node.velocity - rigid).norm() < GEOMETRY);
+                let rate_error = if node.kind == NodeKind::Frame {
+                    node.rotation.rotate(node.angular_velocity) - frame.angular_velocity
+                } else {
+                    node.slope_velocity - frame.angular_velocity.cross(node.slope)
+                };
+                assert!(rate_error.norm() < GEOMETRY);
+            }
+        }
+    }
 }
 
 #[test]
@@ -495,7 +622,7 @@ fn tire_switches_and_offset() {
     assert_eq!((bare.pressure, &bare.contact), (None, &None));
     assert!(bare.rim.is_empty());
     assert_eq!(bare.mesh, s.build(&wheel, false).unwrap());
-    // The default places the mesh at the wheel centre, the C++ class at the spindle.
+    // Before #406, the mesh was centered on the spindle regardless of the offset.
     let shifted = s.assemble(&wheel, 0.1, &none, false).unwrap();
     let compiled = s.assemble(&wheel, 0.1, &none, true).unwrap();
     for ((a, b), c) in shifted

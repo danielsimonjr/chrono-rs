@@ -1,0 +1,32 @@
+name: C++ multicore math regressions
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/multicore-math.yml'
+      - 'src/chrono/multicore_math/**'
+      - 'src/tests/rust/multicore-regression.sh'
+      - 'src/tests/unit_tests/multicore/utest_MCORE_backends.cpp'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: multicore-math-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  backends:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [g++, clang++]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test scalar, SSE4.1 without AVX, and AVX2 libraries and consumers
+        env:
+          CXX: ${{ matrix.compiler }}
+        run: bash src/tests/rust/multicore-regression.sh

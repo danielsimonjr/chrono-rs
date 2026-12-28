@@ -132,6 +132,8 @@ class ChApiParsers ChParserFsiYAML : public ChParserYAML {
     fsi::NodeDirectionsMode m_node_directions;  ///< method for obtaining FEA node directions
 
     SimParams m_sim;  ///< co-simulation settings
+
+    friend class FsiOutputFixture;
 };
 
 /// @} parsers_module

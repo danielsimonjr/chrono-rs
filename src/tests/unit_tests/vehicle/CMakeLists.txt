@@ -1,10 +1,15 @@
 set(TESTS
     utest_VEH_destructors
+    utest_VEH_wheel_rack
     utest_VEH_tire_contact
     utest_VEH_scm_backend
     utest_VEH_scm
     utest_VEH_scm_gpu_fallback
 )
+
+if(CH_ENABLE_MODULE_FEA)
+    list(APPEND TESTS utest_VEH_fea_tires)
+endif()
 
 set(UTILS
    ../ut_utils.h)
@@ -14,6 +19,7 @@ list(APPEND LIBS Chrono_vehicle)
 
 message(STATUS "Add unit test programs for VEHICLE module")
 build_utests(YES "${TESTS}" "vehicle" "${LIBS}" "${UTILS}")
+target_compile_definitions(utest_VEH_wheel_rack PRIVATE CH_WHEEL_RACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 
 # Run the SCM backend tests a second time with every GPU hidden. A library built with GPU support must then
 # select the CPU at run time, including when the GPU backend is requested explicitly. SCM_UTEST_EXPECT_NO_GPU=1

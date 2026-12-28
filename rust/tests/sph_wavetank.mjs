@@ -173,8 +173,7 @@ const folder = new URL("../../data/yaml/fsi/wave_tank/", import.meta.url), files
 for (const name of ["mbs", "mbs_model", "mbs_solver", "sph", "sph_model", "sph_solver"]) files[`${name}.yaml`] = await readFile(new URL(`${name}.yaml`, folder), "utf8");
 const swap = (name, from, to) => { assert.equal(files[name].split(from).length, 2, from); files[name] = files[name].replace(from, to); };
 swap("sph_solver.yaml", "initial_spacing: 0.025", "initial_spacing: 0.1");
-// The file spells its shifting method "DIFUSSION", which the C++ parser reads as XSPH and the port refuses.
-swap("sph_solver.yaml", "DIFUSSION", "DIFFUSION");
+assert.match(files["sph_solver.yaml"], /shifting_method: DIFFUSION\b/);
 swap("sph_model.yaml", "delay: 0.25", "delay: 0");
 // The ball stays clear of the water of 0.4 m in the first steps.
 swap("mbs_model.yaml", "location: [0, 0, 0.6]", "location: [2.5, 0, 0.9]");
