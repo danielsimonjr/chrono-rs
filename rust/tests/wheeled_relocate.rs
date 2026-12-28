@@ -3,6 +3,7 @@
 //! wheeled-relocate.csv): 1.5 s in steps of 1 ms with throttle 0.5 and steering
 //! 0.3 from 0.3 s; at 0.8 s the vehicle moves to (10, -5) m with yaw 1 rad.
 //!
+//! This mixed-sweep smoke test lacks converged restart states (#361).
 //! The row right after the relocation (step -1) checks the transform itself;
 //! the rows after it check that the vehicle drives on from the new place.
 //! The replay has the compiled terms of wheeled_sync.rs: the plane row of the
@@ -20,6 +21,9 @@
 //! At step -1 the frame lands exactly on the target. The height, speed,
 //! wheel speeds and COM velocity in the reference axes keep the values
 //! of the previous row to 1e-9.
+#[path = "support/pitman.rs"]
+mod pitman;
+
 use chrono_rs::{
     coupled::Couplings,
     joints::Solver,
@@ -60,6 +64,10 @@ const TOLERANCE: [f64; 15] = [
 ];
 
 fn scene() -> (System, Train, Couplings, WheeledVehicle) {
+    configured(true)
+}
+
+fn configured(compiled: bool) -> (System, Train, Couplings, WheeledVehicle) {
     let texts: Vec<(String, String)> = PARTS
         .iter()
         .map(|p| (format!("hmmwv/{p}.json"), data(p)))
@@ -83,7 +91,7 @@ fn scene() -> (System, Train, Couplings, WheeledVehicle) {
     assert!(world.set_max_penetration_recovery_speed(Some(0.6)));
     // The compiled terms of the vehicle without contacts, as in wheeled_sync.rs.
     world.set_compiled_quirks(CompiledQuirks {
-        revolute_spherical_jacobian: true,
+        revolute_spherical_jacobian: compiled,
         ..Default::default()
     });
     *world.wheel_terrain_mut() = Terrain::flat(0., f64::from(0.9_f32)).unwrap();
@@ -126,8 +134,8 @@ fn row(world: &System, train: &Train, car: &WheeledVehicle, i: i32) -> Vec<f64> 
     r
 }
 
-fn run() -> Vec<Vec<f64>> {
-    let (mut world, mut train, mut links, mut car) = scene();
+fn run(compiled: bool) -> Vec<Vec<f64>> {
+    let (mut world, mut train, mut links, mut car) = configured(compiled);
     let mut rows = Vec::new();
     let (mut t, mut moved) = (0., false);
     for i in 0..=1500 {
@@ -165,7 +173,11 @@ fn relocation_matches_the_compiled_vehicle() {
         .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
         .map(|r: Vec<f64>| [&r[..1], &r[2..]].concat())
         .collect();
-    let rust = run();
+    let rust = run(true);
+    if pitman::enabled() {
+        pitman::report("relocate", true, &rust, &cpp, 0, 1, None);
+        pitman::report("relocate", false, &run(false), &cpp, 0, 1, None);
+    }
     assert_eq!(cpp.len(), 77);
     assert_eq!(rust.len(), cpp.len());
     let mut worst = [0f64; 16];

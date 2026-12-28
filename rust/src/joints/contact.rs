@@ -76,7 +76,7 @@ pub(crate) fn scatter(body: &mut Body, q: Quat, omega: Vec3, dt: f64) {
         } else {
             v.norm()
         };
-        let (s, c) = (theta * 0.5).sin_cos();
+        let (s, c) = crate::math::increment_sin_cos(theta * 0.5);
         (c, s / theta)
     } else {
         (1., 0.5)
@@ -525,6 +525,49 @@ pub(super) fn accumulate(
 mod tests {
     use super::*;
     use crate::{geometry::Contact, math::Quat, solver::Psor};
+
+    #[test]
+    fn small_spin_increments_match_chrono() {
+        // ChQuaternion<double>::SetFromRotVec({2*x, 0, 0}), Linux x86_64.
+        // Compare the raw product, before normalizing Body::orientation.
+        let edge = 1.0_f64 / 64.;
+        for (x, i, r) in [
+            (1e-8, 1e-8, 1.),
+            // The scalar-cohesion slip row. Dropping the quartic term
+            // rounds the cosine down and changes the reported spin.
+            (
+                3.3333333047230955e-5,
+                3.333333304105812e-5,
+                0.9999999994444445,
+            ),
+            // Two half-angles observed during external_loads_turn_with_the_chassis.
+            // Rounding extended-precision sin/cos to double changes one bit.
+            (
+                0.002627156795578405,
+                0.002627153773494069,
+                0.9999965490255706,
+            ),
+            (
+                1.4995303640569781e-5,
+                1.4995303640007809e-5,
+                0.9999999998875705,
+            ),
+            (0.0012, 0.0011999997120000206, 0.9999992800000864),
+            (0.0045, 0.004499984812515377, 0.9999898750170859),
+            (edge.next_down(), 0.01562436422488337, 0.9998779321710066),
+            (edge, 0.015624364224883372, 0.9998779321710066),
+        ] {
+            let mut body = Body::new(1., Vec3::ZERO).unwrap();
+            for sign in [-1., 1.] {
+                let spin = Vec3::new(sign * 2. * x, 0., 0.);
+                scatter(&mut body, Quat::IDENTITY, spin, 1.);
+                let (raw, _) = body.rotation_state().unwrap();
+                assert_eq!(raw, Quat::new(r, sign * i, 0., 0.), "half-angle {x}");
+            }
+        }
+        let larger = std::hint::black_box(edge.next_up());
+        assert_eq!(crate::math::increment_sin_cos(larger), larger.sin_cos());
+    }
 
     /// ChBody integrates and collides at the quaternion as stored: a pose 4e-16 off unit stays raw, and the first
     /// increment is the raw product q_old * rel_q of ChBody::IntStateIncrement.
