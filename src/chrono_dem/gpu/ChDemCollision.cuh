@@ -70,9 +70,10 @@ __device__ bool snap_to_face(const double3& A, const double3& B, const double3& 
     // Check if P in edge region of AB
     double vc = d1 * d4 - d3 * d2;
     if (vc <= 0 && d1 >= 0 && d3 <= 0) {
-        // Return projection of P onto AB
-        double v = d1 / (d1 - d3);
-        res = A + v * AB;  // barycentric coordinates (1-v,v,0)
+        // Subtract the perpendicular component from P. Reconstructing the
+        // parallel component can move an on-edge point by one ulp, producing
+        // a spurious unit tangent after normalizing sphere_pos - faceLoc.
+        res = P - Cross(AB, Cross(AP, AB)) / Dot(AB, AB);
         return true;
     }
 
@@ -89,8 +90,7 @@ __device__ bool snap_to_face(const double3& A, const double3& B, const double3& 
     double vb = d5 * d2 - d1 * d6;
     if (vb <= 0 && d2 >= 0 && d6 <= 0) {
         // Return projection of P onto AC
-        double w = d2 / (d2 - d6);
-        res = A + w * AC;  // barycentric coordinates (1-w,0,w)
+        res = P - Cross(AC, Cross(AP, AC)) / Dot(AC, AC);
         return true;
     }
 
@@ -98,8 +98,8 @@ __device__ bool snap_to_face(const double3& A, const double3& B, const double3& 
     double va = d3 * d6 - d5 * d4;
     if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) {
         // Return projection of P onto BC
-        double w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
-        res = B + w * (C - B);  // barycentric coordinates (0,1-w,w)
+        const double3 BC = C - B;
+        res = P - Cross(BC, Cross(BP, BC)) / Dot(BC, BC);
         return true;
     }
 

@@ -4,6 +4,10 @@ on:
     paths:
       - '.github/workflows/dem-contact.yml'
       - 'src/chrono_dem/gpu/**'
+      - 'src/chrono/gpu/ChGpuRuntime.h'
+      - 'src/chrono_dem/physics/ChSystemDem_impl.cpp'
+      - 'rust/src/dem/mesh.rs'
+      - 'rust/gpu/shaders/dem.wgsl'
       - 'src/tests/rust/dem-*'
       - 'rust/tests/dem-mesh-*.csv'
   workflow_dispatch:

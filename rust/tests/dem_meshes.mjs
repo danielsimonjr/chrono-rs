@@ -197,3 +197,18 @@ for (const line of rows) {
     });
 }
 console.log("44 triangle loads, maximum relative difference", worstLoad);
+
+// A rounded edge fraction must not introduce a tangential unit normal.
+for (const sign of [-1, 1]) {
+    const indices = sign > 0 ? [0, 1, 2] : [0, 2, 1];
+    for (const dz of [0, 1e-25, -1e-25]) {
+        const positions = [0, 0, 0, 22, 0, 0, 0, 4, 0];
+        const sim = await createDem(module, { ...box, max: [20, 20, 20], min: [-20, -20, -20],
+            meshes: [{ positions, indices, mass: 6 }], particles: [{ position: [15, 0, dz] }] });
+        const [hit] = sim.meshContacts(0, 0);
+        const normal = [0, 0, dz === 0 ? sign : Math.sign(dz)];
+        hit.normal.forEach((v, i) => near(v, normal[i]));
+        await sim.step(dt);
+        sim.mesh(0).force.forEach((v, i) => near(v, -200 * normal[i]));
+    }
+}

@@ -242,3 +242,29 @@ fn contact_loads_match_both_triangle_soup_kernels() {
     }
     println!("44 triangle loads, maximum relative difference {worst:e}");
 }
+
+#[test]
+fn an_inexact_fraction_along_an_edge_does_not_create_a_tangent() {
+    for (face, normal) in [([0, 1, 2], Vec3::Z), ([0, 2, 1], -Vec3::Z)] {
+        for dz in [0., 1e-25, -1e-25] {
+            let mut family = mesh(vec![face]);
+            let a = Vec3::ZERO;
+            family.surface = Arc::new(
+                TriangleMesh::new(vec![a, 22. * Vec3::X, 4. * Vec3::Y], vec![face]).unwrap(),
+            );
+            let mut d = world(Vec3::new(15., 0., dz));
+            d.add_mesh(family).unwrap();
+            let hits = d.mesh_contacts(0, 0).unwrap();
+            assert_eq!(hits.len(), 1);
+            near(hits[0].point, Vec3::new(15., 0., 0.));
+            near(
+                hits[0].normal,
+                if dz == 0. {
+                    normal
+                } else {
+                    dz.signum() * Vec3::Z
+                },
+            );
+        }
+    }
+}

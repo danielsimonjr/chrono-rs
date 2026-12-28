@@ -157,6 +157,22 @@ int main() {
             assert(!face_sphere_cd(a,a,c,p,1,normal,depth,point));
         }
     }
+    // 15 / 22 * 22 rounds to a different point. Test all edge slots,
+    // both orientations and small genuine offsets without a distance cutoff.
+    const double3 triangle[] = {a, {22,0,0}, c};
+    for (int sign : {-1,1}) {
+        for (int i = 0; i < 3; ++i) {
+            for (double dz : {0., 1e-25, -1e-25}) {
+                float3 n;
+                float depth;
+                double3 point;
+                assert(face_sphere_cd(triangle[i], triangle[(i+3+sign)%3], triangle[(i+3-sign)%3],
+                                      {15,0,dz}, 1, n, depth, point));
+                assert(n.x == 0 && n.y == 0 && std::abs(n.z - (dz == 0 ? sign : (dz > 0 ? 1 : -1))) < 1e-6);
+                assert(point.x == 15 && point.y == 0 && std::abs(point.z) < 1e-30);
+            }
+        }
+    }
     for (int law : {0,1}) {
         owner = 1;
         guard(law, {1,1,2}, 0, 0);       // plane rejection
