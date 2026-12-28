@@ -82,7 +82,8 @@ for (const invalid of [
 const old = await load(cables, true);
 assert.throws(() => old.populate({}), RangeError);
 
-const scene = await read("../../data/yaml/fea/mbs.yaml");
+// The cable profile defaults to -9.8 m/s². Use the oracle's explicit -9.81.
+const scene = "chrono-version: 11.0\ntype: MBS\nmodel: model_cables.yaml\nsolver: solver.yaml\n" + simulation;
 const catalog = {"model_cables.yaml": cables, "solver.yaml": await read("../../data/yaml/fea/solver.yaml")};
 for (const create of [createCableYamlMotion, createSpatialCableYamlMotion]) {
     const sim = await create(source, scene, catalog);

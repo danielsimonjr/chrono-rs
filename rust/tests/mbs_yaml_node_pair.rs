@@ -190,11 +190,12 @@ fn both_link_ends_protect_the_mesh() {
 
 #[test]
 fn constrained_cable_profiles_match_the_first_assembly() {
-    let scene = include_str!("../../data/yaml/fea/mbs.yaml");
+    // The cable profile defaults to -9.8 m/s². Use the oracle's explicit -9.81.
+    let scene = format!("chrono-version: 11.0\ntype: MBS\nmodel: model_cables.yaml\nsolver: solver.yaml\n{SETTINGS}");
     let solver = include_str!("../../data/yaml/fea/solver.yaml");
     let catalog = BTreeMap::from([("model_cables.yaml", CABLES), ("solver.yaml", solver)]);
-    let planar = Motion::parse(scene, &catalog).unwrap();
-    let spatial = Motion::parse_spatial(scene, &catalog).unwrap();
+    let planar = Motion::parse(&scene, &catalog).unwrap();
+    let spatial = Motion::parse_spatial(&scene, &catalog).unwrap();
     let rows = samples();
     for (kind, mut sim) in [planar, spatial].into_iter().enumerate() {
         let mut peak = [0.; 3];
