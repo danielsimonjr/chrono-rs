@@ -203,9 +203,9 @@ impl Quat {
         let yaw_y = 2. * (x * y + z * w);
         Some(if xyz {
             Vec3::new(
-                roll_y.atan2(zz - yy - xx + ww),
+                crate::math::cardan_atan2(roll_y, zz - yy - xx + ww),
                 pitch,
-                yaw_y.atan2(xx + ww - zz - yy),
+                crate::math::cardan_atan2(yaw_y, xx + ww - zz - yy),
             )
         } else {
             Vec3::new(
