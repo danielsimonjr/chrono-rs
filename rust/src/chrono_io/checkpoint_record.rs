@@ -334,9 +334,14 @@ pub fn call(options: &Value, text: &str) -> Option<Result<Value, Error>> {
         };
         let (np, nv) = (np?, nv?);
         let head = format!("{}\n0\n{np} {nv}\n", kind.name());
-        let loaded = file
-            .read_file(&(head + text))
-            .and_then(|()| load(&mut file, name, value));
+        // These are individual records. An empty list can consume zero bytes even though
+        // a complete COMPONENT file must include its joint block.
+        let input = if text.is_empty() {
+            file.read_lines(&head)
+        } else {
+            file.read_file(&(head + text))
+        };
+        let loaded = input.and_then(|()| load(&mut file, name, value));
         loaded.transpose()?.map(|value| {
             let used = text.len() - file.rest().map_or(0, str::len);
             Value::object(vec![("value", value), ("used", num(used as f64))])

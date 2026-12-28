@@ -339,6 +339,82 @@ fn refused_files_have_the_messages_of_cpp_and_change_nothing() {
 }
 
 #[test]
+fn a_reused_reader_replaces_the_header_and_payload_together() {
+    let mut system = Checkpoint::new(Type::System, false);
+    for name in ["system-start", "system-rigid", "system-start"] {
+        let text = case(name);
+        system.read_file(text).unwrap();
+        assert!(system.read_file("SYSTEM\n99\n1\n").is_err());
+        assert_eq!(system.time(), open(Type::System, text).time());
+        assert_eq!(system.load_state(35, 30), load(text));
+        assert_eq!(system.rest(), Some(""));
+    }
+
+    let a = case("component-every");
+    let mut changed = components(1);
+    load_every(a, &mut changed).unwrap();
+    changed.bodies[0].position.x = 9.;
+    changed.shafts[0] = [2., -4.];
+    changed.rot_springs[0].turns = 5;
+    let mut writer = Checkpoint::new(Type::Component, false);
+    writer.set_time(2.25).unwrap();
+    writer.save_components(&changed).unwrap();
+    let b = writer.write_file();
+    let mut reader = Checkpoint::new(Type::Component, false);
+    let mut loaded = components(1);
+    for text in [a, b.as_str(), a] {
+        reader.read_file(text).unwrap();
+        for bad in [
+            "COMPONENT\n99\n1\n",
+            "COMPONENT\n99\n1 0\n",
+            "COMPONENT\n1e-400\n0 0\n1 0\n",
+        ] {
+            assert!(reader.read_file(bad).is_err());
+        }
+        assert_eq!(reader.time(), open(Type::Component, text).time());
+        let mut expected = components(1);
+        load_every(text, &mut expected).unwrap();
+        reader.load_components(&mut loaded).unwrap();
+        assert_eq!(loaded, expected);
+        assert_eq!(reader.rest(), Some(""));
+    }
+}
+
+#[test]
+fn shaft_fields_are_separate_finite_numbers() {
+    for row in ["1-2", "1+2", "1.5.2", "1 1e-400", "1e400 2"] {
+        let text = format!("COMPONENT\n0\n1 1\n{row}\n1 0\n");
+        let mut reader = open(Type::Component, &text);
+        let mut shafts = [[7., -4.]];
+        assert!(reader.load_shafts(&mut shafts).is_err(), "{row}");
+        assert_eq!(shafts, [[7., -4.]]);
+    }
+    let mut reader = open(
+        Type::Component,
+        "COMPONENT\n+5e-324\n1 1\n-5e-324 0e-400\n1 0\n",
+    );
+    let mut shafts = [[0., 0.]];
+    reader.load_shafts(&mut shafts).unwrap();
+    assert_eq!(reader.time(), f64::from_bits(1));
+    assert_eq!(shafts, [[-f64::from_bits(1), 0.]]);
+}
+
+#[test]
+fn malformed_joint_blocks_are_rejected_before_loading() {
+    for line in ["1 0junk", "1 0 999", "bad", "4 1 0 1 x123", "4 1 0 1 x1g"] {
+        let text = format!("COMPONENT\n0\n0 0\n{line}\n");
+        let mut reader = open(Type::Component, &text);
+        let mut joint = CheckpointWriter::default();
+        joint.write_bytes(&[0xab]).unwrap();
+        let mut joints = [joint.clone()];
+        let err = reader.load_joints(&mut joints).unwrap_err();
+        assert_eq!(err.to_string(), "Malformed checkpoint data block", "{line}");
+        assert_eq!(joints, [joint]);
+        assert_eq!(reader.rest(), Some(&text["COMPONENT\n0\n0 0\n".len()..]));
+    }
+}
+
+#[test]
 fn malformed_text_and_values_are_refused() {
     let rigid = case("system-rigid");
     for text in [
@@ -519,4 +595,14 @@ fn items_count_coordinates_and_speeds_apart() {
     let mut file = Checkpoint::new(Type::Component, false);
     file.save_items(&[item.clone(), item]).unwrap();
     assert_eq!(file.counts(), [6, 4]);
+}
+
+#[test]
+fn empty_individual_list_is_distinct_from_a_complete_component_save() {
+    let mut file = Checkpoint::new(Type::Component, false);
+    file.save_bodies(&[]).unwrap();
+    let mut read = open(Type::Component, &file.write_file());
+    read.load_bodies(&mut []).unwrap();
+    assert!(read.load_components(&mut Components::default()).is_err());
+    assert_eq!(read.rest(), Some(""));
 }
