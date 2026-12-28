@@ -10234,6 +10234,8 @@ function sineFrame(frame) {
 // ChFsiSystem::DoStepDynamics (dt = 0: the step of the wrapper); state() gives the time, the step sizes, each FSI
 // body (multibody index, position, rotation, velocity, angular velocity, and the fluid force and torque of the last
 // exchange) and the markers. Throws with the reason for a wrapper that the readers or the builder refuse.
+// An explicit rigid wrapper permits 2^17 markers. Above 2^15 markers, allow 384 MiB for a fresh
+// instance and at most 2^23 neighbor entries per step. A rejected preflight preserves the live model.
 export async function createSphFsiFromYaml(source, wrapper, catalog = {}, { reference = ".", compiledQuirks = false } = {}) {
     const wasm = await instantiate(source);
     const markers = sphYamlInput(wasm, 1, "fsi.yaml", wrapper, catalog, reference, compiledQuirks);

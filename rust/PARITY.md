@@ -206,6 +206,16 @@ of [fsi-coupling.csv](tests/fsi-coupling.csv) to check the native system
 and a free body's Wasm velocity. This comparison covers the prescribed
 acceleration. It leaves the FEA mesh and controller cases open.
 
+[Full-size rigid SPH wrappers](https://github.com/danielsimonjr/chrono-rs/issues/566)
+use the shipped grids for baffle flow (25,515 fluid, 68,103 wall, 8,910 rigid)
+and cylinder drop (53,361 fluid, 38,100 wall, 759 rigid), with the 26,480-marker
+dam break as a smaller 0.05 ms control. The [native](tests/sph_problem.rs)
+and [WebAssembly](tests/sph_yaml.mjs) controls compare the first 0.1 ms step,
+initial pressure and placement, loads and solid velocity. The first baffle
+search uses 4,908,192 entries, above the standalone limit. The smaller
+[sph-run](tests/sph-run.csv) and [sph-fea-run](tests/sph-fea-run.csv) cases use
+compiled Chrono kernels on the host. Full-size CUDA trajectories remain open.
+
 The [combined Wasm run](https://github.com/danielsimonjr/chrono-rs/actions/runs/52160121144/job/161298521217)
 at `e3952b0bdd` passed 1,110 suites, including the YAML warm starts,
 Pitman solver comparisons, HMMWV shapes and wheel rig. That run predates
