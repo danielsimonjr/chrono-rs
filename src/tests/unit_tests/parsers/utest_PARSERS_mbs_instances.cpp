@@ -12,6 +12,7 @@
 // Model instance ownership, placement and rollback using the Rust and Wasm fixtures.
 // =============================================================================
 
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 
@@ -25,6 +26,7 @@
 
 #ifdef CHRONO_FEA
     #include "chrono/fea/ChLinkNodeFrame.h"
+    #include "chrono/fea/ChLinkNodeNode.h"
     #include "chrono/fea/ChLinkNodeSlopeFrame.h"
     #include "chrono/fea/ChBeamSectionEuler.h"
     #include "chrono/fea/ChMesh.h"
@@ -395,6 +397,97 @@ TEST(MbsInstances, CablePlacementAndConstraintOwnership) {
     EXPECT_TRUE(sys.GetLinks().empty());
     EXPECT_TRUE(sys.GetOtherPhysicsItems().empty());
     EXPECT_TRUE(parser.GetOutputComponents().mesh_nodes.empty());
+}
+
+YAML::Node ConnectedCables() {
+    auto model = YAML::LoadFile(CH_MBS_FIXTURE_DIR "/mbs-yaml-instances-cables.yaml");
+    auto fea = model["model"]["FEA"];
+    auto tail = YAML::Clone(fea["beams"][0]);
+    tail["name"] = "tail";
+    tail["start_point"][0] = 0.5;
+    tail["end_point"][0] = 1.;
+    fea["beams"].push_back(tail);
+    fea["constraints"] = YAML::Load(R"(
+        - name: join
+          type: NODE_NODE
+          node1: {mesh: cable, index: 5}
+          node2: {mesh: tail, index: 1}
+    )");
+    return model;
+}
+
+TEST(MbsInstances, NodeNodeOwnsBothEndpointsOfEachInstance) {
+    TestSystem sys;
+    ChParserMbsYAML parser;
+    parser.LoadModelData(ConnectedCables());
+    std::vector<std::shared_ptr<fea::ChLinkNodeNode>> joints;
+    for (const auto& frame : {ChFramed(), rotated}) {
+        const int instance = parser.Populate(sys, frame);
+        ASSERT_EQ(sys.GetLinks().size(), joints.size() + 1);
+        auto joint = std::dynamic_pointer_cast<fea::ChLinkNodeNode>(sys.GetLinks().back());
+        ASSERT_TRUE(joint);
+        EXPECT_EQ(joint->GetNode1(), parser.FindNodeXYZ("cable", 4, instance));
+        EXPECT_EQ(joint->GetNode2(), parser.FindNodeXYZ("tail", 0, instance));
+        EXPECT_EQ(joint->GetNumConstraintsBilateral(), 3u);
+        EXPECT_NEAR(joint->GetConstraintViolation().norm(), 0, 1e-12);
+        joints.push_back(joint);
+    }
+    sys.SetGravitationalAcceleration(VNULL);
+    sys.SetSolverType(ChSolver::Type::SPARSE_QR);
+    sys.Initialize();
+    ASSERT_TRUE(sys.DoStepDynamics(1e-4));
+    auto end = joints[1]->GetNode2();
+    end->SetPos(end->GetPos() + 0.25 * VECT_Z);
+    EXPECT_NEAR(joints[1]->GetConstraintViolation()(2), -0.25, 1e-12);
+    EXPECT_NEAR(joints[0]->GetConstraintViolation().norm(), 0, 1e-12);
+
+    parser.Depopulate(sys, 0);
+    ASSERT_EQ(sys.GetLinks().size(), 1u);
+    EXPECT_EQ(joints[1]->GetNode2(), parser.FindNodeXYZ("tail", 0, 0));
+    EXPECT_EQ(parser.Populate(sys), 1);
+    EXPECT_NE(end, parser.FindNodeXYZ("tail", 0));
+    parser.Depopulate(sys, 1);
+    parser.Depopulate(sys, 0);
+    EXPECT_TRUE(sys.GetLinks().empty());
+    EXPECT_TRUE(sys.GetMeshes().empty());
+}
+
+TEST(MbsInstances, NodeNodeRejectsInvalidEndpointsWithoutPublishing) {
+    struct Endpoint {
+        const char* name;
+        const char* mesh;
+        int index;
+        const char* reason = "Invalid node index or type";
+    };
+    const Endpoint invalid[] = {{"node1", "missing", 1},
+                                {"node1", "cable", std::numeric_limits<int>::min()},
+                                {"node2", "tail", 0},
+                                {"node2", "tail", 6},
+                                {"node2", "beam", 1},  // incompatible xyzrot node
+                                {"node2", "cable", 5, "Identical endpoints"}};
+    for (const auto& endpoint : invalid) {
+        SCOPED_TRACE(endpoint.name);
+        SCOPED_TRACE(endpoint.mesh);
+        SCOPED_TRACE(endpoint.index);
+        TestSystem sys;
+        ChParserMbsYAML parser;
+        auto model = ConnectedCables();
+        auto node = model["model"]["FEA"]["constraints"][0][endpoint.name];
+        node["mesh"] = endpoint.mesh;
+        node["index"] = endpoint.index;
+        parser.LoadModelData(model);
+        MbsInstanceFixture::LoadBeam(parser);
+        try {
+            parser.Populate(sys);
+            FAIL() << "Expected an invalid endpoint";
+        } catch (const std::runtime_error& e) {
+            EXPECT_NE(std::string(e.what()).find(endpoint.reason), std::string::npos) << e.what();
+        }
+        EXPECT_EQ(parser.GetNumInstances(), 0);
+        EXPECT_TRUE(sys.GetLinks().empty());
+        EXPECT_TRUE(sys.GetMeshes().empty());
+        EXPECT_TRUE(sys.GetBodies().empty());
+    }
 }
 
 TEST(MbsInstances, EulerPlacementAndNodeType) {

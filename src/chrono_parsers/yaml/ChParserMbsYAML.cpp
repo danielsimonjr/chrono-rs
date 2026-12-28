@@ -1580,8 +1580,15 @@ int ChParserMbsYAML::Populate(ChSystem& sys, const ChFramed& model_frame, const 
                 break;
             }
             case FEAConstraintType::NODE_NODE: {
-                //// TODO
-                throw std::runtime_error("NOT YET IMPLEMENTED");
+                const auto& [mesh2, id2] = item.second.node2;
+                const int index2 = id2 > 0 ? id2 - 1 : -1;
+                auto node1 = FindBeamNode<fea::ChNodeFEAxyz>(pending.meshes, mesh_name, index, GetNumInstances());
+                auto node2 = FindBeamNode<fea::ChNodeFEAxyz>(pending.meshes, mesh2, index2, GetNumInstances());
+                if (node1 == node2)
+                    throw std::runtime_error("Identical endpoints for NODE_NODE constraint '" + item.first + "'");
+                auto constraint = chrono_types::make_shared<fea::ChLinkNodeNode>();
+                constraint->Initialize(node1, node2);
+                pending.items.push_back(constraint);
                 break;
             }
             case FEAConstraintType::NODE_FACE: {
