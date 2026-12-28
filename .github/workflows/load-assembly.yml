@@ -4,7 +4,7 @@ on:
     paths:
       - '.github/workflows/load-assembly.yml'
       - 'src/chrono/physics/ChLoad*'
-      - 'src/chrono/fea/ChLoadsNodeXYZRot.cpp'
+      - 'src/chrono/fea/ChLoadsNodeXYZRot.*'
       - 'src/tests/unit_tests/physics/utest_CH_load_assembly.cpp'
       - 'src/tests/rust/load-hooks.sh'
       - 'rust/tests/load-hooks.csv'
@@ -34,6 +34,7 @@ jobs:
             -DCH_ENABLE_MODULE_FEA=ON -DCH_USE_SIMD=OFF \
             -DCH_ENABLE_OPENMP=OFF -DCH_USE_EIGEN_OPENMP=OFF \
             -DEIGEN3_INCLUDE_DIR=/usr/include/eigen3
+          # The enabled FEA sources are compiled into Chrono_core in src/chrono/CMakeLists.txt.
           cmake --build "$RUNNER_TEMP/cpp" --target Chrono_core --parallel 3
       - name: Check inactive rows, history, force caches and mass accumulation
         run: |
