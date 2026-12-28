@@ -1,0 +1,25 @@
+# Append to mbs-build-compound-model.yaml. Each probe starts 3 mm inside
+# one primitive. Keep one group below or all three for simultaneous contact.
+    - name: probe
+      fixed: true
+      location: [0, 0, 0]
+      contact:
+        materials:
+          - name: steel
+            coefficient_of_friction: 0.5
+        shapes:
+# probe
+          - type: sphere
+            location: [0, 0, -0.297]
+            radius: 0.1
+            material: steel
+# probe
+          - type: sphere
+            location: [1, 0, -0.297]
+            radius: 0.1
+            material: steel
+# probe
+          - type: sphere
+            location: [-1, 0, -0.297]
+            radius: 0.1
+            material: steel
