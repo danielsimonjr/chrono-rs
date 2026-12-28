@@ -115,6 +115,56 @@ TEST(ContactState, MinimumBounceSpeed) {
     EXPECT_DOUBLE_EQ(Container(json).GetMinBounceSpeed(), 0.375);
 }
 
+// Generate the legacy wire format with the normal object graph and version clustering.
+// The old NSC serializer wrote only the ChSystem fields, without a bounce speed.
+class LegacyNSC : public ChSystemNSC {
+  public:
+    void ArchiveOut(ChArchiveOut& out) override {
+        out.VersionWrite<ChSystemNSC>();
+        ChSystem::ArchiveOut(out);
+    }
+};
+
+template <class Out>
+class LegacyWriter : public Out {
+  public:
+    using Out::Out;
+
+  protected:
+    void out_version(int version, const std::type_index type) override {
+        Out::out_version(type == typeid(ChSystemNSC) ? 0 : version, type);
+    }
+};
+
+template <class Out, class In, class Source>
+void CheckClusteredSystems(double expected_first, double expected_second) {
+    std::stringstream stream;
+    {
+        Source first, second;
+        first.SetMinBounceSpeed(0.375);
+        second.SetMinBounceSpeed(0.625);
+        int marker = 187;
+        Out out(stream);
+        out << CHNVP(first) << CHNVP(second) << CHNVP(marker);
+    }
+    ChSystemNSC first, second;
+    first.SetMinBounceSpeed(1);
+    second.SetMinBounceSpeed(2);
+    int marker = 0;
+    In in(stream);
+    in >> CHNVP(first) >> CHNVP(second) >> CHNVP(marker);
+    EXPECT_DOUBLE_EQ(Container(first).GetMinBounceSpeed(), expected_first);
+    EXPECT_DOUBLE_EQ(Container(second).GetMinBounceSpeed(), expected_second);
+    EXPECT_EQ(marker, 187);
+}
+
+TEST(ContactState, ClusteredArchiveVersions) {
+    CheckClusteredSystems<ChArchiveOutBinary, ChArchiveInBinary, ChSystemNSC>(0.375, 0.625);
+    CheckClusteredSystems<ChArchiveOutJSON, ChArchiveInJSON, ChSystemNSC>(0.375, 0.625);
+    CheckClusteredSystems<LegacyWriter<ChArchiveOutBinary>, ChArchiveInBinary, LegacyNSC>(0.15, 0.15);
+    CheckClusteredSystems<LegacyWriter<ChArchiveOutJSON>, ChArchiveInJSON, LegacyNSC>(0.15, 0.15);
+}
+
 ChCollisionInfo Contact(ChBody& a, ChBody& b, double depth = 1e-4) {
     if (!a.GetCollisionModel())
         a.AddCollisionModel(chrono_types::make_shared<ChCollisionModel>());
