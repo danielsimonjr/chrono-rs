@@ -290,3 +290,31 @@ for (const [name, m] of Object.entries(memory)) assert.ok(m < 96, `${name}: ${m}
 
 console.log(`rigid and SCM terrain nodes: largest load error ${worst.rigid.toExponential(1)} (rigid), ${worst.scm.toExponential(1)} (SCM), ` +
     `obstacle ${worst.obstacle.map(x => x.toExponential(1)).join(" ")}; memory ${JSON.stringify(memory)} MiB`);
+
+// A change of OBJ origin must not move the physical center of a spinning cube.
+// Compare equivalent encodings with and without a quarter turn about world Z.
+async function spinningCube(make, shift, yaw) {
+    const node = await make();
+    const mesh = CUBE.replace(/^v (\S+)/gm, (_, x) => "v " + (Number(x) + shift));
+    const position = [2 - shift * Math.cos(yaw), -shift * Math.sin(yaw), 4];
+    node.addObstacle({ ...obstacle(2, 4), mesh, position, rotation: turn([0,0,1], yaw),
+        box: { center: [shift,0,0], dimensions: [2.1,2.1,2.1] } });
+    node.initialize("BODY", [ball(HARD)]);
+    const initial = node.obstacle(0);
+    assert.ok(diff(initial.position, position) < 1e-12);
+    node.setObstacle(0, { ...initial, velocity: [0.25,0,0], angularVelocity: [0,0,2] });
+    node.advance(DT);
+    const s = node.obstacle(0);
+    const [w,x,y,z] = s.rotation;
+    const axis = [1 - 2*(y*y+z*z), 2*(x*y+w*z), 2*(x*z-w*y)];
+    return { ...s, position: s.position.map((p,i) => p + shift * axis[i]) };
+}
+for (const make of [rigid, scm]) {
+    for (const yaw of [0, Math.PI / 2]) {
+        const centered = await spinningCube(make, 0, yaw);
+        const offset = await spinningCube(make, 1, yaw);
+        assert.ok(centered.position[0] > 2 && centered.position[2] < 4);
+        for (const key of Object.keys(centered))
+            assert.ok(diff(centered[key], offset[key]) < 1e-12, make.name + " offset cube " + key);
+    }
+}
