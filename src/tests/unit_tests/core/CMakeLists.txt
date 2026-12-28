@@ -10,8 +10,8 @@ set(TESTS
     utest_CH_coords
     utest_CH_linalg
     utest_CH_math
-    utest_CH_sparsematrix
     utest_CH_solid_inertia
+    utest_CH_sparsematrix
     utest_CH_ISO2631
     utest_CH_default_vismat
     utest_CH_default_vismat_firstaccess
