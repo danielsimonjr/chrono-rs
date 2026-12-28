@@ -1,0 +1,108 @@
+name: Native portability diagnostics
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/native-portability.yml'
+      - 'rust/ci/portability.py'
+      - 'rust/ci/test_portability.py'
+      - 'rust/ci/windows-reports.tsv'
+      - 'rust/src/math.rs'
+      - 'rust/src/tire_fea/mesh.rs'
+      - 'rust/src/chrono_io/output*.rs'
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Run all native programs and compare the truck wrapper across Wasm build hosts
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: portability-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  PYTHONUTF8: 1
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    # Windows is diagnostic while the known discrepancies in #364 are being resolved.
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise the report parser and failure path in an isolated crate
+        run: python -B rust/ci/test_portability.py
+      - name: Run native tests and retain Cargo exit status
+        run: python -B rust/ci/portability.py run results ${{ inputs.full && '--full' || '' }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-${{ matrix.os }}
+          path: results/
+          if-no-files-found: error
+          retention-days: 14
+
+  compare:
+    runs-on: ubuntu-latest
+    needs: native
+    if: always() && !cancelled()
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-*
+          path: results
+      - name: Compare executable exits and test results by target and name
+        continue-on-error: true
+        run: python -B rust/ci/portability.py compare results/native-{ubuntu,windows}-latest/native.json
+
+  wasm-build:
+    if: inputs.full
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo build --locked --lib --release --target wasm32-unknown-unknown
+      - uses: actions/upload-artifact@v4
+        with:
+          name: truck-${{ matrix.os }}
+          path: target/wasm32-unknown-unknown/release/chrono_rs.wasm
+          if-no-files-found: error
+          retention-days: 7
+
+  wasm-truck:
+    needs: wasm-build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        built: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: truck-${{ matrix.built }}
+          path: truck
+      - name: Replay the same truck module on each host
+        run: node rust/tests/models_truck_wrappers.mjs truck/chrono_rs.wasm

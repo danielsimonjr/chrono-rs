@@ -1,0 +1,30 @@
+# Comparing Windows and Linux replays
+
+[Issue #364](https://github.com/danielsimonjr/chrono-rs/issues/364) recorded 38 failures in 26 native programs at `71b49d42d3`. The [historical table](windows-reports.tsv) maps these tests, the later [vehicle reports](https://github.com/danielsimonjr/chrono-rs/issues/364#issuecomment-8090549763), [granular rig](https://github.com/danielsimonjr/chrono-rs/issues/364#issuecomment-8096898882) and [YAML cases](https://github.com/danielsimonjr/chrono-rs/issues/364#issuecomment-8109345102) to today's names. It includes both differential-lock replays and all five partitions of the converged sync replay. The earlier steering run is now bounded by the onset of steering. Historical observations identify where to look. Only the two logs from the same run establish current differences.
+
+The [diagnostic workflow](../../.github/workflows/native-portability.yml) runs the library tests and the 32 affected integration programs on both hosts. Dispatch with `full` enabled to run `cargo test --locked --no-fail-fast` on both and build the truck wrapper's Wasm module on each host. Each module is replayed on both runners, separating effects of the build host and the execution host. The Wasm jobs report separately from the native table.
+
+To reproduce the focused run locally, execute these commands on each host using the checked-in toolchain. Use different output directories for the two machines.
+
+```sh
+python -B rust/ci/test_portability.py
+python -B rust/ci/portability.py run results
+```
+
+Add `--full` to the second command to collect the entire native suite. Set `GITHUB_SHA` to the checkout commit when collecting outside Actions. After downloading the two artifacts, compare them with the following command.
+
+```sh
+python -B rust/ci/portability.py compare native-ubuntu-latest/native.json native-windows-latest/native.json
+```
+
+The runner preserves Cargo's exit code. The comparison fails for missing targets or tests, differing outcomes, a failed executable or a historical regression that was skipped. The isolated self-test exercises a deliberately failing Cargo project and confirms the next executable still runs. Windows and the comparison remain diagnostic until both full suites pass on one revision.
+
+## Reading the evidence
+
+- The `native.log` and `native.json` artifacts contain the host toolchain, target-qualified outcomes and diagnostics. Compare the same test and revision before attributing a failure to a platform.
+- The Blender exporter uses forward slashes and escapes Python quotes. The test now checks that representation even when the input has Windows separators.
+- The cylinder rotation in `parser_mbs_yaml` uses a quarter turn. The binary64 value of π/4 gives distinct rounded sine and cosine. Constant and runtime unit tests cover both signs and neighboring inputs.
+- Tire 10 link 128 has a fit gap of approximately 3.13 × 10⁻¹⁶ on Linux. A broad epsilon tie would change other compiled link choices. Shell and lug nodes now use the same circular sampling arithmetic, retaining the first triangle in element order for exact ties. All 400 link assignments still compare exactly to C++.
+- HDF5 comparisons remain byte-exact. A mismatch reports the byte offset, dataset and differing numeric element where available. SERIES Cardan rotations involve `atan2` and `asin`. Treat them as a hypothesis until the decoded Windows output identifies the dataset.
+- The two open-loop granular tests record the body state and contact pairs after initialization and each exchange. State columns are step, body index, position, quaternion, velocity and quaternion derivative. Pair columns are step, contact index, body IDs and shape IDs. The comparison reports the first differing row independently for SMC and NSC. The historical force difference of 22,099 does not establish when the trajectories diverged.
+- The `math-candidates.tsv` artifact lists source locations of possible host math calls. It includes test code and other numeric types. Establish reachability from the failing replay and measure a bit difference before changing an implementation.
