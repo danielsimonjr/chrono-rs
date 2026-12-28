@@ -798,7 +798,7 @@ impl WheelTestRig {
             cuboid("rig_chassis", mount, block, chassis)
         });
         if layout == WheelRigLayout::Steerable {
-            // The C++ endpoints include the rack's own body translation again.
+            // Older C++ builds applied the mount translation twice, once to the body and once to this shape.
             let center = if self.compiled_quirks {
                 mount
             } else {

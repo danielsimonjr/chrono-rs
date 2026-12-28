@@ -4,9 +4,8 @@
 # ReadFrameAcceleration keep, the terminal text of SetOutputDir, PrintOutputFileInfo and
 # PrintOutputFileName, the file that WriteOutput opens, the frames that Output and Render
 # choose at given times, and the image names. The real class runs in a probe that opens its
-# protected members, once per case and process, because Output and Render count their frames in
-# static variables. The parser and ChOutput are compiled with CHRONO_HAS_HDF5, so that the HDF5
-# branches run.
+# protected members, twice in the same process to verify independent frame schedules.
+# The parser and ChOutput are compiled with CHRONO_HAS_HDF5, so that the HDF5 branches run.
 # CSV: case,key,value. A line break in a value is written as \n and a comma as \c. The key "yaml" holds the text that the case loads. Times are in s.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
@@ -165,7 +164,7 @@ int main(int argc, char** argv) {
         if (e.is_regular_file())
             files += e.path().string();
     row("WriteOutput", files);
-    // The next parser of the same process goes on with the frame counters of the first one.
+    // The next parser in the same process starts with independent frame counters.
     Probe q;
     q.Load(text);
     frames("second.", q);

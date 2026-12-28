@@ -232,11 +232,19 @@ assert.throws(() => system.world.state(0), RangeError);
 assert.throws(() => models.genericTire("fea"), RangeError);
 assert.throws(() => models.genericPowertrain("electric", "manualShafts"), RangeError);
 assert.deepEqual(models.fedaHardpoints({ damperMode: 1 }), models.fedaHardpoints());
-// SetRideHeight acts on the installed air springs, and with compiledQuirks it does not.
-const pressure = o => JSON.parse(models.twoAxle("FEDA_Vehicle", o).parts.FEDA_DoubleWishboneRear).Spring["Air Spring Pressure"];
-assert.equal(pressure({ setRideHeight: 9 }), pressure({ rideHeight: 2 }));
-assert.equal(pressure({ setRideHeight: 9, compiledQuirks: true }), pressure({}));
-assert.notEqual(pressure({ rideHeight: 0 }), pressure({}));
+// Compare both complete spring and damper descriptions to direct construction.
+for (const damperMode of [1, 2, 3]) {
+    for (const setRideHeight of [-4, 0, 1, 2, 9]) {
+        for (const compiledQuirks of [false, true]) {
+            const rideHeight = compiledQuirks ? 1 : Math.min(2, Math.max(0, setRideHeight));
+            const direct = models.twoAxle("FEDA_Vehicle", { rideHeight, damperMode });
+            const configured = models.twoAxle("FEDA_Vehicle", { rideHeight: 1, setRideHeight, damperMode, compiledQuirks });
+            for (const axle of ["FEDA_DoubleWishboneFront", "FEDA_DoubleWishboneRear"]) {
+                assert.equal(configured.parts[axle], direct.parts[axle]);
+            }
+        }
+    }
+}
 // The largest number of vehicles in one world.
 for (let i = 0; i < 64; i++) system.addTwoAxleModel("Generic_Vehicle", { ...generic, position: [10 * i, 0, 1], fixed: i === 0 });
 assert.throws(() => system.addTwoAxleModel("Generic_Vehicle", generic), RangeError);
