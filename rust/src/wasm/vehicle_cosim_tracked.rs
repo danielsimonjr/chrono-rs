@@ -7,8 +7,8 @@
 //! exchange of step 0. [cosim_tracked_open] makes either rank the node of
 //! this instance instead, for a Web Worker that drives it through the
 //! exports of [super::vehicle_cosim] (`cosim_poll`, `cosim_deliver`, ...).
-//! [cosim_tracked_vehicle_open] opens the node over the stepped M113, whose
-//! terrain forces and wheel contacts the caller gives.
+//! [cosim_tracked_vehicle_open] opens the node over the stepped M113, which
+//! detects wheel contacts unless the caller overrides them for a step.
 //!
 //! [TrackedVehicleNode]: crate::vehicle_cosim::tracked_vehicle::TrackedVehicleNode
 use super::chassis::read_parts;
@@ -296,20 +296,55 @@ pub extern "C" fn cosim_tracked_vehicle_open(
     terrain_height: f64,
     compiled_quirks: bool,
 ) -> bool {
-    let build = || {
-        let mut model = TrackedModel::new("M113")?;
-        model.set_compiled_quirks(compiled_quirks);
-        let mut node = TrackedVehicleNode::new(SteppedTrackedVehicle::new(model).ok()?);
-        node.init_loc = Vec3::new(x, y, z);
-        node.init_yaw = yaw;
-        node.initialize_mbs([0., 0.], terrain_height, &[]).ok()?;
-        Some(node)
-    };
-    let Some(node) = build() else {
+    let Some(mut model) = TrackedModel::new("M113") else {
         return false;
     };
+    model.set_compiled_quirks(compiled_quirks);
+    SteppedTrackedVehicle::new(model)
+        .is_ok_and(|v| open_stepped(v, Vec3::new(x, y, z), yaw, terrain_height))
+}
+
+/// INPUT contains the vehicle, engine and transmission JSON texts followed by
+/// part name/text pairs, separated by NUL. Failed opens keep the previous node.
+#[no_mangle]
+pub extern "C" fn cosim_tracked_vehicle_open_json(
+    x: f64,
+    y: f64,
+    z: f64,
+    yaw: f64,
+    terrain_height: f64,
+    compiled_quirks: bool,
+) -> bool {
+    INPUT
+        .with_borrow(|bytes| {
+            if bytes.len() > MAX_TRACKED_INPUT {
+                return None;
+            }
+            let mut fields = std::str::from_utf8(bytes).ok()?.split('\0');
+            let (vehicle, engine, transmission) = (fields.next()?, fields.next()?, fields.next()?);
+            let parts = read_parts(fields)?;
+            let read = |name: &str| parts.get(name).map(|t| t.to_string());
+            SteppedTrackedVehicle::from_files(vehicle, engine, transmission, read, compiled_quirks)
+                .ok()
+        })
+        .is_some_and(|v| open_stepped(v, Vec3::new(x, y, z), yaw, terrain_height))
+}
+
+fn open_stepped(vehicle: SteppedTrackedVehicle, location: Vec3, yaw: f64, height: f64) -> bool {
+    let mut node = TrackedVehicleNode::new(vehicle);
+    node.init_loc = location;
+    node.init_yaw = yaw;
+    if node.initialize_mbs([0., 0.], height, &[]).is_err() {
+        return false;
+    }
     STEPPED.set(Some(node));
     true
+}
+
+/// JSON drivelines and powertrains can change the number of trailing shafts.
+#[no_mangle]
+pub extern "C" fn cosim_tracked_vehicle_body_count() -> usize {
+    with_stepped(|node| Some(node.vehicle.state()?.bodies.len())).unwrap_or_default()
 }
 
 /// Apply `SetChassisFixed` to the stepped node and its installed chassis before stepping.
@@ -324,8 +359,7 @@ pub extern "C" fn cosim_tracked_vehicle_set_chassis_fixed(fixed: bool) -> bool {
 }
 
 /// DATA receives the motion of the vehicle ([TrackedState]): 13 values for each body (position m, rotation
-/// w x y z, velocity m/s, angular velocity rad/s in world axes), then the shaft speeds (rad/s), of which
-/// there are 8. Returns the number of values, or 0 without a vehicle.
+/// w x y z, velocity m/s, angular velocity rad/s in world axes), then all shaft speeds (rad/s). Returns the number of values, or 0 without a vehicle.
 #[no_mangle]
 pub extern "C" fn cosim_tracked_vehicle_state() -> usize {
     with_stepped(|node| {
@@ -418,8 +452,7 @@ pub extern "C" fn cosim_tracked_vehicle_wheel_contacts() -> bool {
 }
 
 /// `Advance`: the synchronization with the shoe forces and the inputs without a driver (throttle 0.5), then one
-/// step of `step_size` s. False, with the vehicle as it was before the step, without wheel contacts for this step or when
-/// the step fails.
+/// step of `step_size` s. False, with the vehicle as it was before the step when the step fails.
 #[no_mangle]
 pub extern "C" fn cosim_tracked_vehicle_advance(step_size: f64) -> bool {
     with_stepped(|node| node.advance(step_size).ok()).is_some()

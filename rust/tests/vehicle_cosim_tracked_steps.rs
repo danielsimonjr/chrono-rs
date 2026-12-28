@@ -1,5 +1,5 @@
 //! `ChVehicleCosimTrackedVehicleNode` with an M113 in its own system: each step of the port starts from the compiled state,
-//! takes the contacts of the shoes with the wheels and the terrain forces of the table, and is compared with the next
+//! takes the terrain forces with or without overriding the wheel contacts, and is compared with the next
 //! compiled state (`src/tests/rust/vehicle-cosim-tracked-steps.sh`).
 use chrono_rs::driveline::track::{TrackShoe, TrackedVehicleDescription};
 use chrono_rs::driver::DriverInputs;
@@ -30,7 +30,7 @@ const GEARS: [usize; 2] = [1, 77];
 const STATE: [f64; 5] = [9e-9, 1e-7, 2e-5, 4e-4, 4e-8];
 /// Contact force (N) relative to 1 N plus the force. Measured: 2.9e-11.
 const FORCE: f64 = 9e-11;
-/// Point (m) and depth (m) of the sprocket contacts. Measured: 1.4e-15.
+/// Points, depth (m), and wheel contact normal.
 const POINT: f64 = 1e-14;
 
 fn v3(r: &[f64]) -> Vec3 {
@@ -40,11 +40,15 @@ fn v3(r: &[f64]) -> Vec3 {
 type Row = (char, Vec<f64>);
 
 fn rows() -> Vec<Row> {
+    parse_rows(TABLE)
+}
+
+fn parse_rows(table: &str) -> Vec<Row> {
     let row = |l: &str| {
         let values = l.split(',').skip(1).map(|x| x.parse().unwrap());
         (l.chars().next().unwrap(), values.collect())
     };
-    TABLE.lines().map(row).collect()
+    table.lines().map(row).collect()
 }
 
 fn of(all: &[Row], kind: char, step: usize) -> impl Iterator<Item = &Vec<f64>> {
@@ -111,8 +115,43 @@ fn differences(got: &TrackedState, want: &TrackedState) -> [f64; 5] {
     e
 }
 
+fn replay_step(
+    node: &mut TrackedVehicleNode<SteppedTrackedVehicle>,
+    all: &[Row],
+    step: usize,
+    hits: &[Hit],
+    supplied: bool,
+) {
+    if supplied {
+        let given: Vec<Hit> = hits.iter().filter(|h| !on_gear(h)).copied().collect();
+        assert!(node.vehicle.set_wheel_contacts(&given));
+    }
+    for (side, count) in SHOES.into_iter().enumerate() {
+        for shoe in 0..count {
+            let load = of(all, 'F', step).find(|r| r[1..3] == [side as f64, shoe as f64]);
+            let load = load.map_or([Vec3::ZERO; 2], |r| [v3(&r[3..]), v3(&r[6..])]);
+            let force = TerrainForce {
+                point: node.shoe_position(side, shoe),
+                force: load[0],
+                moment: load[1],
+            };
+            node.apply_shoe_force(side, shoe, &force);
+        }
+    }
+    node.advance(STEP).unwrap();
+}
+
 #[test]
 fn each_step_matches_the_compiled_node() {
+    replay(false);
+}
+
+#[test]
+fn each_step_with_external_contacts_matches_the_compiled_node() {
+    replay(true);
+}
+
+fn replay(supplied: bool) {
     let all = rows();
     let mut node = node();
     let start = differences(&node.vehicle.state().unwrap(), &state(&all, 0));
@@ -122,42 +161,38 @@ fn each_step_matches_the_compiled_node() {
     for step in (0..STEPS).chain([GUIDE]) {
         assert!(node.vehicle.set_state(&state(&all, step)));
         let hits: Vec<Hit> = of(&all, 'C', step).map(|r| hit(r)).collect();
-        let given: Vec<Hit> = hits.iter().filter(|h| !on_gear(h)).copied().collect();
-        assert!(node.vehicle.set_wheel_contacts(&given));
-        for (side, count) in SHOES.into_iter().enumerate() {
-            for shoe in 0..count {
-                let load = of(&all, 'F', step).find(|r| r[1..3] == [side as f64, shoe as f64]);
-                let load = load.map_or([Vec3::ZERO; 2], |r| [v3(&r[3..]), v3(&r[6..])]);
-                let force = TerrainForce {
-                    point: node.shoe_position(side, shoe),
-                    force: load[0],
-                    moment: load[1],
-                };
-                node.apply_shoe_force(side, shoe, &force);
-            }
-        }
-        node.advance(STEP).unwrap();
+        replay_step(&mut node, &all, step, &hits, supplied);
         let e = differences(&node.vehicle.state().unwrap(), &state(&all, step + 1));
         for (w, e) in worst.iter_mut().zip(e) {
             *w = w.max(e);
         }
-        // The port detects the contacts of the sprockets, and their number and all forces are those of the table.
-        let reports = node.vehicle.contacts();
+        // Pair each report with exactly one table row.
+        let mut reports = node.vehicle.contacts();
         assert_eq!(reports.len(), hits.len(), "step {step}");
         for (r, want) in of(&all, 'C', step).zip(&hits) {
             let distance = |h: &Hit| (h.contact.point_a - want.contact.point_a).norm();
             let near = reports
                 .iter()
-                .filter(|c| (c.hit.a, c.hit.b) == (want.a, want.b));
-            let c = near
-                .min_by(|x, y| distance(&x.hit).total_cmp(&distance(&y.hit)))
+                .enumerate()
+                .filter(|(_, c)| (c.hit.a, c.hit.b) == (want.a, want.b));
+            let (index, _) = near
+                .min_by(|(_, x), (_, y)| distance(&x.hit).total_cmp(&distance(&y.hit)))
                 .unwrap();
+            let c = reports.swap_remove(index);
             if on_gear(want) {
                 on_gears += 1;
                 // The guide pins touch the side of the gear.
                 guides += usize::from(want.contact.normal.y.abs() > 0.9);
                 let depth = (c.hit.contact.depth - want.contact.depth).abs();
                 point = point.max(distance(&c.hit)).max(depth);
+            } else {
+                let a = c.hit.contact;
+                let b = want.contact;
+                point = point
+                    .max(distance(&c.hit))
+                    .max((a.point_b - b.point_b).norm())
+                    .max((a.normal - b.normal).norm())
+                    .max((a.depth - b.depth).abs());
             }
             let f = v3(&r[13..]);
             force = force.max((c.force - f).norm() / (1. + f.norm()));
@@ -250,8 +285,8 @@ fn rejected_input_leaves_the_vehicle_unchanged() {
     // The synchronization of a step sets shaft speeds of a vehicle in motion.
     assert!(node.vehicle.set_state(&state(&all, 30)));
     let before = node.vehicle.state().unwrap();
-    // A step needs its contacts, and takes them once.
-    assert!(node.advance(STEP).is_err());
+    // An invalid replacement must leave the pending override intact.
+    assert!(node.vehicle.set_wheel_contacts(&[]));
     assert_eq!(node.vehicle.state().unwrap(), before);
 
     let given: Vec<Hit> = of(&all, 'C', 0).map(|r| hit(r)).collect();
@@ -276,8 +311,6 @@ fn rejected_input_leaves_the_vehicle_unchanged() {
     }
     let many = vec![good; MAX_WHEEL_CONTACTS + 1];
     assert!(!node.vehicle.set_wheel_contacts(&many));
-    // None of them became the contacts of the step.
-    assert!(node.advance(STEP).is_err());
 
     let edit = |f: &dyn Fn(&mut TrackedState)| {
         let mut s = state(&all, 3);
@@ -295,6 +328,9 @@ fn rejected_input_leaves_the_vehicle_unchanged() {
     }
     assert_eq!(node.vehicle.state().unwrap(), before);
 
+    node.advance(STEP).unwrap();
+    assert!(node.vehicle.contacts().iter().all(|r| on_gear(&r.hit)));
+    assert!(node.vehicle.set_state(&before));
     assert!(node.vehicle.set_wheel_contacts(&many[1..]));
     assert!(node.vehicle.set_wheel_contacts(&given));
     for h in [0., -STEP, f64::NAN, 1e-300, 0.99 * MIN_STEP] {
@@ -303,7 +339,49 @@ fn rejected_input_leaves_the_vehicle_unchanged() {
     }
     // The contacts of the refused steps are still those of the next one.
     node.advance(STEP).unwrap();
-    assert!(node.advance(STEP).is_err());
+    assert_eq!(
+        node.vehicle
+            .contacts()
+            .iter()
+            .filter(|r| !on_gear(&r.hit))
+            .count(),
+        given.len()
+    );
+    // At state 30 there are more wheel contacts than the state-0 override.
+    assert!(node.vehicle.set_state(&before));
+    node.advance(STEP).unwrap();
+    assert!(
+        node.vehicle
+            .contacts()
+            .iter()
+            .filter(|r| !on_gear(&r.hit))
+            .count()
+            > given.len()
+    );
+}
+
+/// M113 has no return rollers. Check all three on each side of the Marder at its initial pose.
+#[test]
+fn marder_rollers_contact_the_upper_shoes() {
+    let mut vehicle = SteppedTrackedVehicle::new(TrackedModel::new("Marder").unwrap()).unwrap();
+    vehicle.initialize(Frame::IDENTITY).unwrap();
+    vehicle.step(STEP).unwrap();
+    let reports = vehicle.contacts();
+    // Each track starts with the gear, six arm/wheel pairs, the idler carrier and its wheel.
+    for (first_roller, first_shoe, end) in [
+        (16, 19, 96),
+        (111, 114, vehicle.state().unwrap().bodies.len()),
+    ] {
+        for id in first_roller..first_shoe {
+            assert!(
+                reports.iter().any(|r| r.hit.a == id
+                    && (first_shoe..end).contains(&r.hit.b)
+                    && r.hit.contact.depth < 0.
+                    && r.force.norm() > 0.),
+                "roller {id}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -401,4 +479,49 @@ fn a_chassis_fixed_before_the_initialization_stays_in_place() {
     assert!(vehicle.set_wheel_contacts(&[]));
     vehicle.step(STEP).unwrap();
     assert_eq!(vehicle.state().unwrap().bodies[0], before);
+}
+
+#[test]
+fn the_three_json_files_install_and_drive_the_compiled_vehicle() {
+    let read = |name: &str| {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/vehicle/");
+        std::fs::read_to_string(format!("{root}{name}")).ok()
+    };
+    let vehicle = read("M113/vehicle/M113_Vehicle_SinglePin.json").unwrap();
+    let engine = read("M113/powertrain/M113_EngineShafts.json").unwrap();
+    let transmission = read("M113/powertrain/M113_AutomaticTransmissionShafts.json").unwrap();
+    let make = |e: &str, t: &str| SteppedTrackedVehicle::from_files(&vehicle, e, t, read, false);
+    assert!(make("{}", &transmission).is_err());
+    assert!(make(&engine, "{}").is_err());
+    assert!(
+        SteppedTrackedVehicle::from_files(&vehicle, &engine, &transmission, |_| None, false)
+            .is_err()
+    );
+
+    let mut node = TrackedVehicleNode::new(make(&engine, &transmission).unwrap());
+    node.init_loc = Vec3::new(5., 0., 0.59);
+    assert_eq!(node.initialize_mbs([20., 5.], 0.05, &[]).unwrap(), SHOES);
+    assert_eq!(node.shoe_mass(), 18.02);
+    assert_eq!(node.sprocket_addendum_radius(), 0.2605);
+    let all = parse_rows(include_str!("vehicle-cosim-tracked-json.csv"));
+    let start = differences(&node.vehicle.state().unwrap(), &state(&all, 0));
+    assert!(start.iter().all(|&e| e <= 1e-15), "{start:?}");
+    for step in 0..4 {
+        let hits = of(&all, 'C', step).map(|r| hit(r)).collect::<Vec<_>>();
+        assert!(node.vehicle.set_state(&state(&all, step)));
+        replay_step(&mut node, &all, step, &hits, true);
+        let e = differences(&node.vehicle.state().unwrap(), &state(&all, step + 1));
+        println!("JSON step {step}: {e:?}");
+        assert!(e.iter().zip(STATE).all(|(e, limit)| *e <= limit));
+    }
+
+    // Selecting simple maps removes the six shafts of the shafts powertrain.
+    let simple = make(
+        &read("M113/powertrain/M113_EngineSimpleMap.json").unwrap(),
+        &read("M113/powertrain/M113_AutomaticTransmissionSimpleMap.json").unwrap(),
+    )
+    .unwrap();
+    let mut node = TrackedVehicleNode::new(simple);
+    node.initialize_mbs([20., 5.], 0., &[]).unwrap();
+    assert_eq!(node.vehicle.state().unwrap().shaft_speeds.len(), 2);
 }

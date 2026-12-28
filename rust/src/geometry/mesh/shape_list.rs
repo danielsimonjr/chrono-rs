@@ -109,7 +109,22 @@ impl ShapeList {
                 return None;
             }
             let centered = frame == Frame::IDENTITY;
-            if let Some((shape, margin)) = list.child(&instance.shape, initial, frame)? {
+            // ChCollisionModelBullet::Populate uses the full suggested margin even on thin
+            // guide pins and side pads (#370). As with Body::set_safe_margin, shrink only
+            // the offending vehicle child, preserving the rounding of its neighbors.
+            let margin = match instance.shape.geometry() {
+                ShapeGeometry::Box(Some(b)) if per_shape => {
+                    let l = b.lengths();
+                    let shortest = l.x.min(l.y).min(l.z);
+                    if initial >= (0.5 * shortest) as f32 {
+                        narrowed(initial, 0.1 * shortest)
+                    } else {
+                        initial
+                    }
+                }
+                _ => initial,
+            };
+            if let Some((shape, margin)) = list.child(&instance.shape, margin, frame)? {
                 list.inject(shape, Some(frame), margin, centered);
             }
             if mixed {

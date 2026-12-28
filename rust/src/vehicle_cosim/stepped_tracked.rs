@@ -1,7 +1,9 @@
 //! The tracked vehicle that `ChVehicleCosimTrackedVehicleNode` steps: a [TrackedDrive] in the smooth-contact system of
 //! `ChVehicleCosimTrackedMBSNode`. The terrain forces on the shoes come from the terrain node, the contacts of the shoes
-//! with the sprockets from [connect_sprockets], and those with the road wheels, the idlers and the rollers from the
-//! caller ([SteppedTrackedVehicle::set_wheel_contacts]). Units are SI.
+//! with the sprockets from [connect_sprockets], and wheel contacts from the scalar collision system.
+//! [SteppedTrackedVehicle::set_wheel_contacts] overrides wheel detection for one step. Units are SI.
+mod files;
+mod wheels;
 use super::geometry::CosimGeometry;
 use super::tracked_vehicle::{ground_geometry, TrackedVehicleModel};
 use super::{BodyState, CosimError, TerrainForce};
@@ -17,6 +19,7 @@ use crate::shaft::checkpoint::Train;
 use crate::vehicle_core::DriverCommands;
 use crate::vehicle_models::tracked_model::TrackedModel;
 use crate::vehicle_models::tracked_sync::TrackedDrive;
+use files::Source;
 use std::sync::Arc;
 
 /// `ChSolverBB::SetMaxIterations` of the `ChVehicleCosimTrackedMBSNode` constructor.
@@ -51,16 +54,15 @@ pub struct TrackedState {
 
 /// `ChTrackedVehicle` with its powertrain in the system of the node ([TrackedVehicleModel]).
 ///
-/// The vehicle is a wrapper of the vehicle models with a single-pin track, which the constructor from a `ChTrackedVehicle`
-/// and a `ChPowertrainAssembly` takes. A smooth system runs no Update at the start of a step (ChSystem.cpp:1661), so
+/// The vehicle and its powertrain come from either [Self::new] or [Self::from_files]. A smooth system runs no Update at the start of a step (ChSystem.cpp:1661), so
 /// the shoe forces, the brakes and the engine torque that a synchronization sets act from the next step on
 /// ([TrackedDrive::set_lag]).
 ///
-/// A [Body] has one collision shape and a shoe has several, so that the system does not detect the contacts of the shoes
-/// with the wheels: [Self::set_wheel_contacts] gives them for each step, and a step without them is refused.
+/// The system detects contacts of the shoe shapes with road wheels, idlers and rollers.
+/// [Self::set_wheel_contacts] replaces them for a step, including an empty list to suppress them.
 #[derive(Clone, Debug)]
 pub struct SteppedTrackedVehicle {
-    model: TrackedModel,
+    source: Source,
     geometry: CosimGeometry,
     shoe_mass: f64,
     addendum_radius: f64,
@@ -100,7 +102,7 @@ impl SteppedTrackedVehicle {
             geometry: ground_geometry(&shoe.contact, all)?,
             shoe_mass: track.shoe.mass(),
             addendum_radius: track.sprocket.addendum_radius(),
-            model,
+            source: Source::Model(model),
             systems: None,
             unsynchronized: None,
             wheel_contacts: None,
@@ -144,7 +146,7 @@ impl SteppedTrackedVehicle {
         true
     }
 
-    /// The contacts of the shoes with the road wheels, the idlers and the rollers in the next step, with the bodies in the
+    /// Override shoe contacts with road wheels, idlers and rollers for the next accepted step, with the bodies in the
     /// order of [TrackedState::bodies]. False, with no change, before the node places the vehicle, for more than
     /// [MAX_WHEEL_CONTACTS] contacts, and for one that [System::set_custom_contacts] refuses, that names a sprocket or whose
     /// effective radius is not positive.
@@ -166,8 +168,7 @@ impl SteppedTrackedVehicle {
         valid
     }
 
-    /// The contacts of the last step with their forces: those of the sprockets, with the gear as the body A, then the
-    /// wheel contacts.
+    /// Contacts of the last step with their forces. Sprocket contacts have the gear as body A.
     pub fn contacts(&self) -> Vec<ContactReport> {
         let Some(s) = &self.systems else {
             return Vec::new();
@@ -185,11 +186,9 @@ impl SteppedTrackedVehicle {
     }
 
     fn build(&self, pose: Frame) -> Option<TrackedSystems> {
-        let mut model = self.model.clone();
         let mut world = System::new(Vec3::new(0., 0., -9.81));
         world.joint_solver = Solver::ChronoBb;
-        let ready = model.set_init_position(pose)
-            && world.set_smc(Some(Smc::default()))
+        let ready = world.set_smc(Some(Smc::default()))
             && world.set_bb_contact_settings(BbContactSettings {
                 max_iterations: ITERATIONS,
                 record_violation: false,
@@ -199,8 +198,9 @@ impl SteppedTrackedVehicle {
             return None;
         }
         let (mut train, mut links) = (Train::default(), Couplings::default());
-        let mut drive = TrackedDrive::install(&model, &mut world, &mut train, &mut links).ok()?;
-        let materials = [model.contact_materials(0)?, model.contact_materials(1)?];
+        let (mut drive, materials) = self
+            .source
+            .install(pose, &mut world, &mut train, &mut links)?;
         let installed = &drive.installed;
         let side = |i: usize| {
             (
@@ -210,6 +210,7 @@ impl SteppedTrackedVehicle {
             )
         };
         connect_sprockets(&mut world, [side(0), side(1)])?;
+        wheels::install(&mut world, installed, &materials)?;
         drive.set_lag(&mut world, true).then_some(TrackedSystems {
             world,
             train,
@@ -226,14 +227,26 @@ impl SteppedTrackedVehicle {
         if h < MIN_STEP {
             return Err(CosimError::Invalid("tracked vehicle step below 1e-8 s"));
         }
-        let missing = CosimError::Invalid("no contacts of the shoes with the wheels");
-        let contacts = self.wheel_contacts.clone().ok_or(missing)?;
         let failed = CosimError::Invalid("tracked vehicle step");
-        let given = Arc::new(move |_: &System| contacts.clone());
-        let id = s.world.register_custom_collision_callback(given);
-        let id = id.ok_or(failed.clone())?;
+        // A caller may replace the wheel contacts without replacing the sprockets.
+        // Filter the solver copy only, so the next step keeps the wheel manifold history.
+        let override_id = if let Some(contacts) = self.wheel_contacts.clone() {
+            let given = Arc::new(move |_: &System| contacts.clone());
+            let id = s
+                .world
+                .register_custom_collision_callback(given)
+                .ok_or(failed.clone())?;
+            s.world
+                .register_broadphase_callback(Some(Arc::new(|_, _| false)));
+            Some(id)
+        } else {
+            None
+        };
         let stepped = s.drive.advance(&mut s.world, &mut s.train, &mut s.links, h);
-        s.world.unregister_custom_collision_callback(id);
+        if let Some(id) = override_id {
+            s.world.unregister_custom_collision_callback(id);
+            s.world.register_broadphase_callback(None);
+        }
         stepped.map_err(|_| failed)?;
         self.wheel_contacts = None;
         self.time += h;
