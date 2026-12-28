@@ -48,12 +48,16 @@ void ChElementBeamEuler::SetNodes(std::shared_ptr<ChNodeFEAxyzrot> nodeA, std::s
 }
 
 void ChElementBeamEuler::ShapeFunctions(ShapeVector& N, double eta) {
+    InterpolationShapes(N, eta, length);
+}
+
+void ChElementBeamEuler::InterpolationShapes(ShapeVector& N, double eta, double span) {
     double Nx1 = (1. / 2.) * (1 - eta);
     double Nx2 = (1. / 2.) * (1 + eta);
     double Ny1 = (1. / 4.) * std::pow((1 - eta), 2) * (2 + eta);
     double Ny2 = (1. / 4.) * std::pow((1 + eta), 2) * (2 - eta);
-    double Nr1 = (length / 8.) * std::pow((1 - eta), 2) * (1 + eta);
-    double Nr2 = (length / 8.) * std::pow((1 + eta), 2) * (eta - 1);
+    double Nr1 = (span / 8.) * std::pow((1 - eta), 2) * (1 + eta);
+    double Nr2 = (span / 8.) * std::pow((1 + eta), 2) * (eta - 1);
     /*
     N(0) = Nx1;
     N(1) = Ny1;
@@ -68,8 +72,8 @@ void ChElementBeamEuler::ShapeFunctions(ShapeVector& N, double eta) {
     N(10) = -Nr2;
     N(11) = Nr2;
     */
-    double dN_ua = (1. / (2. * length)) * (-3. + 3 * eta * eta);
-    double dN_ub = (1. / (2. * length)) * (3. - 3 * eta * eta);
+    double dN_ua = (1. / (2. * span)) * (-3. + 3 * eta * eta);
+    double dN_ub = (1. / (2. * span)) * (3. - 3 * eta * eta);
     double dN_ra = (1. / 4.) * (-1. - 2 * eta + 3 * eta * eta);
     double dN_rb = -(1. / 4.) * (1. - 2 * eta - 3 * eta * eta);
     N(0) = Nx1;
@@ -186,6 +190,7 @@ void ChElementBeamEuler::ComputeNodalMass() {
 
 void ChElementBeamEuler::ComputeStiffnessMatrix() {
     assert(section);
+    Km.setZero();  // Repeated overrides must not accumulate transformed off-diagonal terms.
 
     double EA = section->GetAxialRigidity();
     double EIyy = section->GetBendingRigidityY();
@@ -320,6 +325,7 @@ void ChElementBeamEuler::ComputeStiffnessMatrix() {
 
 void ChElementBeamEuler::ComputeGeometricStiffnessMatrix() {
     assert(section);
+    Kg.setZero();
 
     // Compute the local geometric stiffness matrix Kg without the P multiplication term, that is Kg*(1/P),
     // so that it is a constant matrix for performance reasons.
@@ -444,10 +450,32 @@ void ChElementBeamEuler::ComputeGeometricStiffnessMatrix() {
     }
 }
 
+void ChElementBeamEuler::SetRestLength(double l) {
+    if (!(l > 0.) || !std::isfinite(l))
+        throw std::invalid_argument("Euler beam rest length must be finite and positive");
+    length = l;
+    if (nodes[0] && nodes[1])
+        m_preload_extension = (nodes[1]->GetX0().GetPos() - nodes[0]->GetX0().GetPos()).Length() - length;
+    if (section) {
+        // ChMesh::ComputeMassProperties clears the shared nodal totals and then
+        // accumulates each element once. Only that pass owns the nodal totals.
+        mass = length * section->GetMassPerUnitLength();
+        ComputeStiffnessMatrix();
+        ComputeGeometricStiffnessMatrix();
+    }
+}
+
+void ChElementBeamEuler::GetElasticState(ChVectorDynamic<>& displ) {
+    GetStateBlock(displ);
+    // Change only the axial reference used for elasticity. Several beams may share these nodes.
+    displ(6) += m_preload_extension;
+}
+
 void ChElementBeamEuler::SetupInitial(ChSystem* system) {
     assert(section);
 
     // Compute rest length, mass:
+    m_preload_extension = 0;
     length = (nodes[1]->GetX0().GetPos() - nodes[0]->GetX0().GetPos()).Length();
     mass = length * section->GetMassPerUnitLength();
 
@@ -464,6 +492,59 @@ void ChElementBeamEuler::SetupInitial(ChSystem* system) {
 
     // Compute local geometric stiffness matrix normalized by pull force P: Kg/P
     ComputeGeometricStiffnessMatrix();
+}
+
+// Differentiate the elastic end loads in the current element axes. The usual P*Kg is a
+// distributed axial-stress approximation. An imposed extension instead rotates two end
+// forces with the chord and must not add a follower force when the axes are fixed.
+void ChElementBeamEuler::PreloadedTangent(ChMatrixDynamic<>& tangent, const ChVectorDynamic<>& displ) {
+    tangent.resize(12, 12);
+    const bool moving = !disable_corotate && !m_is_rotation_imposed;
+    const auto chord = q_element_abs_rot.RotateBack(nodes[1]->GetPos() - nodes[0]->GetPos());
+    const ChVector3d theta[] = {ChVector3d(displ.segment(3, 3)), ChVector3d(displ.segment(9, 3))};
+    ChVector3d y[2];
+    for (int i = 0; i < 2; ++i) {
+        ChQuaternion<> q;
+        q.SetFromRotVec(theta[i]);
+        y[i] = q.Rotate(VECT_Y);
+    }
+    const ChVectorDynamic<> load = Km * displ;
+    for (int col = 0; col < 12; ++col) {
+        ChVector3d axis = VNULL;
+        axis[col % 3] = 1;
+        const auto translation = col % 6 < 3 ? (col < 6 ? -axis : axis) : VNULL;
+        const ChVector3d spin[] = {col >= 3 && col < 6 ? axis : VNULL, col >= 9 ? axis : VNULL};
+        ChVector3d omega = VNULL;
+        if (moving) {
+            // The frame X follows the chord. Its Y follows the two nodal Y axes
+            // projected on the normal plane, so the local sum has zero Z component.
+            const auto sum = y[0] + y[1];
+            const auto change = Vcross(spin[0], y[0]) + Vcross(spin[1], y[1]);
+            omega.y() = -translation.z() / chord.x();
+            omega.z() = translation.y() / chord.x();
+            if (std::abs(sum.y()) > 1e-12)
+                omega.x() = (change.z() + omega.y() * sum.x()) / sum.y();
+        }
+        ChVectorDynamic<> delta = ChVectorDynamic<>::Zero(12);
+        delta.segment(6, 3) = (translation - Vcross(omega, chord)).eigen();
+        for (int i = 0; i < 2; ++i) {
+            // Inverse left Jacobian of SO(3) maps relative spin to rotation-vector rate.
+            const double angle = theta[i].Length();
+            const double a = angle < 1e-4 ? 1. / 12 + angle * angle / 720
+                                         : (1 - 0.5 * angle / std::tan(0.5 * angle)) / (angle * angle);
+            const auto rel = spin[i] - omega;
+            const auto cross = Vcross(theta[i], rel);
+            delta.segment(6 * i + 3, 3) = (rel - 0.5 * cross + a * Vcross(theta[i], cross)).eigen();
+        }
+        tangent.col(col) = Km * delta;
+        for (int i = 0; i < 2; ++i) {
+            // World forces rotate with the element. Torques are expressed in the nodal frames.
+            const ChVector3d f(load.segment(6 * i, 3));
+            const ChVector3d m(load.segment(6 * i + 3, 3));
+            tangent.block(6 * i, col, 3, 1) += Vcross(omega, f).eigen();
+            tangent.block(6 * i + 3, col, 3, 1) += Vcross(omega - spin[i], m).eigen();
+        }
+    }
 }
 
 void ChElementBeamEuler::ComputeKRMmatricesGlobal(ChMatrixRef H, double Kfactor, double Rfactor, double Mfactor) {
@@ -594,13 +675,18 @@ void ChElementBeamEuler::ComputeKRMmatricesGlobal(ChMatrixRef H, double Kfactor,
 
                 // For Kg, compute Px tension of the beam along centerline, using temporary but fast data structures:
                 ChVectorDynamic<> displ(GetNumCoordsPosLevel());
-                GetStateBlock(displ);
+                GetElasticState(displ);
                 double Px = -Km.row(0) * displ;
 
                 // Rayleigh damping (stiffness proportional part)  [R] = beta*[Km] , so H = kf*[Km+Kg]+rf*[R] =
                 // (kf+rf*beta)*[Km] + kf*Kg
-                H_local =
-                    Km * (Kfactor + Rfactor * section->GetRayleighDampingBeta()) + Kg * Px * Kfactor;
+                if (m_preload_extension != 0.) {
+                    PreloadedTangent(H_local, displ);
+                    H_local *= Kfactor;
+                    H_local += Km * (Rfactor * section->GetRayleighDampingBeta());
+                } else {
+                    H_local = Km * (Kfactor + Rfactor * section->GetRayleighDampingBeta()) + Kg * Px * Kfactor;
+                }
             } else {
                 // K = Km
 
@@ -728,7 +814,7 @@ void ChElementBeamEuler::ComputeInternalForces(ChVectorDynamic<>& Fi) {
 
     // set up vector of nodal displacements and small rotations (in local element system)
     ChVectorDynamic<> displ(12);
-    GetStateBlock(displ);
+    GetElasticState(displ);
 
     // [local Internal Forces] = [Klocal] * displ + [Rlocal] * displ_dt
     ChVectorDynamic<> Fi_local = Km * displ;
@@ -833,7 +919,9 @@ void ChElementBeamEuler::EvaluateSectionDisplacement(const double eta, ChVector3
     GetStateBlock(displ);
 
     ShapeVector N;
-    ShapeFunctions(N, eta);  // Evaluate compressed shape functions
+    // The nodal reference chord controls geometric interpolation, including after Relax().
+    const double chord = (nodes[1]->GetX0().GetPos() - nodes[0]->GetX0().GetPos()).Length();
+    InterpolationShapes(N, eta, chord);
 
     u_displ.x() = N(0) * displ(0) + N(3) * displ(6);     // x_a   x_b
     u_displ.y() = N(1) * displ(1) + N(4) * displ(7)      // y_a   y_b
@@ -868,13 +956,8 @@ void ChElementBeamEuler::EvaluateSectionFrame(const double eta, ChVector3d& poin
     rot = q_element_abs_rot * msectionrot;
 }
 
-void ChElementBeamEuler::EvaluateSectionForceTorque(const double eta, ChVector3d& Fforce, ChVector3d& Mtorque) {
+void ChElementBeamEuler::SectionDeformation(double eta, ChVectorN<double, 6>& sect_ek, ChMatrixNM<double, 6, 6>& TA) {
     assert(section);
-
-    double EA = section->GetAxialRigidity();
-    double EIyy = section->GetBendingRigidityY();
-    double EIzz = section->GetBendingRigidityZ();
-    double GJ = section->GetTorsionRigidityX();
     double alpha = section->GetSectionRotation();
     double Cy = section->GetCentroidY();
     double Cz = section->GetCentroidZ();
@@ -919,13 +1002,12 @@ void ChElementBeamEuler::EvaluateSectionForceTorque(const double eta, ChVector3d
     Ts.block<6, 6>(0, 0) = TsA;
     Ts.block<6, 6>(6, 6) = TsA;
 
-    ChMatrixNM<double, 6, 6> TA;
     TA = RotsectA * TsA * TcA;
     ChMatrixNM<double, 12, 12> T;
     T = Rotsect * Ts * Tc;
 
     ChVectorDynamic<> displ(GetNumCoordsPosLevel());
-    GetStateBlock(displ);
+    GetElasticState(displ);
     ChVectorDynamic<> displ_ec = T * displ;
 
     // ShapeVector N;
@@ -944,7 +1026,6 @@ void ChElementBeamEuler::EvaluateSectionForceTorque(const double eta, ChVector3d
     double dddN_rb = (6.0 / (length * length));
 
     // generalized strains/curvatures;
-    ChVectorN<double, 6> sect_ek;
 
     // e_x
     sect_ek(0) = (dN_xa * displ_ec(0) + dN_xb * displ_ec(6));  // x_a   x_b
@@ -964,39 +1045,31 @@ void ChElementBeamEuler::EvaluateSectionForceTorque(const double eta, ChVector3d
     // k_z
     sect_ek(5) = (ddN_ua * displ_ec(1) + ddN_ub * displ_ec(7) +   // y_a   y_b
                   ddN_ra * displ_ec(5) + ddN_rb * displ_ec(11));  // Rz_a  Rz_b
+}
 
-    if (false)  // section->alpha ==0 && section->Cy ==0 && section->Cz==0 && section->Sy==0 && section->Sz==0)
-    {
-        // Fast computation:
-        Fforce.x() = EA * sect_ek(0);
-        Fforce.y() = EIzz * sect_ek(1);
-        Fforce.z() = EIyy * sect_ek(2);
+void ChElementBeamEuler::EvaluateSectionStrain(const double eta, ChVector3d& strain) {
+    ChVectorN<double, 6> deformation;
+    ChMatrixNM<double, 6, 6> transform;
+    SectionDeformation(eta, deformation, transform);
+    // Axial extension at the elastic center and principal bending curvatures.
+    strain = ChVector3d(deformation(0), deformation(4), deformation(5));
+}
 
-        Mtorque.x() = GJ * sect_ek(3);
-        Mtorque.y() = EIyy * sect_ek(4);
-        Mtorque.z() = EIzz * sect_ek(5);
-    } else {
-        // Generic computation, by rotating and translating the constitutive
-        // matrix of the beam:
-        ChMatrixNM<double, 6, 6> Klaw_d;
-        Klaw_d.setZero();
-        Klaw_d(0, 0) = EA;
-        Klaw_d(1, 1) = EIzz;
-        Klaw_d(2, 2) = EIyy;
-        Klaw_d(3, 3) = GJ;
-        Klaw_d(4, 4) = EIyy;
-        Klaw_d(5, 5) = EIzz;
+void ChElementBeamEuler::EvaluateSectionForceTorque(const double eta, ChVector3d& Fforce, ChVector3d& Mtorque) {
+    assert(section);
 
-        // ..unrolled rotated constitutive matrix..
-        ChMatrixNM<double, 6, 6> Klaw_r;
-        Klaw_r.setZero();
-        Klaw_r = TA.transpose() * Klaw_d;
-
-        // .. compute wrench = Klaw_l * sect_ek
-        ChVectorN<double, 6> wrench = Klaw_r * sect_ek;
-        Fforce = wrench.segment(0, 3);
-        Mtorque = wrench.segment(3, 3);
-    }
+    double EA = section->GetAxialRigidity();
+    double EIyy = section->GetBendingRigidityY();
+    double EIzz = section->GetBendingRigidityZ();
+    double GJ = section->GetTorsionRigidityX();
+    ChVectorN<double, 6> deformation;
+    ChMatrixNM<double, 6, 6> transform;
+    SectionDeformation(eta, deformation, transform);
+    ChVectorN<double, 6> rigidity;
+    rigidity << EA, EIzz, EIyy, GJ, EIyy, EIzz;
+    ChVectorN<double, 6> wrench = transform.transpose() * rigidity.cwiseProduct(deformation);
+    Fforce = wrench.segment(0, 3);
+    Mtorque = wrench.segment(3, 3);
 
     // From the axes with the imposed rotation to those computed from the nodes
     if (m_is_rotation_imposed) {
