@@ -2808,8 +2808,10 @@ void ChCmsAssembly::IntLoadLumpedMass_Md(const unsigned int off, ChVectorDynamic
     } else {
         Md.segment(off, m_num_coords_vel_boundary + m_num_coords_modal) += c * m_modal_M.diagonal();
 
-        // lumping should not be used when modal reduced assembly has full, off-diagonal modal_M
-        err += (Md.sum() - Md.diagonal().sum());
+        // Count each dropped coupling of the symmetric tangent once, unscaled,
+        // independent of other assemblies and previous additions to Md.
+        for (Eigen::Index i = 0; i < m_modal_M.rows(); ++i)
+            err += m_modal_M.row(i).tail(m_modal_M.cols() - i - 1).sum();
     }
 }
 

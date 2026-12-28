@@ -1,0 +1,65 @@
+name: C++ modal damping and mass
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/modal-damping.yml'
+      - 'src/chrono_modal/**'
+      - 'src/tests/rust/modal-cms*.sh'
+      - 'rust/tests/modal-cms*.csv'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: modal-damping-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  modal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the shared C++ core
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libeigen3-dev libgtest-dev ninja-build
+          cmake -S . -B "$RUNNER_TEMP/cpp" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O0 -DNDEBUG" \
+            -DBUILD_SHARED_LIBS=ON -DBUILD_DEMOS=OFF -DBUILD_TESTING=OFF \
+            -DCH_ENABLE_MODULE_FEA=ON -DCH_ENABLE_MODULE_MODAL=ON -DCH_USE_SIMD=OFF \
+            -DCH_ENABLE_OPENMP=OFF -DCH_USE_EIGEN_OPENMP=OFF \
+            -DEIGEN3_INCLUDE_DIR=/usr/include/eigen3
+          cmake --build "$RUNNER_TEMP/cpp" --target Chrono_core --parallel 3
+      - name: Test assertion-enabled and optimized modal reductions
+        env:
+          EIGEN3_INCLUDE_DIR: /usr/include/eigen3
+        run: |
+          build="$RUNNER_TEMP/cpp"
+          for config in debug release; do
+            flags=(-O0 -UNDEBUG)
+            if [[ $config == release ]]; then flags=(-O1 -DNDEBUG); fi
+            g++ -std=c++17 "${flags[@]}" -g0 -fPIC -shared -DCH_API_COMPILE_MODAL \
+              -DEIGEN_DONT_PARALLELIZE -Isrc -I"$build" -Isrc/chrono/collision/bullet \
+              -Isrc/chrono_thirdparty/yaml-cpp/include -isystem "$EIGEN3_INCLUDE_DIR" \
+              src/chrono_modal/{ChCmsAssembly,ChCmsDamping}.cpp \
+              -L"$build/lib" -lChrono_core -o "$build/lib/libChrono_modal.so"
+            bash src/tests/rust/modal-cms.sh "$build" "$RUNNER_TEMP/$config"
+            test "$(wc -l < "$RUNNER_TEMP/$config/modal-cms.csv")" -eq 40
+          done
+      - name: Compare the two accumulator prefills within the same modal basis
+        run: |
+          bash src/tests/rust/modal-cms-system.sh "$RUNNER_TEMP/cpp" "$RUNNER_TEMP/scene"
+          python3 - "$RUNNER_TEMP/scene/modal-cms-system.csv" <<'PY'
+          import csv, math, sys
+          with open(sys.argv[1]) as source:
+              rows = list(csv.reader(source))
+          assert len(rows) == 119
+          first, second = [[float(v) for v in r[1:]] for r in rows if r[0] == '6']
+          assert first[0] == 0 and second[0] == 0.25
+          assert math.isclose(first[-1], second[-1], abs_tol=1e-12, rel_tol=0)
+          assert all(math.isclose(b - a, 0.25, abs_tol=1e-12, rel_tol=0)
+                     for a, b in zip(first[3:-1], second[3:-1]))
+          PY

@@ -180,7 +180,7 @@ Model Build(int kind) {
 // The body of the template DoModalReduction(full_M, full_K, full_Cq, modal_solver, damping_model),
 // printing the inputs and the modes.
 template <class Solver>
-void Reduce(ChCmsAssembly& a, ChSparseMatrix& M, ChSparseMatrix& K, ChSparseMatrix& Cq, const ChModalAnalysisUndamped<Solver>& modal, const ChCmsDamping& damping) {
+ChVectorDynamic<> Reduce(ChCmsAssembly& a, ChSparseMatrix& M, ChSparseMatrix& K, ChSparseMatrix& Cq, const ChModalAnalysisUndamped<Solver>& modal, const ChCmsDamping& damping) {
     a.InitializeItems();
     a.Setup();
     a.Update(a.ChTime, UpdateFlags::UPDATE_ALL);
@@ -203,6 +203,7 @@ void Reduce(ChCmsAssembly& a, ChSparseMatrix& M, ChSparseMatrix& K, ChSparseMatr
     emit(a.m_modal_eigvals.real());
     emit(a.m_modal_eigvect.real());
     emit(a.m_modal_freq);
+    auto frequencies = a.GetUndampedFrequencies();  // Cleared by ApplyModeAccelerationTransformation.
     a.FlagModelAsReduced();
     a.SetupModalData(a.m_modal_eigvect.cols());
     a.UpdateTransformationMatrix();
@@ -210,6 +211,7 @@ void Reduce(ChCmsAssembly& a, ChSparseMatrix& M, ChSparseMatrix& K, ChSparseMatr
     a.ComputeProjectionMatrix();
     a.ComputeInertiaInvariants();
     a.ComputeModalKRMmatricesGlobal();
+    return frequencies;
 }
 
 void Outputs(ChCmsAssembly& a) {
@@ -369,7 +371,70 @@ void Run(int id, int kind, bool herting, int num_modes, int damping, double alph
     emit(Cq);
     emit(custom);
     emit(reduced);
-    Reduce(a, M, K, Cq, modal, *model);
+    auto frequencies = Reduce(a, M, K, Cq, modal, *model);
+    if (id >= 90) {
+        auto check = [id](bool ok, const char* message) {
+            if (!ok)
+                throw std::runtime_error("CMS regression " + std::to_string(id) + " " + message);
+        };
+        check(a.m_R_red.rows() == nr && a.m_R_red.cols() == nr && a.m_R_red.allFinite(), "damping dimensions");
+        const int boundary = a.GetNumCoordinatesVelBoundary();
+        if (damping == 2 || damping == 3) {
+            check(frequencies.size() == num_modes, "dynamic frequencies");
+            ChMatrixDynamic<> expected = ChMatrixDynamic<>::Zero(nr, nr);
+            if (damping == 3)
+                expected.topLeftCorner(boundary, boundary) = alpha * a.m_M_red.topLeftCorner(boundary, boundary)
+                                                            + beta * a.m_K_red.topLeftCorner(boundary, boundary);
+            for (int i = 0; i < num_modes && !factors.empty(); ++i) {
+                double ratio = factors[std::min(static_cast<size_t>(i), factors.size() - 1)];
+                expected(boundary + i, boundary + i) = 2 * CH_2PI * frequencies(i) * ratio;
+            }
+            check(a.m_R_red.isApprox(expected, 1e-11), "dynamic factors or static correction");
+        } else {
+            check(a.GetNumConstraintsInternal() > 0 && a.m_Psi.rows() > n, "constrained control");
+            const ChMatrixDynamic<> original = a.m_Psi;
+            const ChMatrixDynamic<> V = original.topRows(n);
+            const ChMatrixDynamic<> full(damping == 4 ? R : custom);
+            const ChMatrixDynamic<> expected = V.transpose() * full * V;
+            check(a.m_R_red.isApprox(expected, 1e-10), "velocity projection");
+            check(a.m_R_red.isApprox(a.m_R_red.transpose(), 1e-10), "symmetry");
+            ChVectorDynamic<> q = ChVectorDynamic<>::LinSpaced(nr, -1., 2.);
+            ChVectorDynamic<> v = V * q;
+            const double work = v.dot(full * v);
+            check(std::abs(q.dot(a.m_R_red * q) - work) <= 1e-10 * std::max(1., std::abs(work)), "dissipation");
+            auto changed = original;
+            changed.bottomRows(changed.rows() - n).setConstant(1234.);
+            ChMatrixDynamic<> actual;
+            model->ComputeR(a, a.m_M_red, a.m_K_red, changed, actual);
+            check(actual.isApprox(expected, 1e-10) && a.m_Psi == original, "multiplier rows");
+            ChSparseMatrix wrong(n + 1, n + 1);
+            bool rejected = false;
+            try {
+                ChCmsDampingReductionR(wrong).ComputeR(a, a.m_M_red, a.m_K_red, original, actual);
+            } catch (const std::invalid_argument&) {
+                rejected = true;
+            }
+            check(rejected, "custom damping dimensions");
+        }
+
+        // Isolate the lumping contract with known diagonal and signed couplings.
+        a.m_modal_M.setIdentity(nr, nr);
+        for (double coupling : {0., 0.25}) {
+            a.m_modal_M(0, 1) = a.m_modal_M(1, 0) = coupling;
+            a.m_modal_M(1, 2) = a.m_modal_M(2, 1) = -0.5 * coupling;
+            for (double fill : {0., 0.25}) {
+                ChVectorDynamic<> md = ChVectorDynamic<>::Constant(nr + 5, fill);
+                md(1) = -17;
+                md(nr + 4) = 53;
+                ChVectorDynamic<> expected = md;
+                expected.segment(3, nr).array() += 0.7;
+                double err = 0.5;
+                a.IntLoadLumpedMass_Md(3, md, err, 0.7);
+                check(md == expected && err == 0.5 + 0.5 * coupling, "lumped diagonal or error accumulation");
+            }
+        }
+        return;
+    }
     out << ',' << a.m_scaling_factor_CqI;
     Outputs(a);
     out << '\n';
@@ -380,6 +445,18 @@ void Run(int id, int kind, bool herting, int num_modes, int damping, double alph
 int main(int argc, char** argv) {
     out.open(argv[1]);
     out << std::setprecision(17);
+    if (argc == 3) {
+        const int test = std::stoi(argv[2]);
+        if (test == 90) Run(90, 0, false, 4, 2, 0, 0, {}, false);
+        if (test == 91) Run(91, 0, false, 4, 3, 0.05, 2e-4, {}, false);
+        if (test == 92) Run(92, 0, false, 4, 2, 0, 0, {0.02}, true);
+        if (test == 93) Run(93, 0, false, 4, 3, 0.05, 2e-4, {0.02}, true);
+        if (test == 94) Run(94, 1, false, 6, 5, 0, 0, {}, true);
+        if (test == 95) Run(95, 1, false, 6, 4, 0, 0, {}, true);
+        if (test == 96) Run(96, 0, false, 4, 2, 0, 0, {0.01, 0.02, 0.03, 0.04, 0.99}, true);
+        if (test == 97) Run(97, 0, false, 4, 3, 0.05, 2e-4, {0.01, 0.02}, false);
+        return 0;
+    }
     Run(0, 0, false, 6, 1, 0, 0.005, {}, false);
     Run(1, 0, true, 10, 3, 0.05, 2e-4, {0.01, 0.02, 0.03}, false);
     Run(2, 0, false, 4, 2, 0, 0, {0.01, 0.02, 0.03, 0.04, 0.05, 0.06}, false);
@@ -397,3 +474,7 @@ CPP
     -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$out/main.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_modal -lChrono_core -o "$out/modal-cms"
 "$out/modal-cms" "$out/modal-cms.csv" > "$out/messages.txt"
+# Run edge cases independently so the original ten model rows stay reproducible.
+for id in {90..97}; do
+    "$out/modal-cms" "$out/regression.tmp" "$id" >> "$out/messages.txt"
+done

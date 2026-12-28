@@ -801,9 +801,8 @@ fn fixed_mesh_nodes_have_no_coordinates() {
     assert_eq!(k.get(n - 1, n - 1), 2.);
 }
 
-// IntLoadLumpedMass_Md after the 40 steps: the diagonal of the modal mass, and Chrono's error
-// estimate, which sums every entry of Md but the first (the defect kept by compiled_quirks); the
-// documented default adds the off-diagonal sum of the modal mass. Then ForceToRest.
+// Compare the diagonal and dropped couplings with the current C++ assembly after 40 steps.
+// Independently check the pre-fix accumulator retained by compiled_quirks. Then ForceToRest.
 #[test]
 fn lumped_mass_and_rest_as_ch_cms_assembly() {
     let mut system = stepped();
@@ -831,12 +830,15 @@ fn lumped_mass_and_rest_as_ch_cms_assembly() {
         let mut err = 0.5;
         a.load_lumped_mass(&mut md, 0, &mut err, 0.7, true).unwrap();
         assert!(error(&md, &md_cpp) <= 1e-8, "Md {:e}", error(&md, &md_cpp));
-        assert!((err - err_cpp).abs() <= 1e-8 * err_cpp, "{err} {err_cpp}");
+        let archived = 0.5 + md.iter().skip(1).sum::<f64>();
+        assert!((err - archived).abs() <= 1e-12);
+        assert!((err - err_cpp).abs() > 1.);
         let mut own = vec![fill; n];
         let mut own_err = 0.5;
         a.load_lumped_mass(&mut own, 0, &mut own_err, 0.7, false)
             .unwrap();
         assert_eq!(own, md);
+        assert!((own_err - err_cpp).abs() <= 1e-8 * err_cpp.abs().max(1.));
         assert!((own_err - 0.5 - off_diagonal).abs() <= 1e-14 * off_diagonal.abs().max(1.));
     }
     // At an offset, into a longer vector; rejected calls leave Md and err unchanged.

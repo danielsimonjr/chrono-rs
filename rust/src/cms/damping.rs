@@ -13,7 +13,8 @@ pub enum CmsDamping {
     /// `R^ = alpha M^ + beta K^` (`ChCmsDampingRayleigh`).
     Rayleigh { alpha: f64, beta: f64 },
     /// Damping factors `z_i` of the modes: `Rmm = diag(2 z_i w_i)`, zero elsewhere
-    /// (`ChCmsDampingFactorRmm`). Missing factors repeat the last one; extra ones are ignored.
+    /// (`ChCmsDampingFactorRmm`). An empty list disables modal damping. Short lists repeat the
+    /// last ratio for dynamic modes. Extra factors are ignored.
     FactorRmm { factors: Vec<f64> },
     /// The modal block of `FactorRmm` and `Rbb = alpha Mbb + beta Kbb` for the boundary
     /// (`ChCmsDampingFactorRayleigh`).
@@ -32,7 +33,7 @@ pub enum CmsDamping {
 /// Options for the defects of compiled Chrono in the damping models and the floating frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CmsQuirks {
-    /// Reject the inputs on which Chrono reads past its vectors: an empty list of damping factors
+    /// Reject the inputs on which Chrono at 47d2a9b0d1 read past its vectors: an empty list of damping factors
     /// (ChCmsDamping.cpp reads the factor at index -1) and the factors with a static correction
     /// mode (the frequencies have one entry less than the factors), and the reduction of a full
     /// damping matrix with internal constraints (ChCmsDamping.h multiplies it with all rows of

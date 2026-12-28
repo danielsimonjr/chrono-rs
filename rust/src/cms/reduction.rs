@@ -1655,7 +1655,8 @@ impl CmsAssembly {
     /// matrix of the last tangent, to `md` from `offset` (`IntLoadLumpedMass_Md`, boundary
     /// velocities then modal ones), and add to `err` the sum of the upper off-diagonal entries of
     /// the modal mass matrix, which the lumping drops (unscaled, as `ChBody` adds the upper
-    /// off-diagonal entries of its inertia, ChBody.cpp:250). Chrono adds `Md.sum() - Md.diagonal().sum()` instead (ChCmsAssembly.cpp:2812):
+    /// off-diagonal entries of its inertia, ChBody.cpp:250). Chrono at 47d2a9b0d1 added
+    /// `Md.sum() - Md.diagonal().sum()` (ChCmsAssembly.cpp:2812).
     /// the diagonal of a vector is its first entry, so `err` grows by the sum of every entry of
     /// `md` but the first, the masses of all other items included; `compiled_quirks` keeps that.
     /// Rejects an `md` too short, a non-finite `c` or `err`, and leaves both unchanged then.

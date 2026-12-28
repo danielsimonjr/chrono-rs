@@ -84,7 +84,7 @@ class ChApiModal ChCmsDampingRayleigh : public ChCmsDamping {
 /// Note that for boundary nodes, zero damping is used.
 class ChApiModal ChCmsDampingFactorRmm : public ChCmsDamping {
   public:
-    /// Construct from the z_i in coefficients in  Rmm=diag { 2 z_1 w_1, 2 z_2 w_2, ..., 2 z_i w_i }
+    /// Empty factors disable modal damping. Short lists repeat the last ratio for dynamic modes only.
     ChCmsDampingFactorRmm(const ChVectorDynamic<>& factors) : m_damping_factors(factors) {};
 
     virtual void ComputeR(ChCmsAssembly& assembly,
@@ -105,8 +105,8 @@ class ChApiModal ChCmsDampingFactorRmm : public ChCmsDamping {
 /// Rbb= alpha*Mbb + beta*Kbb,  Rbm = 0, Rmb = 0.
 class ChApiModal ChCmsDampingFactorRayleigh : public ChCmsDampingFactorRmm {
   public:
-    /// Construct from the z_i in coefficients in  Rmm=diag { 2 z_1 w_1, 2 z_2 w_2, ..., 2 z_i w_i }
-    /// for modes, and from alpha-beta Rayleigh coefficients for boundary nodes
+    /// Empty factors disable modal damping. Short lists repeat the last ratio for dynamic modes only.
+    /// The boundary block always uses the given Rayleigh coefficients.
     ChCmsDampingFactorRayleigh(const ChVectorDynamic<>& factors, double malpha, double mbeta) : ChCmsDampingFactorRmm(factors), m_alpha(malpha), m_beta(mbeta) {};
 
     virtual void ComputeR(ChCmsAssembly& assembly,
@@ -130,19 +130,19 @@ class ChApiModal ChCmsDampingReductionR : public ChCmsDamping {
     ChCmsDampingReductionR(ChCmsAssembly& massembly);
 
     /// Constructor for the case where you want to pass an R matrix from an external source: R=Rcustom.
-    /// The Rcustom matrix must be of proper size, a square matrix of size (m_num_coords_vel_boundary +
-    /// m_num_coords_vel_internal)
+    /// Rcustom must be square on the full velocity coordinates. ComputeR excludes the multiplier rows
+    /// of Psi and throws std::invalid_argument for incompatible dimensions.
     ChCmsDampingReductionR(ChSparseMatrix& Rcustom) { m_full_R = Rcustom; }
 
     virtual void ComputeR(ChCmsAssembly& assembly,
                           const ChMatrixDynamic<>& modal_M,
                           const ChMatrixDynamic<>& modal_K,
                           const ChMatrixDynamic<>& Psi,
-                          ChMatrixDynamic<>& modal_R) const {
-        modal_R = Psi.transpose() * m_full_R * Psi;
-    }
+                          ChMatrixDynamic<>& modal_R) const override;
 
   protected:
+    // The full matrix acts only on velocities, including for constrained subassemblies.
+    // Constraint multipliers do not dissipate energy.
     ChSparseMatrix m_full_R;
 };
 
