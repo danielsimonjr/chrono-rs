@@ -837,6 +837,11 @@ for a case where the vertex positions differ from C++.
 closed consistently wound surface. Set `bodyCoordinates` for inertia about
 the centroid. Scale applies to mass and inertia. Reversed winding produces
 negative signed mass. Rust exposes these operations on `surface::TriangleMesh`.
+The C++ and Rust implementations integrate signed tetrahedra in local
+coordinates so translating a closed mesh preserves its centroidal inertia.
+For mesh bodies the unchecked path matches coincident edge endpoints
+exactly, counts repeated solids separately and retains the original
+origin-dependent flux integrals for open surfaces.
 
 ### Splitting mesh edges and exporting geometry
 

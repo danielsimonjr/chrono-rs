@@ -77,3 +77,22 @@ await assert.rejects(meshConnectivity(module,sheet,0),RangeError);
 await assert.rejects(meshMassProperties(module,sheet,true,0),RangeError);
 await assert.rejects(meshConnectivity(module,{ positions: [0,0,0,1,0,0,0,1,0], indices: [0,1,2.5] }),RangeError);
 console.log({ cases: rows.length, peak, singularPeak });
+
+// The C++ geometry regression checks both overloads against these simplex moments.
+for (const d of [0,1000,100000,-1000000,10000000]) {
+    const mesh = {
+        vertices: [[d,d,d],[d+1,d,d],[d,d+1,d],[d,d,d+1]],
+        triangles: [[0,2,1],[0,1,3],[0,3,2],[1,2,3]],
+    };
+    for (const centroid of [true,false]) {
+        const { mass,center,inertia } = await meshMassProperties(module,mesh,centroid,1);
+        const c = d + .25;
+        assert.deepEqual([...center],[c,c,c]);
+        assert.ok(Math.abs(mass-1/6)<1e-14);
+        for (let i=0; i<3; ++i) for (let j=0; j<3; ++j) {
+            let expected = i === j ? 1/80 : 1/480;
+            if (!centroid) expected += (i === j ? 2 : -1)*(c*c/6);
+            assert.ok(Math.abs(inertia[i][j]-expected)<1e-15*Math.max(1,Math.abs(expected)));
+        }
+    }
+}

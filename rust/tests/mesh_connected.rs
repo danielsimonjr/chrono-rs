@@ -186,3 +186,46 @@ fn centroidal_tensor_is_stable_far_from_origin() {
     assert!(m.mass_properties(true, 0.).is_none());
     assert!(m.mass_properties(false, f64::MAX).is_none());
 }
+
+#[test]
+fn translated_mesh_mass_matches_the_simplex_integrals() {
+    let faces = vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
+    for d in [0., 1000., 100000., -1000000., 10000000.] {
+        let t = Vec3::new(d, d, d);
+        let m = TriangleMesh::new(vec![t, t + X, t + Y, t + Z], faces.clone()).unwrap();
+        for centroid in [true, false] {
+            let p = m.mass_properties(centroid, 1.).unwrap();
+            assert_eq!(Some(p), m.mass_properties_unchecked(centroid, 1.));
+            let c = d + 0.25;
+            assert_eq!(p.center, Vec3::new(c, c, c));
+            assert!((p.mass - 1. / 6.).abs() < 1e-14);
+            for (i, row) in p.inertia.iter().enumerate() {
+                for (j, actual) in row.iter().enumerate() {
+                    let mut expected = if i == j { 1. / 80. } else { 1. / 480. };
+                    if !centroid {
+                        expected += (if i == j { 2. } else { -1. }) * (c * c / 6.);
+                    }
+                    assert!((actual - expected).abs() < 1e-15 * expected.abs().max(1.));
+                }
+            }
+        }
+    }
+
+    let t = Vec3::new(-1e6, 2e7, 1e5);
+    let points = vec![t, t + X, t + 2. * Y, t + 3. * Z];
+    let moved = TriangleMesh::new(points.clone(), faces.clone()).unwrap();
+    let base = TriangleMesh::new(vec![O, X, 2. * Y, 3. * Z], faces.clone()).unwrap();
+    assert_eq!(
+        moved.mass_properties(true, 1.).unwrap().inertia,
+        base.mass_properties(true, 1.).unwrap().inertia
+    );
+    let copies = TriangleMesh::new(points, faces.repeat(2)).unwrap();
+    assert!(copies.mass_properties(true, 1.).is_none());
+    let p = copies.mass_properties_unchecked(true, 1.).unwrap();
+    assert!((p.mass - 2.).abs() < 1e-14);
+    assert!((p.inertia[0][0] - 2. * 13. * 3. / 80.).abs() < 1e-13);
+
+    let q = 2. * X;
+    let open = TriangleMesh::new(vec![q, q + Y, q + Z], vec![[0, 1, 2]]).unwrap();
+    assert_eq!(open.mass_properties_unchecked(false, 1.).unwrap().mass, 1.);
+}

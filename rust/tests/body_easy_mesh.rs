@@ -137,3 +137,21 @@ fn easy_mesh_refuses_invalid_values() {
     assert!(easy(&inwards, Some(1.), None).is_err());
     assert!(easy(&inwards, None, None).is_ok());
 }
+
+#[test]
+fn translated_simplex_preserves_principal_moments() {
+    let t = Vec3::new(1e5, 1e5, 1e5);
+    let mesh = TriangleMesh::new(
+        vec![t, t + Vec3::X, t + Vec3::Y, t + Vec3::Z],
+        vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]],
+    )
+    .unwrap();
+    let body = Body::easy_mesh(&mesh, Some(6.), None, Frame::IDENTITY).unwrap();
+    assert!((body.mass() - 1.).abs() < 1e-14);
+    let i = body.inertia;
+    let mut principal = [i.x, i.y, i.z];
+    principal.sort_by(f64::total_cmp);
+    for (got, expected) in principal.into_iter().zip([6. / 96., 6. / 96., 6. / 60.]) {
+        assert!((got - expected).abs() < 1e-13);
+    }
+}

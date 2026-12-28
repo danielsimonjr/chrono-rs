@@ -30,8 +30,8 @@ pub struct PartState {
 /// Mass properties of a mesh at unit density in the mesh axes, as
 /// `ChTriangleMeshConnected::CreateFromWavefrontFile(file, false, false)`,
 /// `RepairDuplicateVertices(1e-9)` and `ComputeMassProperties(true, ...)`
-/// give them. The C++ does not test closure: a mesh that lists every face
-/// twice has the mass of two coincident solids. Returns `None` for text that
+/// give them. A mesh that lists every face twice has the mass of two
+/// coincident solids. Returns `None` for text that
 /// is not a usable OBJ mesh.
 pub fn mesh_properties(text: &str) -> Option<MeshMassProperties> {
     ConnectedAsset::from_obj(text, false, false)
