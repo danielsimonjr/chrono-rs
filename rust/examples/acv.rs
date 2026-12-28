@@ -1,4 +1,6 @@
 //! Rebuild the articulated ACV, then resume its Wasm checkpoint mid-turn.
+#[path = "support/coupled.rs"]
+mod resume;
 use chrono_rs::{
     coupled::Couplings,
     math::{Frame, Vec3},
@@ -62,7 +64,7 @@ fn main() {
         let input = 0.25 * (2. * phase).sin().powi(3);
         let torque = 120. * phase.sin().powi(2);
         if i == 192 {
-            (couplings, world, train) = Couplings::restore(&bytes).expect("invalid ACV checkpoint");
+            (couplings, world, train) = resume::restore(&bytes).expect("invalid ACV checkpoint");
         } else if i > 0 {
             assert!(set_steering(&mut world, actuator, input));
             train.shafts[car.line.drive].torque = torque;

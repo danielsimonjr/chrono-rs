@@ -1,5 +1,7 @@
 //! Compare MacPherson and multi-link front axle test stands. Resume the
 //! Wasm checkpoint while both left spindles are under the same load.
+#[path = "support/coupled.rs"]
+mod resume;
 use chrono_rs::{
     axle::{MultiLinkSpec, StrutSpec},
     coupled::Couplings,
@@ -88,7 +90,7 @@ fn main() {
         let input = 0.08 * (PI * f64::from(i) / 240.).sin().powi(2);
         let load = if i > 40 && i <= 180 { 3500. } else { 0. };
         if i == 96 {
-            (couplings, world, train) = Couplings::restore(&bytes).expect("invalid checkpoint");
+            (couplings, world, train) = resume::restore(&bytes).expect("invalid checkpoint");
         } else if i > 0 {
             for rig in &rigs {
                 assert!(set_steering(&mut world, rig.actuator, input));

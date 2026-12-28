@@ -1,5 +1,7 @@
 //! Replay the JSON-configured FMTV front brake pulse from a Wasm checkpoint.
-use chrono_rs::{brake::ShaftBrake, coupled::Couplings, driveline::spindle_torque};
+#[path = "support/coupled.rs"]
+mod resume;
+use chrono_rs::{brake::ShaftBrake, driveline::spindle_torque};
 use std::{env, fs};
 
 fn main() {
@@ -7,7 +9,7 @@ fn main() {
     let bytes = fs::read(args.next().expect("expected initial checkpoint")).unwrap();
     let csv = fs::read_to_string(args.next().expect("expected configured.csv")).unwrap();
     let (mut couplings, mut world, mut train) =
-        Couplings::restore(&bytes).expect("invalid FMTV checkpoint");
+        resume::restore(&bytes).expect("invalid FMTV checkpoint");
     // Two front brakes follow four wheel shafts, five driveline shafts,
     // three differential/clutch pairs and two angled gearboxes.
     let brakes = [0, 1].map(|i| ShaftBrake {

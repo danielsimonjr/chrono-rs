@@ -1,14 +1,14 @@
 //! Replay the initial WebAssembly shaft checkpoint and compare the HMMWV
 //! launch samples emitted by the converter, engine and automatic scripts with the native solver.
-use chrono_rs::shaft::checkpoint::{load, save_train};
+#[path = "support/standalone.rs"]
+mod resume;
 use std::{env, f64::consts::TAU, fs};
 
 fn main() {
     let mut args = env::args_os().skip(1);
     let bytes = fs::read(args.next().expect("expected converter checkpoint")).unwrap();
     let csv = fs::read_to_string(args.next().expect("expected launch CSV")).unwrap();
-    let mut train = load(&bytes).expect("invalid converter checkpoint");
-    assert_eq!(save_train(&train).unwrap(), bytes);
+    let mut train = resume::restore(&bytes).expect("invalid converter checkpoint");
     let mut rows = csv.lines().skip(1);
     let dt = 0.001;
     let rpm = 60. / TAU;

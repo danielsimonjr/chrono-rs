@@ -4559,14 +4559,21 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return { shafts, sleeping, fixed, total };
         },
         // ChSystem::AddShaft: inertia in kg m², angle in rad, speed in rad/s, applied torque in N m. The shafts step
-        // with the bodies in one solve; this train is apart from the standalone shaft train of createSystem.
+        // with the bodies in one solve. A coupled system shares these IDs with its train and vehicles.
         addShaft({ inertia = 1, angle = 0, speed = 0, torque = 0, fixed = false, ...rest } = {}) {
             check(Object.keys(rest).length === 0 && typeof fixed === "boolean");
             const i = wasm.system_shaft_add(inertia, angle, speed, torque, fixed);
             check(i >= 0);
+            if (coupled) counts.shafts = i + 1;
             return i;
         },
         systemShaft: shaft => readSystemShaft(shaft),
+        // Torque in N m of a shaft link, including one added through the vehicle's train.
+        shaftReaction(link) {
+            const value = wasm.shaft_read(index(link, 2 ** 31), 2);
+            check(Number.isFinite(value));
+            return value;
+        },
         setSystemShaft(shaft, values) {
             check(values && typeof values === "object");
             const { inertia, angle, speed, torque, fixed, ...rest } = { ...readSystemShaft(shaft), ...values };
@@ -4578,6 +4585,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         addShaftGear(a, b, ratio) {
             const i = wasm.system_shaft_gear(index(a, 2 ** 31), index(b, 2 ** 31), ratio);
             check(i >= 0);
+            if (coupled) counts.links = i + 1;
             return i;
         },
         addShaftBodyRotation(shaft, body, axis) {
@@ -4595,7 +4603,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         removeShaft(shaft) {
             check(wasm.system_shaft_remove(index(shaft, 2 ** 31)));
         },
-        removeAllShafts: () => wasm.system_shafts_remove_all(),
+        removeAllShafts() {
+            const removed = wasm.system_shafts_remove_all();
+            if (coupled) counts.shafts = counts.links = 0;
+            return removed;
+        },
         // ChSystem::GetLinks: the joints, springs, torsion links and mesh links as items { kind: "joint" | "spring" | "torsion" |
         // "meshLink", index }, in the order in which they were added. No link here can be disabled, so numLinksActive() counts all.
         links: () => itemList(wasm.system_item_list(false)),

@@ -1,8 +1,7 @@
 //! The truck vehicle classes of [crate::vehicle_models::truck_vehicle] in the coupled scene.
+use super::shafts::with_parts;
 use super::{
-    coupled::COUPLINGS,
     geometry::{DATA, INPUT},
-    shafts::TRAIN,
     world_source, WORLD,
 };
 use crate::{
@@ -83,15 +82,10 @@ pub extern "C" fn truck_vehicle_add(
         return 0;
     }
     let frame = Frame::new(Vec3::new(x, y, z), Quat::new(qw, qx, qy, qz));
-    let installed = WORLD.with_borrow_mut(|world| {
-        TRAIN.with_borrow_mut(|train| {
-            COUPLINGS.with_borrow_mut(|links| {
-                let spin = [fl, fr, rl, rr];
-                let truck =
-                    truck_vehicle::install(name, (world, train, links), frame, speed, spin)?;
-                Some((truck, world.bodies().len()))
-            })
-        })
+    let installed = with_parts(|world, train, links| {
+        let spin = [fl, fr, rl, rr];
+        let truck = truck_vehicle::install(name, (world, train, links), frame, speed, spin)?;
+        Some((truck, world.bodies().len()))
     });
     let Some((truck, count)) = installed else {
         return 0;

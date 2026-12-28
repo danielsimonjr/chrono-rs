@@ -1,10 +1,6 @@
 //! Semi-trailing arm suspension for the coupled system.
-use super::{
-    coupled::COUPLINGS,
-    geometry::{DATA, INPUT},
-    shafts::TRAIN,
-    WORLD,
-};
+use super::geometry::{DATA, INPUT};
+use super::shafts::with_parts;
 use crate::{
     axle::{SemiAxle, SemiSpec},
     math::Vec3,
@@ -35,12 +31,8 @@ pub extern "C" fn semi_axle_add(
         if data.try_reserve_exact(SIZE).is_err() {
             return 0;
         }
-        let axle = WORLD.with_borrow_mut(|world| {
-            TRAIN.with_borrow_mut(|train| {
-                COUPLINGS.with_borrow_mut(|couplings| {
-                    spec.install(world, train, couplings, chassis, location, [left, right])
-                })
-            })
+        let axle = with_parts(|world, train, couplings| {
+            spec.install(world, train, couplings, chassis, location, [left, right])
         });
         let Some(axle) = axle else {
             return 0;

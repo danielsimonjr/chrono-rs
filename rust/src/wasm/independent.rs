@@ -1,10 +1,6 @@
 //! MacPherson strut, single-wishbone and multi-link independent suspension installation.
-use super::{
-    coupled::COUPLINGS,
-    geometry::{DATA, INPUT},
-    shafts::TRAIN,
-    WORLD,
-};
+use super::geometry::{DATA, INPUT};
+use super::shafts::with_parts;
 use crate::{
     axle::{MultiLinkAxle, MultiLinkSpec, SingleAxle, SingleSpec, StrutAxle, StrutSpec, Tierod},
     coupled::Couplings,
@@ -32,12 +28,8 @@ pub(super) fn install<S, A>(
         if data.try_reserve_exact(size).is_err() {
             return 0;
         }
-        let axle = WORLD.with_borrow_mut(|world| {
-            TRAIN.with_borrow_mut(|train| {
-                COUPLINGS
-                    .with_borrow_mut(|couplings| build(spec, world, train, couplings, steering))
-            })
-        });
+        let axle =
+            with_parts(|world, train, couplings| build(spec, world, train, couplings, steering));
         let Some(axle) = axle else {
             return 0;
         };

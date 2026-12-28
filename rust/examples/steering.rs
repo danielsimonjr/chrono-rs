@@ -1,6 +1,7 @@
 //! Resume the HMMWV rack sweep and compare both spindle headings with Wasm.
+#[path = "support/coupled.rs"]
+mod resume;
 use chrono_rs::{
-    coupled::Couplings,
     math::Vec3,
     steering::{set_steering, steering_state},
 };
@@ -20,7 +21,7 @@ fn main() {
     let bytes = fs::read(args.next().expect("expected steering checkpoint")).unwrap();
     let csv = fs::read_to_string(args.next().expect("expected steering.csv")).unwrap();
     let (mut couplings, mut world, mut train) =
-        Couplings::restore(&bytes).expect("invalid steering checkpoint");
+        resume::restore(&bytes).expect("invalid steering checkpoint");
     // Joint 0 guides the rack. Joint 1 drives it.
     const ACTUATOR: usize = 1;
     const DT: f64 = 0.00025;

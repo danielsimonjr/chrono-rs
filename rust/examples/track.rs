@@ -1,7 +1,8 @@
 //! Replay the M113 brake differential steering demo from a Wasm checkpoint.
+#[path = "support/coupled.rs"]
+mod resume;
 use chrono_rs::{
     brake::ShaftBrake,
-    coupled::Couplings,
     driveline::track::{brake_inputs, sprocket_torques},
 };
 use std::{env, fs};
@@ -11,7 +12,7 @@ fn main() {
     let bytes = fs::read(args.next().expect("expected initial checkpoint")).unwrap();
     let csv = fs::read_to_string(args.next().expect("expected track.csv")).unwrap();
     let (mut couplings, mut world, mut train) =
-        Couplings::restore(&bytes).expect("invalid M113 checkpoint");
+        resume::restore(&bytes).expect("invalid M113 checkpoint");
     // The two brake assemblies follow the axle shafts, driveshaft, carrier,
     // differential, locking clutch and angled gearbox.
     let brakes = [0, 1].map(|i| ShaftBrake {

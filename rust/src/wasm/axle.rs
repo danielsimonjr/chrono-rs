@@ -1,8 +1,7 @@
 //! Axle installation in the coupled rigid-body and shaft system.
+use super::shafts::with_parts;
 use super::{
-    coupled::COUPLINGS,
     geometry::{DATA, INPUT},
-    shafts::TRAIN,
     WORLD,
 };
 use crate::{
@@ -42,12 +41,8 @@ pub extern "C" fn rigid_axle_add(
         if data.try_reserve_exact(11).is_err() {
             return 0;
         }
-        let axle = WORLD.with_borrow_mut(|world| {
-            TRAIN.with_borrow_mut(|train| {
-                COUPLINGS.with_borrow_mut(|couplings| {
-                    spec.install(world, train, couplings, chassis, location, [left, right])
-                })
-            })
+        let axle = with_parts(|world, train, couplings| {
+            spec.install(world, train, couplings, chassis, location, [left, right])
         });
         let Some(axle) = axle else {
             return 0;
@@ -506,21 +501,17 @@ pub extern "C" fn reduced_axle_add_with_hubs(
         if data.try_reserve_exact(23).is_err() {
             return 0;
         }
-        let axle = WORLD.with_borrow_mut(|world| {
-            TRAIN.with_borrow_mut(|train| {
-                COUPLINGS.with_borrow_mut(|couplings| {
-                    spec.install_with_hubs(
-                        world,
-                        train,
-                        couplings,
-                        chassis,
-                        location,
-                        [left, right],
-                        steering,
-                        lock_hubs,
-                    )
-                })
-            })
+        let axle = with_parts(|world, train, couplings| {
+            spec.install_with_hubs(
+                world,
+                train,
+                couplings,
+                chassis,
+                location,
+                [left, right],
+                steering,
+                lock_hubs,
+            )
         });
         let Some(axle) = axle else {
             return 0;

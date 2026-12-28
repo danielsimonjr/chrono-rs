@@ -5,10 +5,9 @@
 //! world that `reset` or an importer installed last and is refused once
 //! another one replaces it. A checkpoint restore keeps the entries: their IDs
 //! then name the bodies and spring-dampers of the restored world.
+use super::shafts::with_parts;
 use super::{
-    coupled::COUPLINGS,
     geometry::{DATA, INPUT},
-    shafts::TRAIN,
     world_source, WORLD,
 };
 use crate::{
@@ -139,21 +138,17 @@ fn add(
         spec
     };
     let link = usize::try_from(steering).ok();
-    let axle = WORLD.with_borrow_mut(|world| {
-        TRAIN.with_borrow_mut(|train| {
-            COUPLINGS.with_borrow_mut(|couplings| {
-                if beams[0] < 0 {
-                    return spec.install(world, train, couplings, chassis, location, spin, link);
-                }
-                let SuspensionSpec::Generic(spec) = &spec else {
-                    return None;
-                };
-                let beams = Some(beams.map(|id| id as usize));
-                let systems = (world, train, couplings);
-                spec.install_on(systems, chassis, location, spin, link, beams)
-                    .map(|a| Axle::Generic(Box::new(a)))
-            })
-        })
+    let axle = with_parts(|world, train, couplings| {
+        if beams[0] < 0 {
+            return spec.install(world, train, couplings, chassis, location, spin, link);
+        }
+        let SuspensionSpec::Generic(spec) = &spec else {
+            return None;
+        };
+        let beams = Some(beams.map(|id| id as usize));
+        let systems = (world, train, couplings);
+        spec.install_on(systems, chassis, location, spin, link, beams)
+            .map(|a| Axle::Generic(Box::new(a)))
     });
     let Some(axle) = axle else {
         return -1;
@@ -472,10 +467,10 @@ pub extern "C" fn suspension_inertia(
     let chassis = Frame::new(Vec3::new(px, py, pz), rotation);
     let location = Vec3::new(lx, ly, lz);
     let row = with_axle(index, |axle| {
-        WORLD.with_borrow(|world| {
+        with_parts(|world, t, _| {
             let (mass, p) = if compiled {
                 let shaft = axle.shafts()[0];
-                let inertia = TRAIN.with_borrow(|t| t.shafts.get(shaft).map(|s| s.inertia))?;
+                let inertia = t.shafts.get(shaft).map(|s| s.inertia)?;
                 (
                     axle.compiled_mass(world)?,
                     axle.compiled_inertia_properties(world, inertia, chassis, location)?,
