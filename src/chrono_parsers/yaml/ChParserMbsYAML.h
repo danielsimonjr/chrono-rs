@@ -443,6 +443,15 @@ class ChApiParsers ChParserMbsYAML : public ChParserYAML {
 
 #endif
 
+    /// Keep the interpretation of the load with the object it was constructed for.
+    struct ControlledLoad {
+        std::shared_ptr<ChLoadCustom> load;
+        BodyLoadType type;
+        bool local_load;
+
+        void Apply(const ChVector3d& value) const;
+    };
+
     /// Runtime objects belong to their instance, independently of the cached model specification.
     struct Instance {
         ChSystem* system;
@@ -450,7 +459,7 @@ class ChApiParsers ChParserMbsYAML : public ChParserYAML {
         ChAssembly::Components output;
         std::unordered_map<std::string, std::shared_ptr<ChBodyAuxRef>> bodies;
         std::unordered_map<std::string, std::shared_ptr<ChLinkMotor>> motors;
-        std::unordered_map<std::string, std::shared_ptr<ChLoadCustom>> controlled_loads;
+        std::unordered_map<std::string, ControlledLoad> controlled_loads;
         std::unordered_map<std::string, std::shared_ptr<ChLoadController>> load_controllers;
         std::unordered_map<std::string, std::shared_ptr<ChMotorController>> motor_controllers;
 #ifdef CHRONO_FEA
@@ -571,7 +580,7 @@ class ChApiParsers ChParserMbsYAML : public ChParserYAML {
     friend class ChParserVehicleYAML;
     friend class ChParserFsiYAML;
     friend class ChParserWheelRigYAML;
-    friend class MbsEulerFixture;
+    friend class MbsInstanceFixture;
 };
 
 /// @} parsers_module

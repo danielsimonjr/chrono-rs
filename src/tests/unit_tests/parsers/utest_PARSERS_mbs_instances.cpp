@@ -27,13 +27,18 @@
     #include "chrono/fea/ChBeamSectionEuler.h"
     #include "chrono/fea/ChMesh.h"
     #include "chrono/fea/ChNodeFEAxyzD.h"
+#endif
 
 namespace chrono {
 namespace parsers {
 
-// The YAML reader does not yet support EULER_SIMPLE sections. Supply this model in memory to exercise Populate.
-class MbsEulerFixture {
+class MbsInstanceFixture {
   public:
+    // LoadModelData appends new names. Remove an old definition to exercise reuse of its name.
+    static void ClearControllers(ChParserMbsYAML& parser) { parser.m_load_controller_params.clear(); }
+
+#ifdef CHRONO_FEA
+    // The YAML reader does not yet support EULER_SIMPLE sections. Supply this model in memory.
     static void LoadBeam(ChParserMbsYAML& parser) {
         auto& beam = parser.m_beam_params["beam"];
         beam.section = chrono_types::make_shared<fea::ChBeamSectionEulerSimple>();
@@ -44,11 +49,11 @@ class MbsEulerFixture {
         beam.num_elements = 4;
         parser.m_model_loaded = true;
     }
+#endif
 };
 
 }  // namespace parsers
 }  // namespace chrono
-#endif
 
 #ifndef CH_MBS_FIXTURE_DIR
     #define CH_MBS_FIXTURE_DIR "rust/tests"
@@ -142,6 +147,46 @@ TEST(MbsInstances, ControllersAddedAfterPopulation) {
     EXPECT_THROW(parser.ApplyLoadControllerLoads({{"unknown", VECT_X}}), std::runtime_error);
     EXPECT_THROW(parser.ApplyMotorControllerActuations({{"unknown", 1.}}), std::runtime_error);
     EXPECT_THROW(parser.ApplyMotorControllerActuations({{"slide", 1.}}), std::runtime_error);
+}
+
+TEST(MbsInstances, ControllersRetainTheirLoadTypeAndFrame) {
+    TestParser parser;
+    parser.LoadSimData(YAML::Load("simulation: {end_time: 1, gravity: [0, 0, 0]}"));
+    parser.LoadSolverData(YAML::Load("chrono-version: 11.0\ncontact_method: SMC\nintegrator: {type: EULER_IMPLICIT_LINEARIZED, time_step: 1e-3}\nsolver: {type: SPARSE_LU}"));
+    parser.LoadModelData(YAML::Load(R"(
+model:
+  name: first
+  angle_degrees: true
+  bodies:
+    - {name: body, mass: 1, location: [0, 0, 0], orientation: [90, 0, 0], inertia: {moments: [1, 1, 1]}}
+  load_controllers:
+    - {name: drive, type: FORCE, body: body, point: [0, 0, 0], local_point: true, local_load: true}
+)"));
+    auto sys = parser.CreateSystem();
+    ASSERT_EQ(parser.Populate(*sys, ChFramed(), "a_"), 0);
+    MbsInstanceFixture::ClearControllers(parser);
+    parser.LoadModelData(YAML::Load("model: {name: second, load_controllers: [{name: drive, type: TORQUE, body: body, local_load: false}]}"));
+    ASSERT_EQ(parser.Populate(*sys, ChFramed(), "b_"), 1);
+    const auto& loads = parser.GetOutputComponents().loads;
+    ASSERT_EQ(loads.size(), 2u);
+    auto force = std::dynamic_pointer_cast<ChLoadBodyForce>(loads[0]);
+    auto torque = std::dynamic_pointer_cast<ChLoadBodyTorque>(loads[1]);
+    ASSERT_TRUE(force && torque);
+    parser.ApplyLoadControllerLoads({{"drive", VECT_X}});
+    force->ComputeQ(nullptr, nullptr);
+    EXPECT_NEAR(force->GetQ()(1), 1, 1e-12);
+    EXPECT_EQ(torque->GetTorque(), VECT_X);
+
+    MbsInstanceFixture::ClearControllers(parser);
+    parser.ApplyLoadControllerLoads({{"drive", VECT_Z}});
+    EXPECT_EQ(force->GetForce(), VECT_Z);
+    EXPECT_EQ(torque->GetTorque(), VECT_Z);
+    parser.AttachLoadController(chrono_types::make_shared<Force>(), "drive", 0);
+    parser.AttachLoadController(chrono_types::make_shared<Force>(), "drive", 1);
+    parser.DoStepDynamics();
+    EXPECT_EQ(force->GetForce(), VECT_X);
+    EXPECT_EQ(torque->GetTorque(), VECT_X);
+    EXPECT_NEAR(parser.FindBodyByName("body", 0)->GetPosDt().y(), 1e-3, 1e-12);
 }
 
 TEST(MbsInstances, RemovesOnlyOwnedRegistrations) {
@@ -322,7 +367,7 @@ TEST(MbsInstances, CablePlacementAndConstraintOwnership) {
 TEST(MbsInstances, EulerPlacementAndNodeType) {
     TestSystem sys;
     ChParserMbsYAML parser;
-    MbsEulerFixture::LoadBeam(parser);
+    MbsInstanceFixture::LoadBeam(parser);
     std::vector<ChFramed> placements = {ChFramed(), translated, rotated};
     for (size_t i = 0; i < placements.size(); ++i)
         ASSERT_EQ(parser.Populate(sys, placements[i], std::to_string(i) + "_"), i);

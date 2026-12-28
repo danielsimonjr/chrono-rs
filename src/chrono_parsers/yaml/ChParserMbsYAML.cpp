@@ -1393,7 +1393,7 @@ int ChParserMbsYAML::Populate(ChSystem& sys, const ChFramed& model_frame, const 
         }
         load->SetName(model_prefix + item.first);
         load_container->Add(load);
-        pending.controlled_loads.emplace(item.first, load);
+        pending.controlled_loads.emplace(item.first, ControlledLoad{load, item.second.type, item.second.local_load});
         pending.output.loads.push_back(load);
     }
 
@@ -1651,13 +1651,6 @@ void ChParserMbsYAML::AttachLoadController(std::shared_ptr<ChLoadController> con
         throw std::runtime_error("No MBS model loaded");
     }
 
-    // Check that parameters for a controller with this base name were specified in the input YAML file
-    auto c = m_load_controller_params.find(name);
-    if (c == m_load_controller_params.end()) {
-        cerr << "[ChParserMbsYAML::AttachLoadController] Error: cannot find controller with name: " << name << endl;
-        throw std::runtime_error("Invalid controller name");
-    }
-
     // Check the model instance number
     if (model_instance < 0 || model_instance >= GetNumInstances()) {
         cerr << "[ChParserMbsYAML::AttachLoadController] Error: incorrect model instance number" << endl;
@@ -1705,39 +1698,30 @@ void ChParserMbsYAML::AttachMotorController(std::shared_ptr<ChMotorController> c
     attached.emplace(name, std::move(controller));
 }
 
+void ChParserMbsYAML::ControlledLoad::Apply(const ChVector3d& value) const {
+    switch (type) {
+        case BodyLoadType::FORCE:
+            std::static_pointer_cast<ChLoadBodyForce>(load)->SetForce(value, local_load);
+            break;
+        case BodyLoadType::TORQUE:
+            std::static_pointer_cast<ChLoadBodyTorque>(load)->SetTorque(value, local_load);
+            break;
+    }
+}
+
 void ChParserMbsYAML::ApplyLoadControllerLoads(const LoadControllerLoads& controller_loads) {
-    for (const auto& controller_load : controller_loads) {
-        const auto& name = controller_load.first;
-        const auto& load = controller_load.second;
-
-        // Find the controllers with this base name
-        auto c = m_load_controller_params.find(name);
-        if (c == m_load_controller_params.end()) {
-            cerr << "[ChParserMbsYAML::ApplyLoadControllerLoads] Error: cannot find controller with name: " << name << endl;
-            throw std::runtime_error("Invalid controller name");
-        }
-        auto type = c->second.type;
-        bool local_load = c->second.local_load;
-
-        // Set the load to controllers from all model instances
+    for (const auto& [name, value] : controller_loads) {
+        bool found = false;
         for (const auto& instance : m_instances) {
             auto it = instance.controlled_loads.find(name);
             if (it == instance.controlled_loads.end())
-                continue;  // The instance may predate the LoadModelData call that added this name.
-            const auto& body_load = it->second;
-            switch (type) {
-                case BodyLoadType::FORCE: {
-                    auto body_load_F = std::dynamic_pointer_cast<ChLoadBodyForce>(body_load);
-                    body_load_F->SetForce(load, local_load);
-                    break;
-                }
-                case BodyLoadType::TORQUE: {
-                    auto body_load_T = std::dynamic_pointer_cast<ChLoadBodyTorque>(body_load);
-                    body_load_T->SetTorque(load, local_load);
-                    break;
-                }
-            }
+                continue;
+            it->second.Apply(value);
+            found = true;
         }
+        // Continue to allow a broadcast before the first instance of a known controller is populated.
+        if (!found && !m_load_controller_params.count(name))
+            throw std::runtime_error("Invalid controller name");
     }
 }
 
@@ -1782,33 +1766,9 @@ void ChParserMbsYAML::DoStepDynamics() {
 
         // Process load controllers
         for (auto& load_controller : instance.load_controllers) {
-            // Find parameters for this controller
-            const auto& name = load_controller.first;
-            auto c = m_load_controller_params.find(name);
-            ChAssertAlways(c != m_load_controller_params.end());
-            auto type = c->second.type;
-            bool local_load = c->second.local_load;
-            const auto& body_load = instance.controlled_loads.at(name);
-
-            // Synchronize at current time and advance controller dynamics
             load_controller.second->Synchronize(time);
             load_controller.second->Advance(time_step);
-
-            // Apply controller loads
-            auto load = load_controller.second->GetLoad();
-
-            switch (type) {
-                case BodyLoadType::FORCE: {
-                    auto body_load_F = std::dynamic_pointer_cast<ChLoadBodyForce>(body_load);
-                    body_load_F->SetForce(load, local_load);
-                    break;
-                }
-                case BodyLoadType::TORQUE: {
-                    auto body_load_T = std::dynamic_pointer_cast<ChLoadBodyTorque>(body_load);
-                    body_load_T->SetTorque(load, local_load);
-                    break;
-                }
-            }
+            instance.controlled_loads.at(load_controller.first).Apply(load_controller.second->GetLoad());
         }
 
         // Process motor controllers
