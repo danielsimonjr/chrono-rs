@@ -249,8 +249,13 @@ class ChApi ChElementBeamTaperedTimoshenko : public ChElementBeam,
     /// Results are not corotated, and are expressed in the reference system of beam.
     virtual void EvaluateSectionForceTorque(const double eta, ChVector3d& Fforce, ChVector3d& Mtorque) override;
 
-    /* To be completed: Created to be consistent with base class implementation*/
-    virtual void EvaluateSectionStrain(const double eta, ChVector3d& StrainV) override {}
+    /// Axial strain at the elastic center and signed bending curvatures about the principal Y and Z axes.
+    virtual void EvaluateSectionStrain(const double eta, ChVector3d& StrainV) override {
+        ChVector3d translation;
+        ChVector3d rotation;
+        EvaluateSectionStrain(eta, translation, rotation);
+        StrainV = ChVector3d(translation.x(), rotation.y(), rotation.z());
+    }
 
     /// Gets the strains(traction along x, shear along y, along shear z, torsion about x, bending about y, on bending
     /// about z) at a section along the beam line, at abscissa 'eta'. It's evaluated at the elastic center. Note, eta=-1

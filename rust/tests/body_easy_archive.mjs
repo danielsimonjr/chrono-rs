@@ -61,4 +61,19 @@ for (let id = 0; id < 3; id++) {
         await assert.rejects(loadSystemArchive(source, JSON.stringify(copy)), RangeError, body._type);
     }
 }
+// Version 0 omitted the threshold. Version 1 requires it and preserves it across a restart.
+{
+    const document = JSON.parse(await read("body-easy-archive-0.json"));
+    document.sys._version_ChSystemNSC = 1;
+    await assert.rejects(loadSystemArchive(source, JSON.stringify(document)), RangeError);
+    document.sys.min_bounce_speed = 0.375;
+    const live = await loadSystemArchive(source, JSON.stringify(document));
+    assert.equal(JSON.parse(live.toJson()).sys.min_bounce_speed, 0.375);
+    live.step(1 / 128);
+    const saved = live.checkpointJson();
+    assert.equal(JSON.parse(saved).sys.min_bounce_speed, 0.375);
+    await loadSystemCheckpoint(source, saved);
+    document.sys.min_bounce_speed = -1;
+    await assert.rejects(loadSystemArchive(source, JSON.stringify(document)), RangeError);
+}
 console.log(`Wasm ChBodyEasy archives: ${samples} samples, largest error ${worst}`);

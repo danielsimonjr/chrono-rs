@@ -74,6 +74,8 @@ void ReissnerToroidalTire::CreateMesh(const ChFrameMoving<>& wheel_frame, Vehicl
 
             auto node = chrono_types::make_shared<ChNodeFEAxyzrot>(ChFrame<>(loc, mrot));
 
+            node->SetPosDt(wheel_frame.PointSpeedLocalToParent(ChVector3d(x, y, z)));
+            node->SetAngVelParent(wheel_frame.GetAngVelParent());
             m_mesh->AddNode(node);
         }
     }

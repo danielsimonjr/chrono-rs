@@ -279,7 +279,6 @@ fn description(name: &str) -> chrono_rs::mbs_yaml::sph::SphDescription {
     let text = std::fs::read_to_string(&label).unwrap();
     let folder = label.rsplit_once('/').unwrap().0.to_owned();
     let read = move |n: &str| std::fs::read_to_string(format!("{folder}/{n}")).ok();
-    // As compiled: the wave tank solver file spells DIFUSSION, which the C++ reader replaces by its default.
     SphDescription::load(
         &label,
         &text,
@@ -827,7 +826,16 @@ fn fsi_wrappers_build_their_coupled_systems() {
                 continue;
             }
             let folder = dir.to_str().unwrap().to_owned();
-            let read = |n: &str| std::fs::read_to_string(format!("{folder}/{n}")).ok();
+            // The original 0.025 m tank exceeds the particle limit. The parser tests use the unmodified
+            // file. For the coupled build use the same 0.1 m spacing as sph_wavetank.mjs.
+            let read = |n: &str| {
+                let file = std::fs::read_to_string(format!("{folder}/{n}")).ok()?;
+                Some(if name == "fsi_wave_tank.yaml" && n == "sph_solver.yaml" {
+                    file.replace("initial_spacing: 0.025", "initial_spacing: 0.1")
+                } else {
+                    file
+                })
+            };
             let text = read(&name).unwrap();
             let d = FsiDescription::load_with(
                 &text,
@@ -858,20 +866,11 @@ fn fsi_wrappers_build_their_coupled_systems() {
         ("fsi_dam_break.yaml", 26_480),
         ("fsi_baffle_flow.yaml", 102_528),
         ("fsi_cylinder_drop.yaml", 92_220),
+        ("fsi_wave_tank.yaml", 9_828),
     ] {
         let (_, result) = outcomes.iter().find(|(name, _)| name == file).unwrap();
         assert_eq!(result, &Ok(count), "{file}");
     }
-    // DIFUSSION is no shifting method; the compiled parser takes XSPH without a message.
-    // The refusal names the word and the valid words.
-    assert!(
-        reason("fsi_wave_tank.yaml").contains(
-            "unknown value 'DIFUSSION'; valid values: NONE, PPST, XSPH, PPST_XSPH, DIFFUSION, \
-             DIFFUSION_XSPH"
-        ),
-        "{}",
-        reason("fsi_wave_tank.yaml")
-    );
     for f in ["fsi_flexible_cable_cfd.yaml", "fsi_flexible_cable_crm.yaml"] {
         assert!(reason(f).contains("FSI meshes"), "{f}");
     }

@@ -17,18 +17,18 @@
 #include "chrono/core/ChApiCE.h"
 #include "chrono/ChConfig.h"
 
-// Include appropriate SSE header, depending on supported level
+// CMake defines every supported SSE level. Include the most capable header.
 #ifdef CHRONO_HAS_SSE
-    #ifdef CHRONO_SSE_1_0
-        #include <xmmintrin.h>
-    #elif defined CHRONO_SSE_2_0
-        #include <emmintrin.h>
-    #elif defined CHRONO_SSE_3_0
-        #include <pmmintrin.h>
+    #ifdef CHRONO_SSE_4_2
+        #include <nmmintrin.h>
     #elif defined CHRONO_SSE_4_1
         #include <smmintrin.h>
-    #elif defined CHRONO_SSE_4_2
-        #include <nmmintrin.h>
+    #elif defined CHRONO_SSE_3_0
+        #include <pmmintrin.h>
+    #elif defined CHRONO_SSE_2_0
+        #include <emmintrin.h>
+    #elif defined CHRONO_SSE_1_0
+        #include <xmmintrin.h>
     #endif
 #endif
 

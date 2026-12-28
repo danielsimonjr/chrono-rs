@@ -310,6 +310,8 @@ pub struct CmsAssembly {
     m_red: Mat,
     k_red: Mat,
     r_red: Mat,
+    // Local full velocity matrix for updating projected static damping under internal loads.
+    r_loc: Option<Mat>,
     u0: Mat,
     q0: Mat,
     p_perp: Mat,
@@ -344,6 +346,7 @@ pub(crate) struct Snapshot {
     psi_cor_l: Mat,
     m_red: Mat,
     k_red: Mat,
+    r_red: Mat,
     p_f: Mat,
     n_red: [Mat; 3],
     c_red: Mat,
@@ -371,6 +374,7 @@ impl CmsAssembly {
             psi_cor_l: self.psi_cor_l.clone(),
             m_red: self.m_red.clone(),
             k_red: self.k_red.clone(),
+            r_red: self.r_red.clone(),
             p_f: self.p_f.clone(),
             n_red: self.n_red.clone(),
             c_red: self.c_red.clone(),
@@ -397,6 +401,7 @@ impl CmsAssembly {
         self.psi_cor_l = s.psi_cor_l;
         self.m_red = s.m_red;
         self.k_red = s.k_red;
+        self.r_red = s.r_red;
         self.p_f = s.p_f;
         self.n_red = s.n_red;
         self.c_red = s.c_red;
@@ -695,6 +700,7 @@ impl CmsAssembly {
             m_red,
             k_red,
             r_red: Mat::zeros(n_red, n_red),
+            r_loc: None,
             u0: Mat::zeros(n_red, 6),
             q0: Mat::zeros(6, n_red),
             p_perp: Mat::zeros(n_red, n_red),
@@ -745,6 +751,11 @@ impl CmsAssembly {
             }
         }
         assembly.r_red = r_red;
+        if nsc > 0 && !settings.quirks.compiled_quirks {
+            if let CmsDamping::ReductionR { full } = damping {
+                assembly.r_loc = Mat::from_rows(nb6 + ni6, nb6 + ni6, full);
+            }
+        }
         assembly.p_f = assembly.frame_matrix();
         assembly.u0 = assembly.boundary_modes();
         let utmu = assembly.u0.tr_mul(&assembly.m_red.mul(&assembly.u0));
@@ -1481,6 +1492,16 @@ impl CmsAssembly {
         let c = nb6 + self.nm - 1;
         self.psi.set_block(nb6, c, &self.psi_cor);
         self.psi.set_block(nb6 + ni6, c, &self.psi_cor_l);
+        if let Some(full) = &self.r_loc {
+            // Only the last column of Psi has changed. Update the last row and mirror it,
+            // excluding the constraint multipliers as in the initial projection.
+            let mut weighted = full.tr_mul_vec(&self.psi.col(c)[..nb6 + ni6]);
+            weighted.resize(self.psi.rows(), 0.);
+            for (j, value) in self.psi.tr_mul_vec(&weighted).into_iter().enumerate() {
+                self.r_red.set(c, j, value);
+                self.r_red.set(j, c, value);
+            }
+        }
         Ok(())
     }
 
@@ -1655,7 +1676,8 @@ impl CmsAssembly {
     /// matrix of the last tangent, to `md` from `offset` (`IntLoadLumpedMass_Md`, boundary
     /// velocities then modal ones), and add to `err` the sum of the upper off-diagonal entries of
     /// the modal mass matrix, which the lumping drops (unscaled, as `ChBody` adds the upper
-    /// off-diagonal entries of its inertia, ChBody.cpp:250). Chrono adds `Md.sum() - Md.diagonal().sum()` instead (ChCmsAssembly.cpp:2812):
+    /// off-diagonal entries of its inertia, ChBody.cpp:250). Chrono at 47d2a9b0d1 added
+    /// `Md.sum() - Md.diagonal().sum()` (ChCmsAssembly.cpp:2812).
     /// the diagonal of a vector is its first entry, so `err` grows by the sum of every entry of
     /// `md` but the first, the masses of all other items included; `compiled_quirks` keeps that.
     /// Rejects an `md` too short, a non-finite `c` or `err`, and leaves both unchanged then.

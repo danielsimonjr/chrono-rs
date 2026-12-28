@@ -9,6 +9,6 @@ integration:
   time_step: 1e-3
   integration_scheme: RK4
 particle_shifting:
-  shifting_method: DIFUSSION
+  shifting_method: XSPH
 viscosity:
   viscosity_method: SPS

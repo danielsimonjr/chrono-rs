@@ -1389,9 +1389,20 @@ pub extern "C" fn syn_gps_radians() -> usize {
 /// height to z, as the C++ code does.
 #[no_mangle]
 pub extern "C" fn syn_gps_points(lat: f64, lon: f64, alt: f64) -> usize {
+    gps_points(lat, lon, alt, false)
+}
+
+/// Historical unwrapped longitude projection for archived routes.
+#[no_mangle]
+pub extern "C" fn syn_gps_points_legacy(lat: f64, lon: f64, alt: f64) -> usize {
+    gps_points(lat, lon, alt, true)
+}
+
+fn gps_points(lat: f64, lon: f64, alt: f64, legacy: bool) -> usize {
     let Some(tools) = GpsTools::new(GpsCoord::new(lat, lon, alt)) else {
         return 0;
     };
+    let tools = tools.with_compiled_quirks(legacy);
     DATA.with_borrow_mut(|data| {
         let (pairs, []) = data.as_chunks::<2>() else {
             return 0;
@@ -1424,7 +1435,7 @@ pub extern "C" fn syn_gps_bezier(text: bool, closed: bool) -> usize {
             };
             BezierCurve::new(
                 xyz.iter().map(|&[x, y, z]| Vec3::new(x, y, z)).collect(),
-                false,
+                closed,
             )
         })
     };

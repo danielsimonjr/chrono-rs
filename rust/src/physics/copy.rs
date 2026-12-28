@@ -1,6 +1,6 @@
 //! `ChSystem::Create` and the copy constructors of `ChSystemNSC` and `ChSystemSMC` (`Clone`).
 use super::{
-    contact_material::ContactMethod, implicit::ImplicitStepper, object::MAX_NAME, Nsc, Smc, System,
+    contact_material::ContactMethod, implicit::ImplicitStepper, object::MAX_NAME, Smc, System,
 };
 use crate::{joints::SolverSettings, math::Vec3};
 
@@ -19,12 +19,12 @@ impl System {
     /// a full copy instead.
     ///
     /// As in the copy constructor (ChSystem.cpp:102), `_copy` follows a name that is not empty, and the solver and the
-    /// timestepper have the type of the original and their default settings. The contact container is new, with the default
+    /// timestepper have the type of the original and their default settings. The contact container is new, with the original
     /// minimum bounce speed and without the callback of [Self::register_add_contact_callback], and so are the contact
     /// force algorithm of an SMC system and the collision timers. The gravity, the time, the sleeping, the thread counts,
     /// the recovery speed, the contact settings with [Self::contact_stiff], the compiled quirks, the write of the matrices
-    /// with its step count, the clock and the custom collision callbacks stay. So does the material composition strategy,
-    /// which the compiled copy leaves null, so that its first contact reads through a null pointer.
+    /// with its step count, the clock and the custom collision callbacks stay. Rust also keeps the material composition strategy.
+    /// The C++ copy starts with the default strategy.
     /// The callback at the end of a step and the visualization callback do not. None if the name of the copy is longer than
     /// [MAX_NAME] bytes.
     pub fn empty_copy(&self) -> Option<Self> {
@@ -44,9 +44,6 @@ impl System {
             compiled_revolute_spherical: self.solver_settings.compiled_revolute_spherical,
             ..Default::default()
         };
-        if let Some(nsc) = &mut copy.nsc {
-            nsc.bounce_threshold = Nsc::default().bounce_threshold;
-        }
         copy.smc_force = None;
         copy.register_add_contact_callback(None);
         copy.reset_collision_timers();

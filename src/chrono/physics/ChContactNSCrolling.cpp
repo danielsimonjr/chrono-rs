@@ -50,6 +50,9 @@ void ChContactNSCrolling::Reset(ChContactable* obj_A,                      // co
     Rx.SetTuplesFromContactables(objA, objB);
     Ru.SetTuplesFromContactables(objA, objB);
     Rv.SetTuplesFromContactables(objA, objB);
+    Rx.SetComplianceTerm(0);
+    Ru.SetComplianceTerm(0);
+    Rv.SetComplianceTerm(0);
 
     // Cache composite material properties
     Rx.SetRollingFrictionCoefficient(mat.rolling_friction);

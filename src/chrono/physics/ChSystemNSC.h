@@ -43,7 +43,7 @@ class ChApi ChSystemNSC : public ChSystem {
     /// Return the contact method supported by this system.
     virtual ChContactMethod GetContactMethod() const override final { return ChContactMethod::NSC; }
 
-    /// Replace the contact container.
+    /// Replace the contact container and adopt the incoming container's minimum bounce speed.
     virtual void SetContactContainer(std::shared_ptr<ChContactContainer> container) override;
 
     /// Minimum rebounce speed for elastic collision (default: 0.15).
@@ -61,7 +61,7 @@ class ChApi ChSystemNSC : public ChSystem {
     virtual void ArchiveIn(ChArchiveIn& archive_in) override;
 };
 
-CH_CLASS_VERSION(ChSystemNSC, 0)
+CH_CLASS_VERSION(ChSystemNSC, 1)
 
 }  // end namespace chrono
 

@@ -62,11 +62,12 @@ async function fixture(compiledQuirks) {
 const TYPES = ["UNKNOWN", "ONE_1", "ONE_2", "ONE_3", "ONE_4", "ONE_5", "ONE_6", "TWO_33", "TWO_66", "THREE_333", "THREE_666"];
 const POINTS = [[0.31, 0.27, 0.42], [-0.45, 0.6, -0.2], [1.3, -0.4, 0.05], [0.1, 1.2, 0.9]];
 const f = await fixture(true);
+const d = await fixture(false);
 const pr = row(9, 5, 0);
 const contactPlane = [pr.slice(3, 6), pr.slice(6, 9), pr.slice(9, 12)];
 let compared = 0;
 for (let proxy = 0; proxy < 9; proxy++) {
-    const [surface, index] = f.surface(proxy);
+    const [surface, index] = (proxy === 4 ? d : f).surface(proxy);
     const c = surface.contactable(index);
     const r0 = row(proxy, 0, 0);
     const np = c.numCoordsPos(), nv = c.numCoordsVel();
@@ -122,7 +123,6 @@ assert.equal(compared, 36);
 console.log(`fea_contactables: 36 point queries, largest error ${worst}`);
 
 // The documented rotation node and segment.
-const d = await fixture(false);
 assert.equal(d.cloud.contactable(1).contactableType(), "ONE_6");
 assert.equal(d.cloud.contactable(1).stateBlockPos().length, 7);
 assert.notEqual(d.cloud.contactable(1).stateBlockPos()[3], 0);

@@ -93,7 +93,7 @@ class ChApiParsers ChParserYAML {
     const ChVector3d& GetFrameAccelerationDirection() const { return m_frame_acc_dir; }
 
     /// Load simulation settings for this parser from the specified YAML node.
-    /// This function reads settings common to all Chrono YAML parsers (run-time visualization and output).
+    /// Loading an output or visualization block starts that schedule at frame zero. Omitted blocks keep their state.
     /// A derived class must also read any additional parser-specific simulation settings.
     virtual void LoadSimData(const YAML::Node& yaml);
 
@@ -152,6 +152,10 @@ class ChApiParsers ChParserYAML {
 
     ChVector3d m_frame_acc_dir;               ///< direction of the prescribed frame acceleration
     std::shared_ptr<ChFunction> m_frame_acc;  ///< magnitude of the prescribed frame acceleration (if any)
+
+  private:
+    int m_output_frame = 0;
+    int m_render_frame = 0;
 };
 
 /// @} parsers_module
