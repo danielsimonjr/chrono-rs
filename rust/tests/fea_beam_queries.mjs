@@ -29,7 +29,7 @@ class Reader {
 // wrench 2.6e-11, load 1.8e-15, tapered 1.8e-12, taperedLoad 2.4e-14, taperedStrain 5.3e-16, iga 4.4e-16, stress 2.8e-14,
 // cable 2.3e-13.
 const bounds = {
-    axes: 2e-15, forces: 1e-10, matrix: 1e-11, difference: 1e-7, pose: 1e-14, wrench: 1e-10, load: 1e-14, tapered: 1e-11,
+    axes: 2e-15, forces: 1e-10, matrix: 1e-11, difference: 1e-7, pose: 1e-14, strain: 1e-13, wrench: 1e-10, load: 1e-14, tapered: 1e-11,
     taperedLoad: 2e-13, taperedStrain: 5e-15, iga: 4e-15, stress: 2e-13, cable: 2e-12,
 };
 const largest = {};
@@ -79,16 +79,20 @@ for (let item = 0; item < 3; item++) {
         imposed = next;
         assert.deepEqual(beam.memberProperties(0).imposedRotation, next);
         beam.setMemberOptions(0, { corotate: corotate === 1, numericalTangent: numerical === 1 });
-        if (how) beam.setRestLength(0, length, { compiledQuirks: how === 1 });
+        if (how) beam.setRestLength(0, length);
         beam.setNodes(nodes);
         near("axes", beam.memberFrames(0).current, r.take(4));
         near("forces", flat(beam.state().internalForces[0]), r.take(12));
         near(numerical ? "difference" : "matrix", beam.memberTangent(0, 1 / 8).flat(), r.take(144));
         for (const eta of [-0.6, 0.25, 1]) {
             const s = beam.station(0, eta);
-            near("pose", [...s.displacement, ...s.rotationVector, ...s.position, ...s.rotation], r.take(13));
+            // Convert displacement from the stress-free chord to the unchanged nodal reference.
+            const displacement = [...s.displacement];
+            if (how === 1) displacement[0] += 0.5 * (1 + eta) * (length - restLength);
+            near("pose", [...displacement, ...s.rotationVector, ...s.position, ...s.rotation], r.take(13));
             const force = r.take(6);
             near("wrench", [...s.force, ...s.torque], force);
+            near("strain", beam.sectionStrain(0, eta), r.take(3));
             // The axial force of the compiled class is E A times the extension.
             if (!next) near("load", [beam.sectionStrain(0, eta)[0]], [force[0] / section.ea]);
         }
@@ -104,7 +108,8 @@ for (let item = 0; item < 3; item++) {
         r.end();
         near("load", flat(beam.pointLoad(0, uvw[0], load)), flat(loads));
     }
-    assert.deepEqual(beam.sectionStrain(0, 0.25, { compiledQuirks: true, incoming: [1, 2, 3] }), rows(4, item)[0]);
+    near("strain", beam.sectionStrain(0, 0.25), rows(4, item)[0]);
+    assert.deepEqual(beam.sectionStrain(0, 0.25, { compiledQuirks: true, incoming: [1, 2, 3] }), [1, 2, 3]);
 
     // Refused settings leave the beam as it was.
     const before = [beam.state(), beam.memberProperties(0)];
@@ -176,7 +181,8 @@ for (let item = 0; item < 3; item++) {
         if (k === 0) {
             const strain = rows(11, 0)[0];
             const quirks = { compiledQuirks: true, incoming: [1, 2, 3] };
-            assert.deepEqual(beam.sectionStrain(0.25, response.displacement, quirks), strain.slice(0, 3));
+            assert.deepEqual(beam.sectionStrain(0.25, response.displacement, quirks), quirks.incoming);
+            near("taperedStrain", station.axialBending, strain.slice(0, 3));
             assert.deepEqual(beam.sectionStrain(0.25, response.displacement), station.axialBending);
             assert.throws(() => beam.sectionStrain(1.5, response.displacement, quirks));
             assert.throws(() => beam.sectionStrain(0.25, response.displacement, { compiledQuirks: 1 }));
@@ -220,16 +226,24 @@ for (let item = 0; item < 3; item++) {
         near("iga", all, row.slice(1, 7));
         near("iga", strain, [row[1], row[5], row[6]]);
         const { force, torque } = beam.sectionForceTorque(nodes, row[0]);
-        near("stress", [...force, ...torque], row.slice(7));
+        near("stress", [...force, ...torque], row.slice(7, 13));
+        near("iga", strain, row.slice(13, 16));
+        near("stress", [...force, ...torque], row.slice(16));
     }
     for (const eta of [-1.01, 2, NaN]) assert.throws(() => beam.sectionFrame(nodes, eta));
     assert.throws(() => beam.sectionStrain(nodes.slice(1), 0));
-    // The compiled bodies of the three queries leave their arguments unchanged.
+    const offGrid = rows(25, 0)[0];
+    const { displacement, rotationVector } = beam.sectionDisplacement(nodes, 0.5);
+    const { force, torque } = beam.sectionForceTorque(nodes, 0.5);
+    near("iga", [...displacement, ...rotationVector], offGrid.slice(0, 6));
+    near("stress", [...force, ...torque], offGrid.slice(6, 12));
+    near("iga", beam.sectionStrain(nodes, 0.5).strain, offGrid.slice(12));
+    // Historical compatibility retains the old no-op for explicitly requested quirks.
     const quirks = { compiledQuirks: true, incoming: [[1, 2, 3], [4, 5, 6]] };
     const moved = beam.sectionDisplacement(nodes, 0.5, quirks), loads = beam.sectionForceTorque(nodes, 0.5, quirks);
     const same = beam.sectionStrain(nodes, 0.5, { compiledQuirks: true, incoming: [1, 2, 3] });
     assert.deepEqual([...moved.displacement, ...moved.rotationVector, ...loads.force, ...loads.torque, ...same.strain],
-        rows(25, 0)[0]);
+        [...quirks.incoming.flat(), ...quirks.incoming.flat(), ...quirks.incoming[0]]);
     for (const name of ["sectionDisplacement", "sectionForceTorque"]) {
         assert.throws(() => beam[name](nodes, 1.5, quirks));
         assert.throws(() => beam[name](nodes, 0.5, { compiledQuirks: 1 }));

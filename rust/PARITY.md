@@ -47,6 +47,23 @@ the repository root. The script checks the checkout IDs, reports both rates
 and lists unverified tables. Add the revision, job links and counts to the
 table above. Mark unfinished jobs as pending.
 
+### Beam section verification
+
+The [native tests](../src/tests/unit_tests/fea/utest_FEA_beam_sections.cpp)
+cover Euler bending and preload (#489, #505), tapered Timoshenko strain
+overloads (#492) and IGA displacement, strain and force queries (#495, #498,
+#500). All nine tests reproduced failures in the original C++ implementation
+and passed after the fixes. Eight [Rust tests](tests/fea_beam_queries.rs)
+and the [WebAssembly suite](tests/fea_beam_queries.mjs) replayed the
+[65 reference rows](tests/fea-beam-queries.csv). These checks strengthen
+the evidence for existing declarations and leave the coverage percentage unchanged.
+
+Euler preload matches the beam built with the longer chord at −149.60097376 N.
+C++ reports displacement from the original nodal reference. Both replays
+convert the Rust stress-free reference before comparing it. IGA forces
+exclude damping. For plastic sections, use the stored Gauss point stresses.
+The explicit compatibility options retain the old empty query behavior.
+
 ### Verification record for the expanded source audit
 
 The following results refer to the linked changes. The generated tables below
@@ -226,7 +243,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [fea-node-rot](tests/fea-node-rot.csv) | 98 × 3/4/10/11/12/13/14/15/16/19/21/26/33/69/70/71/72/73/76/77/78/79/85/93 | ChNodeFEAxyzrot: position, rotation and their rates, mass and inertia, X0, force and torque, counts, every NodeInt and Variables hook (gyroscopic torque, lumped inertia error, rotation increments), loadable blocks, ComputeNF, force and torque accumulators, checkpoint state and the JSON archive | [Rust](tests/fea_node_rot.rs) · [Wasm](tests/fea_node_rot.mjs) | [Generator](../src/tests/rust/fea-node-rot.sh) |
 | [fea-element-nodes](tests/fea-element-nodes.csv) | 315 × 7/10/11/13/15/19/21/23/27/29/32/33/35/43/44/51/55/56/57/63/67/68/69/99/104/116/123/128/147/195/248 | The node bookkeeping and the ChLoadable interface of the 19 element classes of src/chrono/fea with free nodes, a fixed node and a fixed slope: node and coordinate counts (all and active), loadable counts, sub blocks, position and velocity blocks, state increments at offsets and solver proxies | [Rust](tests/fea_element_nodes.rs) · [Wasm](tests/fea_element_nodes.mjs) | [Generator](../src/tests/rust/fea-element-nodes.sh) |
 | [fea-ancf-queries](tests/fea-ancf-queries.csv) | 95 × 3/4/5/6/7/9/10/11/12/14/26/27/29/35/50/71/74/98 | The queries of ChElementBeamANCF_3243 and 3333, ChElementShellANCF_3423, 3443 and 3833, ChElementHexaANCF_3813, 3813_9 and 3843 and ChElementCableANCF that the element replays leave out: dimensions, nodal masses, section frames and displacements, section force and strain, checkpoint block, deflection and the NUMERICAL branch of the brick 3813 | [Rust](tests/fea_ancf_queries.rs) · [Wasm](tests/fea_ancf_queries.mjs) | [Generator](../src/tests/rust/fea-ancf-queries.sh) |
-| [fea-beam-queries](tests/fea-beam-queries.csv) | 65 × 5/11/14/15/16/17/18/25/26/30/35/55/254 | ChElementBeamEuler, ChElementBeamTaperedTimoshenkoFPM, ChElementBeamIGA and ChElementCableANCF: an imposed rotation of the element axes, SetRestLength, section getters, section strains, forces and displacements and the generalized loads of ComputeNF, with the empty and the wrong compiled bodies | [Rust](tests/fea_beam_queries.rs) · [Wasm](tests/fea_beam_queries.mjs) | [Generator](../src/tests/rust/fea-beam-queries.sh) |
+| [fea-beam-queries](tests/fea-beam-queries.csv) | 65 × 5/11/14/15/16/17/18/24/25/26/30/35/55/263 | ChElementBeamEuler, ChElementBeamTaperedTimoshenkoFPM, ChElementBeamIGA and ChElementCableANCF. Imposed rotations, rest length overrides, section getters, direct strains, forces, displacements and ComputeNF loads | [Rust](tests/fea_beam_queries.rs) · [Wasm](tests/fea_beam_queries.mjs) | [Generator](../src/tests/rust/fea-beam-queries.sh) |
 | [fea-element-queries](tests/fea-element-queries.csv) | 36 × 4/15/24/30/79/251/755 | ChElementShellReissner4 (average rotation, Gauss and node points, section point, frame, displacement and velocity, SetAsNeutral), ChElementTetraCorot_10 (GetMaterial, GetMatrB, ShapeFunctions) and the volume loadable flags of ChElementTetraCorot_4, _10 and _4_P | [Rust](tests/fea_element_queries.rs) · [Wasm](tests/fea_element_queries.mjs) | [Generator](../src/tests/rust/fea-element-queries.sh) |
 | [fea-kirchhoff](tests/fea-kirchhoff.csv) | 124 × 5/8/18/39/48/102/108 | ChMaterialShellKirchhoff: stress, stiffness and the base forward difference stiffness of the isotropic, orthotropic and generic elasticities at four layers, their getters, ChDampingKirchhoffRayleigh over two layers with its base forward difference damping matrix, and a plasticity law derived from ChPlasticityKirchhoff in the generator through the material | [Rust](tests/fea_kirchhoff.rs) · [Wasm](tests/fea_kirchhoff.mjs) | [Generator](../src/tests/rust/fea-kirchhoff.sh) |
 | [fea-shell-bst](tests/fea-shell-bst.csv) | 36 × 13/17/18/20/21/24/32/34/35/39/40/42/47/56/57/60/84/227/326/455/653 | ChElementShellBST with three and with two neighbours and two Kirchhoff layers: set-up coefficients, counts, state blocks, internal forces with strains, curvatures, resultants and edge angles, the forward difference K, R and M, lumped mass, section queries, both ComputeNF, state increment, sub blocks, shape functions and the ChElementGeneric hooks (residual F, Mv and gravity scatters, generic and own lumped mass, M matrix, LoadKRMMatrices) | [Rust](tests/fea_shell_bst.rs) · [Wasm](tests/fea_shell_bst.mjs) | [Generator](../src/tests/rust/fea-shell-bst.sh) |

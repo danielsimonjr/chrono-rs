@@ -39,8 +39,7 @@ impl Iga {
     }
 
     /// Displacement in m and rotation vector in rad of the section from the reference configuration, both in world
-    /// axes (`EvaluateSectionDisplacement`, "not corotated"): the change of [`Self::section_frame`]. The compiled body is
-    /// empty ("To be completed"); see [`Self::compiled_section`].
+    /// axes (`EvaluateSectionDisplacement`, "not corotated"). This is the change of [`Self::section_frame`].
     pub fn section_displacement(&self, nodes: &[Node], eta: f64) -> Option<[Vec3; 2]> {
         let (now, start) = (
             self.section_frame(nodes, eta)?,
@@ -51,8 +50,8 @@ impl Iga {
         out.into_iter().all(Vec3::is_finite).then_some(out)
     }
 
-    /// The compiled `EvaluateSectionDisplacement`, `EvaluateSectionForceTorque` and `EvaluateSectionStrain`, whose empty
-    /// bodies leave the output arguments `incoming` unchanged.
+    /// Compatibility with the empty C++ displacement, strain and force queries before #495, #498 and #500.
+    /// Returns `incoming` unchanged.
     pub fn compiled_section<T>(&self, nodes: &[Node], eta: f64, incoming: T) -> Option<T> {
         self.check(nodes)?;
         self.parameter(eta)?;
@@ -70,14 +69,14 @@ impl Iga {
     }
 
     /// Axial and bending strain of the section (`EvaluateSectionStrain`): the extension, then the curvatures about Y and
-    /// Z in 1/m. The compiled body is empty; see [`Self::compiled_section`].
+    /// Z in 1/m.
     pub fn section_strain(&self, nodes: &[Node], eta: f64) -> Option<Vec3> {
         let [x, _, _, _, y, z] = self.section_deformation(nodes, eta)?;
         Some(Vec3::new(x, y, z))
     }
 
     /// Elastic force in N and torque in N m of the section in its axes (`EvaluateSectionForceTorque`), without damping.
-    /// The compiled body is empty; see [`Self::compiled_section`]. A span with a plasticity law has its material
+    /// A span with a plasticity law has its material
     /// state at the Gauss points only ([`super::Response::points`]): the result is then `None`.
     pub fn section_force_torque(&self, nodes: &[Node], eta: f64) -> Option<[Vec3; 2]> {
         if self.options.plasticity.is_some() {

@@ -20,9 +20,9 @@ impl Motion {
     /// built. The stiffness and the mass follow from the new length, and the displacements are measured from an
     /// element of that length, so the axial force is `E A (chord - length) / length`.
     ///
-    /// The compiled class changes its length only: the stiffness matrices and the reference positions keep the values
-    /// of `SetupInitial`, so there is no force from the changed length, while the lumped mass, the shape functions and
-    /// the recovered section forces use it. `compiled_quirks` selects that result.
+    /// `compiled_quirks` selects the historical C++ behavior before #505. The element kept the stiffness and
+    /// reference positions from `SetupInitial`, so a rest length change alone caused no preload. The lumped mass,
+    /// shape functions and recovered section forces used the new length.
     ///
     /// Returns false for an unknown member, a length that is not positive and finite, or a length for which the element
     /// matrices overflow. The motion is then unchanged. The clamp reactions keep the values of the last step.
@@ -133,8 +133,7 @@ impl Motion {
 
     /// Axial and bending strain of the section at `eta` in `[-1, 1]` (`EvaluateSectionStrain`): the extension at the
     /// elastic center, then the curvatures in 1/m about the principal axes Y and Z of the section. They are the strains
-    /// behind the section forces: the axial force is `E A` times the first one. The compiled body is empty; see
-    /// [`Self::compiled_section_strain`].
+    /// behind the section forces. The axial force is `E A` times the first one.
     pub fn section_strain(&self, element: usize, eta: f64) -> Option<Vec3> {
         let e = self.elements.get(element)?;
         if !(-1.0..=1.).contains(&eta) {
@@ -147,7 +146,7 @@ impl Motion {
         strain.is_finite().then_some(strain)
     }
 
-    /// The compiled `EvaluateSectionStrain`, which leaves its output argument `incoming` unchanged ("To be completed").
+    /// Compatibility with the empty C++ `EvaluateSectionStrain` before #489. Returns `incoming` unchanged.
     pub fn compiled_section_strain(
         &self,
         element: usize,
