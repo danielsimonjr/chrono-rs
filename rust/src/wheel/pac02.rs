@@ -13,7 +13,8 @@
 //! 2. `LoadSectionConditions` declares its found flags inside the line loop, so
 //!    `m_tire_conditions_found` is always false and the pressure terms and
 //!    `QSY1` are zeroed even when `[TIRE_CONDITIONS]` exists. Here the flag is
-//!    true when both `IP` and `IP_NOM` are given.
+//!    true when both `IP` and `IP_NOM` are given. An inline pressure
+//!    comment no longer removes the last digit before the dollar sign.
 //! 3. The TIR reader never loads `PDX3`, which the JSON reader loads.
 //! 4. `GetNormalStiffnessForce` reads `dpi` of the previous step, which is
 //!    uninitialized before the first contact and 1 after a separation. Here the
@@ -24,7 +25,8 @@
 //!    `[DEFLECTION_LOAD_CURVE]` with one. Here a blank line carries no data
 //!    and is skipped; with `compiled_quirks` the file is refused.
 //! 6. The original normalized friction ellipse divided by zero at rest or
-//!    on a slip axis. The corrected law takes the uncombined limit there.
+//!    on a slip axis. Each force uses the uncombined limit only when its
+//!    own denominator vanishes.
 //! 7. The rolling resistance used a zero speed scale in a system without
 //!    gravity. In that case only the speed correction is now omitted.
 //!
@@ -152,8 +154,7 @@ pub struct Pac02Tire {
     pub coefficients: Pac02Coefficients,
     /// Optional `[depth, force]` bottoming table with at least three points.
     pub bottoming: Vec<[f64; 2]>,
-    /// Reproduce the compiled C++ including the four defects of the module
-    /// documentation, instead of the documented behaviour.
+    /// Reproduce the historical C++ behavior described in the module documentation.
     pub compiled_quirks: bool,
     /// Gravity magnitude in m/s² for the rolling resistance speed scale.
     pub gravity: f64,
@@ -287,9 +288,20 @@ impl Tir {
 
     // `key = value` pairs, keys cut at the first space, as the loaders do.
     fn pairs(&self, name: &str) -> Option<Vec<(String, String)>> {
+        self.read_pairs(name, true)
+    }
+
+    fn read_pairs(&self, name: &str, legacy_comments: bool) -> Option<Vec<(String, String)>> {
         let mut out = Vec::new();
         for chunk in &self.lines[self.section(name)?..] {
-            match row(chunk, false) {
+            // LoadSectionConditions parses the numeric prefix even if '$'
+            // immediately follows the last digit. Other loaders cut one byte earlier.
+            let line = if legacy_comments {
+                chunk.as_str()
+            } else {
+                chunk.split('$').next()?
+            };
+            match row(line, false) {
                 Row::End => break,
                 Row::Skip => {}
                 Row::Data(s) => {
@@ -459,7 +471,7 @@ impl Pac02Tire {
             }
         }
         let mut conditions = (false, false);
-        if let Some(pairs) = tir.pairs("[TIRE_CONDITIONS]") {
+        if let Some(pairs) = tir.read_pairs("[TIRE_CONDITIONS]", compiled_quirks) {
             for (key, value) in pairs {
                 match key.trim_end() {
                     "IP" => {
@@ -834,20 +846,23 @@ impl Pac02Tire {
             2 => [0., fy0, -t * fy0 + mzr],
             3 => [fx0, fy0, -t * fy0 + mzr],
             4 if self.friction_ellipse && !self.compiled_quirks => {
-                // Cancel active friction and load before dividing. At rest or on
-                // one axis only, the remaining force is the uncombined limit.
+                // Cancel active friction and load before dividing. A zero
+                // numerator suppresses the force unless its denominator is also zero.
                 let k = (kappa_x + if kx != 0. { svx / kx } else { 0. }).abs();
                 let a = (alpha_y + shift_y).sin().abs();
-                let (mut fx, mut fy) = (fx0, fy0);
-                if k > 0. && a > 0. {
-                    let (x, y) = (k * dy, a * dx);
-                    if x > 0. {
-                        fx *= x / crate::math::hypot(x, a * (fx0 - svx));
-                    }
-                    if y > 0. {
-                        fy *= y / crate::math::hypot(y, k * (fy0 - svy));
-                    }
-                }
+                let (x, y) = (k * dy, a * dx);
+                let denom_x = crate::math::hypot(x, a * (fx0 - svx));
+                let denom_y = crate::math::hypot(y, k * (fy0 - svy));
+                let fx = if denom_x == 0. {
+                    fx0
+                } else {
+                    fx0 * (x / denom_x)
+                };
+                let fy = if denom_y == 0. {
+                    fy0
+                } else {
+                    fy0 * (y / denom_y)
+                };
                 [fx, fy, -t * fy + mzr]
             }
             4 if self.friction_ellipse => {

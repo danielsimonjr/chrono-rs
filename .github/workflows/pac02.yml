@@ -4,6 +4,17 @@ on:
     paths:
       - '.github/workflows/pac02.yml'
       - 'src/chrono_vehicle/wheeled_vehicle/tire/*Pac02*'
+      - 'src/chrono_vehicle/wheeled_vehicle/tire/ChForceElementTire.*'
+      - 'src/chrono_vehicle/wheeled_vehicle/ChTire.*'
+      - 'src/chrono_vehicle/wheeled_vehicle/ChWheel.*'
+      - 'src/chrono_vehicle/wheeled_vehicle/ChSpindle.*'
+      - 'src/chrono_vehicle/ChTerrain.*'
+      - 'src/chrono_vehicle/ChWorldFrame.*'
+      - 'src/chrono_vehicle/ChPart.*'
+      - 'src/chrono_vehicle/ChSubsysDefs.*'
+      - 'src/chrono_vehicle/ChVehicleDataPath.*'
+      - 'src/tests/rust/tire-handling-rig.h'
+      - 'src/tests/rust/models-doc.h'
       - 'src/chrono_models/vehicle/feda/FEDA_Pac02Tire.*'
       - 'src/tests/rust/models-feda-tire.sh'
       - 'src/tests/rust/pac02-regression.h'
@@ -37,7 +48,7 @@ jobs:
             -DCH_ENABLE_OPENMP=OFF -DCH_USE_EIGEN_OPENMP=OFF \
             -DEIGEN3_INCLUDE_DIR=/usr/include/eigen3
           cmake --build "$RUNNER_TEMP/cpp" --target Chrono_core --parallel 3
-      - name: Regenerate the 704 C++ tire states and check all four round trips
+      - name: Regenerate the 704 C++ tire states and check all four TIR-backed descriptors
         env:
           PAC02_CORE_ONLY: 1
         run: |

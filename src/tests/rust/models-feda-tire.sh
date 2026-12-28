@@ -13,6 +13,8 @@
 # Set PAC02_CORE_ONLY=1 on Linux to build the required Vehicle units directly against Chrono_core.
 #  - roundtrip.csv: per variant, the largest difference, relative to max(1, |value|), between the sweep of the
 #    class and that of the C++ Pac02Tire template built from the description with the TIR file of the variant.
+#    These four descriptors reference the same TIR as the class. The synthetic pressure sweep separately
+#    compares TIR coefficients with independently supplied inline JSON coefficients.
 # The constructor argument pressure_level of FEDA_Pac02Tire is not used: the file follows the pressure only.
 # The program reads private members, so it is built with -fno-access-control; the model source is compiled here.
 set -euo pipefail

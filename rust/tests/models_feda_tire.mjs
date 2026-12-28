@@ -131,6 +131,9 @@ const spec = JSON.stringify({ Type: "Tire", Template: "Pac02Tire", Mass: 10, Ine
     "Coefficient of Friction": 0.8, "TIR Specification File": "pac02-pressure.tir" });
 replay(4, await mountTire(direct));
 replay(4, await mountTire(spec, probe));
+// Annotate each key separately so a common factor cannot cancel in the pressure ratio.
+replay(4, await mountTire(spec, probe.replace("IP = 300", "IP = 300$current")));
+replay(4, await mountTire(spec, probe.replace("IP_NOM = 200", "IP_NOM = 200$reference")));
 replay(4, await mountTire(spec, probe.replace("IP = 300\nIP_NOM = 200", "IP_NOM = 200\nIP = 300")));
 for (const invalid of [probe.replace("IP_NOM = 200", "IP_NOM = 0"), probe.replace("LIP = 1.25", "LIP = 0"),
     ...["BOTTOMING_CURVE", "DEFLECTION_LOAD_CURVE"].map(section => `${probe}[${section}]\n0 0\n1 2 garbage\n`)]) {
@@ -152,3 +155,17 @@ for (const vx of [0, 4]) {
 const withSpeed = probe.replace("QSY8 = 1", "QSY8 = 1\nQSY3 = 0.02\nQSY4 = 0.003");
 const noGravity = await mountTire(spec, withSpeed, false, 0);
 assert.ok(error(values(noGravity, corrected[692]), corrected[692]) < tolerance);
+
+// In combined slip a vanishing peak suppresses the opposite force.
+const mixed = [0, 0, 0.001, 0.475, 0, 4, 0.6, 0, 10, 0.8];
+for (const peak of [0, 1e-12]) {
+    for (const [index, tir] of [
+        [1, probe.replace("PDY1 = 1", "PDY1 = " + peak)],
+        [2, probe.replace("PDX1 = 1", "PDX1 = " + peak).replace("PDX2 = -0.05", "PDX2 = 0")],
+    ]) {
+        const raw = values(await mountTire(spec, tir.replace("USE_MODE = 4", "USE_MODE = 3")), mixed);
+        const combined = values(await mountTire(spec, tir), mixed);
+        assert.ok(Math.abs(raw[index]) > 1);
+        assert.ok(Math.abs(combined[index]) < 1e-6);
+    }
+}

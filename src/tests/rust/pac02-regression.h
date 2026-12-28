@@ -119,7 +119,8 @@ static void regression(std::ostream& csv, const std::string& inputs, const std::
     }
     auto direct = chrono_types::make_shared<Pac02Tire>(json);
     const std::array<double, 12> expected = {0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.01, 0.002, 1., 0.5};
-    for (auto t : {direct, load(source), load(replace(source, pair, "IP_NOM = 200\nIP = 300"))}) {
+    for (auto t : {direct, load(source), load(replace(source, pair, "IP_NOM = 200\nIP = 300")),
+                   load(replace(source, pair, "IP = 300$current\nIP_NOM = 200$reference"))}) {
         const auto& p = t->m_par;
         check(t->m_tire_conditions_found && p.IP == 300000 && p.IP_NOM == 200000 && coefficients(p) == expected,
               "pressure keys, conversion or coefficient retention");
@@ -155,6 +156,30 @@ static void regression(std::ostream& csv, const std::string& inputs, const std::
                 check(std::isfinite(combined[i]) && ((k && a) || close(combined[i], raw[i])), "pure slip limit");
         }
     }
+    // Zeroing one peak collapses the opposite force in combined slip.
+    // The same limit applies on a shifted axis with nonzero raw force.
+    const auto original = t->m_par;
+    for (double peak : {0., 1.e-12}) {
+        t->m_par.PDY1 = peak;
+        check(std::abs(force(4, 0.2, 0.1, 0)[0]) < 1.e-6 && std::abs(force(3, 0.2, 0.1, 0)[0]) > 1, "zero Dy");
+        t->m_par = original;
+        t->m_par.PDX1 = peak;
+        t->m_par.PDX2 = 0;
+        check(std::abs(force(4, 0.2, 0.1, 0)[1]) < 1.e-6 && std::abs(force(3, 0.2, 0.1, 0)[1]) > 1, "zero Dx");
+        t->m_par = original;
+    }
+    // Set Kx = 5000, Ky = -5000, Svx = Svy = 625 for exact binary offsets.
+    t->m_par.PKX1 = 1;
+    t->m_par.PKY1 = -1;
+    t->m_par.PPX1 = t->m_par.PPX2 = t->m_par.PPY1 = t->m_par.PPY2 = 0;
+    t->m_par.PVX1 = t->m_par.PVY1 = 0.125;
+    for (double delta : {0., -1.e-12, 1.e-12}) {
+        check(std::abs(force(4, -0.125 + delta, 0.1, 0)[0]) < 1.e-6 && std::abs(force(3, -0.125, 0.1, 0)[0]) > 1,
+              "shifted kappa axis");
+        check(std::abs(force(4, 0.2, 0.125 + delta, 0)[1]) < 1.e-6 && std::abs(force(3, 0.2, 0.125, 0)[1]) > 1,
+              "shifted alpha axis");
+    }
+    t->m_par = original;
     // At saturated slip X1 is clamped, so PDX3 scales the longitudinal
     // force directly. Compare two loads at identical slip and normal force.
     const auto straight = force(3, 1, 0, 0)[0];

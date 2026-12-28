@@ -299,6 +299,13 @@ fn pressure_fields_and_camber_coefficient_are_retained_only_when_present() {
     let pair = "IP = 300\nIP_NOM = 200";
     let reversed = PROBE.replace(pair, "IP_NOM = 200\nIP = 300");
     assert_eq!(t, probe(&reversed, false).unwrap());
+    let annotated = PROBE.replace(pair, "IP = 300$current\nIP_NOM = 200$reference");
+    assert_eq!(t, probe(&annotated, false).unwrap());
+    let historical = probe(&annotated, true).unwrap();
+    assert_eq!(
+        (historical.pressure, historical.nominal_pressure),
+        (30000., 20000.)
+    );
     let p = &t.coefficients;
     assert_eq!([p.PDX1, p.PDX2, p.PDX3, p.PEX1], [1., -0.05, 25., 0.1]);
     assert_eq!([p.PPX3, p.PPY4, p.QSY1, p.QPFZ1], [0.3, 0.8, 0.01, 0.5]);
@@ -365,4 +372,26 @@ fn zero_gravity_suppresses_only_the_speed_terms() {
     let control = &rows[692];
     assert_eq!(control[0], 4.);
     assert!(error(&row_values(&mut world, control).unwrap(), control) < TOLERANCE);
+}
+
+#[test]
+fn combined_slip_approaches_zero_at_a_vanishing_peak() {
+    let row = [0., 0., 0.001, 0.475, 0., 4., 0.6, 0., 10., 0.8];
+    for peak in [0., 1e-12] {
+        for lateral in [true, false] {
+            let mut tire = probe(PROBE, false).unwrap();
+            if lateral {
+                tire.coefficients.PDY1 = peak;
+            } else {
+                tire.coefficients.PDX1 = peak;
+                tire.coefficients.PDX2 = 0.;
+            }
+            let index = if lateral { 1 } else { 2 };
+            let combined = row_values(&mut mount_tire(tire.clone()), &row).unwrap();
+            tire.use_mode = 3;
+            let raw = row_values(&mut mount_tire(tire), &row).unwrap();
+            assert!(raw[index].abs() > 1.);
+            assert!(combined[index].abs() < 1e-6);
+        }
+    }
 }
