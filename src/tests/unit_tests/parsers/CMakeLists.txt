@@ -31,3 +31,8 @@ if(CH_USE_ROS)
     target_link_libraries(${PROGRAM} ament_index_cpp::ament_index_cpp)
   endforeach()
 endif()
+
+if(CHRONO_YAML_ENABLED)
+  build_utests(YES "utest_PARSERS_yaml_sessions" "parsers" "${LIBS}")
+  target_compile_definitions(utest_PARSERS_yaml_sessions PRIVATE CH_WAVE_TANK_DIR="${CMAKE_SOURCE_DIR}/data/yaml/fsi/wave_tank")
+endif()

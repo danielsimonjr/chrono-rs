@@ -394,21 +394,21 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
         written.push(file.name);
     }
     assert.deepEqual(written.sort(), all.filter(f => !f.endsWith("/")));
-    // A second parser counts its own frames, or goes on as the compiled one.
-    for (const again of [true, false]) {
-        const second = await wrapper(label, compiled);
-        second.createFsiSystem();
-        second.setOutputDir("run");
-        if (again) {
-            assert.throws(() => second.setFrames({ mbs: -1, fluid: 0 }));
-            second.setFrames(p.info().frames);
+    // Reuse the process with a new wrapper. Both child schedules restart independently.
+    const second = await wrapper(label, compiled);
+    second.createFsiSystem();
+    second.setOutputDir("run");
+    assert.throws(() => second.setFrames({ mbs: -1, fluid: 0 }));
+    TIMES.forEach((t, k) => {
+        const frames = second.output(t);
+        for (const phase of ["mbs", "fluid"]) {
+            const expected = get(`second.${k}.${phase}`);
+            assert.equal(expected, get(`${k}.${phase}`));
+            assert.equal(String(frames[phase] ?? -1), expected, `${name} ${k}`);
         }
-        TIMES.forEach((t, k) => {
-            const frames = second.output(t);
-            for (const phase of ["mbs", "fluid"])
-                assert.equal(String(frames[phase] ?? -1), get(`${again ? "second." : ""}${k}.${phase}`), `${name} ${k}`);
-        });
-    }
+    });
+    second.setFrames({ mbs: 0, fluid: 0 });
+    assert.deepEqual(second.info().frames, { mbs: 0, fluid: 0 });
 }
 
 // writeOutput of a fluid file opens the file and writes nothing.
