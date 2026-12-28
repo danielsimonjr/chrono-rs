@@ -189,8 +189,8 @@ class ChApi ChElementBeamEuler : public ChElementBeam,
     /// Results are not corotated, and are expressed in the reference system of beam.
     virtual void EvaluateSectionForceTorque(const double eta, ChVector3d& Fforce, ChVector3d& Mtorque) override;
 
-    /* To be completed: Created to be consistent with base class implementation*/
-    virtual void EvaluateSectionStrain(const double eta, ChVector3d& StrainV) override {}
+    /// Axial strain at the elastic center and signed bending curvatures about the principal Y and Z axes.
+    virtual void EvaluateSectionStrain(const double eta, ChVector3d& StrainV) override;
 
     //
     // Functions for interfacing to the solver
@@ -271,7 +271,14 @@ class ChApi ChElementBeamEuler : public ChElementBeam,
 
     bool use_numerical_diff_for_KR = false;
 
+    /// Set the stress-free length. Mass follows the material length and section density.
+    /// The nodal reference frames and geometric displacement queries remain unchanged.
+    virtual void SetRestLength(double l) override;
+
   private:
+    void GetElasticState(ChVectorDynamic<>& displ);
+    void SectionDeformation(double eta, ChVectorN<double, 6>& strain, ChMatrixNM<double, 6, 6>& transform);
+
     /// Initial setup. Precompute mass and matrices that do not change during the simulation, such as the local tangent
     /// stiffness Kl of each element, if needed, etc.
     virtual void SetupInitial(ChSystem* system) override;

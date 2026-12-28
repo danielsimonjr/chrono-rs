@@ -443,6 +443,106 @@ void ChElementBeamIGA::ComputeKRMmatricesGlobal(ChMatrixRef H, double Kfactor, d
 /// Computes the internal forces (ex. the actual position of nodes is not in relaxed reference position) and set
 /// values in the Fi vector.
 
+namespace {
+
+// The section frame query interpolates quaternions directly. The strain formulation instead
+// interpolates relative rotation vectors about the first node and differentiates about the section.
+template <class RotationAt>
+ChQuaternion<> SectionRotation(const ChMatrixDynamic<>& N, const ChQuaternion<>& first, RotationAt rotation, ChVector3d& gradient) {
+    auto weighted_rotation = [&](const ChQuaternion<>& base, int row) {
+        ChVector3d sum = VNULL;
+        for (int i = 0; i < N.cols(); ++i) {
+            ChQuaternion<> delta = base.GetConjugate() * rotation(i);
+            double angle;
+            ChVector3d axis;
+            delta.GetAngleAxis(angle, axis);
+            sum += axis * angle * N(row, i);
+        }
+        return sum;
+    };
+    ChQuaternion<> change;
+    change.SetFromRotVec(weighted_rotation(first, 0));
+    ChQuaternion<> orientation = first * change;
+    gradient = weighted_rotation(orientation, 1);
+    return orientation;
+}
+
+}  // namespace
+
+double ChElementBeamIGA::SpanParameter(double eta) const {
+    const double begin = knots(order);
+    return begin + 0.5 * (eta + 1.) * (knots(knots.size() - order - 1) - begin);
+}
+
+void ChElementBeamIGA::InterpolateSectionFrame(double eta, bool reference, ChVector3d& point, ChQuaternion<>& rotation) const {
+    ChVectorDynamic<> N(nodes.size());
+    ChBasisToolsBSpline::BasisEvaluate(order, order, SpanParameter(eta), knots, N);
+    point = VNULL;
+    rotation = QNULL;
+    for (int i = 0; i < N.size(); ++i) {
+        const auto& node = nodes[i];
+        point += N(i) * (reference ? node->GetX0ref().GetPos() : node->GetPos());
+        rotation += (reference ? node->GetX0ref().GetRot() : node->GetRot()) * N(i);
+    }
+    rotation.Normalize();
+}
+
+void ChElementBeamIGA::EvaluateSectionPoint(double eta, ChVector3d& point) {
+    ChQuaternion<> rotation;
+    InterpolateSectionFrame(eta, false, point, rotation);
+}
+
+void ChElementBeamIGA::EvaluateSectionFrame(double eta, ChVector3d& point, ChQuaternion<>& rotation) {
+    InterpolateSectionFrame(eta, false, point, rotation);
+}
+
+void ChElementBeamIGA::EvaluateSectionDisplacement(double eta, ChVector3d& displacement, ChVector3d& rotation) {
+    ChVector3d ref_point;
+    ChQuaternion<> ref_rot;
+    ChQuaternion<> current_rot;
+    InterpolateSectionFrame(eta, true, ref_point, ref_rot);
+    InterpolateSectionFrame(eta, false, displacement, current_rot);
+    displacement -= ref_point;
+    rotation = (current_rot * ref_rot.GetConjugate()).GetRotVec();
+}
+
+void ChElementBeamIGA::SectionStrains(double eta, ChVector3d& strain, ChVector3d& curvature) const {
+    ChMatrixDynamic<> N(2, nodes.size());
+    ChBasisToolsBSpline::BasisEvaluateDeriv(order, order, SpanParameter(eta), knots, N);
+    ChVector3d ref_gradient;
+    ChVector3d gradient;
+    auto ref_rot = SectionRotation(N, nodes[0]->GetX0ref().GetRot(), [&](int i) { return nodes[i]->GetX0ref().GetRot(); }, ref_gradient);
+    auto rotation = SectionRotation(N, nodes[0]->GetRot(), [&](int i) { return nodes[i]->GetRot(); }, gradient);
+
+    ChVector3d ref_dr = VNULL;
+    ChVector3d dr = VNULL;
+    for (int i = 0; i < N.cols(); ++i) {
+        ref_dr += nodes[i]->GetX0ref().GetPos() * N(1, i);
+        dr += nodes[i]->GetPos() * N(1, i);
+    }
+    const double jacobian = ref_dr.Length();
+    if (!(jacobian > 0.))
+        throw std::domain_error("Undefined reference tangent at IGA section");
+    strain = (rotation.RotateBack(dr) - ref_rot.RotateBack(ref_dr)) / jacobian;
+    curvature = (gradient - ref_gradient) / jacobian;
+}
+
+void ChElementBeamIGA::EvaluateSectionStrain(double eta, ChVector3d& strain) {
+    ChVector3d extension;
+    ChVector3d curvature;
+    SectionStrains(eta, extension, curvature);
+    strain = ChVector3d(extension.x(), curvature.y(), curvature.z());
+}
+
+void ChElementBeamIGA::EvaluateSectionForceTorque(double eta, ChVector3d& force, ChVector3d& moment) {
+    if (section->GetPlasticity())
+        throw std::logic_error("IGA plastic history is defined only at integration points. Use the stored section stresses.");
+    ChVector3d strain;
+    ChVector3d curvature;
+    SectionStrains(eta, strain, curvature);
+    section->ComputeStress(force, moment, strain, curvature);
+}
+
 void ChElementBeamIGA::ComputeInternalForces(ChVectorDynamic<>& Fi) {
     ChState mstate_x(this->GetLoadableNumCoordsPosLevel(), nullptr);
     ChStateDelta mstate_w(this->GetLoadableNumCoordsVelLevel(), nullptr);
@@ -493,26 +593,10 @@ void ChElementBeamIGA::ComputeInternalForces_impl(ChVectorDynamic<>& Fi,
         ChBasisToolsBSpline::BasisEvaluateDeriv(this->order, nspan, u, knots,
                                                 N);  ///< here return N and dN/du
 
-        // interpolate rotation of section at given u, to compute R.
-        // Note: this is approximate.
-        // A more precise method: use quaternion splines, as in Kim,Kim and Shin, 1995 paper.
-        ChQuaternion<> q_delta;
-        ChVector3d da = VNULL;
-        ChVector3d delta_rot_dir;
-        double delta_rot_angle;
-        for (int i = 0; i < nodes.size(); ++i) {
-            ChQuaternion<> q_i(state_x.segment(i * 7 + 3, 4));
-            q_delta = nodes[0]->GetRot().GetConjugate() * q_i;
-            q_delta.GetAngleAxis(delta_rot_angle,
-                                 delta_rot_dir);  // a_i = dir_i*angle_i (in spline local reference, -PI..+PI)
-            da += delta_rot_dir * delta_rot_angle * N(0, i);  // a = N_i*a_i
-        }
-        ChQuaternion<> qda;
-        qda.SetFromRotVec(da);
-        ChQuaternion<> qR = nodes[0]->GetRot() * qda;
-
-        // compute the 3x3 rotation matrix R equivalent to quaternion above
-        ChMatrix33<> R(qR);
+        ChVector3d da;
+        auto orientation = SectionRotation(N, nodes[0]->GetRot(), [&](int i) { return ChQuaternion<>(state_x.segment(i * 7 + 3, 4)); }, da);
+        ChMatrix33<> R(orientation);
+        da *= 1.0 / Jsu;
 
         // compute abs. spline gradient r'  = dr/ds
         ChVector3d dr;
@@ -530,19 +614,6 @@ void ChElementBeamIGA::ComputeInternalForces_impl(ChVectorDynamic<>& Fi,
             drdt += drdt_i * N(1, i);
         }
         drdt *= 1.0 / Jsu;
-
-        // compute abs spline rotation gradient q' = dq/ds
-        // But.. easier to compute local gradient of spin vector a' = da/ds
-        da = VNULL;
-        for (int i = 0; i < nodes.size(); ++i) {
-            ChQuaternion<> q_i(state_x.segment(i * 7 + 3, 4));
-            q_delta = qR.GetConjugate() * q_i;
-            q_delta.GetAngleAxis(delta_rot_angle,
-                                 delta_rot_dir);  // a_i = dir_i*angle_i (in spline local reference, -PI..+PI)
-            da += delta_rot_dir * delta_rot_angle * N(1, i);  // da/du = N_i'*a_i
-        }
-        // (note a= da/ds = da/du du/ds = da/du * 1/Jsu   where Jsu computed in SetupInitial)
-        da *= 1.0 / Jsu;
 
         // compute abs rate of spline rotation gradient da'/dt
         ChVector3d dadt;
@@ -888,47 +959,10 @@ void ChElementBeamIGA::SetupInitial(ChSystem* system) {
         // Jacobian Jue = du/deta
         double Jue = c1;
 
-        // interpolate rotation of section at given u, to compute R.
-        // Note: this is approximate.
-        // A more precise method: use quaternion splines, as in Kim,Kim and Shin, 1995 paper.
-        ChQuaternion<> q_delta;
-        ChVector3d da = VNULL;
-        ChVector3d delta_rot_dir;
-        double delta_rot_angle;
-        for (int i = 0; i < nodes.size(); ++i) {
-            ChQuaternion<> q_i = nodes[i]->GetX0ref().GetRot();  // state_x.ClipQuaternion(i * 7 + 3, 0);
-            q_delta = nodes[0]->GetX0ref().GetRot().GetConjugate() * q_i;
-            q_delta.GetAngleAxis(delta_rot_angle,
-                                 delta_rot_dir);  // a_i = dir_i*angle_i (in spline local reference, -PI..+PI)
-            da += delta_rot_dir * delta_rot_angle * N(0, i);  // a = N_i*a_i
-        }
-        ChQuaternion<> qda;
-        qda.SetFromRotVec(da);
-        ChQuaternion<> qR = nodes[0]->GetX0().GetRot() * qda;
-
-        // compute the 3x3 rotation matrix R equivalent to quaternion above
-        ChMatrix33<> R(qR);
-
-        // compute abs. spline gradient r'  = dr/ds
-        ChVector3d dr;
-        for (int i = 0; i < nodes.size(); ++i) {
-            ChVector3d r_i = nodes[i]->GetX0().GetPos();
-            dr += r_i * N(1, i);  // dr/du = N_i'*r_i
-        }
-        // (note r'= dr/ds = dr/du du/ds = dr/du * 1/Jsu   where Jsu computed in SetupInitial)
-        dr *= 1.0 / Jsu;
-
-        // compute abs spline rotation gradient q' = dq/ds
-        // But.. easier to compute local gradient of spin vector a' = da/ds
-        da = VNULL;
-        for (int i = 0; i < nodes.size(); ++i) {
-            ChQuaternion<> q_i = nodes[i]->GetX0ref().GetRot();
-            q_delta = qR.GetConjugate() * q_i;
-            q_delta.GetAngleAxis(delta_rot_angle,
-                                 delta_rot_dir);  // a_i = dir_i*angle_i (in spline local reference, -PI..+PI)
-            da += delta_rot_dir * delta_rot_angle * N(1, i);  // da/du = N_i'*a_i
-        }
-        // (note a= da/ds = da/du du/ds = da/du * 1/Jsu   where Jsu computed in SetupInitial)
+        ChVector3d da;
+        auto orientation = SectionRotation(N, nodes[0]->GetX0ref().GetRot(), [&](int i) { return nodes[i]->GetX0ref().GetRot(); }, da);
+        ChMatrix33<> R(orientation);
+        ChVector3d dr = dr0 * (1.0 / Jsu);
         da *= 1.0 / Jsu;
 
         // compute local epsilon strain:  strain_e= R^t * r' - {1, 0, 0}
