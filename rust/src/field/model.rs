@@ -137,13 +137,6 @@ pub struct FacePressure {
     pub compiled_quirks: bool,
 }
 
-#[derive(Clone, Debug)]
-struct PressureForces {
-    element: usize,
-    // The reference geometry fixes the forces independently of node constraints.
-    forces: Vec<(usize, Vec3)>,
-}
-
 /// ChFEModelDeformation with its ChFieldDisplacement3D.
 #[derive(Clone, Debug)]
 pub struct DeformationModel {
@@ -153,7 +146,8 @@ pub struct DeformationModel {
     velocities: Vec<Vec3>,
     fixed: Vec<bool>,
     loads: Vec<Vec3>,
-    pressures: Vec<PressureForces>,
+    // Each ChLoad retains its own reference face after removal of the volume element.
+    pressures: Vec<Vec<(usize, Vec3)>>,
     elements: Vec<Element>,
     gravity: Option<(Vec3, usize)>,
     time: f64,
@@ -476,7 +470,8 @@ impl DeformationModel {
     }
 
     /// Add a pressure load on a displacement-field face. Each call adds to
-    /// the existing loads. The force stays attached to its original nodes.
+    /// the existing loads. The force stays attached to its original nodes
+    /// even when the element leaves the model.
     pub fn add_pressure(&mut self, load: FacePressure) -> Result<usize, Error> {
         if self.pressures.len() >= MAX_PRESSURES {
             return Err(Error::InvalidInput);
@@ -489,10 +484,7 @@ impl DeformationModel {
         let face = FieldFace::new(e.shape, load.face).ok_or(Error::InvalidInput)?;
         let q = face.pressure_load(load.pressure, load.order, load.compiled_quirks)?;
         let nodes = face.node_indices().into_iter().map(|i| e.nodes[i]);
-        self.pressures.push(PressureForces {
-            element: load.element,
-            forces: nodes.zip(q).collect(),
-        });
+        self.pressures.push(nodes.zip(q).collect());
         Ok(self.pressures.len() - 1)
     }
 
@@ -520,11 +512,8 @@ impl DeformationModel {
                 }
             }
         }
-        for load in &self.pressures {
-            if self.elements[load.element].removed {
-                continue;
-            }
-            for &(n, force) in &load.forces {
+        for forces in &self.pressures {
+            for &(n, force) in forces {
                 if !self.fixed[n] {
                     r[n] += force;
                     if !r[n].is_finite() {

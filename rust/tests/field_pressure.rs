@@ -6,6 +6,7 @@ use chrono_rs::{
     field::{
         deformation::FieldElement,
         face::FieldFace,
+        fe_model::FieldModel,
         heat::{ThermalMaterial, ThermoelasticMaterial},
         model::{DeformationModel, FacePressure},
         stress::{Elastic, StressMaterial},
@@ -204,4 +205,9 @@ fn rejected_pressures_leave_the_model_unchanged() {
     }
     let flat = FieldFace::new(FieldElement::Tetrahedron4([Vec3::ZERO; 4]), 0).unwrap();
     assert!(flat.pressure_load(2., 1, false).is_err());
+
+    // Removing the volume element does not detach an existing surface load.
+    assert!(m.remove_element(0));
+    assert!(m.add_pressure(unit()).is_err());
+    assert_eq!(m.residual().unwrap(), before);
 }
