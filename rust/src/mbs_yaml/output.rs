@@ -114,6 +114,7 @@ pub(crate) fn joint_state(
     };
     let ([force1, torque1], [force2, torque2]) = (part(0), part(1));
     Some(JointState {
+        source: None,
         id,
         name: joint.name().to_owned(),
         force1,

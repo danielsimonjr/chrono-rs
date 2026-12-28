@@ -18,6 +18,10 @@ set(TESTS
     utest_CH_spring_jacobians
 )
 
+if(CH_ENABLE_MODULE_FEA)
+    list(APPEND TESTS utest_CH_output_schema)
+endif()
+
 if(CH_ENABLE_MODULE_PARDISO_MKL)
   set(TESTS ${TESTS}
     utest_CH_gears

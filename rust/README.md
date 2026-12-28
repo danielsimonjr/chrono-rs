@@ -1931,13 +1931,21 @@ and double and variable-length string attributes. `chrono_io::output_ascii` and
 `chrono_io::output_hdf5` are ChOutputASCII and ChOutputHDF5 in `FRAMES` and
 `SERIES` mode. A `Components` record holds the values the C++ getters return,
 so any simulation can fill it. The text equals the C++ stream byte for byte;
-h5diff and h5py find the HDF5 files equal to those of the C++ library. C++
-writes every component set after the first into the first set's data set and
-writes four uninitialized padding bytes after each record identifier. Here each
-frame holds every set and the padding is zero; `compiled_quirks(true)` keeps the
-compiled data sets. A channel or component count that changes in `SERIES` mode
-is refused, where C++ aborts or reads past its buffers. Run
-`bash src/tests/rust/output-hdf5.sh BUILD OUT [RUST]`. In JavaScript use
+h5diff and h5py find the HDF5 files equal to those of the C++ library. Both
+writers keep every set in input order and zero compound record padding.
+`compiled_quirks(true)` reproduces the legacy C++ overwrite of earlier sets.
+The first `SERIES` write fixes the ordered IDs and names per component kind,
+mesh node IDs and coordinates, and channel names and units. A change rejects the
+sample without advancing time. Live Rust system joints carry the joint definition alongside
+the slot label. Replacing a joint with a different definition or exchanging distinct joints
+requires a new series. Equal copies of the same joint value remain indistinguishable.
+For named meshes pass a stable `mesh_id` (`meshId` in JS) to distinguish replacements.
+Legacy records without this field use the name only. The YAML bridge supplies the system
+identifier. HDF5 checks for duplicate group paths before accepting the first sample.
+Separate categories can reuse names. Start a new database for a different series. Run
+`bash src/tests/rust/output-hdf5.sh BUILD OUT --live WASM` with a shared HDF5
+build and a compiled Wasm module to compare the current outputs using h5diff
+and h5py. In JavaScript use
 `createOutput(source, { format, mode })`, then `write` and `finish`. The
 `exchange-output` tables (two meshes, one unnamed, an unsupported node left
 out, `-0` reactions, three frames) replay through the same writer, byte for

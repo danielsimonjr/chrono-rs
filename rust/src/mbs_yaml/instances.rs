@@ -693,6 +693,7 @@ impl Model {
         }
         let beams = d.fea_beams.iter().cycle();
         for ((name, mesh), (_, beam)) in self.meshes.iter().zip(beams) {
+            let mesh_id = Some(system.mesh_info(*mesh)?.identifier());
             let mesh = system.mesh(*mesh)?;
             let ids = output_ids(beam, mesh.node_count())?;
             if ids.is_empty() {
@@ -709,6 +710,7 @@ impl Model {
                 })
             };
             out.mesh_nodes.push(MeshNodes {
+                mesh_id,
                 mesh: name.clone(),
                 nodes: ids.into_iter().map(node).collect::<Option<_>>()?,
             });

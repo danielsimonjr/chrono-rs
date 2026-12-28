@@ -16,11 +16,15 @@
 //
 // =============================================================================
 
-#include <iostream>
-#include <iomanip>
-#include <limits>
-#include <sstream>
+#include <cstring>
 #include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <map>
+#include <set>
+#include <sstream>
+#include <stdexcept>
 
 #include "chrono/physics/ChLinkLock.h"
 #include "chrono/physics/ChLinkUniversal.h"
@@ -282,6 +286,69 @@ ChOutputHDF5::~ChOutputHDF5() {
 
 // -----------------------------------------------------------------------------
 
+void ChOutputHDF5::ValidatePaths(const std::vector<const ChAssembly::Components*>& components,
+                                 const std::vector<Channel>& channels) const {
+    // Once allocated, SERIES validates every name and ID against its first sample.
+    if (m_mode == Mode::SERIES && m_buf_allocated)
+        return;
+
+    // Each name denotes one HDF5 path segment. Check uniqueness within its parent
+    // group, since e.g. /Bodies/drive and /Shafts/drive are distinct.
+    auto validate = [](const std::string& name) {
+        if (name.empty() || name == "." || name.find('/') != std::string::npos || name.find('\0') != std::string::npos)
+            throw std::invalid_argument("Invalid HDF5 output name " + name);
+    };
+    std::set<std::string> channel_names;
+    for (const auto& channel : channels) {
+        validate(channel.name);
+        if (!channel_names.insert(channel.name).second)
+            throw std::invalid_argument("Duplicate HDF5 channel " + channel.name);
+    }
+
+    if (m_mode == Mode::SERIES) {
+        auto check = [&](auto member) {
+            std::set<std::string> names;
+            for (const auto* set : components) {
+                for (const auto& item : set->*member) {
+                    if (!item)
+                        throw std::invalid_argument("Missing HDF5 output component");
+                    const auto& name = item->GetName();
+                    validate(name);
+                    if (!names.insert(name).second)
+                        throw std::invalid_argument("Duplicate HDF5 component name " + name);
+                }
+            }
+        };
+        check(&ChAssembly::Components::bodies);
+        check(&ChAssembly::Components::shafts);
+        check(&ChAssembly::Components::joints);
+        check(&ChAssembly::Components::tsdas);
+        check(&ChAssembly::Components::rsdas);
+    }
+
+#ifdef CHRONO_FEA
+    std::map<std::string, const fea::ChMesh*> owners;
+    std::set<std::pair<std::string, unsigned int>> nodes;
+    for (const auto* set : components) {
+        for (const auto& mn : set->mesh_nodes) {
+            const auto name = GetMeshOutputName(*mn.mesh);
+            validate(name);
+            auto [owner, inserted] = owners.emplace(name, mn.mesh.get());
+            if (!inserted && owner->second != mn.mesh.get())
+                throw std::invalid_argument("Distinct meshes share HDF5 output name " + name);
+            // FRAMES coalesces all rows of one mesh into a single dataset.
+            // SERIES creates one group per supported node under /FEA_Nodes/<mesh>.
+            if (m_mode == Mode::SERIES) {
+                for (size_t i = 0; i < mn.nodes.size(); ++i) {
+                    if (GetMeshNodeState(mn.nodes[i]).supported && !nodes.emplace(name, mn.node_ids[i]).second)
+                        throw std::invalid_argument("Duplicate HDF5 node path in mesh " + name);
+                }
+            }
+        }
+    }
+#endif
+}
+
 void ChOutputHDF5::WriteBuffers() {
     hsize_t N = m_time.size();
     std::array<hsize_t, 2> dims_N3 = {N, static_cast<hsize_t>(3)};
@@ -402,12 +469,27 @@ void ChOutputHDF5::WriteBuffers() {
 
 // -----------------------------------------------------------------------------
 
-// Open or create the data set with given name, data type, and data space in the provided group.
-static H5::DataSet getDataSet(H5::Group* group, const char* dataset_name, const H5::DataType& data_type, const H5::DataSpace& data_space) {
-    H5::DataSet set = (H5Lexists(group->getId(), dataset_name, H5P_DEFAULT))            //
-                          ? group->openDataSet(dataset_name, H5P_DEFAULT)               //
-                          : group->createDataSet(dataset_name, data_type, data_space);  //
-    return set;
+// Keep the published native offsets, but copy only the named fields. Native struct padding
+// is unspecified even after aggregate initialization and must never reach the output file.
+template <class Record>
+static void writeRecords(H5::Group& group, const std::string& name, const H5::CompType& type, const std::vector<Record>& records) {
+    if (records.empty())
+        return;
+
+    std::vector<unsigned char> bytes(records.size() * sizeof(Record), 0);
+    const int members = type.getNmembers();
+    for (int m = 0; m < members; ++m) {
+        const auto offset = type.getMemberOffset(m);
+        const auto size = type.getMemberDataType(m).getSize();
+        for (size_t i = 0; i < records.size(); ++i) {
+            const auto* src = reinterpret_cast<const unsigned char*>(&records[i]);
+            std::memcpy(bytes.data() + i * sizeof(Record) + offset, src + offset, size);
+        }
+    }
+
+    hsize_t count = records.size();
+    auto set = group.createDataSet(name, type, H5::DataSpace(1, &count));
+    set.write(bytes.data(), type);
 }
 
 // Return a string with specified precision for the given integer.
@@ -434,16 +516,13 @@ void ChOutputHDF5::WriteChannels(const std::vector<Channel>& channels) {
 }
 
 void ChOutputHDF5::WriteTimeStamp(int frame, double time) {
-    // Close the currently open frame group
-    if (m_frame_group) {
-        m_frame_group->close();
-        delete m_frame_group;
-        m_frame_group = nullptr;
-    }
-
-    // Open the frames group and create the group for this frame
     auto frame_name = std::string("Frame_") + format_number(frame, 6);
     H5::Group frames_group = m_fileHDF5->openGroup("/Frames");
+    if (H5Lexists(frames_group.getId(), frame_name.c_str(), H5P_DEFAULT) > 0)
+        throw std::invalid_argument("Duplicate HDF5 output frame");
+
+    delete m_frame_group;
+    m_frame_group = nullptr;
     m_frame_group = new H5::Group(frames_group.createGroup(frame_name));
 
     // Create an attribute with timestamp
@@ -467,9 +546,7 @@ void ChOutputHDF5::WriteBodies(const std::vector<std::shared_ptr<ChBody>>& bodie
         info.push_back({body->GetIdentifier(), p.x(), p.y(), p.z(), q.e0(), q.e1(), q.e2(), q.e3()});
     }
 
-    hsize_t D = bodies.size();
-    H5::DataSet set = getDataSet(m_frame_group, "Bodies", *m_body_type, H5::DataSpace(1, &D));
-    set.write(info.data(), *m_body_type);
+    writeRecords(*m_frame_group, "Bodies", *m_body_type, info);
 }
 
 void ChOutputHDF5::WriteMarkers(const std::vector<std::shared_ptr<ChMarker>>& markers) {
@@ -486,9 +563,7 @@ void ChOutputHDF5::WriteMarkers(const std::vector<std::shared_ptr<ChMarker>>& ma
         info.push_back({marker->GetIdentifier(), p.x(), p.y(), p.z(), pd.x(), pd.y(), pd.z(), pdd.x(), pdd.y(), pdd.z()});
     }
 
-    hsize_t D = markers.size();
-    H5::DataSet set = getDataSet(m_frame_group, "Markers", *m_marker_type, H5::DataSpace(1, &D));
-    set.write(info.data(), *m_marker_type);
+    writeRecords(*m_frame_group, "Markers", *m_marker_type, info);
 }
 
 void ChOutputHDF5::WriteShafts(const std::vector<std::shared_ptr<ChShaft>>& shafts) {
@@ -502,9 +577,7 @@ void ChOutputHDF5::WriteShafts(const std::vector<std::shared_ptr<ChShaft>>& shaf
         info.push_back({shaft->GetIdentifier(), shaft->GetPos(), shaft->GetPosDt(), shaft->GetPosDt2(), shaft->GetAppliedLoad()});
     }
 
-    hsize_t D = shafts.size();
-    H5::DataSet set = getDataSet(m_frame_group, "Shafts", *m_shaft_type, H5::DataSpace(1, &D));
-    set.write(info.data(), *m_shaft_type);
+    writeRecords(*m_frame_group, "Shafts", *m_shaft_type, info);
 }
 
 void ChOutputHDF5::WriteJoints(const std::vector<std::shared_ptr<ChLink>>& joints) {
@@ -521,9 +594,7 @@ void ChOutputHDF5::WriteJoints(const std::vector<std::shared_ptr<ChLink>>& joint
         info.push_back({joint->GetIdentifier(), f.x(), f.y(), f.z(), t.x(), t.y(), t.z()});
     }
 
-    hsize_t D = joints.size();
-    H5::DataSet set = getDataSet(m_frame_group, "Joints", *m_joint_type, H5::DataSpace(1, &D));
-    set.write(info.data(), *m_joint_type);
+    writeRecords(*m_frame_group, "Joints", *m_joint_type, info);
 }
 
 void ChOutputHDF5::WriteCouples(const std::vector<std::shared_ptr<ChShaftsCouple>>& couples) {
@@ -541,9 +612,7 @@ void ChOutputHDF5::WriteCouples(const std::vector<std::shared_ptr<ChShaftsCouple
         });
     }
 
-    hsize_t D = couples.size();
-    H5::DataSet set = getDataSet(m_frame_group, "Couples", *m_couple_type, H5::DataSpace(1, &D));
-    set.write(info.data(), *m_couple_type);
+    writeRecords(*m_frame_group, "Couples", *m_couple_type, info);
 }
 
 void ChOutputHDF5::WriteLinSprings(const std::vector<std::shared_ptr<ChLinkTSDA>>& springs) {
@@ -557,9 +626,7 @@ void ChOutputHDF5::WriteLinSprings(const std::vector<std::shared_ptr<ChLinkTSDA>
         info.push_back({spring->GetIdentifier(), spring->GetLength(), spring->GetVelocity(), spring->GetForce()});
     }
 
-    hsize_t D = springs.size();
-    H5::DataSet set = getDataSet(m_frame_group, "Lin Springs", *m_linspring_type, H5::DataSpace(1, &D));
-    set.write(info.data(), *m_linspring_type);
+    writeRecords(*m_frame_group, "Lin Springs", *m_linspring_type, info);
 }
 
 void ChOutputHDF5::WriteRotSprings(const std::vector<std::shared_ptr<ChLinkRSDA>>& springs) {
@@ -573,9 +640,7 @@ void ChOutputHDF5::WriteRotSprings(const std::vector<std::shared_ptr<ChLinkRSDA>
         info.push_back({spring->GetIdentifier(), spring->GetAngle(), spring->GetVelocity(), spring->GetTorque()});
     }
 
-    hsize_t D = springs.size();
-    H5::DataSet set = getDataSet(m_frame_group, "Rot Springs", *m_rotspring_type, H5::DataSpace(1, &D));
-    set.write(info.data(), *m_rotspring_type);
+    writeRecords(*m_frame_group, "Rot Springs", *m_rotspring_type, info);
 }
 
 void ChOutputHDF5::WriteBodyBodyLoads(const std::vector<std::shared_ptr<ChLoadBodyBody>>& loads) {
@@ -591,9 +656,7 @@ void ChOutputHDF5::WriteBodyBodyLoads(const std::vector<std::shared_ptr<ChLoadBo
         info.push_back({load->GetIdentifier(), f.x(), f.y(), f.z(), t.x(), t.y(), t.z()});
     }
 
-    hsize_t D = loads.size();
-    H5::DataSet set = getDataSet(m_frame_group, "Body-body Loads", *m_bodyload_type, H5::DataSpace(1, &D));
-    set.write(info.data(), *m_bodyload_type);
+    writeRecords(*m_frame_group, "Body-body Loads", *m_bodyload_type, info);
 }
 
 void ChOutputHDF5::WriteLinMotors(const std::vector<std::shared_ptr<ChLinkMotorLinear>>& motors) {
@@ -607,9 +670,7 @@ void ChOutputHDF5::WriteLinMotors(const std::vector<std::shared_ptr<ChLinkMotorL
         info.push_back({motor->GetIdentifier(), motor->GetMotorPos(), motor->GetMotorPosDt(), motor->GetMotorForce()});
     }
 
-    hsize_t D = motors.size();
-    H5::DataSet set = getDataSet(m_frame_group, "Lin Motors", *m_linmotor_type, H5::DataSpace(1, &D));
-    set.write(info.data(), *m_linmotor_type);
+    writeRecords(*m_frame_group, "Lin Motors", *m_linmotor_type, info);
 }
 
 void ChOutputHDF5::WriteRotMotors(const std::vector<std::shared_ptr<ChLinkMotorRotation>>& motors) {
@@ -618,14 +679,12 @@ void ChOutputHDF5::WriteRotMotors(const std::vector<std::shared_ptr<ChLinkMotorR
     if (!m_frame_group)
         return;
 
-    std::vector<linmotor_info> info;
+    std::vector<rotmotor_info> info;
     for (const auto& motor : motors) {
         info.push_back({motor->GetIdentifier(), motor->GetMotorAngle(), motor->GetMotorAngleDt(), motor->GetMotorTorque()});
     }
 
-    hsize_t D = motors.size();
-    H5::DataSet set = getDataSet(m_frame_group, "Rot Motors", *m_rotmotor_type, H5::DataSpace(1, &D));
-    set.write(info.data(), *m_rotmotor_type);
+    writeRecords(*m_frame_group, "Rot Motors", *m_rotmotor_type, info);
 }
 
 #ifdef CHRONO_FEA
@@ -637,11 +696,10 @@ void ChOutputHDF5::WriteMeshNodes(const std::vector<ChAssembly::Components::Mesh
 
     const double nan = std::numeric_limits<double>::quiet_NaN();
 
-    // One data set per mesh, named "FEA Mesh <mesh name>"
+    // Several selections may contribute to the same named mesh dataset.
+    std::map<std::string, std::vector<node_info>> meshes;
     for (const auto& mn : mesh_nodes) {
-        auto mesh_name = GetMeshOutputName(*mn.mesh);
-
-        std::vector<node_info> info;
+        auto& info = meshes[GetMeshOutputName(*mn.mesh)];
         for (size_t i = 0; i < mn.nodes.size(); i++) {
             auto state = GetMeshNodeState(mn.nodes[i]);
             if (!state.supported)
@@ -668,14 +726,10 @@ void ChOutputHDF5::WriteMeshNodes(const std::vector<ChAssembly::Components::Mesh
             }
             info.push_back(ni);
         }
-
-        if (info.empty())
-            continue;
-
-        hsize_t D = info.size();
-        H5::DataSet set = getDataSet(m_frame_group, ("FEA Mesh " + mesh_name).c_str(), *m_node_type, H5::DataSpace(1, &D));
-        set.write(info.data(), *m_node_type);
     }
+
+    for (const auto& mesh : meshes)
+        writeRecords(*m_frame_group, "FEA Mesh " + mesh.first, *m_node_type, mesh.second);
 }
 #endif
 
