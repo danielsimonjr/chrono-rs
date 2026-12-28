@@ -200,6 +200,7 @@ impl<V: TrackedVehicleModel> TrackedMbs for TrackedVehicleNode<V> {
         self.vehicle.initialize(pose)?;
         self.vehicle.set_chassis_fixed(self.chassis_fixed);
         let counts = [self.vehicle.num_shoes(0), self.vehicle.num_shoes(1)];
+        super::nodes::track_shoe_count(&counts)?;
         self.shoe_forces = counts.map(|n| vec![TerrainForce::default(); n]);
         Ok(counts.to_vec())
     }

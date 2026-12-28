@@ -34,6 +34,17 @@ fn int(n: usize) -> Result<i32, CosimError> {
     i32::try_from(n).map_err(|_| CosimError::Invalid("count exceeds an MPI int"))
 }
 
+/// Count shoes without allocating the force or state buffers. Each MPI message
+/// must fit an int, including the largest one (13 state doubles per shoe).
+pub fn track_shoe_count(tracks: &[usize]) -> Result<i32, CosimError> {
+    tracks
+        .iter()
+        .try_fold(0usize, |total, &count| total.checked_add(count))
+        .filter(|&total| total > 0 && total <= i32::MAX as usize / 13)
+        .map(|total| total as i32)
+        .ok_or(CosimError::Invalid("invalid track shoe count"))
+}
+
 /// The count of a path or object list, sent as an int. Chrono reads the path
 /// count into an `unsigned int`, so a negative value is an error here.
 fn list_count(m: &Message) -> Result<usize, CosimError> {
@@ -520,12 +531,9 @@ impl<P: TrackedMbs> TrackedMbsNode<P> {
     fn after_path(&mut self) -> Result<(), CosimError> {
         let [h, x, y] = self.dims;
         self.tracks = self.physics.initialize_mbs([x, y], h, &self.path)?;
-        let n: usize = self.tracks.iter().sum();
-        if n > i32::MAX as usize / 13 {
-            return Err(CosimError::Invalid("too many track shoes"));
-        }
+        let n = track_shoe_count(&self.tracks)?;
         let t = TERRAIN_NODE_RANK;
-        self.script.send(Message::ints(0, t, 0, &[n as i32]));
+        self.script.send(Message::ints(0, t, 0, &[n]));
         let locations: Vec<Vec3> = self
             .shoes()
             .map(|(i, j)| self.physics.shoe_state(i, j).pos)
@@ -1208,6 +1216,9 @@ impl<P: Terrain> TerrainNode<P> {
             TerrainKey::Census => {}
             TerrainKey::ObjectCount => {
                 self.objects = list_count(&m)?;
+                if self.objects == 0 {
+                    return Err(CosimError::Invalid("empty object list"));
+                }
                 let want = Want::new(mbs, 0, Datatype::Double, 3 * self.objects);
                 self.script.recv(want, TerrainKey::Locations);
             }

@@ -241,7 +241,7 @@ void ChVehicleCosimWheeledMBSNode::Advance(double step_size) {
         PreAdvance(h);
         m_system->DoStepDynamics(h);
         if (m_DBP_rig) {
-            m_DBP_rig->Advance(step_size);
+            m_DBP_rig->Advance(h);
             if (m_verbose)
                 cout << "[MBS node    ] DBP rig location: " << m_DBP_rig->GetLocation()  //
                      << " lin. vel: " << m_DBP_rig->GetLinVel()                          //

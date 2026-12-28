@@ -48,14 +48,6 @@ cat >"$tmp/tracked.cpp" <<'CPP'
 using namespace chrono;
 using namespace chrono::vehicle;
 
-// The node takes a vehicle without system, but ChVehicle::ChVehicle(name, system) reads the name of the system
-// (ChVehicle.cpp:87): build the vehicle in another one, then take it away.
-struct Vehicle : m113::M113_Vehicle_SinglePin {
-    Vehicle() : M113_Vehicle_SinglePin(false, DrivelineTypeTV::SIMPLE, BrakeType::SIMPLE, false, false, false, new ChSystemSMC) {
-        SetSystem(nullptr);
-    }
-};
-
 static FILE* csv = nullptr;
 
 static void put(const ChVector3d& v) {
@@ -131,7 +123,8 @@ int main(int argc, char** argv) {
     if (rank == MBS_NODE_RANK) {
         csv = std::fopen((out + ".csv").c_str(), "w");
         car = new ChVehicleCosimTrackedVehicleNode(
-            chrono_types::make_shared<Vehicle>(), chrono_types::make_shared<ChPowertrainAssembly>(
+            chrono_types::make_shared<m113::M113_Vehicle_SinglePin>(false, DrivelineTypeTV::SIMPLE, BrakeType::SIMPLE, false, false, false, nullptr),
+            chrono_types::make_shared<ChPowertrainAssembly>(
                          chrono_types::make_shared<m113::M113_EngineShafts>("Engine"),
                          chrono_types::make_shared<m113::M113_AutomaticTransmissionShafts>("Transmission")));
         car->SetInitialLocation(ChVector3d(5, 0, std::stod(argv[6])));
@@ -195,6 +188,7 @@ int main(int argc, char** argv) {
     }
     if (csv)
         std::fclose(csv);
+    delete node;
     MPI_Finalize();
     return 0;
 }

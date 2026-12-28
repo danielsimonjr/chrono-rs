@@ -51,9 +51,9 @@ class CH_VEHICLE_API ChVehicleCosimTrackedVehicleNode : public ChVehicleCosimTra
     );
 
     /// Construct a tracked vehicle node using the provided vehicle and powertrain objects.
-    /// Notes:
-    /// - the provided vehicle system must be constructed with a null Chrono system.
-    /// - the vehicle and powertrain system should not be initialized.
+    /// Construct the uninitialized vehicle with a null Chrono system. The node supplies and owns the system.
+    /// A null vehicle, an attached vehicle, or an incomplete powertrain raises std::invalid_argument.
+    /// The supplied vehicle may only be simulated during the node's lifetime.
     ChVehicleCosimTrackedVehicleNode(std::shared_ptr<ChTrackedVehicle> vehicle,        ///< vehicle system
                                      std::shared_ptr<ChPowertrainAssembly> powertrain  ///< powertrain system
     );
@@ -73,7 +73,7 @@ class CH_VEHICLE_API ChVehicleCosimTrackedVehicleNode : public ChVehicleCosimTra
     void SetDriver(std::shared_ptr<ChDriver> driver) { m_driver = driver; }
 
     /// Fix vehicle chassis to ground.
-    void SetChassisFixed(bool val) { m_chassis_fixed = val; }
+    void SetChassisFixed(bool val) { ChVehicleCosimTrackedMBSNode::SetChassisFixed(val); }
 
   private:
     /// Initialize the vehicle MBS and any associated subsystems.
@@ -137,7 +137,6 @@ class CH_VEHICLE_API ChVehicleCosimTrackedVehicleNode : public ChVehicleCosimTra
 
     ChVector3d m_init_loc;  ///< initial vehicle location (relative to center of terrain top surface)
     double m_init_yaw;      ///< initial vehicle yaw
-    bool m_chassis_fixed;   ///< fix chassis to ground
 
     TerrainForces m_shoe_forces[2];  ///< terrain forces acting on track shoes
 };
