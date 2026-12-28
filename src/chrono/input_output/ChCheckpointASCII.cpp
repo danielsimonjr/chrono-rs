@@ -151,6 +151,24 @@ static bool ReadCount(std::istringstream& input, size_t& count) {
     return ec == std::errc() && ptr == end;
 }
 
+// Read exactly one decimal number. Floating from_chars accepts representable subnormals and
+// reports both overflow and nonzero input rounded to zero. It does not accept a leading plus.
+static bool ParseNumber(const std::string& token, double& value) {
+    if (token.empty())
+        return false;
+    const char* first = token.data();
+    const char* end = first + token.size();
+    if (*first == '+' && (++first == end || *first == '-'))
+        return false;
+    auto [ptr, ec] = std::from_chars(first, end, value);
+    return ec == std::errc() && ptr == end && std::isfinite(value);
+}
+
+static bool ReadNumber(std::istringstream& input, double& value) {
+    std::string token;
+    return (input >> token) && ParseNumber(token, value);
+}
+
 void ChCheckpointASCII::ReadFile(const std::string& filename) {
     std::ifstream ifile(filename);
     if (!ifile)
@@ -168,7 +186,7 @@ void ChCheckpointASCII::ReadFile(const std::string& filename) {
     std::getline(ifile, line);
     std::istringstream timestamp(line);
     double time;
-    if (!(timestamp >> time) || !std::isfinite(time) || !(timestamp >> std::ws).eof())
+    if (!ReadNumber(timestamp, time) || !(timestamp >> std::ws).eof())
         throw std::runtime_error("Invalid ASCII checkpoint time in " + filename);
 
     std::getline(ifile, line);
@@ -180,7 +198,7 @@ void ChCheckpointASCII::ReadFile(const std::string& filename) {
     // Read through EOF. Embedded NULs are invalid, and a cut final number can still look like a valid prefix.
     std::string payload;
     std::getline(ifile, payload, '\0');
-    if (!ifile.eof() || (payload.empty() ? np != 0 || nv != 0 : payload.back() != '\n'))
+    if (!ifile.eof() || (payload.empty() ? m_type == Type::COMPONENT || np != 0 || nv != 0 : payload.back() != '\n'))
         throw std::runtime_error("Invalid or truncated ASCII checkpoint data in " + filename);
 
     std::istringstream input(payload);
@@ -244,15 +262,8 @@ ChCheckpointReader ChCheckpointASCII::ParseBlock(const std::string& line) {
                     throw malformed();
                 p += 2;
             }
-        } else {
-            size_t used;
-            try {
-                entry.value = std::stod(token, &used);
-            } catch (const std::invalid_argument&) {
-                throw malformed();
-            }
-            if (used != token.size() || !std::isfinite(entry.value) || token.find_first_of("xX") != std::string::npos)
-                throw malformed();
+        } else if (!ParseNumber(token, entry.value)) {
+            throw malformed();
         }
     }
     if (!(iss >> std::ws).eof())
@@ -326,7 +337,7 @@ static void ReadStateRow(std::istream& input, Values&... values) {
         throw std::runtime_error("Truncated ASCII checkpoint state");
 
     std::istringstream row(line);
-    if (!(row >> ... >> values) || !(row >> std::ws).eof())
+    if (!(ReadNumber(row, values) && ...) || !(row >> std::ws).eof())
         throw std::runtime_error("Malformed ASCII checkpoint state");
 }
 

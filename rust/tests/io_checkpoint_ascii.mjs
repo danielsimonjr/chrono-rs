@@ -91,11 +91,21 @@ assert.deepEqual(loaded.items[0].x, [0, 0]);
     for (const text of [every, writer.writeFile(), every]) {
         const fresh = await open("COMPONENT", text);
         reader.readFile(text);
-        assert.throws(() => reader.readFile("COMPONENT\n99\n1\n"));
+        for (const invalid of ["COMPONENT\n99\n1\n", "COMPONENT\n99\n0 0\n", "COMPONENT\n1e-400\n0 0\n1 0\n"])
+            assert.throws(() => reader.readFile(invalid));
         assert.equal(reader.getTime(), fresh.getTime());
         assert.deepEqual(reader.load(components()), fresh.load(components()));
         assert.throws(() => reader.load(components()));
     }
+}
+for (const row of ["1-2", "1+2", "1.5.2", "1 1e-400", "1e400 2"]) {
+    const reader = await open("COMPONENT", `COMPONENT\n0\n1 1\n${row}\n1 0\n`);
+    assert.throws(() => reader.loadShafts([[7, -4]]), RangeError, row);
+}
+{
+    const reader = await open("COMPONENT", "COMPONENT\n+5e-324\n1 1\n-5e-324 0e-400\n1 0\n");
+    assert.equal(reader.getTime(), Number.MIN_VALUE);
+    assert.deepEqual(reader.loadShafts([[0, 0]]), [[-Number.MIN_VALUE, 0]]);
 }
 for (const line of ["1 0junk", "1 0 999", "bad", "4 1 0 1 x123", "4 1 0 1 x1g"]) {
     const reader = await open("COMPONENT", `COMPONENT\n0\n0 0\n${line}\n`);

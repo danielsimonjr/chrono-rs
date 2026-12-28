@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 
 #include "chrono/core/ChDataPath.h"
 #include "chrono/input_output/ChCheckpointASCII.h"
@@ -116,6 +117,57 @@ TEST_F(CheckpointASCII, block_fields) {
     EXPECT_EQ(joint->loads, 2);
 }
 
+TEST_F(CheckpointASCII, numeric_fields) {
+    const auto tiny = std::numeric_limits<double>::denorm_min();
+    ChAssembly::Components components;
+    auto shaft = chrono_types::make_shared<ChShaft>();
+    components.shafts.push_back(shaft);
+    shaft->SetPos(7);
+    shaft->SetPosDt(-4);
+    ChCheckpointASCII reader(Type::COMPONENT);
+    for (const std::string row : {"1-2", "1+2", "1.5.2", "1 1e-400", "1 1e400", "+-1 2", "1e-400 2", "0x1 2"}) {
+        SCOPED_TRACE(row);
+        Write("COMPONENT\n0\n1 1\n" + row + "\n1 0\n");
+        reader.ReadFile(dir + "input.txt");
+        EXPECT_THROW(reader.Load(components), std::runtime_error);
+        EXPECT_EQ(shaft->GetPos(), 7);
+        EXPECT_EQ(shaft->GetPosDt(), -4);
+    }
+    Write("COMPONENT\n+5e-324\n1 1\n-5e-324 0e-400\n1 0\n");
+    reader.ReadFile(dir + "input.txt");
+    reader.Load(components);
+    EXPECT_EQ(reader.GetTime(), tiny);
+    EXPECT_EQ(shaft->GetPos(), -tiny);
+    EXPECT_EQ(shaft->GetPosDt(), 0);
+
+    ChSystemSMC sys;
+    sys.AddShaft(shaft);
+    ChCheckpointASCII system(Type::SYSTEM);
+    Write("SYSTEM\n0\n1 1\n1e-400\n1\n");
+    system.ReadFile(dir + "input.txt");
+    EXPECT_THROW(system.Load(&sys), std::runtime_error);
+    EXPECT_EQ(shaft->GetPos(), -tiny);
+
+    components.shafts.clear();
+    auto joint = chrono_types::make_shared<ProbeJoint>();
+    components.joints.push_back(joint);
+    for (const std::string field : {"1e400", "1e-400"}) {
+        Write("COMPONENT\n0\n0 0\n5 1 0 2 " + field + " x\n");
+        reader.ReadFile(dir + "input.txt");
+        try {
+            reader.Load(components);
+            FAIL() << field;
+        } catch (const std::runtime_error& error) {
+            EXPECT_STREQ(error.what(), "Malformed checkpoint data block at field 3");
+        }
+        EXPECT_EQ(joint->loads, 0);
+    }
+    Write("COMPONENT\n0\n0 0\n5 1 0 2 5e-324 x\n");
+    reader.ReadFile(dir + "input.txt");
+    reader.Load(components);
+    EXPECT_EQ(joint->value, tiny);
+}
+
 TEST_F(CheckpointASCII, replace_file) {
     for (auto type : {Type::SYSTEM, Type::COMPONENT}) {
         SCOPED_TRACE(ChCheckpoint::GetTypeAsString(type));
@@ -169,8 +221,13 @@ TEST_F(CheckpointASCII, replace_file) {
 
         // Bad headers and an incomplete file must not even move the cursor of the pending B checkpoint.
         reader.ReadFile(dir + "b.txt");
-        for (const std::string tail : {"99\n", "99\n1\n", "99\n-1 0\n", "99\n1 0 0\n", "99junk\n1 0\n", "99\n1 0\n3.14"}) {
+        for (const std::string tail : {"99\n", "99\n1\n", "99\n-1 0\n", "99\n1 0 0\n", "99junk\n1 0\n", "1e-400\n0 0\n1 0\n", "99\n1 0\n3.14"}) {
             Write(ChCheckpoint::GetTypeAsString(type) + "\n" + tail);
+            EXPECT_THROW(reader.ReadFile(dir + "input.txt"), std::runtime_error);
+            EXPECT_EQ(reader.GetTime(), 2.25);
+        }
+        if (type == Type::COMPONENT) {
+            Write("COMPONENT\n99\n0 0\n");
             EXPECT_THROW(reader.ReadFile(dir + "input.txt"), std::runtime_error);
             EXPECT_EQ(reader.GetTime(), 2.25);
         }

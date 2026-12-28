@@ -366,11 +366,15 @@ impl Checkpoint {
         if !(self.compiled_quirks || text.len() > MAX_BYTES || text.ends_with('\n')) {
             return Err(Error::Line);
         }
-        self.read_lines(text)
+        self.read_header(text, true)
     }
 
     /// [Self::read_file] of a text whose last line the caller knows, so that it may lack its end.
     pub(crate) fn read_lines(&mut self, text: &str) -> Done {
+        self.read_header(text, false)
+    }
+
+    fn read_header(&mut self, text: &str, complete_file: bool) -> Done {
         if text.len() > MAX_BYTES || !text.is_ascii() {
             return Err(Error::Value);
         }
@@ -393,6 +397,14 @@ impl Checkpoint {
         else {
             return Err(Error::Line);
         };
+        // Even a component with no selected objects saves the indexed joint block.
+        if complete_file
+            && !self.compiled_quirks
+            && self.kind == Type::Component
+            && at == text.len()
+        {
+            return Err(Error::Line);
+        }
         (self.time, self.np, self.nv) = (time, np, nv);
         self.input = Some((text[at..].to_owned(), 0));
         Ok(())

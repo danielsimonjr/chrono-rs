@@ -364,7 +364,13 @@ fn a_reused_reader_replaces_the_header_and_payload_together() {
     let mut loaded = components(1);
     for text in [a, b.as_str(), a] {
         reader.read_file(text).unwrap();
-        assert!(reader.read_file("COMPONENT\n99\n1\n").is_err());
+        for bad in [
+            "COMPONENT\n99\n1\n",
+            "COMPONENT\n99\n0 0\n",
+            "COMPONENT\n1e-400\n0 0\n1 0\n",
+        ] {
+            assert!(reader.read_file(bad).is_err());
+        }
         assert_eq!(reader.time(), open(Type::Component, text).time());
         let mut expected = components(1);
         load_every(text, &mut expected).unwrap();
@@ -372,6 +378,25 @@ fn a_reused_reader_replaces_the_header_and_payload_together() {
         assert_eq!(loaded, expected);
         assert_eq!(reader.rest(), Some(""));
     }
+}
+
+#[test]
+fn shaft_fields_are_separate_finite_numbers() {
+    for row in ["1-2", "1+2", "1.5.2", "1 1e-400", "1e400 2"] {
+        let text = format!("COMPONENT\n0\n1 1\n{row}\n1 0\n");
+        let mut reader = open(Type::Component, &text);
+        let mut shafts = [[7., -4.]];
+        assert!(reader.load_shafts(&mut shafts).is_err(), "{row}");
+        assert_eq!(shafts, [[7., -4.]]);
+    }
+    let mut reader = open(
+        Type::Component,
+        "COMPONENT\n+5e-324\n1 1\n-5e-324 0e-400\n1 0\n",
+    );
+    let mut shafts = [[0., 0.]];
+    reader.load_shafts(&mut shafts).unwrap();
+    assert_eq!(reader.time(), f64::from_bits(1));
+    assert_eq!(shafts, [[-f64::from_bits(1), 0.]]);
 }
 
 #[test]
