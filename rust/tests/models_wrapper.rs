@@ -4,19 +4,12 @@
 //! with TMeasy tires at (0, 0, 0.5) settles, takes throttle from 0.2 s and
 //! steers from 0.4 s, 1.5 s in steps of 1 ms.
 //!
-//! The vehicle is the one of tests/wheeled_sync.rs built from the descriptions
-//! of the model classes. The tolerances are about twice the largest error
-//! measured natively and in Wasm, declared per phase:
-//! - until 0.4 s: position and rotation 4e-5, speed 5e-4 m/s, spindle omegas
-//!   2.5e-3 rad/s and engine speed 2e-3 rad/s (measured: 1.3e-5, 1.8e-5, 2.5e-4, 1.2e-3,
-//!   8.9e-4; the compiled wrapper with 150 and with 2000 solver iterations,
-//!   variant 1, differs by up to 5.1e-7, 2.4e-7, 2.1e-4, 4.6e-4, 1.1e-6);
-//! - over the whole run: x and y 0.02 m, z 8e-4 m, rotation 2.7e-3, speed
-//!   0.035 m/s, spindle omegas 0.55 rad/s, engine speed 0.2 rad/s (measured:
-//!   9.6e-3, 4.0e-4, 1.3e-3, 0.017, 0.27 in Wasm, 0.095; variant 1 differs by up to
-//!   1.1e-4, 1.1e-4, 3.5e-5, 1.7e-3, 0.28, 6.4e-3);
-//! - the gear on every row, the vehicle mass to 1e-12 relative and the tire
-//!   mass exactly.
+//! The Full wrapper selects the C++ Pitman plane row and the compiled
+//! powertrain timing. With both settings, the largest native position error
+//! falls from 9.57 mm to 0.0383 mm. The rear-left spindle error rises from
+//! 0.180 to 0.488 rad/s. The 150-sweep limits are smoke checks. See
+//! wheeled-jacobian.md for per-column effects, controls and skipped terms.
+//! Gear and tire mass stay exact. Vehicle mass uses 1e-12 relative.
 //!
 //! `hmmwv::HMMWV_Reduced` (variants 2 and 3: rack-pinion steering, reduced
 //! double wishbones, no revolute-spherical joint) follows closer, with these
@@ -28,6 +21,9 @@
 //! - over the whole run: x and y 1.5e-3 m, z 3e-5 m, rotation 3.5e-4, speed
 //!   2.5e-3 m/s, spindle omegas 0.03 rad/s, engine speed 0.012 rad/s (measured:
 //!   7.5e-4, 1.2e-5, 1.6e-4, 1.2e-3, 0.013, 5.7e-3).
+#[path = "support/pitman.rs"]
+mod pitman;
+
 use chrono_rs::{
     brake::brake_state,
     coupled::Couplings,
@@ -80,8 +76,9 @@ fn inputs(t: f64) -> DriverCommands {
     d
 }
 
-fn hmmwv(name: &str) -> ModelVehicle {
+fn configured(name: &str, timing: bool) -> ModelVehicle {
     let mut model = VehicleModel::new(name).unwrap();
+    model.set_compiled_quirks(timing);
     model.set_tire_type(TireKind::TMeasy);
     assert!(model.set_init_position(Frame::new(Vec3::new(0., 0., 0.5), Quat::IDENTITY)));
     let mut m = model.initialize().unwrap();
@@ -105,8 +102,13 @@ fn row(m: &ModelVehicle, step: usize, t: f64) -> Vec<f64> {
     r
 }
 
-fn run(name: &str) -> Vec<Vec<f64>> {
-    let mut m = hmmwv(name);
+fn run(name: &str, compiled: bool, timing: bool) -> Vec<Vec<f64>> {
+    let mut m = configured(name, timing);
+    m.world
+        .set_compiled_quirks(chrono_rs::physics::CompiledQuirks {
+            revolute_spherical_jacobian: compiled,
+            ..Default::default()
+        });
     let mut rows = Vec::new();
     let mut t = 0.;
     for i in 0..=STEPS {
@@ -123,20 +125,21 @@ fn run(name: &str) -> Vec<Vec<f64>> {
     rows
 }
 
-/// Tolerance of each column after step and time, for the start or the whole run.
+/// x, y, z, quaternion e0..e3, speed, four spindle speeds, gear, engine.
+/// Both phases use the same limits as the Wasm replay. Gear is checked separately.
 fn tolerance(column: usize, start: bool) -> f64 {
-    match (column, start) {
-        (2..=8, true) => 4e-5,
-        (2 | 3, false) => 0.02,
-        (4, false) => 8e-4,
-        (5..=8, false) => 2.7e-3,
-        (9, true) => 5e-4,
-        (9, false) => 0.035,
-        (10..=13, true) => 2.5e-3,
-        (15, true) => 2e-3,
-        (10..=13, false) => 0.55,
-        (15, false) => 0.2,
-        _ => unreachable!(),
+    const START: [f64; 14] = [
+        6.9e-07, 1.94e-07, 3.51e-07, 3.12e-10, 2.26e-07, 4.29e-07, 2.63e-07, 0.0005, 0.0025,
+        0.00126, 0.00118, 0.0025, 0., 1.44e-06,
+    ];
+    const WHOLE: [f64; 14] = [
+        4.79e-05, 1.24e-05, 1.53e-05, 2.22e-07, 8.75e-06, 5.21e-06, 5.44e-06, 0.00357, 0.0457,
+        0.0328, 0.55, 0.55, 0., 0.00519,
+    ];
+    if start {
+        START[column - 2]
+    } else {
+        WHOLE[column - 2]
     }
 }
 
@@ -163,7 +166,28 @@ fn reduced_tolerance(column: usize, start: bool) -> f64 {
 /// tolerances `tolerance` and return the largest error of each column.
 fn replay(name: &str, variant: f64, tolerance: fn(usize, bool) -> f64) -> [f64; 16] {
     let cpp = reference(variant);
-    let rust = run(name);
+    let full = name == "HMMWV_Full";
+    let rust = run(name, full, full);
+    if full && pitman::enabled() {
+        let report = |label: &str, compiled, actual: &[Vec<f64>]| {
+            let startup = format!("{label}-start");
+            pitman::report(
+                &startup,
+                compiled,
+                &actual[..21],
+                &cpp[..21],
+                0,
+                2,
+                Some(14),
+            );
+            pitman::report(label, compiled, actual, &cpp, 0, 2, Some(14));
+        };
+        report("wrapper-timing", true, &rust);
+        for (row, timing) in [(false, true), (true, false), (false, false)] {
+            let label = if timing { "wrapper-timing" } else { "wrapper" };
+            report(label, row, &run(name, row, timing));
+        }
+    }
     assert_eq!(cpp.len(), STEPS / 20 + 1);
     assert_eq!(rust.len(), cpp.len());
     let tire = vehicle_models::json("HMMWV_TMeasyTire").unwrap();

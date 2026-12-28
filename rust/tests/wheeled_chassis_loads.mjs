@@ -6,6 +6,7 @@
 // See wheeled-jacobian.md for the paired Rust and Wasm measurements.
 // Usage: node wheeled_chassis_loads.mjs [WASM]
 import assert from "node:assert/strict";
+import { measurements, planeRows } from "./support/pitman.mjs";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem } from "../web/chrono.mjs";
 
@@ -28,57 +29,62 @@ const given = t => ({ force: [0, 6000 * Math.sin(2 * Math.PI * t), -500 * t], po
     torque: [0, 0, 400 * Math.cos(Math.PI * t)] });
 
 const worst = new Array(9).fill(0);
-let row = 0;
-for (const variant of [0, 1, 2]) {
-    const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
-    const { world } = system;
-    world.setJointSolver("chrono-bb");
-    world.setBbContactSettings({ maxIterations: 150 });
-    world.setMaxPenetrationRecoverySpeed(0.6);
-    world.setCompiledQuirks({ revoluteSphericalJacobian: true });
-    world.resetWheelTerrain(0, Math.fround(0.9));
-    const car = system.addSyncedWheeledVehicle(manifest, parts, { engine, transmission, position: [0, 0, 0.5] });
-    car.setPowertrainLag(true);
-    car.setBrakeLag(true);
-    car.setLoadLag(true);
-    for (const wheel of car.wheels) {
-        world.fitTMeasy(wheel, tire);
-        world.setTireForceLag(wheel, true);
-    }
-    // Values that are not finite, a drag index and an unknown index are refused.
-    assert.throws(() => car.setAerodynamicDrag(NaN, 5, 1.2), RangeError);
-    assert.throws(() => car.addExternalLoad({ force: [Infinity, 0, 0] }), RangeError);
-    let external = -1;
-    if (variant < 2) assert.equal(car.setAerodynamicDrag(60, 5, 1.2), 0);
-    if (variant === 1) {
-        assert.equal(car.setAerodynamicDrag(60, 5, 1.2), 1);
-        external = car.addExternalLoad();
-        assert.equal(external, 2);
-        assert.throws(() => car.setExternalLoad(0, given(0)), RangeError);
-        assert.throws(() => car.setExternalLoad(3, given(0)), RangeError);
-    }
-    let time = 0;
-    for (let i = 0; i <= 1700; ++i) {
-        if (i % 20 === 0) {
-            const s = car.state();
-            const c = rows[row++];
-            assert.deepEqual([variant, i, s.gear], [c[0], c[1], c[12]]);
-            // ChBody::GetAngVelLocal().z() is the world angular velocity projected onto body Z.
-            const { orientation: [w, x, y, z], angularVelocity: [wx, wy, wz] } = world.state(car.chassis);
-            const yawRate = 2 * (x * z + w * y) * wx + 2 * (y * z - w * x) * wy + (1 - 2 * (x * x + y * y)) * wz;
-            const r = [...s.position, s.speed, yawRate, ...s.spindleOmegas];
-            assert.equal(r.length, TOLERANCE.length);
-            for (let k = 0; k < r.length; ++k) {
-                const error = Math.abs(r[k] - c[k + 3]);
-                worst[k] = Math.max(worst[k], error);
-                assert.ok(error <= TOLERANCE[k], `column ${k} at ${variant} ${i}: ${r[k]} vs ${c[k + 3]}`);
-            }
+for (const compiled of planeRows) {
+    let row = 0;
+    for (const variant of [0, 1, 2]) {
+        const report = measurements(["drag", "drag-load", "free"][variant], compiled);
+        const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+        const { world } = system;
+        world.setJointSolver("chrono-bb");
+        world.setBbContactSettings({ maxIterations: 150 });
+        world.setMaxPenetrationRecoverySpeed(0.6);
+        world.setCompiledQuirks({ revoluteSphericalJacobian: compiled });
+        world.resetWheelTerrain(0, Math.fround(0.9));
+        const car = system.addSyncedWheeledVehicle(manifest, parts, { engine, transmission, position: [0, 0, 0.5] });
+        car.setPowertrainLag(true);
+        car.setBrakeLag(true);
+        car.setLoadLag(true);
+        for (const wheel of car.wheels) {
+            world.fitTMeasy(wheel, tire);
+            world.setTireForceLag(wheel, true);
         }
-        if (i === 1700) break;
-        if (external >= 0) car.setExternalLoad(external, given(time));
-        car.synchronize({ throttle: 0.5 });
-        time += 1e-3;
-        car.advance(1e-3);
+        // Values that are not finite, a drag index and an unknown index are refused.
+        assert.throws(() => car.setAerodynamicDrag(NaN, 5, 1.2), RangeError);
+        assert.throws(() => car.addExternalLoad({ force: [Infinity, 0, 0] }), RangeError);
+        let external = -1;
+        if (variant < 2) assert.equal(car.setAerodynamicDrag(60, 5, 1.2), 0);
+        if (variant === 1) {
+            assert.equal(car.setAerodynamicDrag(60, 5, 1.2), 1);
+            external = car.addExternalLoad();
+            assert.equal(external, 2);
+            assert.throws(() => car.setExternalLoad(0, given(0)), RangeError);
+            assert.throws(() => car.setExternalLoad(3, given(0)), RangeError);
+        }
+        let time = 0;
+        for (let i = 0; i <= 1700; ++i) {
+            if (i % 20 === 0) {
+                const s = car.state();
+                const c = rows[row++];
+                assert.deepEqual([variant, i, s.gear], [c[0], c[1], c[12]]);
+                // ChBody::GetAngVelLocal().z() is the world angular velocity projected onto body Z.
+                const { orientation: [w, x, y, z], angularVelocity: [wx, wy, wz] } = world.state(car.chassis);
+                const yawRate = 2 * (x * z + w * y) * wx + 2 * (y * z - w * x) * wy + (1 - 2 * (x * x + y * y)) * wz;
+                const r = [...s.position, s.speed, yawRate, ...s.spindleOmegas];
+                assert.equal(r.length, TOLERANCE.length);
+                report.sample(i, [...r, s.gear], c.slice(3));
+                for (let k = 0; k < r.length; ++k) {
+                    const error = Math.abs(r[k] - c[k + 3]);
+                    if (compiled) worst[k] = Math.max(worst[k], error);
+                    if (compiled) assert.ok(error <= TOLERANCE[k], `column ${k} at ${variant} ${i}: ${r[k]} vs ${c[k + 3]}`);
+                }
+            }
+            if (i === 1700) break;
+            if (external >= 0) car.setExternalLoad(external, given(time));
+            car.synchronize({ throttle: 0.5 });
+            time += 1e-3;
+            car.advance(1e-3);
+        }
+        report.print();
     }
 }
 // At most 256 chassis loads (MAX_CHASSIS_LOADS): 2000 more calls are refused and keep the memory under 96 MiB.

@@ -16,6 +16,9 @@
 //! native position error from 4.74 mm to 0.035 mm. The gear stays first.
 //! TOLERANCE covers x, y, z, speed, yaw rate and spindle speeds FL FR RL RR.
 //! See wheeled-jacobian.md for the paired Rust and Wasm measurements.
+#[path = "support/pitman.rs"]
+mod pitman;
+
 use chrono_rs::{
     coupled::Couplings,
     joints::Solver,
@@ -104,10 +107,10 @@ fn given(t: f64) -> ChassisLoad {
     }
 }
 
-fn run(variant: usize) -> Vec<Vec<f64>> {
+fn run(variant: usize, compiled: bool) -> Vec<Vec<f64>> {
     let (mut world, mut train, mut links, mut car) = scene();
     world.set_compiled_quirks(CompiledQuirks {
-        revolute_spherical_jacobian: true,
+        revolute_spherical_jacobian: compiled,
         ..Default::default()
     });
     car.set_powertrain_lag(true);
@@ -166,7 +169,22 @@ fn chassis_loads_match_the_compiled_vehicle() {
         .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
         .map(|r: Vec<f64>| [&r[..2], &r[3..]].concat())
         .collect();
-    let rust: Vec<Vec<f64>> = [run(0), run(1), run(2)].concat();
+    let rust: Vec<Vec<f64>> = [run(0, true), run(1, true), run(2, true)].concat();
+    if pitman::enabled() {
+        for (i, label) in ["drag", "drag-load", "free"].into_iter().enumerate() {
+            let expected = &cpp[i * 86..(i + 1) * 86];
+            pitman::report(
+                label,
+                true,
+                &rust[i * 86..(i + 1) * 86],
+                expected,
+                1,
+                2,
+                Some(11),
+            );
+            pitman::report(label, false, &run(i, false), expected, 1, 2, Some(11));
+        }
+    }
     assert_eq!(cpp.len(), 258);
     assert_eq!(rust.len(), cpp.len());
     let mut worst = [[0f64; 11]; 3];

@@ -19,6 +19,9 @@
 //! lowers the peak native position error from 7.42 mm to 0.676 mm but
 //! raises the peak torque error from 32 to 35 N·m. Keep the existing
 //! 60 N·m limit. See wheeled-jacobian.md for paired Rust and Wasm results.
+#[path = "support/pitman.rs"]
+mod pitman;
+
 use chrono_rs::{
     coupled::Couplings,
     joints::Solver,
@@ -58,6 +61,10 @@ const TOLERANCE: [f64; 12] = [
 ];
 
 fn scene() -> (System, Train, Couplings, WheeledVehicle) {
+    configured(true)
+}
+
+fn configured(compiled: bool) -> (System, Train, Couplings, WheeledVehicle) {
     let texts: Vec<(String, String)> = PARTS
         .iter()
         .map(|p| (format!("hmmwv/{p}.json"), data(p)))
@@ -81,7 +88,7 @@ fn scene() -> (System, Train, Couplings, WheeledVehicle) {
     assert!(world.set_max_penetration_recovery_speed(Some(0.6)));
     // The compiled terms of the vehicle without contacts, as in wheeled_sync.rs.
     world.set_compiled_quirks(CompiledQuirks {
-        revolute_spherical_jacobian: true,
+        revolute_spherical_jacobian: compiled,
         ..Default::default()
     });
     *world.wheel_terrain_mut() = Terrain::flat(0., f64::from(0.9_f32)).unwrap();
@@ -104,8 +111,8 @@ fn scene() -> (System, Train, Couplings, WheeledVehicle) {
     (world, train, links, car)
 }
 
-fn run() -> Vec<Vec<f64>> {
-    let (mut world, mut train, mut links, mut car) = scene();
+fn run(compiled: bool) -> Vec<Vec<f64>> {
+    let (mut world, mut train, mut links, mut car) = configured(compiled);
     let p = car.power.unwrap();
     let mut rows = Vec::new();
     let (mut t, mut phase) = (0., 0);
@@ -148,7 +155,11 @@ fn reverse_and_forward_match_the_compiled_vehicle() {
         .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
         .map(|r: Vec<f64>| [&r[..1], &r[2..]].concat())
         .collect();
-    let rust = run();
+    let rust = run(true);
+    if pitman::enabled() {
+        pitman::report("reverse", true, &rust, &cpp, 0, 1, Some(9));
+        pitman::report("reverse", false, &run(false), &cpp, 0, 1, Some(9));
+    }
     assert_eq!(cpp.len(), 101);
     assert_eq!(rust.len(), cpp.len());
     let mut worst = [0f64; 13];

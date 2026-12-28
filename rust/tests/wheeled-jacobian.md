@@ -20,23 +20,25 @@ includes step −1 immediately after the pose change. The reverse table
 covers both drive-mode changes. The chassis tables each cover 86 samples,
 relocation 77, and reverse 101.
 
-To repeat, run the tests below, then change only
-`revolute_spherical_jacobian` and `revoluteSphericalJacobian` to false
-in the three test pairs and rerun them. For the diagnostic run collect
-absolute errors on **all** rows before enforcing tolerances. Several
-columns exceed the compiled-row limits with the ordinary row. Keep the
-gear checks exact. Keep the hub order, initial pose, time accumulation,
-steering schedule, driver input and solver sweeps unchanged.
+To print paired controls and per-column maxima for the chassis, relocation,
+reverse and wrapper tests, set `CHRONO_PITMAN_PAIRS=1`. The normal test
+always checks the compiled row against its limits. The additional controls
+check finite values, sample order and exact gears where present. They
+measure the ordinary row with the same command schedule and solver settings.
+The wrapper additionally varies update timing. The steering CI workflow
+archives the native measurements for Linux and Windows. Its manual dispatch
+also records paired WebAssembly runs.
 
 ```sh
-cargo test --locked --test wheeled_chassis_loads --test wheeled_relocate --test wheeled_reverse -- --nocapture
+export CHRONO_PITMAN_PAIRS=1
+cargo test --locked --test wheeled_chassis_loads --test wheeled_relocate --test wheeled_reverse --test models_wrapper -- --nocapture --test-threads=1
 cargo build --locked --release --target wasm32-unknown-unknown
-for scene in chassis_loads relocate reverse; do
-    node "rust/tests/wheeled_${scene}.mjs" target/wasm32-unknown-unknown/release/chrono_rs.wasm
+for scene in wheeled_chassis_loads wheeled_relocate wheeled_reverse models_wrapper; do
+    node "rust/tests/$scene.mjs" target/wasm32-unknown-unknown/release/chrono_rs.wasm
 done
 ```
 
-Each run uses lagged tire forces, brakes and powertrain as in
+Each JSON scene uses lagged tire forces, brakes and powertrain as in
 `wheeled_sync`. Chassis loads use the previous synchronization's load
 as verified by `wheeled_input_lag`. There are no such loads in the
 other two scenes. Steering lag is inapplicable to the Pitman arm.
@@ -226,3 +228,126 @@ checks rear spindle angles in Rust.
 | RR | 0.328 | 0.02716 | 0.3215 | 0.02062 |
 | rear angle L | 0.01614 | 0.0003333 | native only | native only |
 | rear angle R | 0.009837 | 0.0003581 | native only | native only |
+
+
+## HMMWV_Full wrapper
+
+The compiled class in `src/tests/rust/models-wrapper.sh` uses a Pitman arm.
+The reduced wrapper uses a rack and pinion with no revolute-spherical link,
+so its settings and bounds are unchanged. For the Full model, the two
+switches are the plane row and `VehicleModel::set_compiled_quirks`
+(`compiledQuirks` on `addVehicleModel`). The latter selects the previous
+powertrain update, as described in `rust/src/vehicle_models/wrapper.rs`
+at lines 616–627 and 911–916. Its other choices have no independent input
+here. Initial translation and wheel spin are zero, braking and chassis
+loads are absent, the tire step already equals 1 ms, and steering lag
+applies to a rack. Tire forces remain lagged in all four comparisons.
+
+Each table covers variant 0 at 150 BB iterations on Rust 1.100.0
+(Linux debug library and release WebAssembly on Node 24). The first 21
+samples cover settling and throttle onset. All 76 cover the steering run.
+All sampled gears agree exactly and mass agrees to 1e-12 relative.
+The position improvement comes with larger errors in both rear spindle
+speeds. For example, the largest native rear-left error with both switches
+is 0.4882 rad/s at step 1120. The two C++ references with 150 and 2000
+iterations also disagree by up to 0.28 rad/s at the spindles. The
+150-iteration comparison remains a smoke test.
+
+For each column where the larger of the Linux and WebAssembly maxima
+decreased, the limit is 1.25 times that new maximum rounded upward to
+three significant digits and capped at the previous limit. The startup
+speed, front-left and rear-right maxima increased, as did the whole-run
+rear maxima. Those five checks retain their previous bounds.
+
+### Through step 400
+
+| Linux Rust | Ordinary | Plane only | Timing only | Plane and timing | Limit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| x | 3.49e-06 (180) | 4.721e-07 (320) | 3.839e-06 (180) | 5.519e-07 (280) | 6.9e-07 |
+| y | 1.296e-05 (240) | 7.356e-07 (400) | 1.316e-05 (300) | 1.492e-07 (340) | 1.94e-07 |
+| z | 3.437e-06 (240) | 5.384e-07 (340) | 3.446e-06 (220) | 2.806e-07 (180) | 3.51e-07 |
+| e0 | 1.979e-08 (120) | 1.232e-09 (400) | 1.977e-08 (120) | 2.491e-10 (400) | 3.12e-10 |
+| e1 | 1.761e-05 (120) | 2.555e-06 (400) | 1.761e-05 (120) | 1.259e-07 (400) | 2.26e-07 |
+| e2 | 6.81e-06 (120) | 1.975e-07 (360) | 6.803e-06 (120) | 3.43e-07 (360) | 4.29e-07 |
+| e3 | 1.658e-05 (160) | 6.618e-08 (300) | 1.658e-05 (160) | 2.098e-07 (400) | 2.63e-07 |
+| speed | 0.0002831 (280) | 0.0001637 (380) | 0.0002617 (240) | 0.0002884 (280) | 0.0005 |
+| FL | 0.000616 (100) | 0.0006428 (180) | 0.0006702 (100) | 0.0005792 (240) | 0.0025 |
+| FR | 0.001119 (80) | 0.0006899 (180) | 0.0008745 (180) | 0.0006132 (240) | 0.00126 |
+| RL | 0.0009085 (80) | 0.0004392 (40) | 0.0008132 (180) | 0.0009411 (240) | 0.00118 |
+| RR | 0.000703 (180) | 0.0004429 (40) | 0.001019 (80) | 0.0009443 (240) | 0.0025 |
+| engine | 0.0008892 (220) | 0.0006859 (220) | 0.0002454 (100) | 1.149e-06 (360) | 1.44e-06 |
+
+| WebAssembly | Ordinary | Plane only | Timing only | Plane and timing | Limit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| x | 3.886e-06 (180) | 6.967e-07 (280) | 3.655e-06 (180) | 4.195e-07 (240) | 6.9e-07 |
+| y | 1.289e-05 (240) | 1.115e-06 (400) | 1.313e-05 (280) | 1.547e-07 (340) | 1.94e-07 |
+| z | 3.469e-06 (240) | 6.721e-07 (400) | 3.449e-06 (220) | 2.052e-07 (400) | 3.51e-07 |
+| e0 | 1.965e-08 (120) | 1.452e-09 (400) | 1.966e-08 (120) | 1.499e-10 (400) | 3.12e-10 |
+| e1 | 1.759e-05 (120) | 2.899e-06 (400) | 1.759e-05 (120) | 1.805e-07 (380) | 2.26e-07 |
+| e2 | 6.763e-06 (120) | 3.448e-07 (340) | 6.769e-06 (120) | 2.06e-07 (360) | 4.29e-07 |
+| e3 | 1.658e-05 (160) | 1.129e-07 (400) | 1.658e-05 (160) | 1.212e-07 (400) | 2.63e-07 |
+| speed | 0.0001809 (120) | 0.0003283 (280) | 0.0003281 (280) | 0.0001844 (380) | 0.0005 |
+| FL | 0.000743 (100) | 0.0005457 (60) | 0.0007971 (340) | 0.001023 (180) | 0.0025 |
+| FR | 0.0009461 (80) | 0.0005352 (60) | 0.0009983 (80) | 0.001006 (180) | 0.00126 |
+| RL | 0.001073 (240) | 0.0004978 (340) | 0.001172 (280) | 0.0006711 (180) | 0.00118 |
+| RR | 0.000777 (80) | 0.0005062 (340) | 0.001141 (60) | 0.0006692 (180) | 0.0025 |
+| engine | 0.0008891 (220) | 0.0006858 (220) | 0.0002453 (100) | 9.102e-07 (300) | 1.44e-06 |
+
+### Through step 1500
+
+| Linux Rust | Ordinary | Plane only | Timing only | Plane and timing | Limit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| x | 0.009573 (1500) | 0.0006446 (1500) | 0.009019 (1500) | 3.826e-05 (1500) | 4.79e-05 |
+| y | 0.005015 (1500) | 2.932e-05 (1420) | 0.005086 (1500) | 9.429e-06 (1340) | 1.24e-05 |
+| z | 0.0003982 (1340) | 1.249e-05 (1160) | 0.0003849 (1340) | 1.223e-05 (1180) | 1.53e-05 |
+| e0 | 4.769e-05 (1500) | 1.98e-07 (1500) | 4.821e-05 (1500) | 7.363e-08 (1500) | 2.22e-07 |
+| e1 | 0.0005099 (1480) | 2.362e-05 (880) | 0.0004859 (1480) | 6.994e-06 (1480) | 8.75e-06 |
+| e2 | 0.000103 (1300) | 6.214e-06 (1440) | 9.59e-05 (1300) | 4.166e-06 (1280) | 5.21e-06 |
+| e3 | 0.00133 (1500) | 5.385e-06 (1180) | 0.00134 (1500) | 2.694e-06 (1500) | 5.44e-06 |
+| speed | 0.01631 (1400) | 0.00329 (1140) | 0.01552 (1420) | 0.002851 (1060) | 0.00357 |
+| FL | 0.0668 (1220) | 0.04338 (1260) | 0.05361 (1440) | 0.03649 (1260) | 0.0457 |
+| FR | 0.2352 (1000) | 0.02468 (1400) | 0.2226 (1000) | 0.022 (1440) | 0.0328 |
+| RL | 0.1796 (1160) | 0.463 (1120) | 0.1993 (1080) | 0.4882 (1120) | 0.55 |
+| RR | 0.1338 (1200) | 0.271 (1120) | 0.1588 (1080) | 0.2938 (1120) | 0.55 |
+| engine | 0.09488 (1220) | 0.005761 (720) | 0.08989 (1220) | 0.004149 (1480) | 0.00519 |
+
+| WebAssembly | Ordinary | Plane only | Timing only | Plane and timing | Limit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| x | 0.009569 (1500) | 0.0006526 (1500) | 0.009027 (1500) | 7.74e-06 (1500) | 4.79e-05 |
+| y | 0.004992 (1500) | 7.616e-05 (1500) | 0.005088 (1500) | 9.854e-06 (1140) | 1.24e-05 |
+| z | 0.0003918 (1340) | 1.122e-05 (1500) | 0.0003866 (1340) | 5.413e-06 (1200) | 1.53e-05 |
+| e0 | 4.759e-05 (1500) | 3.763e-07 (1480) | 4.823e-05 (1500) | 1.772e-07 (1500) | 2.22e-07 |
+| e1 | 0.0005078 (1480) | 2.295e-05 (880) | 0.0004856 (1460) | 3.316e-06 (1200) | 8.75e-06 |
+| e2 | 0.0001021 (1300) | 7.094e-06 (1320) | 9.629e-05 (1300) | 2.159e-06 (1200) | 5.21e-06 |
+| e3 | 0.001327 (1500) | 8.237e-06 (1400) | 0.001341 (1500) | 4.345e-06 (1500) | 5.44e-06 |
+| speed | 0.01742 (1420) | 0.002387 (1340) | 0.01629 (1420) | 0.001603 (1080) | 0.00357 |
+| FL | 0.06356 (1220) | 0.05335 (1260) | 0.05775 (1240) | 0.03291 (1240) | 0.0457 |
+| FR | 0.234 (1020) | 0.04229 (420) | 0.2253 (1000) | 0.02622 (420) | 0.0328 |
+| RL | 0.1019 (1080) | 0.3055 (1140) | 0.4265 (1120) | 0.2916 (1140) | 0.55 |
+| RR | 0.08711 (1100) | 0.1951 (1140) | 0.2494 (1100) | 0.1801 (1140) | 0.55 |
+| engine | 0.09566 (1220) | 0.005746 (720) | 0.09176 (1220) | 0.002927 (1480) | 0.00519 |
+
+## Outstanding measurements
+
+- [#361](https://github.com/danielsimonjr/chrono-rs/issues/361) remains open.
+  The mixed-sweep relocation run checks the target position, yaw, height,
+  spindle speeds, vehicle speed and chassis-frame COM velocity across step
+  −1. A scratch change of the yaw from +1 to −1 failed the WebAssembly
+  event comparison at quaternion component e1. The fixture lacks complete
+  state for all-150 and all-4096 restarts through the move. Tracking the
+  tire wrench and its point in both frames still requires those tables.
+- [#362](https://github.com/danielsimonjr/chrono-rs/issues/362) remains open.
+  In the 4096-sweep WebAssembly run, window 82 ended at step 1660 with peak
+  y error 1.0e-6 m and front-left spindle error 3.4e-4 rad/s. It still
+  uses the existing `STEERING_STEP` limits. The current public BB settings
+  cap iterations at 4096 (`rust/src/physics.rs:2376`). A matched 16384-sweep
+  run, setpoint and reaction traces for steps 1650–1654, and a normalized
+  quaternion control are pending. None of the 150-sweep limits changed.
+- The native brake control already restarts window 115 at 2.30 s from the
+  converged fixture, as in [a70de69e98](https://github.com/danielsimonjr/chrono-rs/commit/a70de69e98ae19b55e13dd418c21564c12fe1300).
+  Using the current fixture, both ports give speed and driveshaft errors
+  of 1.53e-9 m/s and 2.98e-7 rad/s with lag, versus 0.00499 m/s and
+  0.327 rad/s without it. At full throttle in window 38, motor speed
+  errors stay below 1.3e-9 rad/s with lag and exceed 0.002 rad/s without
+  it. Both controls now run on WebAssembly as well. The existing native
+  limits are used on both targets.

@@ -1,0 +1,82 @@
+name: HMMWV Pitman steering comparisons
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/steering.yml'
+      - 'rust/src/vehicle_models/wrapper.rs'
+      - 'rust/src/wheeled/**'
+      - 'rust/tests/support/pitman.*'
+      - 'rust/tests/models_wrapper.*'
+      - 'rust/tests/models-wrapper.csv'
+      - 'rust/tests/rev_sph_jacobian.*'
+      - 'rust/tests/rev-sph-jacobian.csv'
+      - 'rust/tests/wheeled_chassis_loads.*'
+      - 'rust/tests/wheeled-chassis-loads.csv'
+      - 'rust/tests/wheeled_relocate.*'
+      - 'rust/tests/wheeled-relocate.csv'
+      - 'rust/tests/wheeled_sync.*'
+      - 'rust/tests/wheeled-sync*.csv'
+      - 'rust/tests/wheeled_reverse.*'
+      - 'rust/tests/wheeled-reverse.csv'
+      - 'src/chrono/physics/ChLinkRevoluteSpherical.cpp'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pitman-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_DEV_OPT_LEVEL: 1
+  CHRONO_PITMAN_PAIRS: "1"
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare the ordinary and compiled rows against the same C++ fixtures
+        shell: bash
+        run: |
+          set -eo pipefail
+          cargo test --locked --no-fail-fast --test rev_sph_jacobian --test models_wrapper \
+            --test wheeled_chassis_loads --test wheeled_relocate --test wheeled_reverse --test wheeled_sync \
+            -- --nocapture --test-threads=1 2>&1 | tee pitman.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pitman-${{ matrix.os }}
+          path: pitman.log
+  # The regular Rust workflow already exercises these Wasm tests on every PR.
+  # Manual dispatch additionally captures both controls and their extrema.
+  wasm:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Record paired WebAssembly measurements
+        shell: bash
+        run: |
+          set -eo pipefail
+          cargo build --locked --release --target wasm32-unknown-unknown
+          for scene in rev_sph_jacobian models_wrapper wheeled_chassis_loads wheeled_relocate wheeled_reverse wheeled_sync; do
+            node "rust/tests/$scene.mjs" target/wasm32-unknown-unknown/release/chrono_rs.wasm 2>&1 | tee -a pitman.log
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pitman-wasm
+          path: pitman.log
