@@ -81,11 +81,24 @@ The shader of the display scenes also runs with WebGL2. `tests/glsl.rs` derives
 - An integer in an f32 parameter is exact up to 2²⁴.
 - An automatic pipeline layout contains only the bindings that the entry point uses. Bind only these.
 
+## Vulkan lifecycle check
+
+The [Linux workflow](../../.github/workflows/vulkan-lifecycle.yml) pins the lavapipe ICD and records the runner, loader, Mesa, wgpu and ash versions. To run a short check from this directory, use the path printed by `cargo test --locked --lib --no-run` as `TEST_BINARY` and set `VK_DRIVER_FILES` to the lavapipe ICD manifest.
+
+```sh
+WGPU_BACKEND=vulkan CHRONO_GPU_ADAPTER=software LP_NUM_THREADS=2 \
+  python3 lifecycle.py "$TEST_BINARY" results --controls 4 --runs 20
+```
+
+In each fresh process three producers transfer 60 devices in total through bounded channels to three consumers. Each consumer drops its only application handle. The test measures how many release intervals intersect an open inside the mutex. The control takes that mutex for releases too and must produce zero overlaps. These intervals cannot prove when the driver destroys an object.
+
+The full run requests 20 controls and 1,000 transfers in separate processes. The JSONL reports retain failed and excluded attempts. A transfer process with no measured overlap is retried within a fixed budget. A signal counts as a failed process even if the last report is missing. An unavailable adapter, timeout, missing report or invalid count stops that series and fails the job. For zero crashes in `n` valid independent processes, the one-sided 95% upper bound on the per-process crash probability is `1 - 0.05^(1/n)`. This bound applies to the tested configuration only.
+
 ## Guaranteed limits
 
 The device always gets the default WebGPU limits, also when the adapter has more. A kernel that runs here thus fits each browser with a core WebGPU adapter.
 
-Threads can call `Gpu::new` at the same time. The crate opens one device at a time, because the Vulkan loader reads its list of devices without a lock while it loads the functions of a new device.
+Threads can call `Gpu::new` at the same time. The crate serializes opens after a [crash in vkGetDeviceProcAddr](https://github.com/danielsimonjr/chrono-rs/issues/367) during concurrent device creation. This mutex covers calls through this crate. It does not protect other Vulkan clients, independently retained resources or final destruction inside the driver.
 
 | Limit | Value |
 | --- | ---: |
