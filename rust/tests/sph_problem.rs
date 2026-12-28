@@ -898,3 +898,84 @@ fn fsi_wrappers_build_their_coupled_systems() {
     assert!(b.position.z < z0);
     assert_eq!(s.fsi.body_load(0), Some((Vec3::ZERO, Vec3::ZERO)));
 }
+
+#[test]
+fn full_size_rigid_wrappers_take_their_first_coupled_step() {
+    use chrono_rs::mbs_yaml::{fsi::FsiDescription, sph::ReadOptions};
+    // The unedited YAML grids determine the first particle, first solid marker
+    // and center pressure. The cylinder starts above the free surface, so the
+    // first solid velocity follows gravity alone. The baffles are fixed.
+    for (name, fluid, wall, total, particle, solid, pressure, speed, dt) in [
+        (
+            "dam_break",
+            16_731,
+            9_735,
+            26_480,
+            Vec3::new(-5.9, -0.5, 0.),
+            Vec3::new(1., 0., 0.2),
+            18620.,
+            -4.9e-4,
+            5e-5,
+        ),
+        (
+            "baffle_flow",
+            25_515,
+            68_103,
+            102_528,
+            Vec3::new(-0.26, -0.4, 0.),
+            Vec3::new(-0.05, 0.25, 0.),
+            1234.8,
+            0.,
+            1e-4,
+        ),
+        (
+            "cylinder_drop",
+            53_361,
+            38_100,
+            92_220,
+            Vec3::new(-0.4, -0.4, 0.),
+            Vec3::new(-0.1, 0., 1.335),
+            5880.,
+            -9.8e-4,
+            1e-4,
+        ),
+    ] {
+        let dir = format!("{}/../data/yaml/fsi/{name}", env!("CARGO_MANIFEST_DIR"));
+        let read = |file: &str| std::fs::read_to_string(format!("{dir}/{file}")).ok();
+        let text = read(&format!("fsi_{name}.yaml")).unwrap();
+        let d = FsiDescription::load_with(
+            &text,
+            &read,
+            &dir,
+            &|file| read(file).is_some(),
+            ReadOptions::default(),
+        )
+        .unwrap();
+        let mut x = d.sph_system().unwrap();
+        assert_eq!(x.step, dt);
+        let f = x.fsi.fluid();
+        assert_eq!((f.num_fluid(), f.num_wall()), (fluid, wall));
+        let a = f.state();
+        assert_eq!(a.position.len(), total);
+        assert!((a.position[0] - particle).norm() < 1e-12);
+        assert!((a.position[fluid + wall] - solid).norm() < 1e-12);
+        assert!((a.rho_pres_mu[fluid / 2][1] - pressure).abs() < 1e-10);
+        for i in 0..x.bodies.len() {
+            assert_eq!(x.fsi.body_load(i), Some((Vec3::ZERO, Vec3::ZERO)));
+        }
+        x.fsi.step(&mut x.system, x.step).unwrap();
+        assert_eq!(x.system.time(), x.step);
+        let a = x.fsi.fluid().state();
+        assert_eq!(a.position.len(), total);
+        assert!(a.position.iter().chain(&a.velocity).all(|v| v.is_finite()));
+        assert!(a.rho_pres_mu.iter().flatten().all(|x| x.is_finite()));
+        for (i, &(_, id)) in x.bodies.iter().enumerate() {
+            let (force, torque) = x.fsi.body_load(i).unwrap();
+            assert!(force.is_finite() && torque.is_finite());
+            assert!((x.system.bodies()[id].velocity - speed * Vec3::Z).norm() < 1e-12);
+            if name != "baffle_flow" {
+                assert_eq!((force, torque), (Vec3::ZERO, Vec3::ZERO));
+            }
+        }
+    }
+}

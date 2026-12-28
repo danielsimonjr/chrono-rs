@@ -434,7 +434,8 @@ impl FsiDescription {
             name: f.clone(),
             reason: format!("{e:?}"),
         };
-        let (mut problem, mut props) = Problem::from_description(d).map_err(problem_error)?;
+        let (mut problem, mut props) =
+            Problem::from_coupled_description(d).map_err(problem_error)?;
         // The fluid has the gravity of the wrapper before its particles get their pressure
         // (ChParserFsiYAML.cpp:230 comes before Initialize, line 264).
         props.gravity = self.gravity;

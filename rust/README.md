@@ -11262,7 +11262,7 @@ evaluation of the step, which reads the equation-of-state pressure of the half s
 step and in `build_fsi`, which both start from the depth pressure. ProcessBody removes the fluid within one spacing of
 the body (`InsidePoint(..., m_spacing)` in ChFsiProblemSPH.cpp), so the fluid starts one to two spacings off the
 outer body markers, at the edge of the kernel support of 2h with h = d0, and the load depends on how the lattice
-meets the sphere. A system holds at most 2^15 markers in Wasm.
+meets the sphere. A standalone run holds at most 2^15 markers in Wasm.
 
 The functions behind the step also run one by one, against the real kernels compiled on the host (`sph-parts`, to
 4.8e-15): `createSph(source)` gives `implicitKernels` (`sph::isph::kernels`: densities, operators, the correction
@@ -11290,11 +11290,19 @@ file of ChParserSphYAML and the model and solver files that it names (`Problem::
 coarsening of sphere_drop it builds the system of `createSphRun` with the settings that the files name exactly.
 `createSphFsiFromYaml(source, wrapper, catalog, ...)` is ChParserFsiYAML::CreateFsiSystem (`FsiDescription::sph_system`
 natively): the multibody model of the wrapper, the explicit step of its fluid file and the coupling of
-`fsi::FsiSystem`, stepped by `step()` with the co-simulation step of the wrapper. Of the SPH wrappers of
-`data/yaml/fsi`, sphere_drop builds; the multibody builder refuses the off-center contact boxes of dam_break and
-baffle_flow and the cylinder of cylinder_drop, the flexible cables need FSI meshes, and wave_tank names the shifting
-method `DIFUSSION`, which ChParserSphYAML turns into XSPH without a message (the reader refuses it unless
-`compiledQuirks` is set). `node sphere-drop.mjs chrono_rs.wasm` in `rust/web` drops the sphere of sphere_drop, coarsened
+`fsi::FsiSystem`, stepped by `step()` with the co-simulation step of the wrapper. The rigid wrappers
+`dam_break`, `baffle_flow` and `cylinder_drop` build at the spacings in `data/yaml/fsi`.
+The explicit coupled builder allows up to 131,072 markers in Wasm, including walls and solid markers.
+Above 32,768 markers it reserves scratch space before replacing the current system and allows
+8,388,608 neighbor entries per search. A dense model can still exceed that limit during a step.
+Standalone Wasm problem construction keeps its 65,536 grid point bound and standalone runs keep their
+32,768 marker and 4,194,304 entry bounds. Allow 384 MiB of Wasm linear memory for one large wrapper
+in a fresh instance, plus JavaScript space for returned states. Reusing an instance can require more
+memory while the previous model is retained for rollback. On a constrained runtime the large-model
+preflight can return `TooLarge`. Run `node --wasm-max-mem-pages=4096 rust/tests/sph_yaml.mjs <wasm> --low-memory`
+from the repository root to check rollback under a 256 MiB cap.
+
+The flexible cables need FSI meshes. `node sphere-drop.mjs chrono_rs.wasm` in `rust/web` drops the sphere of sphere_drop, coarsened
 to 0.05 m, into its tank and prints the height, speed and fluid force of each coupling step.
 
 `setActiveDomain(size)`, `setActiveDomainBody(id, { min, max })` and `setFreeFlowDuration(t)` on the object of
