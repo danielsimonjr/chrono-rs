@@ -45,8 +45,8 @@ const differences = (got, want) => {
     return e;
 };
 
-function replayStep(vehicle, contacts, of, step) {
-    vehicle.wheelContacts(contacts.filter(c => !onGear(c)));
+function replayStep(vehicle, contacts, of, step, supplied) {
+    if (supplied) vehicle.wheelContacts(contacts.filter(c => !onGear(c)));
     SHOES.forEach((count, side) => {
         for (let shoe = 0; shoe < count; shoe++) {
             const load = of("F", step).find(r => r[2] === side && r[3] === shoe);
@@ -81,14 +81,7 @@ for (const supplied of [false, true]) {
     for (const step of [...Array(STEPS).keys(), STEPS + 1]) {
         vehicle.setState(state(step));
         const contacts = of("C", step).map(contact);
-        if (supplied) vehicle.wheelContacts(contacts.filter(c => !onGear(c)));
-        SHOES.forEach((count, side) => {
-            for (let shoe = 0; shoe < count; shoe++) {
-                const load = of("F", step).find(r => r[2] === side && r[3] === shoe);
-                vehicle.shoeForce(side, shoe, load ? load.slice(4, 7) : [0, 0, 0], load ? load.slice(7, 10) : [0, 0, 0]);
-            }
-        });
-        vehicle.advance(STEP);
+        replayStep(vehicle, contacts, of, step, supplied);
         differences(vehicle.state(), state(step + 1)).forEach((e, k) => { worst[k] = Math.max(worst[k], e); });
         const reports = vehicle.contacts();
         assert.equal(reports.length, contacts.length);
@@ -177,7 +170,7 @@ assert(vehicle.memoryBytes() < 96 * 2 ** 20);
     assert(differences(car.state(), state(0, rows)).every(e => e <= 1e-15));
     for (let step = 0; step < 4; step++) {
         car.setState(state(step, rows));
-        replayStep(car, rows("C", step).map(contact), rows, step);
+        replayStep(car, rows("C", step).map(contact), rows, step, true);
         const e = differences(car.state(), state(step + 1, rows));
         assert(e.every((d, k) => d <= STATE[k]), `JSON step ${step}: ${e}`);
     }

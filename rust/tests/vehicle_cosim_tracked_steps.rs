@@ -120,9 +120,12 @@ fn replay_step(
     all: &[Row],
     step: usize,
     hits: &[Hit],
+    supplied: bool,
 ) {
-    let given: Vec<Hit> = hits.iter().filter(|h| !on_gear(h)).copied().collect();
-    assert!(node.vehicle.set_wheel_contacts(&given));
+    if supplied {
+        let given: Vec<Hit> = hits.iter().filter(|h| !on_gear(h)).copied().collect();
+        assert!(node.vehicle.set_wheel_contacts(&given));
+    }
     for (side, count) in SHOES.into_iter().enumerate() {
         for shoe in 0..count {
             let load = of(all, 'F', step).find(|r| r[1..3] == [side as f64, shoe as f64]);
@@ -158,23 +161,7 @@ fn replay(supplied: bool) {
     for step in (0..STEPS).chain([GUIDE]) {
         assert!(node.vehicle.set_state(&state(&all, step)));
         let hits: Vec<Hit> = of(&all, 'C', step).map(|r| hit(r)).collect();
-        let given: Vec<Hit> = hits.iter().filter(|h| !on_gear(h)).copied().collect();
-        if supplied {
-            assert!(node.vehicle.set_wheel_contacts(&given));
-        }
-        for (side, count) in SHOES.into_iter().enumerate() {
-            for shoe in 0..count {
-                let load = of(&all, 'F', step).find(|r| r[1..3] == [side as f64, shoe as f64]);
-                let load = load.map_or([Vec3::ZERO; 2], |r| [v3(&r[3..]), v3(&r[6..])]);
-                let force = TerrainForce {
-                    point: node.shoe_position(side, shoe),
-                    force: load[0],
-                    moment: load[1],
-                };
-                node.apply_shoe_force(side, shoe, &force);
-            }
-        }
-        node.advance(STEP).unwrap();
+        replay_step(&mut node, &all, step, &hits, supplied);
         let e = differences(&node.vehicle.state().unwrap(), &state(&all, step + 1));
         for (w, e) in worst.iter_mut().zip(e) {
             *w = w.max(e);
@@ -522,7 +509,7 @@ fn the_three_json_files_install_and_drive_the_compiled_vehicle() {
     for step in 0..4 {
         let hits = of(&all, 'C', step).map(|r| hit(r)).collect::<Vec<_>>();
         assert!(node.vehicle.set_state(&state(&all, step)));
-        replay_step(&mut node, &all, step, &hits);
+        replay_step(&mut node, &all, step, &hits, true);
         let e = differences(&node.vehicle.state().unwrap(), &state(&all, step + 1));
         println!("JSON step {step}: {e:?}");
         assert!(e.iter().zip(STATE).all(|(e, limit)| *e <= limit));
