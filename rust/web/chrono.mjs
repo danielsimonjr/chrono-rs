@@ -2975,6 +2975,10 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         ...loadApi(wasm, id, law => functionLaws?.handle(law)),
         // ChFunction objects of this world, as createFunctionLaw makes them, for setLoadModulation.
         functionLaws() { return (functionLaws ??= functionLawFactory(wasm)).laws; },
+        ...(standalone || coupled ? {
+            // Detected contacts and their composite materials before any user filters or edits.
+            contactCandidates() { return withCallbackContacts(this, contactCandidates); },
+        } : {}),
         ...(standalone ? {
             // World reaction on the first body, about its anchor, by joint insertion index.
             hydraulicJointReaction(handle) {
@@ -3087,8 +3091,6 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 onAddContact = callback;
             },
             getAddContactCallback: () => onAddContact,
-            // The contacts that the callback sees in the next step without filters, each with its `composite` before it.
-            contactCandidates() { return withCallbackContacts(this, contactCandidates); },
             stepFiltered(dt, options) { hooked(this, () => runFiltered(dt, options, false)); },
             ...stateApi,
             stepExplicit(...args) { return hooked(this, () => stateApi.stepExplicit(...args)); },
