@@ -87,3 +87,35 @@ for (const [sample, line] of samples.entries()) {
     assert.equal(path.writeOutput(sample), true);
     checkJoint(path.finishOutput(), sample, "path", row.slice(4));
 }
+
+// A spherical joint has three free rotations. Both markers still define output axes.
+const pivotWorld = await createSystem(wasm, [0, 0, 0]);
+pivotWorld.addBody({});
+pivotWorld.addBody({});
+const coords = initial.slice();
+pivotWorld.stateScatter(coords, v, 0);
+const pivotId = pivotWorld.addLockSpherical(0, 1, pivot);
+pivotWorld.setItemName({ kind: "joint", index: pivotId }, "pivot");
+const sphereText = await readFile(new URL("system-output-spherical.csv", import.meta.url), "utf8");
+const sphereTrace = sphereText.trimEnd().split("\n");
+assert.equal(sphereTrace.length, 9);
+for (const [sample, line] of sphereTrace.entries()) {
+    const row = line.split(",").map(Number);
+    assert.equal(row.length, 19);
+    assert.equal(row[0], sample);
+    if (sample === 1) coords[8] += 0.125;
+    if (sample === 4) {
+        coords.splice(3, 4, 0.5, -0.5, -0.5, -0.5);
+        coords.splice(10, 4, 0.5, 0.5, 0.5, 0.5);
+    }
+    pivotWorld.stateScatter(coords, v, sample * 0.125);
+    if (sample === 5) {
+        const checkpoint = pivotWorld.checkpoint();
+        pivotWorld.restore(checkpoint);
+        assert.deepEqual(pivotWorld.checkpoint(), checkpoint);
+    }
+    pivotWorld.stateScatterReactions(row.slice(1, 4));
+    pivotWorld.openOutput({ format: "ascii" });
+    assert.equal(pivotWorld.writeOutput(sample), true);
+    checkJoint(pivotWorld.finishOutput(), sample, "pivot", row.slice(4));
+}
