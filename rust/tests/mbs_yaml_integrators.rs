@@ -1,10 +1,10 @@
 //! ChParserMbsYAML::SetIntegrator on a lock and a torque-driven revolute joint (#554).
 use chrono_rs::{
     constrained_hht::JacobianUpdate,
-    mbs_yaml::{BuildError, Model, Part},
+    mbs_yaml::{BuildError, Model, MotorController, Part},
     timestepper::TimestepperKind,
 };
-use std::collections::BTreeMap;
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 const MODELS: &str = include_str!("mbs-yaml-kinds-models.yaml");
 const ARCHIVE: &str = include_str!("mbs-yaml-integrators-archive.csv");
@@ -19,12 +19,43 @@ const METHODS: [&str; 6] = [
     "HHT",
     "EULER_IMPLICIT",
 ];
-const CASES: [&str; 4] = [
+const CASES: [&str; 6] = [
     "joint_lock",
     "motor_rotation_force_constant",
     "motor_rotation_force_sine",
     "motor_linear_force_sine",
+    "motor_rotation_force_controller",
+    "motor_linear_force_controller",
 ];
+
+#[derive(Default)]
+struct Drive {
+    start: f64,
+    elapsed: f64,
+    calls: usize,
+    saved: (f64, f64, usize),
+    invalid: bool,
+}
+
+impl MotorController for Drive {
+    fn synchronize(&mut self, time: f64) {
+        self.saved = (self.start, self.elapsed, self.calls);
+        self.start = time;
+    }
+    fn advance(&mut self, step: f64) {
+        self.elapsed += step;
+        self.calls += 1;
+    }
+    fn actuation(&self) -> f64 {
+        if self.invalid {
+            return f64::NAN;
+        }
+        (if self.start < 0.002 { 0.25 } else { -0.3 }) + 30. * self.elapsed
+    }
+    fn rollback(&mut self) {
+        (self.start, self.elapsed, self.calls) = self.saved;
+    }
+}
 
 fn settings(s: usize, m: usize, r: usize) -> String {
     let (method, step, limit, modified, solver) = (
@@ -106,7 +137,7 @@ fn replay(reference: &str, legacy: bool) {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), if legacy { 208 } else { 600 });
+    assert_eq!(rows.len(), if legacy { 208 } else { 900 });
     let mut worst = [0f64; 4];
     let mut failures = 0;
     let mut index = 0;
@@ -125,6 +156,12 @@ fn replay(reference: &str, legacy: bool) {
                         model.set_legacy_psor_mass_factor(true);
                     }
                     check_integrator(&model, m);
+                    let drive = Rc::new(RefCell::new(Drive::default()));
+                    if c >= 4 {
+                        model
+                            .attach_motor_controller(drive.clone(), "m", 0)
+                            .unwrap();
+                    }
                     for step in 1..=(4 << r) {
                         let row = &rows[index];
                         index += 1;
@@ -140,11 +177,37 @@ fn replay(reference: &str, legacy: bool) {
                             assert_eq!(failure.name, *method);
                             assert_eq!(before, model.system().state_gather().unwrap());
                             assert_eq!(reactions, model.system().state_gather_reactions().unwrap());
+                            if c >= 4 {
+                                let d = drive.borrow();
+                                assert_eq!((d.calls, d.elapsed), (0, 0.));
+                                assert_eq!(model.command(model.motor("m").unwrap(), 0.), Some(0.));
+                            }
                             failures += 1;
                             break;
                         }
                         assert_eq!(row[4], step as f64);
+                        // Reject a bad command just before the reversal, then retry
+                        // against the original C++ row with the same controller.
+                        if c >= 4 && m > 0 && model.system().time() == 0.002 {
+                            let motor = model.motor("m").unwrap();
+                            let before = model.command(motor, 0.);
+                            drive.borrow_mut().invalid = true;
+                            model.try_step().unwrap_err();
+                            drive.borrow_mut().invalid = false;
+                            assert_eq!(model.system().time(), 0.002);
+                            assert_eq!(drive.borrow().elapsed, 0.002);
+                            assert_eq!(model.command(model.motor("m").unwrap(), 0.), before);
+                        }
+                        let start = model.system().time();
                         model.try_step().unwrap();
+                        if c >= 4 {
+                            let d = drive.borrow();
+                            assert_eq!((d.calls, d.start, d.elapsed), (step, start, row[5]));
+                            assert_eq!(
+                                model.command(model.motor("m").unwrap(), start),
+                                Some(d.actuation())
+                            );
+                        }
                         let system = model.system();
                         assert_eq!(system.time(), row[5]);
                         if let Some(it) = system.implicit_stepper() {
@@ -194,7 +257,7 @@ fn replay(reference: &str, legacy: bool) {
     }
     assert_eq!(
         (index, failures),
-        (rows.len(), if legacy { 16 } else { 24 })
+        (rows.len(), if legacy { 16 } else { 36 })
     );
     println!("pose, velocity, gap, multiplier errors {worst:?}");
 }
@@ -267,6 +330,8 @@ fn reject_invalid_settings_and_unsupported_models_by_method() {
     for case in [
         "bushing_lock",
         "motor_rotation_speed_revolute",
+        "motor_rotation_speed_controller",
+        "motor_linear_position_controller",
         "motor_rotation_force_polynomial",
     ] {
         let err = build(&settings(0, 3, 0), case, false).unwrap_err();

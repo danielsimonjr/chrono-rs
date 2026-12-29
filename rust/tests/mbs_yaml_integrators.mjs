@@ -1,7 +1,7 @@
 // Same controls, C++ histories and error bounds as mbs_yaml_integrators.rs (#554).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { parseMbsYaml } from "../web/chrono.mjs";
+import { createMbsYamlParser, parseMbsYaml } from "../web/chrono.mjs";
 
 const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -9,7 +9,8 @@ const read = path => readFile(new URL(path, import.meta.url), "utf8");
 const scene = "chrono-version: 11.0\ntype: MBS\nmodel: model\nsolver: solver\n" +
     "simulation:\n  end_time: 1\n  gravity: [0.5, -1, -9.81]\n";
 const [head, ...parts] = (await read("mbs-yaml-kinds-models.yaml")).split(/^# case /m);
-const cases = ["joint_lock", "motor_rotation_force_constant", "motor_rotation_force_sine", "motor_linear_force_sine"];
+const cases = ["joint_lock", "motor_rotation_force_constant", "motor_rotation_force_sine", "motor_linear_force_sine",
+    "motor_rotation_force_controller", "motor_linear_force_controller"];
 const methods = ["EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED", "HHT", "HHT", "EULER_IMPLICIT"];
 const settings = (s, m, r) => `chrono-version: 11.0
 contact_method: NSC
@@ -26,9 +27,23 @@ solver:
   type: ${s ? "PSOR" : "SPARSE_LU"}
   max_iterations: ${[100, 100, 15, 5][s]}${s >= 2 ? "\n  warm_start: true" : ""}
 `;
+const modelText = name => head + parts.find(p => p.startsWith(`${name}\n`)).slice(name.length + 1);
 function load(solver, name, compiledQuirks = true) {
-    const model = head + parts.find(p => p.startsWith(`${name}\n`)).slice(name.length + 1);
+    const model = modelText(name);
     return parseMbsYaml(source, scene, { model, solver }, { compiledQuirks });
+}
+
+class Drive {
+    start = 0;
+    elapsed = 0;
+    calls = 0;
+    synchronize(time) {
+        this.saved = [this.start, this.elapsed, this.calls];
+        this.start = time;
+    }
+    advance(dt) { this.elapsed += dt; ++this.calls; }
+    getActuation() { return this.invalid ? NaN : (this.start < 0.002 ? 0.25 : -0.3) + 30 * this.elapsed; }
+    rollback() { [this.start, this.elapsed, this.calls] = this.saved; }
 }
 
 function checkMethod(sim, m) {
@@ -59,10 +74,20 @@ async function replay(rows, legacy) {
             const sim = await load(settings(s, m, r), name);
             if (legacy) sim.setLegacyPsorMassFactor(true);
             checkMethod(sim, m);
+            const drive = new Drive();
+            let attached;
+            if (c >= 4) {
+                attached = await createMbsYamlParser(source, { model: modelText(name), solver: settings(s, m, r),
+                    simulation: scene.slice(scene.indexOf("simulation:")) }, { compiledQuirks: true });
+                attached.populate();
+                attached.attachMotorController(drive, "m", 0);
+            }
             for (let step = 1; step <= (4 << r); ++step) {
                 const row = rows[index++];
                 assert.equal(row.length, 48);
                 assert.deepEqual(row.slice(0, 4), [s, m, c, r]);
+                const start = sim.state().time;
+                if (attached) sim.setActuation("m", (start < 0.002 ? 0.25 : -0.3) + 30 * (start + (r ? 5e-4 : 1e-3)));
                 if (row[4] < 0) {
                     assert.ok(s === 3 || m === 5 || (legacy && s === 1 && (m === 3 || m === 4)));
                     assert.equal(row[4], m === 4 ? -1 : -2);
@@ -70,12 +95,33 @@ async function replay(rows, legacy) {
                     assert.throws(() => sim.step(), new RegExp(method));
                     assert.deepEqual(sim.state(), state);
                     assert.deepEqual(sim.constraintState(), constraints);
+                    if (attached) {
+                        const before = attached.state();
+                        assert.throws(() => attached.step(), RangeError);
+                        assert.deepEqual(attached.state(), before);
+                        assert.deepEqual([drive.calls, drive.elapsed], [0, 0]);
+                    }
                     ++failures;
                     break;
                 }
                 assert.equal(row[4], step);
                 const state = sim.step();
                 assert.equal(state.time, row[5]);
+                if (attached) {
+                    if (m > 0 && start === 0.002) {
+                        const before = attached.state();
+                        drive.invalid = true;
+                        assert.throws(() => attached.step(), RangeError);
+                        drive.invalid = false;
+                        assert.equal(drive.elapsed, start);
+                        assert.deepEqual(attached.state(), before);
+                    }
+                    const result = attached.step();
+                    assert.deepEqual([drive.calls, drive.start, drive.elapsed], [step, start, row[5]]);
+                    assert.equal(result.time, state.time);
+                    for (const [b, body] of result.bodies.entries())
+                        for (const field of Object.keys(body)) assert.deepEqual(body[field], state.bodies[b][field]);
+                }
                 if (m) assert.deepEqual(sim.integrator().counts, { iterations: row[6], setups: row[7], solves: row[8] });
                 const check = (group, value, col) => {
                     const err = Math.abs(value - row[col]);
@@ -92,8 +138,28 @@ async function replay(rows, legacy) {
                 reactions.forEach((x, i) => check(3, x, 42 + i));
             }
         }
-    assert.deepEqual([index, failures], legacy ? [208, 16] : [600, 24]);
+    assert.deepEqual([index, failures], legacy ? [208, 16] : [900, 36]);
     assert.equal(rows.length, index);
+}
+
+// One faulty rollback cannot strand an earlier controller in a trial step.
+{
+    const parser = await createMbsYamlParser(source, { model: modelText(cases[4]), solver: settings(0, 1, 0),
+        simulation: scene.slice(scene.indexOf("simulation:")) });
+    parser.populate({}, "a_");
+    parser.populate({}, "b_");
+    assert.deepEqual(Object.keys(parser.info()), ["hasModelData", "hasSolverData", "numInstances", "contactMethod",
+        "gravity", "time", "timeStep", "firstBodies"]);
+    const first = new Drive(), second = new Drive(), failure = new Error("rollback");
+    second.invalid = true;
+    second.rollback = () => { throw failure; };
+    parser.attachMotorController(first, "m", 0);
+    parser.attachMotorController(second, "m", 1);
+    const before = parser.state();
+    assert.throws(() => parser.step(), e => e instanceof AggregateError &&
+        e.errors[0] instanceof RangeError && e.errors[1] === failure);
+    assert.deepEqual(parser.state(), before);
+    assert.deepEqual([first.calls, first.elapsed], [0, 0]);
 }
 
 // A substituted linearized step must fail each nonlinear method's position bound.
@@ -118,6 +184,6 @@ for (const m of [1, 3]) for (const [from, to] of [
     ["iterations: 16", "iterations: 100001"], ["PSOR", "APGD"], ["PSOR", "APGD\n  warm_start: true"],
 ]) await assert.rejects(load(settings(1, m, 0).replace(from, to), cases[0], false), new RegExp(methods[m]));
 await assert.rejects(load(settings(2, 3, 0), cases[0], false), /HHT/);
-for (const name of ["bushing_lock", "motor_rotation_speed_revolute", "motor_rotation_force_polynomial"])
+for (const name of ["bushing_lock", "motor_rotation_speed_revolute", "motor_rotation_speed_controller", "motor_linear_position_controller", "motor_rotation_force_polynomial"])
     await assert.rejects(load(settings(0, 3, 0), name, false), /HHT/);
 console.log("MBS YAML integrators, pose, velocity, gap, multiplier errors", worst);
