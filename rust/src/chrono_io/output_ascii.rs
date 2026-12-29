@@ -98,6 +98,12 @@ fn frame_text(time: f64, sets: &[&Components], channels: &[Channel]) -> String {
         let _ = writeln!(s, "  REF vel:   {}  |  {}", v3(r.lin_vel), v3(r.ang_vel));
         let _ = writeln!(s, "  REF acc:   {}  |  {}", v3(r.lin_acc), v3(r.ang_acc));
     }
+    for x in sets.iter().flat_map(|c| &c.markers) {
+        let _ = writeln!(s, "Marker {} '{}'", x.id, x.name);
+        let _ = writeln!(s, "  POS: {}", v3(x.pos));
+        let _ = writeln!(s, "  VEL: {}", v3(x.vel));
+        let _ = writeln!(s, "  ACC: {}", v3(x.acc));
+    }
     for x in sets.iter().flat_map(|c| &c.shafts) {
         let _ = writeln!(s, "Shaft {} '{}'", x.id, x.name);
         let _ = writeln!(

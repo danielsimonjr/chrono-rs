@@ -80,6 +80,7 @@ void ChOutput::Write(int frame, double time, const std::vector<const ChAssembly:
                 (this->*method)(all);
             };
             write(&ChAssembly::Components::bodies, &ChOutput::WriteBodies);
+            write(&ChAssembly::Components::markers, &ChOutput::WriteMarkers);
             write(&ChAssembly::Components::shafts, &ChOutput::WriteShafts);
             write(&ChAssembly::Components::joints, &ChOutput::WriteJoints);
             write(&ChAssembly::Components::couples, &ChOutput::WriteCouples);

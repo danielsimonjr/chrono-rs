@@ -32778,6 +32778,7 @@ export async function readHdf5(source, bytes, path, { kind = "dataset", compiled
 // Open a ChOutputASCII (format "ascii") or ChOutputHDF5 ("hdf5") database in mode "frames"
 // or "series". write(frame, time, sets, channels) takes component sets such as
 // { bodies: [{ id, name, com: [19], ref: [19] }], shafts: [{ id, name, values: [4] }],
+// markers: [{ id, name, values: [9] }] (FRAMES only, absolute position, velocity and acceleration XYZ),
 // joints: [{ id, name, values: [12], violations }], couples: [{ id, name, shafts: [2], values: [5] }],
 // bushings: [{ id, name, values: [6] }], tsdas: [{ id, name, values: [9] }],
 // rsdas: [{ id, name, values: [3] }], linMotors / rotMotors: [{ id, name, values: [3] }],

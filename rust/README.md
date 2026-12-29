@@ -1972,8 +1972,19 @@ Separate categories can reuse names. Start a new database for a different series
 `bash src/tests/rust/output-hdf5.sh BUILD OUT --live WASM` with a shared HDF5
 build and a compiled Wasm module to compare the current outputs using h5diff
 and h5py. In JavaScript use
-`createOutput(source, { format, mode })`, then `write` and `finish`. The
-`exchange-output` tables (two meshes, one unnamed, an unsupported node left
+`createOutput(source, { format, mode })`, then `write` and `finish`.
+
+FRAMES accepts explicitly selected markers in each component set. In Rust,
+use `chrono_io::output::MarkerState` with `id`, `name`, and three `Vec3`
+fields named `pos`, `vel`, and `acc`. To migrate, add `markers: Vec::new()`
+to exhaustive `chrono_io::output::Components` literals. Literals ending in
+`..Default::default()` need no changes. JavaScript accepts
+`markers: [{ id, name, values: [x,y,z,xd,yd,zd,xdd,ydd,zdd] }]`.
+These are absolute position, velocity and acceleration in SI units.
+HDF5 writes one ordered `Markers` dataset per frame with markers. SERIES
+and automatic system output do not collect markers.
+
+The `exchange-output` tables (two meshes, one unnamed, an unsupported node left
 out, `-0` reactions, three frames) replay through the same writer, byte for
 byte. One write holds at most 16384 component sets, components, nodes and
 channels and 65536 violations, the `SERIES` buffers at most 2^20 numbers, a

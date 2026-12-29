@@ -120,6 +120,17 @@ fn components(set: &Value) -> Option<Components> {
                 reference: kin(&nums(v.get("ref"), 19)?),
             })
         })?,
+        markers: list(set, "markers", |v| {
+            let (id, name) = head(v)?;
+            let a = nums(v.get("values"), 9)?;
+            Some(MarkerState {
+                id,
+                name,
+                pos: v3(&a),
+                vel: v3(&a[3..]),
+                acc: v3(&a[6..]),
+            })
+        })?,
         shafts: list(set, "shafts", |v| {
             let (id, name) = head(v)?;
             let a = nums(v.get("values"), 4)?;

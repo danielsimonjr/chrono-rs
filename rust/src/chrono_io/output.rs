@@ -112,6 +112,16 @@ pub struct BodyState {
     pub reference: FrameState,
 }
 
+/// `ChMarker`: absolute position, velocity and acceleration in FRAMES output.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MarkerState {
+    pub id: i32,
+    pub name: String,
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub acc: Vec3,
+}
+
 /// `ChShaft`: angle or position, its derivatives and the applied load.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShaftState {
@@ -262,6 +272,7 @@ pub fn mesh_output_name(name: &str, identifier: i32) -> String {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Components {
     pub bodies: Vec<BodyState>,
+    pub markers: Vec<MarkerState>,
     pub shafts: Vec<ShaftState>,
     pub joints: Vec<JointState>,
     pub couples: Vec<CoupleState>,
@@ -403,6 +414,7 @@ pub(crate) fn check_size(sets: &[&Components], channels: &[Channel]) -> Result<(
             .iter()
             .map(|c| {
                 c.bodies.len()
+                    + c.markers.len()
                     + c.shafts.len()
                     + c.joints.len()
                     + c.couples.len()

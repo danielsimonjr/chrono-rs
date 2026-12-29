@@ -214,3 +214,25 @@ await assert.rejects(createOutput(module, { format: "csv" }), RangeError);
     assert.equal(db.write(1, 1, identified, channels), true);
     assert.ok(db.finish().length > 0);
 }
+
+// Reproduce the C++ marker frames, including multiple sets with an empty set
+// in the middle. The native reader also checks the HDF5 compound layout.
+{
+    const rows = (await text("output-markers.csv")).trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(rows.length, 3);
+    const marker = (r, name) => ({ id: r[1], name, values: r.slice(2) });
+    const front = marker(rows[0], "front"), rear = marker(rows[1], "rear");
+    const first = { markers: [front] }, second = { markers: [rear] };
+    for (const format of ["ascii", "hdf5"]) {
+        const db = await createOutput(module, { format, mode: "frames" });
+        assert.equal(db.write(0, 0, [{}]), true);
+        assert.equal(db.write(1, 0.125, [{ markers: [{ ...front, values: front.values.slice(1) }] }]), false);
+        assert.equal(db.write(1, 0.125, [{ markers: Array(16384).fill(front) }]), false);
+        assert.equal(db.write(1, 0.125, [first]), true);
+        assert.equal(db.write(2, 0.25, [second, {}, first]), true);
+        if (format === "ascii")
+            assert.equal(db.finish(), await text("output-markers.FRAMES.txt"));
+        else
+            assert.deepEqual(db.finish(), await bytes("output-markers.FRAMES.h5"));
+    }
+}
