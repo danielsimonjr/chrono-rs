@@ -90,3 +90,14 @@ const ancf = await data("M113/vehicle/M113_Vehicle_BandANCF.json");
 const flexible = await catalog(ancf);
 assert.throws(() => smooth.addTrackedVehicle(ancf, flexible), RangeError);
 assert.equal(smooth.addTrackedVehicle(single, parts).chassis, 0);
+
+// A system using the linear spring-damper law has neither NSC nor SMC.
+const coarse = await createShaftCoupledSystem(module);
+coarse.world.setJointSolver("psor");
+const shoe = "M113/track_shoe/M113_TrackShoeBandANCF.json";
+flexible[shoe] = flexible[shoe].replace('"Number Elements Length": 3', '"Number Elements Length": 1')
+    .replace('"Number Elements Width": 4', '"Number Elements Width": 1');
+coarse.world.setNsc(null);
+assert.throws(() => coarse.addTrackedVehicle(ancf, flexible), RangeError);
+coarse.world.setNsc();
+assert.equal(coarse.addTrackedVehicle(ancf, flexible).chassis, 0);

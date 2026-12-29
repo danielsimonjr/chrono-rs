@@ -937,7 +937,7 @@ impl InstalledTracked {
             let web = shoe.ancf().ok_or(TrackedModelError::Invalid)?;
             if !placement.create_track
                 || placement.speed != 0.
-                || systems.0.smc().is_some()
+                || systems.0.nsc().is_none()
                 || systems.0.joint_solver != Solver::Psor
                 || web.element != AncfElementType::Ancf4
                 || web.elements != [1, 1]
