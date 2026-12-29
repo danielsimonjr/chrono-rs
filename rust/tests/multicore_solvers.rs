@@ -696,9 +696,8 @@ fn apgdref_returns_ones_without_iterations() {
 fn test_objective_exits_on_the_objective() {
     // N = 2, r = 1: the first iterate of each solver has a negative
     // objective, so a tolerance of 0 ends the solve at iteration 0. APGDREF
-    // and SPGQP test the residual only, as compiled. (MINRES and CG ignore
-    // the setting too; MINRES divides by the zero residual of its exact
-    // first iterate on the next iteration.)
+    // and SPGQP test the residual only, as compiled. MINRES and CG ignore
+    // the objective setting too.
     let p = SchurProblem::new(
         Mode::Normal,
         &[[0.; 4]],
@@ -733,43 +732,75 @@ fn test_objective_exits_on_the_objective() {
 }
 
 #[test]
-fn minres_after_an_exact_iterate_is_rejected() {
-    // N = 2, r = 1: the first MINRES iterate is exact (beta = 0). With a
-    // tolerance of 0 the compiled loop goes on and divides by beta, which
-    // gives NaN; the port returns None and keeps the impulses.
-    let p = SchurProblem::new(
-        Mode::Normal,
-        &[[0.; 4]],
-        2,
-        &[(0, 0, 1.), (0, 1, -1.)],
-        &[(0, 0, 1.), (1, 0, -1.)],
-        &[0.],
-    )
-    .unwrap();
-    let mut gamma = [0.];
-    let one = p
-        .solve(
-            SolverType::MinRes,
+fn minres_verifies_the_solution_before_reporting_convergence() {
+    for a in [1., 1e200, 1e-200, 2., 107., 0.] {
+        let p = SchurProblem::new(
             Mode::Normal,
+            &[[0.; 4]],
             1,
-            &[1.],
-            &mut gamma,
-            &settings(0.),
+            &[(0, 0, 1.)],
+            &[(0, 0, a)],
+            &[0.],
         )
         .unwrap();
-    assert_eq!((gamma, one.residual), ([0.5], 0.));
-    let mut gamma = [0.];
-    assert!(p
-        .solve(
-            SolverType::MinRes,
-            Mode::Normal,
-            2,
-            &[1.],
-            &mut gamma,
-            &settings(0.)
-        )
-        .is_none());
-    assert_eq!(gamma, [0.]);
+        let mut gamma = [0.];
+        // An exact solution terminates even with a zero tolerance.
+        let tol = if a == 2. || a == 107. { 0. } else { TOL };
+        let out = p
+            .solve(
+                SolverType::MinRes,
+                Mode::Normal,
+                5,
+                &[1.],
+                &mut gamma,
+                &settings(tol),
+            )
+            .unwrap();
+        let actual = (1. - a * gamma[0]).abs();
+        assert!(gamma[0].is_finite());
+        assert!((out.residual - actual).abs() <= TOL);
+        assert_eq!(out.maxd_hist, [out.residual]);
+        assert_eq!(out.performed, 1);
+        if a == 0. {
+            assert_eq!((out.iterations, gamma, actual), (5, [0.], 1.));
+        } else if a == 107. {
+            // The rotation reports zero, but the direct residual is nonzero.
+            assert_eq!((out.iterations, out.residual), (5, actual));
+            assert!(actual > 0.);
+        } else {
+            assert_eq!(out.iterations, 0);
+            assert!(actual <= tol);
+        }
+    }
+}
+
+#[test]
+fn minres_stabilization_retains_finite_multipliers_on_breakdown() {
+    // Two identical rows. Opposing targets lie entirely in the nullspace.
+    let p = SchurProblem::with_bilaterals(
+        Mode::Normal,
+        &[],
+        2,
+        1,
+        &[(0, 0, 1.), (1, 0, 1.)],
+        &[(0, 0, 1.), (0, 1, 1.)],
+        &[0., 0.],
+    )
+    .unwrap();
+    for initial in [0., 2.] {
+        let mut gamma = [initial, -initial];
+        let out = p
+            .stabilize(5, &[1., -1.], &mut gamma, &settings(TOL))
+            .unwrap();
+        assert_eq!(gamma, [initial, -initial]);
+        assert_eq!((out.iterations, out.performed, out.residual), (5, 1, 1.));
+        assert_eq!(out.maxd_hist, [1.]);
+        let solved = p
+            .stabilize(5, &[1., 1.], &mut gamma, &settings(TOL))
+            .unwrap();
+        assert!(solved.residual < TOL);
+        assert!((gamma[0] + gamma[1] - 1.).abs() < TOL);
+    }
 }
 
 #[test]

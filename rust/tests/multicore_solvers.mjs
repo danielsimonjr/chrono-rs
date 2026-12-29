@@ -47,6 +47,36 @@ for (const p of problems) {
     }
 }
 assert.equal(runs, 72);
+
+// The same scalar and duplicate-row Schur systems as utest_MCORE_minres.
+for (const a of [1, 1e200, 1e-200, 2, 107, 0]) {
+    const tolSpeed = a === 2 || a === 107 ? 0 : TOL;
+    const out = await solveMulticoreContacts(wasm, {
+        solver: "minres", mode: "normal", iterations: 5, tolSpeed, dof: 1,
+        contacts: [[0,0,0,0]], dt: [[0,0,1]], mInvD: [[0,0,a]], e: [0], r: [1],
+    });
+    const actual = Math.abs(1 - a*out.gamma[0]);
+    assert.ok(Number.isFinite(out.gamma[0]) && Math.abs(out.residual - actual) <= TOL);
+    assert.deepEqual([...out.maxdHist], [out.residual]);
+    assert.equal(out.iterations, a === 0 || a === 107 ? 5 : 0);
+    if (a === 0) assert.equal(out.gamma[0], 0);
+    else if (a === 107) assert.ok(actual > 0 && out.residual === actual);
+    else assert.ok(actual <= tolSpeed);
+}
+for (const initial of [0, 2]) {
+    const p = {
+        solver: "minres", mode: "normal", iterations: 5, tolSpeed: TOL, dof: 1,
+        contacts: [[0,0,0,0],[0,0,0,0]], dt: [[0,0,1],[1,0,1]], mInvD: [[0,0,1],[0,1,1]],
+        e: [0,0], gamma: [initial,-initial],
+    };
+    const failed = await solveMulticoreContacts(wasm, { ...p, r: [1,-1] });
+    assert.deepEqual([...failed.gamma], p.gamma);
+    assert.deepEqual([failed.iterations, failed.performed, failed.residual], [5,1,1]);
+    assert.deepEqual([...failed.maxdHist], [1]);
+    const solved = await solveMulticoreContacts(wasm, { ...p, r: [1,1] });
+    assert.ok(solved.residual < TOL && Math.abs(solved.gamma[0] + solved.gamma[1] - 1) < TOL);
+}
+
 // Stages below the layout from a start of 0.01: SetR, sub-block products.
 for (const row of rows.filter(r => r[0] === 10)) {
     const p = problems[row[1]];

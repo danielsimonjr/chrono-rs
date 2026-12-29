@@ -952,12 +952,15 @@ impl SchurProblem {
         let mut op = BilateralBlock {
             rows: SchurRows::block(self, first, nb),
         };
-        let mut x = gamma[first..].to_vec();
-        let out = minres(&mut op, max_iter, &r_full[first..], &mut x, settings);
+        // Match gamma.segment(num_unilaterals, num_bilaterals). Particle
+        // rows follow the bilateral block and belong to the main solve.
+        let block = first..first + nb;
+        let mut x = gamma[block.clone()].to_vec();
+        let out = minres(&mut op, max_iter, &r_full[block.clone()], &mut x, settings);
         if !x.iter().all(|v| v.is_finite()) {
             return None;
         }
-        gamma[first..].copy_from_slice(&x);
+        gamma[block].copy_from_slice(&x);
         Some(out)
     }
 
@@ -1863,6 +1866,30 @@ fn cg(op: &mut impl Operator, max_iter: usize, b: &[f64], x: &mut [f64]) -> Outc
     out
 }
 
+// Keep the ordinary reduction order for well-scaled systems. When the
+// sum of squares is outside the normal range, scale before squaring.
+fn minres_norm(x: &[f64]) -> f64 {
+    let squared = dot(x, x);
+    if squared.is_normal() {
+        return squared.sqrt();
+    }
+    x.iter().fold(0., |h, &v| crate::math::hypot(h, v))
+}
+
+fn minres_residual(
+    op: &mut impl Operator,
+    x: &[f64],
+    b: &[f64],
+    work: &mut [f64],
+    norm_r0: f64,
+) -> f64 {
+    op.product(x, work);
+    for (r, &rhs) in work.iter_mut().zip(b) {
+        *r = rhs - *r;
+    }
+    minres_norm(work) / norm_r0
+}
+
 /// ChSolverMulticoreMinRes::Solve: unprojected MINRES with the relative
 /// residual as the exit test.
 fn minres(
@@ -1882,7 +1909,7 @@ fn minres(
     for i in 0..size {
         v_hat[i] = mb[i] - v_hat[i];
     }
-    let mut beta = norm(&v_hat);
+    let mut beta = minres_norm(&v_hat);
     let mut w = vec![0.; size];
     let mut w_old = w.clone();
     let mut w_oold;
@@ -1893,14 +1920,26 @@ fn minres(
     let mut norm_rmr = beta;
     let norm_r0 = beta;
     let (mut c, mut c_old, mut s_old, mut s) = (1_f64, 1_f64, 0_f64, 0_f64);
-    if beta == 0. || norm_rmr / norm_r0 < s_.tol_speed {
+    if beta == 0. {
         return out;
     }
+    out.residual = 1.;
+    if out.residual < s_.tol_speed {
+        return out;
+    }
+    let mut candidate = vec![0.; size];
     let mut current = 0;
     while current < max_iter {
+        if !beta.is_finite() {
+            break;
+        }
         v_old = v.clone();
         for i in 0..size {
-            v[i] = 1. / beta * v_hat[i];
+            v[i] = if beta < f64::MIN_POSITIVE {
+                v_hat[i] / beta
+            } else {
+                1. / beta * v_hat[i]
+            };
         }
         op.product(&v, &mut av);
         let alpha = dot(&v, &av);
@@ -1909,13 +1948,25 @@ fn minres(
             v_hat[i] -= beta * v_old[i];
         }
         let beta_old = beta;
-        beta = norm(&v_hat);
+        beta = minres_norm(&v_hat);
         let c_oold = c_old;
         c_old = c;
         let s_oold = s_old;
         s_old = s;
         let r1_hat = c_old * alpha - c_oold * s_old * beta_old;
-        let r1 = 1. / (r1_hat * r1_hat + beta * beta).sqrt();
+        let scale = r1_hat.abs().max(beta);
+        let pivot = if scale >= f64::MIN_POSITIVE.sqrt() && scale < (f64::MAX / 2.).sqrt() {
+            (r1_hat * r1_hat + beta * beta).sqrt()
+        } else {
+            crate::math::hypot(r1_hat, beta)
+        };
+        if !pivot.is_finite() || pivot == 0. {
+            break;
+        }
+        let r1 = 1. / pivot;
+        if !r1.is_finite() {
+            break;
+        }
         let r2 = s_old * alpha + c_oold * c_old * beta_old;
         let r3 = s_oold * beta_old;
         c = r1_hat * r1;
@@ -1925,20 +1976,46 @@ fn minres(
             w[i] = v[i] - r3 * w_oold[i];
             w[i] -= r2 * w_old[i];
             w[i] *= r1;
-            x[i] += c * eta * w[i];
+            candidate[i] = x[i] + c * eta * w[i];
+        }
+        if !candidate.iter().all(|v| v.is_finite()) {
+            break;
         }
         norm_rmr *= s.abs();
         eta *= -s;
         out.residual = norm_rmr / norm_r0;
-        out.maxd_hist.push(out.residual);
-        out.maxdeltalambda_hist.push(0.);
-        out.performed += 1;
-        if out.residual < s_.tol_speed {
+        // Verify a predicted success before exposing the new multipliers.
+        if out.residual < s_.tol_speed || out.residual == 0. || beta == 0. {
+            let actual = minres_residual(op, &candidate, mb, &mut av, norm_r0);
+            if !actual.is_finite() {
+                break;
+            }
+            if actual == 0. || actual < s_.tol_speed {
+                if out.residual == 0. || actual == 0. {
+                    out.residual = actual;
+                }
+                x.copy_from_slice(&candidate);
+                out.end_iteration(out.residual, 0., s_);
+                out.iterations = current;
+                return out;
+            }
+            out.residual = actual;
+        }
+        x.copy_from_slice(&candidate);
+        if beta == 0. {
             break;
         }
+        out.end_iteration(out.residual, 0., s_);
         current += 1;
     }
-    out.iterations = current;
+    if current < max_iter {
+        // A breakdown returns the limit and the residual of the last
+        // finite iterate, even when no update could be committed.
+        let actual = minres_residual(op, x, mb, &mut av, norm_r0);
+        out.residual = if actual.is_finite() { actual } else { f64::MAX };
+        out.end_iteration(out.residual, 0., s_);
+    }
+    out.iterations = max_iter;
     out
 }
 

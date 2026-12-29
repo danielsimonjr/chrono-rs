@@ -3742,6 +3742,11 @@ ChSystemMulticoreNSC step in the NORMAL, SLIDING and SPINNING layouts (72
 solves, with the residual histories and the early exits at step × tolerance)
 and at the stages below the layout from a nonzero start (24 solves),
 and native and Wasm results match bit for bit under a declared bound of 1e-12.
+MINRES verifies convergence with the direct residual relative to the
+starting residual. An exact solution terminates even at zero tolerance.
+If a rotation breaks down, the solver retains the last finite impulses,
+returns the iteration limit and records the direct relative residual.
+The history length counts the actual attempts, including the failed rotation.
 The sliding APGD scenes call the same APGD, and the sphere step the same Jacobi. The compiled quirks are kept and
 documented: the APGD and APGDREF step estimates read a product that cleared
 its own input (L = 1), the Armijo test of BB never backtracks below 10e29,
