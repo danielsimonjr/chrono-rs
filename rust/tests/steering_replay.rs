@@ -104,7 +104,7 @@ fn stand(family: &str, text: &str) -> Option<Stand> {
     let frame = mount_frame();
     let mut line = None;
     let (bodies, actuator) = match family {
-        "shafts" | "shafts-stale" => {
+        "shafts" | "shafts-stale" | "shafts-legacy" | "shafts-legacy-stale" => {
             let (arm, column) = pitman_arm_shafts(text == "rigid")?;
             let (mut train, mut couplings) = (Train::default(), Couplings::default());
             let systems = (&mut world, &mut train, &mut couplings);
@@ -137,6 +137,7 @@ fn stand(family: &str, text: &str) -> Option<Stand> {
         }
         "rotary" => {
             let arm = RotarySpec::from_json(text)?.install(&mut world, chassis, frame)?;
+            assert_eq!(arm.hinge + 1, arm.actuator);
             update_after_command(&mut world, arm.actuator);
             (vec![arm.link], arm.actuator)
         }
@@ -148,9 +149,9 @@ fn stand(family: &str, text: &str) -> Option<Stand> {
         .iter()
         .map(|&id| world.bodies()[id].orientation.conjugate() * chrono)
         .collect();
-    if let Some(l) = &mut line {
-        // ChPitmanArmShafts gives ChShaftBodyRotation the hinge axis in world coordinates, but the class reads it in the axes
-        // of the body. On this chassis the two are 4.05 degrees apart. The replay uses the axis of Chrono.
+    if family.starts_with("shafts-legacy") {
+        // Before #648 C++ passed a world-space axis into a local constraint.
+        let l = line.as_mut()?;
         let axis = offsets[1].rotate(chrono.rotate(Vec3::Z));
         let id = l.column.coupling;
         assert!(l.couplings.set_shaft_direction(id, axis, &world, &l.train));
@@ -398,6 +399,12 @@ fn compare_samples(
 
 fn replay(family: &str, csv: &str, files: &[&str]) {
     let table = rows(csv);
+    if matches!(family, "shafts" | "shafts-stale") {
+        for row in table.iter().filter(|r| r[1] == 5.) {
+            // Fixed chassis: shaft A must track the local Z spin of the arm.
+            assert!((row[42] - row.last().unwrap()).abs() < 1e-9);
+        }
+    }
     let mut worst = Worst::default();
     assert_eq!(table.last().unwrap()[0] as usize + 1, files.len());
     for (index, file) in files.iter().enumerate() {
@@ -509,4 +516,19 @@ fn wrong_templates_bad_mounts_and_bad_commands_are_rejected_without_a_change() {
     assert_eq!(before, s.world.checkpoint().unwrap());
     // A steering input outside the range leaves the commanded state alone.
     assert_eq!(steering_state(&s.world, s.actuator).unwrap().input, 0.);
+}
+
+#[test]
+fn steering_column_before_648() {
+    let files = &["rigid", "compliant"];
+    replay(
+        "shafts-legacy",
+        include_str!("steering-shafts-legacy.csv"),
+        files,
+    );
+    replay(
+        "shafts-legacy-stale",
+        include_str!("steering-shafts-legacy-stale.csv"),
+        files,
+    );
 }

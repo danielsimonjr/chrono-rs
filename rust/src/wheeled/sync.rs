@@ -563,7 +563,10 @@ impl WheeledVehicle {
         }
         let mut scene = world.clone();
         self.steerings()
-            .all(|s| set_steering(&mut scene, s.actuator(), inputs.steering))
+            .all(|s| match s {
+                Steering::Column(column) => column.set_steering(&mut shafts, inputs.steering),
+                _ => set_steering(&mut scene, s.actuator(), inputs.steering),
+            })
             .then_some(())?;
         self.command_brakes(
             &mut scene,

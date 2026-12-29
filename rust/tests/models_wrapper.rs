@@ -559,3 +559,82 @@ fn tierod_bodies_replace_the_distance_constraints() {
         assert!(!other.use_tierod_bodies(true) && other == before, "{name}");
     }
 }
+
+/// The compiled HMMWV_Full with PITMAN_ARM_SHAFTS, sprung by default and
+/// then rigid. A fixed chassis isolates the column from road contacts.
+#[test]
+fn steering_column() {
+    use chrono_rs::wheeled::Steering;
+    let mut other = VehicleModel::new("HMMWV_Reduced").unwrap();
+    assert!(!other.set_rigid_steering_column(true));
+    let mut plain = VehicleModel::new("HMMWV_Full").unwrap();
+    plain.set_tire_type(TireKind::TMeasy);
+    assert!(plain.set_rigid_steering_column(true));
+    assert!(matches!(
+        plain.initialize().unwrap().vehicle.car.steering,
+        Steering::Pitman(_)
+    ));
+    for (legacy, table) in [
+        (false, include_str!("models-wrapper-column.csv")),
+        (true, include_str!("models-wrapper-column-legacy.csv")),
+    ] {
+        for rigid in [false, true] {
+            let mut model = VehicleModel::new("HMMWV_Full").unwrap();
+            model.set_compiled_quirks(legacy);
+            model.set_tire_type(TireKind::TMeasy);
+            model.set_chassis_fixed(true);
+            model.set_steering_type(SteeringKind::PitmanArmShafts);
+            if rigid {
+                assert!(model.set_rigid_steering_column(true));
+            }
+            assert!(model.set_init_position(Frame::new(Vec3::new(0., 0., 1.), Quat::IDENTITY)));
+            let mut m = model.initialize().unwrap();
+            let mut settings = m.world.bb_contact_settings();
+            m.world
+                .set_compiled_quirks(chrono_rs::physics::CompiledQuirks {
+                    revolute_spherical_jacobian: true,
+                    ..Default::default()
+                });
+            settings.max_iterations = 2000;
+            assert!(m.world.set_bb_contact_settings(settings));
+            let Steering::Column(p) = m.vehicle.car.steering else {
+                panic!()
+            };
+            assert_eq!(
+                m.vehicle
+                    .car
+                    .steering
+                    .constraint_violations(&m.world)
+                    .unwrap()
+                    .len(),
+                3
+            );
+            let rows = table.lines().skip(if rigid { 6 } else { 0 }).take(6);
+            let mut count = 0;
+            for line in rows {
+                let r: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
+                count += 1;
+                assert_eq!(r[0], f64::from(u8::from(rigid)));
+                assert_eq!(r[1], f64::from(count));
+                let mut d = DriverCommands::default();
+                assert!(d.set_steering(r[1] * 1e-4));
+                m.synchronize(&d).unwrap();
+                m.advance(1e-3).unwrap();
+                let command = m.train.driven_motor_state(p.motor).unwrap().command[0];
+                assert!((command - r[2]).abs() < 1e-14);
+                for (i, id) in p.shafts.iter().enumerate() {
+                    let s = &m.train.shafts[*id];
+                    assert!(
+                        (s.angle - r[3 + i]).abs() < 5e-8,
+                        "angle {rigid} {count} {i}"
+                    );
+                    assert!(
+                        (s.speed - r[7 + i]).abs() < 5e-5,
+                        "speed {rigid} {count} {i}"
+                    );
+                }
+            }
+            assert_eq!(count, 6);
+        }
+    }
+}

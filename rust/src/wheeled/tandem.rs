@@ -103,7 +103,24 @@ impl MultiAxleSpec {
         speed: f64,
         spin: &[f64],
     ) -> Option<MultiAxleVehicle> {
-        self.assemble(
+        let mut trial = (world.clone(), train.clone(), couplings.clone());
+        let car =
+            self.install_on_trial(&mut trial.0, &mut trial.1, &mut trial.2, frame, speed, spin)?;
+        (*world, *train, *couplings) = trial;
+        Some(car)
+    }
+
+    /// The caller discards all three trial systems on failure.
+    pub(crate) fn install_on_trial(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        couplings: &mut Couplings,
+        frame: Frame,
+        speed: f64,
+        spin: &[f64],
+    ) -> Option<MultiAxleVehicle> {
+        self.assemble_on_trial(
             (world, train, couplings),
             frame,
             speed,
@@ -183,45 +200,62 @@ impl<D> MultiAxleDefinition<D> {
         spin: &[f64],
         drive: impl FnOnce(&System, &mut Train, &mut Couplings, Chassis, Vec<usize>) -> Option<L>,
     ) -> Option<MultiAxleAssembly<L>> {
-        let n = self.axles.len();
-        if !self.valid_layout() || spin.len() != 2 * n || !spin.iter().all(|v| v.is_finite()) {
-            return None;
-        }
         let mut scene = world.clone();
         let mut shafts = train.clone();
         let mut links = couplings.clone();
-        let chassis = self.chassis.install(&mut scene, frame, speed, false)?;
-        if chassis.reference.rotation != Quat::IDENTITY {
-            return None;
-        }
-        let steering = self
-            .steering
-            .iter()
-            .map(|(part, mount)| part.install_link(&mut scene, chassis, *mount))
-            .collect::<Option<Vec<_>>>()?;
-        let mut axles = Vec::with_capacity(n);
-        for (i, parts) in self.axles.iter().enumerate() {
-            let link = self.steering_indices[i].map(|j| steering[j].link());
-            axles.push(parts.install_suspension(
-                &mut scene,
-                &mut shafts,
-                &mut links,
-                chassis,
-                [spin[2 * i], spin[2 * i + 1]],
-                link,
-            )?);
-        }
-        let vehicle = self.finish(
+        let vehicle = self.assemble_on_trial(
             (&mut scene, &mut shafts, &mut links),
-            &vec![chassis; n],
-            steering,
-            axles,
+            frame,
+            speed,
+            spin,
             drive,
         )?;
         *world = scene;
         *train = shafts;
         *couplings = links;
         Some(vehicle)
+    }
+
+    fn assemble_on_trial<L>(
+        &self,
+        (scene, shafts, links): (&mut System, &mut Train, &mut Couplings),
+        frame: Frame,
+        speed: f64,
+        spin: &[f64],
+        drive: impl FnOnce(&System, &mut Train, &mut Couplings, Chassis, Vec<usize>) -> Option<L>,
+    ) -> Option<MultiAxleAssembly<L>> {
+        let n = self.axles.len();
+        if !self.valid_layout() || spin.len() != 2 * n || !spin.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let chassis = self.chassis.install(scene, frame, speed, false)?;
+        if chassis.reference.rotation != Quat::IDENTITY {
+            return None;
+        }
+        let steering = self
+            .steering
+            .iter()
+            .map(|(part, mount)| part.install_link(scene, chassis, *mount))
+            .collect::<Option<Vec<_>>>()?;
+        let mut axles = Vec::with_capacity(n);
+        for (i, parts) in self.axles.iter().enumerate() {
+            let link = self.steering_indices[i].map(|j| steering[j].link());
+            axles.push(parts.install_suspension(
+                scene,
+                shafts,
+                links,
+                chassis,
+                [spin[2 * i], spin[2 * i + 1]],
+                link,
+            )?);
+        }
+        self.finish(
+            (scene, shafts, links),
+            &vec![chassis; n],
+            steering,
+            axles,
+            drive,
+        )
     }
 
     // Keep driveline, brake and wheel insertion order identical for all axle

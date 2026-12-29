@@ -168,29 +168,31 @@ pub extern "C" fn pitman_column_add(
     assemble(
         15,
         |world, train, couplings| column.install(&arm, (world, train, couplings), chassis, frame),
-        |data, p| {
-            let [c, c1, a1, a] = p.shafts;
-            data.extend(
-                [
-                    p.link,
-                    p.arm,
-                    p.hinge,
-                    p.universal,
-                    p.idler,
-                    c,
-                    c1,
-                    a1,
-                    a,
-                    p.motor,
-                    p.gear,
-                    p.column,
-                    p.coupling,
-                ]
-                .map(|id| id as f64),
-            );
-            data.push(p.full_lock);
-        },
+        write_column,
     )
+}
+
+pub(super) fn write_column(data: &mut Vec<f64>, p: crate::steering::PitmanColumn) {
+    let [c, c1, a1, a] = p.shafts;
+    data.extend(
+        [
+            p.link,
+            p.arm,
+            p.hinge,
+            p.universal,
+            p.idler,
+            c,
+            c1,
+            a1,
+            a,
+            p.motor,
+            p.gear,
+            p.column,
+            p.coupling,
+        ]
+        .map(|id| id as f64),
+    );
+    data.push(p.full_lock);
 }
 
 #[no_mangle]

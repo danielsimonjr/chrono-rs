@@ -318,6 +318,7 @@ impl VehicleModel {
             let subsystem = match (spec, mechanism) {
                 (SteeringSpec::Rack(s), Steering::Rack(a)) => Subsystem::Rack(s, a),
                 (SteeringSpec::Rotary(s), Steering::Rotary(a)) => Subsystem::Rotary(s, a),
+                (SteeringSpec::Column(s, _), Steering::Column(a)) => Subsystem::Column(s, a),
                 (SteeringSpec::Pitman(s), Steering::Pitman(a)) => Subsystem::Pitman(s, a),
                 _ => return Err(bad),
             };

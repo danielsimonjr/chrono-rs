@@ -1967,6 +1967,10 @@ function pitmanHandles([link, arm, hinge, actuator, universal, idler]) {
     return { link, arm, hinge, actuator, universal, idler };
 }
 
+function columnHandles([link, arm, hinge, universal, idler, c, c1, a1, a, motor, gear, column, coupling, fullLock]) {
+    return { link, arm, hinge, universal, idler, shafts: [c, c1, a1, a], motor, gear, column, coupling, fullLock };
+}
+
 // The clipping distance 1e-3 (float) of ChLidarSensor.h:103 and ChRadarSensor.h:76.
 // SetSpindleConstraint of ChLinkMotorRotation, in the order of the Wasm codes.
 const SPINDLES = ["free", "revolute", "cylindrical", "oldham"];
@@ -15689,8 +15693,12 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             // Hub brakes; null for a shaft brake and for a wheel without a brake.
             brakes: brakes.map(id => id < 0 ? null : id),
             // The actuator of the first steering mechanism and those of all of them.
-            actuator: data[10],
-            actuators: [data[10], ...data.slice(14 + 2 * more)],
+            actuator: data[10] < 0 ? null : data[10],
+            actuators: [data[10], ...data.slice(14 + 2 * more)].map(id => id < 0 ? null : id),
+            // Same handles as addPitmanColumn, or null for steering with a body actuator.
+            steeringColumn() {
+                return wasm.wheeled_sync_column() === 14 ? columnHandles(geometryResult(wasm, 14)) : null;
+            },
             powertrain: data[11] === 1,
             // The driveshaft of the driveline (GetDriveshaft), a shaft of system.train; null for a driveline without
             // shafts (ChSimpleDriveline and its kin).
@@ -16281,9 +16289,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 wasm.pitman_column_add(...place, ratio, inertia, stiffness ?? 0, stiffness === null)));
             counts.bodies = data[0];
             refreshTrain();
-            const [link, arm, hinge, universal, idler] = data.slice(1);
-            const [motor, gear, column, coupling, fullLock] = data.slice(10);
-            return { link, arm, hinge, universal, idler, shafts: data.slice(6, 10), motor, gear, column, coupling, fullLock };
+            return columnHandles(data.slice(1));
         },
         // Steering input in [-1, 1] for the next step of an installed column.
         setColumnSteering({ motor, fullLock }, input) {
@@ -16810,6 +16816,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // ("singlePoint", "fourPoints", "envelope"), position, rotation, speed (m/s), wheelSpeeds (rad/s, left and
         // right of every axle), aerodynamicDrag [cd, area m^2, air density kg/m^3], brakeLocking, tierodBodies
         // (HMMWV_Full alone, UseTierodBodies: tie rods as bodies with joints in place of distance constraints),
+        // rigidSteeringColumn (HMMWV_Full pitmanArmShafts, default false),
         // walkingBeam (MTV alone, UseWalkingBeamRearSuspension: rear axles with three links in place of leaf springs),
         // operation ("road", "soil", "sand": the tire inflation of mrole), voltageRatio, stallTorque (N m) and
         // rollingResistance (ARTcar alone: SetMaxMotorVoltageRatio, SetStallTorque, SetTireRollingResistance) and compiledQuirks
@@ -46002,7 +46009,7 @@ function wrapperFields(name, { files: _files, ...options }) {
         rideHeight: ["rideHeight", 1], damperMode: ["damperMode", 1],
         rollingResistance: ["rollingResistance", 1] };
     const flags = { chassisFixed: "fixed", brakeLocking: "brakeLocking", tierodBodies: "tierodBodies",
-        walkingBeam: "walkingBeam", compiledQuirks: "quirks" };
+        rigidSteeringColumn: "rigidSteeringColumn", walkingBeam: "walkingBeam", compiledQuirks: "quirks" };
     const fields = [name];
     for (const [key, value] of Object.entries(options)) {
         if (Object.hasOwn(WRAPPER_CHOICES, key)) {

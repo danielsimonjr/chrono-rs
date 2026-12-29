@@ -88,7 +88,7 @@ impl ColumnSpec {
                 line.links.len() - 1
             }
         };
-        // The axis of a coupling is in the axes of the body. Chrono gives it the axis in world coordinates.
+        // ChShaftBodyRotation uses the arm-local axis, including on tilted mounts.
         let axis = trial
             .body(parts.arm)?
             .orientation
