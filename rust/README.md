@@ -2033,9 +2033,11 @@ matches the hierarchy. Links assigned identities by `set_item_name` or
 `show_hierarchy` use those IDs. Other links and loads use one-based indices.
 
 Joint gaps follow the solver row convention. Rod forces follow the inward
-X axes. Static mates and joints with stored marker pairs use marker axes.
-Moving imposed frames and joints without a stored pair still use world
-axes. Steering actuators still report their stored coordinates. See
+X axes. Mates and joints with stored marker pairs use marker axes.
+For `ChLinkMotionImposed`, output uses the moving frame M at the end of
+the step. It follows the compiled `ChLinkMateGeneric` convention of measuring
+the torque arm from the original frame 2. Joints without a stored pair
+still use world axes. Steering actuators report their stored coordinates. See
 `tests/system_output.rs` and `tests/system_output.mjs`.
 
 `exchange_povray::PovRay` writes the ChPovRay files: the main script, the

@@ -313,10 +313,19 @@ fn linear_output_measures_displacement_between_off_center_anchors() {
 
 #[test]
 fn rotated_mate_reports_registered_link_id_and_marker_reactions() {
+    let trace: Vec<_> = include_str!("system-output-mate.csv").lines().collect();
+    assert_eq!(trace.len(), 9);
+    replay_mate(false, &trace[..3]);
+    replay_mate(true, &trace[3..]);
+}
+
+fn replay_mate(moving: bool, trace: &[&str]) {
     use chrono_rs::{
         joints::Solver,
         math::{Frame, Quat},
         physics::Nsc,
+        rotation::AngleSequence,
+        shaft::MotorFunction,
         solver::ChronoPsor,
     };
     let mut s = System::new(Vec3::new(-1., -3., -5.));
@@ -333,17 +342,36 @@ fn rotated_mate_reports_registered_link_id_and_marker_reactions() {
     part.inertia = Vec3::new(1., 1., 1.);
     let a = s.add_body(part);
     let mut base = Body::new(1., Vec3::ZERO).unwrap();
-    base.fixed = true;
+    base.fixed = !moving;
+    base.inertia = Vec3::new(1., 1., 1.);
     let b = s.add_body(base);
-    let frame = Frame::new(Vec3::ZERO, Quat::new(0.5, 0.5, 0.5, 0.5));
-    s.joints
-        .push(Joint::mate(a, b, frame, frame, [true; 6], s.bodies()).unwrap());
+    let origin = if moving {
+        Vec3::new(0.1, -0.2, 0.3)
+    } else {
+        Vec3::ZERO
+    };
+    let frame = Frame::new(origin, Quat::new(0.5, 0.5, 0.5, 0.5));
+    let joint = if moving {
+        let ramp = |intercept, slope| MotorFunction::Ramp { intercept, slope };
+        let zero = MotorFunction::Constant(0.);
+        Joint::motion_imposed(
+            a,
+            b,
+            frame,
+            frame,
+            [ramp(0.02, 0.5), ramp(0., -0.2), zero],
+            [ramp(-0.05, 0.4), ramp(0., 0.3), zero],
+            AngleSequence::CardanXyz,
+            s.bodies(),
+        )
+    } else {
+        Joint::mate(a, b, frame, frame, [true; 6], s.bodies())
+    };
+    s.joints.push(joint.unwrap());
     assert!(s.set_item_name(Item::Joint(0), "coupler"));
     let hierarchy = s.show_hierarchy(0);
-    let trace = include_str!("system-output-mate.csv");
-    assert_eq!(trace.lines().count(), 3);
     let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
-    for (i, row) in trace.lines().enumerate() {
+    for (i, row) in trace.iter().enumerate() {
         s.step(0.125).unwrap();
         let frame = s.output_components().unwrap();
         let mate = &frame.joints[0];
@@ -355,9 +383,23 @@ fn rotated_mate_reports_registered_link_id_and_marker_reactions() {
         actual.extend(&mate.violations);
         let expected: Vec<f64> = row.split(',').map(|v| v.parse().unwrap()).collect();
         assert_eq!(expected.len(), 20);
-        assert_eq!(actual, expected);
+        assert_eq!(actual.len(), expected.len());
+        if moving {
+            // Cached anchor loads use the solve pose and world axes, not the output marker.
+            let cached = s.link_reaction(0).unwrap();
+            assert!((mate.force2 - cached.loads[1].force).norm() > 0.1);
+            for (k, (value, reference)) in actual.iter().zip(&expected).enumerate() {
+                assert!(
+                    (value - reference).abs() < 1e-11,
+                    "step {} field {k}: {value} vs {reference}",
+                    i + 1
+                );
+            }
+        } else {
+            assert_eq!(actual, expected);
+        }
         s.write_output((i + 1) as i32, &mut db).unwrap();
     }
     let text = String::from_utf8(db.finish().unwrap()).unwrap();
-    assert_eq!(text.matches("'coupler'").count(), 3);
+    assert_eq!(text.matches("'coupler'").count(), trace.len());
 }

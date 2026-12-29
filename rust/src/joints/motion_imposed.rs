@@ -37,17 +37,32 @@ pub struct MotionImposedLink {
 }
 
 impl MotionImposedLink {
-    /// At rest the two mate frames are the reaction frames. An imposed
-    /// motion instead uses a moving frame M on B, possibly offset from q2.
-    pub(crate) fn static_mate_axes(&self, bodies: &[crate::physics::Body]) -> Option<[Quat; 2]> {
-        let rest = [MotorFunction::Constant(0.); 3];
-        if self.position != rest || self.angles != rest {
+    /// Recreate the marker reactions at the accepted pose, as ChSystem scatters
+    /// the row multipliers after updating the moving frame, not at the solve pose.
+    pub(crate) fn output_reactions(
+        &self,
+        bodies: &[crate::physics::Body],
+        time: f64,
+        multipliers: &[f64],
+    ) -> Option<[crate::math::Wrench; 2]> {
+        let poses = [bodies.get(self.a)?.frame(), bodies.get(self.b)?.frame()];
+        let frames = [Frame::new(self.p1, self.q1), Frame::new(self.p2, self.q2)];
+        let mut mate = super::MateLink::new(self.mask);
+        // ChLinkMateGeneric::IntStateScatterReactions measures the force arm
+        // from frame 2 even when GetFrame2Rel returns the moving frame M.
+        mate.set_compiled_quirks(true);
+        if !mate.initialize_frames(poses, true, frames)
+            || !mate.set_laws(super::MotionLaws {
+                position: self.position,
+                angles: self.angles,
+                sequence: self.sequence,
+            })
+        {
             return None;
         }
-        Some([
-            bodies.get(self.a)?.orientation * self.q1,
-            bodies.get(self.b)?.orientation * self.q2,
-        ])
+        mate.update(time, poses)?;
+        mate.int_state_scatter_reactions(multipliers)
+            .then(|| [mate.reaction1(), mate.reaction2()])
     }
 
     pub(super) fn valid(&self) -> bool {
