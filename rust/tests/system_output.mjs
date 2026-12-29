@@ -136,22 +136,31 @@ for (const compact of [false, true]) {
 
 // The marker frame cyclically permutes the world axes. Compare process-local
 // IDs to the hierarchy of the same process, as in the C++ reference.
-{
+for (const [moving, legacy] of [[false, false], [true, false], [true, true]]) {
     const world = await createSystem(await readFile(process.argv[2]), [-1, -3, -5]);
+    if (legacy) world.setCompiledQuirks({ imposedReactionArm: true });
     world.setNsc();
     world.setJointSolver("chrono-psor");
     world.setChronoPsorSettings({ maxIterations: 30, tolerance: 0 });
-    const part = world.addBody({}), base = world.addBody({ fixed: true });
+    const part = world.addBody({}), base = world.addBody({ fixed: !moving });
+    world.setInertia(base, [1, 1, 1]);
     world.setInertia(part, [1, 1, 1]);
     world.setVelocity(part, [1, 2, 3]);
     world.setAngularVelocity(part, [4, 5, 6]);
-    const frame = { position: [0, 0, 0], rotation: [0.5, 0.5, 0.5, 0.5] };
-    const index = world.addMate(part, base, frame, frame, Array(6).fill(true));
+    const frame = { position: moving ? [0.1, -0.2, 0.3] : [0, 0, 0], rotation: [0.5, 0.5, 0.5, 0.5] };
+    const ramp = (intercept, slope) => ({ kind: "ramp", intercept, slope });
+    const zero = { kind: "constant", value: 0 };
+    const index = moving
+        ? world.addMotionImposed(part, base, frame, frame,
+            [ramp(0.02, 0.5), ramp(0, -0.2), zero], [ramp(-0.05, 0.4), ramp(0, 0.3), zero], "cardan-xyz")
+        : world.addMate(part, base, frame, frame, Array(6).fill(true));
     world.setItemName({ kind: "joint", index }, "coupler");
     const id = /LINK:\s+(\d+) coupler /.exec(world.showHierarchy())[1];
-    const csv = await readFile(new URL("system-output-mate.csv", import.meta.url), "utf8");
-    const rows = csv.trimEnd().split("\n");
-    assert.equal(rows.length, 3);
+    const file = legacy ? "system-output-mate-archive.csv" : "system-output-mate.csv";
+    const csv = await readFile(new URL(file, import.meta.url), "utf8");
+    const trace = csv.trimEnd().split("\n");
+    assert.equal(trace.length, legacy ? 6 : 9);
+    const rows = legacy ? trace : moving ? trace.slice(3) : trace.slice(0, 3);
     for (const [i, row] of rows.entries()) {
         world.step(0.125);
         world.openOutput({ format: "ascii" });
@@ -165,6 +174,8 @@ for (const compact of [false, true]) {
         }
         const expected = row.split(",").map(Number);
         assert.equal(actual.length, 20);
-        for (const [k, value] of actual.entries()) assert.ok(value === expected[k], `step ${i + 1} field ${k}`);
+        // ASCII output uses the default six significant digits. C++ records 17.
+        for (const [k, value] of actual.entries())
+            assert.ok(value === Number(expected[k].toPrecision(6)), `step ${i + 1} field ${k}: ${value} vs ${expected[k]}`);
     }
 }

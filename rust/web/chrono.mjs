@@ -4907,10 +4907,10 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const { cachedWeight = false, psorMassFactor = false, rawThreadCounts = false, shaftSleepCountsBodies = false,
                 revoluteSphericalJacobian = false, cachedLoads = false, markerUpdates = false, rotationRateAlong = false,
                 inertContactStiffness = false, gatheredMultipliers = false, gearPhase = false, redundantConstraints = false, apgdSearch = false,
-                ...unknown } = options;
+                imposedReactionArm = false, ...unknown } = options;
             const flags = [cachedWeight, psorMassFactor, rawThreadCounts, shaftSleepCountsBodies,
                 revoluteSphericalJacobian, cachedLoads, markerUpdates, rotationRateAlong, inertContactStiffness, gatheredMultipliers,
-                gearPhase, redundantConstraints, apgdSearch];
+                gearPhase, redundantConstraints, apgdSearch, imposedReactionArm];
             check(!Object.keys(unknown).length && flags.every(f => typeof f === "boolean"));
             check(wasm.system_set_compiled_quirks(flags.reduce((bits, f, k) => bits | (f ? 1 << k : 0), 0)));
         },

@@ -8,12 +8,17 @@ import { createLinkMate } from "../web/chrono.mjs";
 
 const source = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const TOL = 1e-12, COORDS = ["x", "y", "z", "rx", "ry", "rz"];
-const cases = [];
-for (const line of (await readFile(new URL("link-mate.csv", import.meta.url), "utf8")).trim().split("\n")) {
-    const v = line.split(",").map(Number), row = v.slice(2);
-    if (v[0] === 0) cases.push({ input: row, rows: [] }); else cases.at(-1).rows.push(row);
+async function readCases(file, count) {
+    const cases = [];
+    for (const line of (await readFile(new URL(file, import.meta.url), "utf8")).trim().split("\n")) {
+        const v = line.split(",").map(Number), row = v.slice(2);
+        if (v[0] === 0) cases.push({ input: row, rows: [] }); else cases.at(-1).rows.push(row);
+    }
+    assert.ok(cases.length === count && cases.every(c => c.rows.length === 8));
+    return cases;
 }
-assert.ok(cases.length === 12 && cases.every(c => c.rows.length === 8));
+const cases = await readCases("link-mate.csv", 12);
+const archived = await readCases("link-mate-archive.csv", 4);
 const frame = v => ({ position: v.slice(0, 3), rotation: v.slice(3, 7) });
 const flat = f => [...f.position, ...f.rotation];
 const bodies = row => [frame(row.slice(2, 9)), frame(row.slice(9, 16))];
@@ -76,8 +81,8 @@ function step(link, k, row) {
 }
 
 let worst = 0;
-for (const [c, { input, rows }] of cases.entries()) {
-    const link = await make(input, rows[0], true);
+for (const [c, { input, rows }] of cases.concat(archived).entries()) {
+    const link = await make(input, rows[0], input[0] !== 2 || c >= cases.length);
     for (const [k, row] of rows.entries()) {
         const got = step(link, k, row), want = row.slice(16);
         assert.equal(got.length, want.length);
@@ -90,7 +95,7 @@ for (const [c, { input, rows }] of cases.entries()) {
 }
 
 // The reaction on body 2 of an imposed motion acts in the moving frame, where frame 1 lies when the joint holds: a pure
-// force. Compiled, the torque has the arm from frame 2.
+// force. Before #671 the torque used the arm from frame 2.
 const identity = { position: [0, 0, 0], rotation: [1, 0, 0, 0] };
 const still = [0, 0, 0].map(value => ({ kind: "constant", value }));
 const lift = { position: [still[0], still[0], { kind: "constant", value: 2 }], angles: still };
@@ -182,4 +187,4 @@ for (const [k, row] of cases[8].rows.entries()) step(measured, k, row);
 assert.throws(() => measured.restore(new Uint8Array(4096)));
 const memory = raw.memory.buffer.byteLength;
 assert.ok(memory < 96 * 2 ** 20, `${memory}`);
-console.log(`link mate: ${cases.length} cases, worst ${worst.toExponential(2)}, memory ${(memory / 2 ** 20).toFixed(1)} MiB`);
+console.log(`link mate: ${cases.length} current and ${archived.length} archived cases, worst ${worst.toExponential(2)}, memory ${(memory / 2 ** 20).toFixed(1)} MiB`);

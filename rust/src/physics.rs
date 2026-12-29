@@ -1226,6 +1226,9 @@ pub struct CompiledQuirks {
     pub redundant_constraints: bool,
     /// Replay the APGD seed and retry rules of C++ revision 47d2a9b0d1.
     pub apgd_search: bool,
+    /// Before #671, ChLinkMotionImposed reported the force moment about the original
+    /// second marker instead of the moving frame M. Only affects system output.
+    pub imposed_reaction_arm: bool,
 }
 
 /// Weights of the last update of a system with [CompiledQuirks::cached_weight].

@@ -144,12 +144,20 @@ impl System {
                         });
                         continue;
                     }
+                    let mate = match (joint, &reaction) {
+                        (Joint::MotionImposed(link), Some(r)) => Some(link.output_reactions(
+                            bodies,
+                            self.time(),
+                            &r.multipliers,
+                            self.compiled_quirks.imposed_reaction_arm,
+                        )?),
+                        _ => None,
+                    };
                     let loads = reaction
                         .map(|r| r.loads)
                         .or_else(|| self.prismatic_reactions(i))
                         .or_else(|| self.universal_reactions(i));
                     let markers = match *joint {
-                        Joint::MotionImposed(link) => link.static_mate_axes(bodies),
                         Joint::Anchored {
                             a,
                             b,
@@ -165,6 +173,9 @@ impl System {
                         _ => None,
                     };
                     let part = |k: usize| {
+                        if let Some(w) = mate {
+                            return [w[k].force, w[k].torque];
+                        }
                         if let Some(tension) = self.distance_reaction(i) {
                             // Each local X axis points towards the opposite anchor.
                             return [Vec3::X * tension, Vec3::ZERO];
