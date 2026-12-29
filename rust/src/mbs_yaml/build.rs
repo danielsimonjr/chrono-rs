@@ -514,20 +514,21 @@ impl Builder<'_> {
         Ok(())
     }
 
-    /// Limit the rigid implicit view to bilateral, non-stiff models. Other cases retain the linearized path.
+    /// The implicit view supports bilateral models and, with direct HHT, elastic bushings.
     fn check_implicit_model(&self) -> Result<(), BuildError> {
         let kind = self.system.timestepper_type();
         if kind == Type::EulerImplicitLinearized {
             return Ok(());
         }
-        if self.d.joints.iter().any(|(_, j)| j.bushing.is_some())
+        let stiff = kind == Type::Hht && self.d.sim.solver.kind == SolverType::SparseLu;
+        if (!stiff && self.d.joints.iter().any(|(_, j)| j.bushing.is_some()))
             || !self.d.fea_beams.is_empty()
             || !self.d.fea_constraints.is_empty()
         {
             return refuse(
                 Part::Integrator,
                 kind.name(),
-                "requires rigid joints without bushings or finite elements",
+                "requires rigid bodies, with bushings only under HHT and SPARSE_LU",
             );
         }
         if self.d.motors.iter().any(|(_, m)| {
