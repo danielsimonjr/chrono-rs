@@ -40877,7 +40877,8 @@ export async function createCosimTrackedRank(source, trace, rank, vehicleJSON, f
 // For older port snapshots with a left shaft brake, swap indices 1 and 2 once before setState().
 // Set chassisFixed to hold the chassis at the initial pose under load.
 // Supply vehicleJSON, engineJSON, transmissionJSON and the part files together
-// to construct a vehicle with single-pin or one-connector double-pin tracks.
+// to construct a vehicle with matching single-pin or double-pin tracks. A double-pin
+// shoe with two connector bodies requires bushing data in each track assembly.
 // compiledQuirks replays the archived double-pin connector inertia and skipped right arc.
 export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0], yaw = 0, terrainHeight = 0, compiledQuirks = false, chassisFixed = false,
     vehicleJSON, engineJSON, transmissionJSON, files } = {}) {
