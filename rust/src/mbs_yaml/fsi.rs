@@ -436,7 +436,7 @@ impl FsiDescription {
     /// is an FSI body (`FindBodiesByName`) with its spheres, boxes, cylinders, closed OBJ meshes and
     /// the embedded check, and the coupling of [`crate::sph::problem::Problem::build_fsi`] with
     /// the fluid step of the SPH file. A single ANCF cable supports FULL or STAR with optional center removal,
-    /// optional embedded checks and no node directions. Refused: a TDPF fluid, other FSI meshes,
+    /// optional embedded checks and NONE or AVERAGE node directions. Refused: a TDPF fluid, other FSI meshes,
     /// and hull shapes of an FSI body. The untransformed mesh origin must lie inside the solid. Set external commands on the returned [`SphFsi`].
     /// Prescribed motors follow their functions at the beginning of every multibody substep.
     pub fn sph_system(&self) -> Result<SphFsi, BuildError> {
@@ -453,8 +453,13 @@ impl FsiDescription {
         };
         let cable = match self.meshes.as_slice() {
             [] => None,
-            [mesh] if self.node_directions == NodeDirections::None => Some(mesh),
-            _ => return fluid_refusal(f, "FSI meshes require one cable and NONE node directions"),
+            [mesh] if self.node_directions != NodeDirections::Exact => Some(mesh),
+            _ => {
+                return fluid_refusal(
+                    f,
+                    "FSI meshes require one cable and NONE or AVERAGE node directions",
+                )
+            }
         };
         if !(self.step.is_finite() && self.step > 0.) {
             return fluid_refusal(f, "the co-simulation step must be positive");
@@ -604,7 +609,7 @@ impl FsiDescription {
                 problem.checked_cable = Some(Box::new(FeaSurface::from_segments(
                     &FsiMesh1D::segments(&surface),
                     pattern,
-                    false,
+                    self.node_directions == NodeDirections::Average,
                 )));
             }
             Some((mesh, *id, surface, pattern))
@@ -615,6 +620,17 @@ impl FsiDescription {
             .build_fsi(&mut system, &rigid, &props, config, d.time_step)
             .map_err(problem_error)?;
         if let Some((mesh, id, surface, pattern)) = binding {
+            // Match UseNodeDirections before AddFeaMesh so both the initial marker
+            // layout and subsequent exchanges use the same segment interpolation.
+            if self.node_directions == NodeDirections::Average {
+                s.fsi
+                    .use_node_directions(&system, self.node_directions)
+                    .map_err(|_| BuildError {
+                        part: Part::Fluid,
+                        name: mesh.name.clone(),
+                        reason: "invalid cable node directions".into(),
+                    })?;
+            }
             s.fsi
                 .fluid_mut()
                 .set_bce_pattern_1d(pattern, mesh.remove_center);

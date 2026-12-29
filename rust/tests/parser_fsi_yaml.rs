@@ -1760,10 +1760,18 @@ fn cable_exchange() {
                 replay_cable(&mut load(&yaml), checked, &mut rows);
             }
         }
+        if pattern == "FULL" {
+            for mode in ["NONE", "AVERAGE"] {
+                let yaml = scene("cable_shaking.yaml")
+                    .unwrap()
+                    .replace("node_directions: NONE", &format!("node_directions: {mode}"));
+                replay_cable(&mut load(&yaml), true, &mut rows);
+            }
+        }
     }
     assert!(rows.next().is_none());
     for (from, to) in [
-        ("node_directions: NONE", "node_directions: AVERAGE"),
+        ("node_directions: NONE", "node_directions: EXACT"),
         ("name: cable", "name: missing"),
     ] {
         let mut parser = FsiParser::load(

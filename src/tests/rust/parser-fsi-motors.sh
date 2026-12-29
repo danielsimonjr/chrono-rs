@@ -162,4 +162,9 @@ for pattern in STAR FULL; do
         fi
     done
 done > "$out/parser-fsi-cable.csv"
-awk -F, 'NF != 14 || /nan|inf/ {exit 1} END {if (NR != 144) exit 1}' "$out/parser-fsi-cable.csv"
+# The last two FULL cases use the shaking tank acceleration to bend the cable.
+for mode in NONE AVERAGE; do
+    sed "s/node_directions: NONE/node_directions: $mode/" cable_shaking.yaml > cable_checked.yaml
+    OMP_NUM_THREADS=1 ./actual checked
+done >> "$out/parser-fsi-cable.csv"
+awk -F, 'NF != 14 || /nan|inf/ {exit 1} END {if (NR != 180) exit 1}' "$out/parser-fsi-cable.csv"

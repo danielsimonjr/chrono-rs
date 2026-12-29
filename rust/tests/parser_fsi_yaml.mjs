@@ -659,7 +659,7 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
 // Host ChParserFsiYAML cable, same absolute SI limits as cable_exchange.
 {
     const rows = (await text("parser-fsi-cable.csv")).trim().split("\n").map(line => line.split(",").map(Number));
-    assert.equal(rows.length, 144);
+    assert.equal(rows.length, 180);
     let start = 0;
     async function replay(yaml, checked, files) {
         const parser = await createFsiYamlParser(source, yaml, files, "scenes");
@@ -703,10 +703,17 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
                 start += 18;
             }
         }
+        if (pattern === "FULL") {
+            for (const mode of ["NONE", "AVERAGE"]) {
+                const yaml = scenes["cable_shaking.yaml"].replace("node_directions: NONE", `node_directions: ${mode}`);
+                await replay(yaml, true, files);
+                start += 18;
+            }
+        }
     }
     assert.equal(start, rows.length);
     for (const [from, to] of [
-        ["node_directions: NONE", "node_directions: AVERAGE"],
+        ["node_directions: NONE", "node_directions: EXACT"],
         ["name: cable", "name: missing"],
     ]) {
         const yaml = base.replace(from, to);

@@ -11495,7 +11495,9 @@ memory while the previous model is retained for rollback. On a constrained runti
 preflight can return `TooLarge`. Run `node --wasm-max-mem-pages=4096 rust/tests/sph_yaml.mjs <wasm> --low-memory`
 from the repository root to check rollback under a 256 MiB cap.
 
-A wrapper can couple one named `ANCF_CABLE` beam to SPH with `node_directions: NONE`.
+A wrapper can couple one named `ANCF_CABLE` beam to SPH with `node_directions: NONE`
+or `AVERAGE`. The latter averages incident segment directions at shared nodes.
+`EXACT` remains unsupported for this coupling.
 `bce_pattern_1D` selects a square cross section (`FULL`, the default) or `STAR`. Set
 `remove_center: true` to omit the center markers from the live surface. With
 `check_embedded: true` (default), the solver clears fluid particles from the grid cells of
@@ -11512,6 +11514,7 @@ The paired replay uses a two-element cable anchored at the lower end. It covers 
 both settings of each flag and the omitted defaults. The STAR replay retains its original 0.02 m
 diameter. The FULL replay uses a 0.15 m diameter to match its three-spacing fluid width, following
 the [shaking tank](../data/yaml/fsi/flexible_cable_shaking_tank/mbs_model.yaml) sizing convention.
+Two additional FULL runs compare NONE and AVERAGE under horizontal sinusoidal acceleration.
 The mechanical diameter comes from the beam section and is independent of the marker spacing.
 The stock CFD, CRM and shaking tank files initialize natively. The full CRM file exceeds the Wasm marker limit.
 

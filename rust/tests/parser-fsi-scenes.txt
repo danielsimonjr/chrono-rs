@@ -534,3 +534,25 @@ solver:
   max_iterations: 2000
   tolerance: 1e-12
   enable_diagonal_preconditioner: true
+=== cable_shaking.yaml
+chrono-version: 11.0
+type: FSI
+mbs:   "cable_mbs.yaml"
+fluid: "sph.yaml"
+fsi:
+  name: Shaking cable
+  angle_degrees: true
+  node_directions: NONE
+  fsi_meshes:
+    - name: cable
+simulation:
+  time_step: 1e-4
+  end_time: 10
+  gravity: [0, 0, -5]
+  frame_acceleration:
+    direction: [1, 0, 0]
+    function:
+      type: SINE
+      amplitude: 0.78957
+      frequency: 0.5
+      phase: 90
