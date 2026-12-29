@@ -1,6 +1,6 @@
 //! The tracked vehicle that `ChVehicleCosimTrackedVehicleNode` steps: a [TrackedDrive] in the smooth-contact system of
 //! `ChVehicleCosimTrackedMBSNode`. The terrain forces on the shoes come from the terrain node, the contacts of the shoes
-//! with the sprockets from [connect_sprockets], and wheel contacts from the scalar collision system.
+//! with the sprockets from [crate::driveline::track::connect_sprockets], and wheel contacts from the scalar collision system.
 //! [SteppedTrackedVehicle::set_wheel_contacts] overrides wheel detection for one step. Units are SI.
 mod files;
 mod wheels;
@@ -8,7 +8,7 @@ use super::geometry::CosimGeometry;
 use super::tracked_vehicle::{ground_geometry, TrackedVehicleModel};
 use super::{BodyState, CosimError, TerrainForce};
 use crate::coupled::Couplings;
-use crate::driveline::track::{connect_sprockets, TrackShoe};
+use crate::driveline::track::{connect_sprockets_with_quirks, TrackShoe};
 use crate::driver::DriverInputs;
 use crate::geometry::Contact;
 use crate::joints::Solver;
@@ -175,7 +175,7 @@ impl SteppedTrackedVehicle {
         };
         let gears = [0, 1].map(|i| s.drive.installed.tracks[i].sprocket);
         let gear_first = |r: &ContactReport| {
-            // [connect_sprockets] gives the contacts of the guide pins in the other order.
+            // [crate::driveline::track::connect_sprockets] gives the contacts of the guide pins in the other order.
             if gears.contains(&r.hit.b) {
                 reversed(r)
             } else {
@@ -209,7 +209,8 @@ impl SteppedTrackedVehicle {
                 &materials[i],
             )
         };
-        connect_sprockets(&mut world, [side(0), side(1)])?;
+        let quirks = matches!(&self.source, Source::Files(f) if f.compiled_quirks);
+        connect_sprockets_with_quirks(&mut world, [side(0), side(1)], quirks)?;
         wheels::install(&mut world, installed, &materials)?;
         drive.set_lag(&mut world, true).then_some(TrackedSystems {
             world,

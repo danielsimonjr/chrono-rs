@@ -16,13 +16,13 @@ pub(super) struct VehicleFiles {
     parts: TrackedVehicleParts,
     materials: [TrackMaterials; 2],
     power: [String; 2],
-    compiled_quirks: bool,
+    pub(super) compiled_quirks: bool,
 }
 
 impl SteppedTrackedVehicle {
     /// The three-file constructor of ChVehicleCosimTrackedVehicleNode. The
     /// arguments are the JSON texts. Resolve referenced parts relative to
-    /// the vehicle data directory. Both tracks must use single-pin shoes.
+    /// the vehicle data directory. Both tracks must use single-pin shoes or both use one-connector double-pin shoes.
     pub fn from_files(
         vehicle_json: &str,
         engine_json: &str,
@@ -32,12 +32,17 @@ impl SteppedTrackedVehicle {
     ) -> Result<Self, CosimError> {
         let vehicle = InitialTrackedVehicle::from_files(vehicle_json, &mut read)?;
         let parts = vehicle.parts();
-        if !parts
-            .tracks
-            .iter()
-            .all(|t| matches!(t.shoe, TrackShoe::SinglePin(_)))
-        {
-            return Err(CosimError::Invalid("expected single-pin tracks"));
+        let supported = match [&parts.tracks[0].shoe, &parts.tracks[1].shoe] {
+            [TrackShoe::SinglePin(_), TrackShoe::SinglePin(_)] => true,
+            [TrackShoe::DoublePin(left), TrackShoe::DoublePin(right)] => {
+                [left, right].iter().all(|pin| {
+                    pin.shoe.topology == crate::driveline::track::DoublePinTopology::OneConnector
+                })
+            }
+            _ => false,
+        };
+        if !supported {
+            return Err(CosimError::Invalid("unsupported or mismatched track shoes"));
         }
         if ShaftPowertrainSpec::from_json(engine_json, transmission_json).is_none()
             && ConfiguredPowertrain::from_json(engine_json, transmission_json).is_none()

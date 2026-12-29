@@ -37,6 +37,7 @@ pub use band::{
     BandWheel, BendingSpring, ToothArc, ToothArcs,
 };
 pub use collision::connect_sprockets;
+pub(crate) use collision::connect_sprockets_with_quirks;
 pub use components::{
     m113_components, AxialLoad, M113Components, M113Idler, M113Side, M113Suspension, M113Travel,
 };

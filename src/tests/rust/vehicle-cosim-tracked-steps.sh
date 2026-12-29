@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Usage: bash vehicle-cosim-tracked-steps.sh BUILD OUT [--json]
+# Usage: bash vehicle-cosim-tracked-steps.sh BUILD OUT [--json|--double-pin|--double-pin-legacy]
+# --double-pin places the JSON M113 and offsets each gear 8 mm forward and 30 mm outwards before one step.
+# State 0 is the installed vehicle, 1 the displaced vehicle and 2 the result in vehicle-cosim-tracked-double-pin.csv.
+# --double-pin-legacy replays the archived C++ inertia and right-arc call in vehicle-cosim-tracked-double-pin-legacy.csv.
 # --json runs four steps of the three-file constructor, without the guide-pin displacement,
 # in OUT/vehicle-cosim-tracked-json.csv. The other options below describe the class replay.
 # BUILD as for vehicle-cosim-tracked.sh. Steps the two compiled nodes of that script on the terrain:
@@ -126,7 +129,7 @@ int main(int argc, char** argv) {
         csv = std::fopen((out + ".csv").c_str(), "w");
 #ifdef CH_TRACKED_JSON
         car = new ChVehicleCosimTrackedVehicleNode(
-            GetVehicleDataFile("M113/vehicle/M113_Vehicle_SinglePin.json"),
+            GetVehicleDataFile(std::string("M113/vehicle/M113_Vehicle_") + argv[8] + ".json"),
             GetVehicleDataFile("M113/powertrain/M113_EngineShafts.json"),
             GetVehicleDataFile("M113/powertrain/M113_AutomaticTransmissionShafts.json"));
 #else
@@ -158,7 +161,7 @@ int main(int argc, char** argv) {
         state(*car->GetVehicle(), 0);
     }
 #ifdef CH_TRACKED_JSON
-    const int count = steps;
+    const int count = steps == 0 ? 1 : steps;
 #else
     const int count = steps + 1;
 #endif
@@ -170,6 +173,9 @@ int main(int argc, char** argv) {
             for (auto side : {LEFT, RIGHT}) {
                 auto gear = car->GetVehicle()->GetTrackAssembly(side)->GetSprocket()->GetGearBody();
                 gear->SetPos(gear->GetPos() + gear->GetRot().GetAxisY() * (side == LEFT ? 0.03 : -0.03));
+#ifdef CH_TRACKED_JSON
+                gear->SetPos(gear->GetPos() + ChVector3d(0.008, 0, 0));
+#endif
                 // A smooth system runs no Update before a step: the gears must move the markers of their joints.
                 gear->Update(sys->GetChTime(), UpdateFlags::UPDATE_ALL_NO_VISUAL);
             }
@@ -214,10 +220,24 @@ flags=(-std=c++17 -O2 -DNDEBUG -I"$root/src" -I"$root/src/chrono/collision/bulle
        -L"$build/lib" -Wl,-rpath,"$build/lib")
 mpi=(mpirun --oversubscribe)
 [ "$(id -u)" = 0 ] && mpi+=(--allow-run-as-root)
-if [[ ${3:-} == --json ]]; then
-    mpicxx "${flags[@]}" -DCH_TRACKED_JSON "$tmp/tracked.cpp" -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_core -o "$tmp/tracked"
-    (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" 4 "$tmp/json" "$root/data" "$tmp/vdata" 0 0.59 0 > "$tmp/json.log")
-    cp "$tmp/json.csv" "$out/vehicle-cosim-tracked-json.csv"
+if [[ ${3:-} == --json || ${3:-} == --double-pin || ${3:-} == --double-pin-legacy ]]; then
+    vehicle=SinglePin
+    steps=4
+    name=json
+    callback=()
+    if [[ $3 != --json ]]; then
+        vehicle=DoublePin
+        steps=0
+        name=${3#--}
+        if [[ $3 == --double-pin-legacy ]]; then
+            source "$(dirname "$0")/legacy-double-pin.bash"
+            legacy_double_pin "$root" "$tmp" --contacts
+            callback=(-rdynamic -DCH_API_COMPILE_VEHICLE "$tmp/legacy-shoe.cpp" "$tmp/legacy-arc.cpp")
+        fi
+    fi
+    mpicxx "${flags[@]}" -DCH_TRACKED_JSON "$tmp/tracked.cpp" "${callback[@]}" -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_core -o "$tmp/tracked"
+    (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" "$steps" "$tmp/json" "$root/data" "$tmp/vdata" 0 0.59 0 "$vehicle" > "$tmp/json.log")
+    cp "$tmp/json.csv" "$out/vehicle-cosim-tracked-$name.csv"
     exit 0
 fi
 # The sources of the vehicle are compiled here, four at a time.

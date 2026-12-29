@@ -1,6 +1,9 @@
 //! The contacts of the shoes of a tracked vehicle with the teeth of the sprockets, for a system that detects them in its
 //! steps: the custom collision callback that `ChSprocket::Initialize` registers.
-use super::{SinglePinContacts, TrackAssembly, TrackAssemblyParts, TrackMaterials, TrackShoe};
+use super::{
+    DoublePinBodies, DoublePinFeature, DoublePinShoe, DoublePinSprocket, DoublePinTopology,
+    SinglePinContacts, TrackAssembly, TrackAssemblyParts, TrackMaterials, TrackShoe,
+};
 use crate::{
     geometry::Contact,
     math::{Frame, Vec3},
@@ -20,18 +23,31 @@ fn guide_material() -> ContactMaterialData {
 }
 
 /// Let the steps of `world` detect the contacts of the shoes of two tracks with the teeth of their sprockets, as
-/// `ChSprocket::Initialize` does with `SprocketSinglePinContactCB`, its lateral contact of the guide pin included. A
+/// `ChSprocket::Initialize` does for single-pin and one-connector double-pin tracks, its lateral contact of the guide pin included. A
 /// contact of a tooth takes the materials of the sprocket and of the shoe cylinders, one of a guide pin those without
 /// friction of the callback.
 ///
 /// The contacts come from [System::register_custom_collision_callback], so [System::custom_contacts] stays free, and their
 /// materials from [System::register_add_contact_callback].
 ///
-/// None, with `world` unchanged, for a double-pin or band track, a track without shoes, bodies that are not in the world,
+/// None, with `world` unchanged, for a two-connector or band track, a track without shoes, bodies that are not in the world,
 /// a system without a contact law, and a system that already has an add-contact callback.
 pub fn connect_sprockets(
     world: &mut System,
     tracks: [(&TrackAssembly, &TrackAssemblyParts, &TrackMaterials); 2],
+) -> Option<()> {
+    connect_sprockets_with_quirks(world, tracks, false)
+}
+
+enum Teeth {
+    Single(SinglePinContacts),
+    Double(DoublePinSprocket, DoublePinShoe, Vec<usize>, bool),
+}
+
+pub(crate) fn connect_sprockets_with_quirks(
+    world: &mut System,
+    tracks: [(&TrackAssembly, &TrackAssemblyParts, &TrackMaterials); 2],
+    compiled_quirks: bool,
 ) -> Option<()> {
     let method = world.contact_method()?;
     if world.add_contact_callback().is_some() {
@@ -40,15 +56,35 @@ pub fn connect_sprockets(
     let mut next = world.clone();
     let mut pairs = Vec::new();
     for (track, parts, materials) in tracks {
-        let TrackShoe::SinglePin(shoe) = &parts.shoe else {
-            return None;
-        };
         let known = track.shoes.iter().all(|&id| world.body(id).is_some());
         if track.shoes.is_empty() || !known || world.body(track.sprocket).is_none() {
             return None;
         }
         let (gear, shoes) = (track.sprocket, track.shoes.clone());
-        let contacts = SinglePinContacts::new(&parts.sprocket, shoe)?;
+        let contacts = match &parts.shoe {
+            TrackShoe::SinglePin(shoe) => {
+                Teeth::Single(SinglePinContacts::new(&parts.sprocket, shoe)?)
+            }
+            TrackShoe::DoublePin(shoe) if shoe.shoe.topology == DoublePinTopology::OneConnector => {
+                let sprocket = parts.sprocket.double_pin()?;
+                if !sprocket.valid() || !shoe.shoe.valid() || track.connectors.len() != shoes.len()
+                {
+                    return None;
+                }
+                let connectors = track
+                    .connectors
+                    .iter()
+                    .map(|ids| {
+                        let [id] = ids.as_slice() else {
+                            return None;
+                        };
+                        world.body(*id).map(|_| *id)
+                    })
+                    .collect::<Option<_>>()?;
+                Teeth::Double(sprocket, shoe.shoe, connectors, compiled_quirks)
+            }
+            _ => return None,
+        };
         next.register_custom_collision_callback(Arc::new(move |world: &System| {
             sprocket_hits(world, &contacts, gear, &shoes)
         }))?;
@@ -97,30 +133,16 @@ fn contact_at(point: Vec3) -> Contact {
 /// The contacts of one sprocket. Those of the guide pins name the shoe first, which marks them for their own material;
 /// the gear has no shapes, so that no other contact names it. A pose that [SinglePinContacts::query] refuses gives a contact
 /// that is not finite, with which the step fails.
-fn sprocket_hits(
-    world: &System,
-    contacts: &SinglePinContacts,
-    gear: usize,
-    shoes: &[usize],
-) -> Vec<Hit> {
+fn sprocket_hits(world: &System, contacts: &Teeth, gear: usize, shoes: &[usize]) -> Vec<Hit> {
     let frame = |id| {
         world
             .body(id)
             .map(|b| Frame::new(b.position, b.orientation))
     };
     let mut hits = Vec::new();
-    for &id in shoes {
-        let query = |(at, shoe)| contacts.query(at, shoe, true);
-        let Some(found) = frame(gear).zip(frame(id)).and_then(query) else {
-            return vec![Hit {
-                a: gear,
-                b: id,
-                contact: contact_at(Vec3::new(f64::NAN, 0., 0.)),
-            }];
-        };
-        for hit in found {
-            let c = hit.contact;
-            hits.push(if hit.guide {
+    for (i, &id) in shoes.iter().enumerate() {
+        let mut add = |guide: bool, body: usize, c: Contact| {
+            hits.push(if guide {
                 let contact = Contact {
                     point_a: c.point_b,
                     point_b: c.point_a,
@@ -135,11 +157,44 @@ fn sprocket_hits(
             } else {
                 Hit {
                     a: gear,
-                    b: id,
+                    b: body,
                     contact: c,
                 }
             });
-        }
+        };
+        let query = |(at, shoe)| {
+            match contacts {
+                Teeth::Single(single) => {
+                    for h in single.query(at, shoe, true)? {
+                        add(h.guide, id, h.contact);
+                    }
+                }
+                Teeth::Double(sprocket, spec, connectors, quirks) => {
+                    let connector = *connectors.get(i)?;
+                    let body = frame(connector)?;
+                    let bodies = DoublePinBodies {
+                        shoe,
+                        connector_left: body,
+                        connector_right: body,
+                    };
+                    // Both caps belong to the one connector. Guide pin reactions load the shoe itself.
+                    for h in sprocket.contacts(spec, at, &bodies, true)? {
+                        // The archived callback uses its arc centre as the right arc's start point.
+                        if !*quirks || h.feature != DoublePinFeature::ArcRight {
+                            add(h.guide(), connector, h.contact);
+                        }
+                    }
+                }
+            }
+            Some(())
+        };
+        if frame(gear).zip(frame(id)).and_then(query).is_none() {
+            return vec![Hit {
+                a: gear,
+                b: id,
+                contact: contact_at(Vec3::new(f64::NAN, 0., 0.)),
+            }];
+        };
     }
     hits
 }
