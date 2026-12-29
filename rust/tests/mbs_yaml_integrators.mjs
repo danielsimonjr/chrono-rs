@@ -75,10 +75,6 @@ async function replay(rows, legacy) {
     for (const s of legacy ? [0, 1] : [0, 1, 2, 3]) for (const [m, method] of methods.entries())
         for (const [c, name] of (legacy ? cases.slice(0, 2) : cases).entries()) for (const r of [0, 1]) {
             if ((s === 2 && m !== 1 && m !== 2) || (s === 3 && m !== 1)) continue;
-            if (c >= 10 && method === "HHT") {
-                await assert.rejects(load(settings(s, m, r), name), /HHT/);
-                continue;
-            }
             const sim = await load(settings(s, m, r), name);
             if (legacy) sim.setLegacyPsorMassFactor(true);
             checkMethod(sim, m);
@@ -151,7 +147,7 @@ async function replay(rows, legacy) {
                 reactions.forEach((x, i) => check(3, x, 42 + i));
             }
         }
-    assert.deepEqual([index, failures], legacy ? [208, 16] : [1836, 72]);
+    assert.deepEqual([index, failures], legacy ? [208, 16] : [1980, 72]);
     assert.equal(rows.length, index);
 }
 
@@ -201,10 +197,7 @@ assert.ok(Number.isFinite(await firstY(settings(3, 1, 0).replace("warm_start: tr
 const psor = settings(1, 2, 0);
 assert.ok(Math.abs(await firstY(psor) - await firstY(psor.replace("iterations: 100", "iterations: 1"))) > 1e-9);
 for (const [c, name] of cases.entries()) {
-    if (c >= 10) {
-        await assert.rejects(load(settings(0, 3, 0), name, false), /HHT/);
-    }
-    for (const m of c >= 10 ? [1, 2] : [3]) {
+    for (const m of c >= 10 ? [1, 2, 3, 4] : [3]) {
         const solve = async s => (await load(settings(s, m, 0), name, false)).step().bodies.flatMap(b => [...b.velocity, ...b.angularVelocity]);
         const direct = await solve(0);
         (await solve(1)).forEach((v, i) => assert.ok(Math.abs(v - direct[i]) < bounds[1]));

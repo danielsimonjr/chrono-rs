@@ -398,6 +398,14 @@ impl Integrable for RigidWorld<'_> {
             }
         }
     }
+    fn load_constraint_jacobians(&mut self) {
+        // ChTimestepperHHT::PrepareStep loads the lock masks at the accepted
+        // state. The first trial scatter updates the link but leaves its
+        // constraint mask untouched until StateSolveCorrection.
+        if matches!(&self.scope, Scope::Yaml { lock_masks, .. } if !lock_masks.is_empty()) {
+            self.mask = self.record(self.system.load_constraint_jacobians());
+        }
+    }
     fn load_residual_cql(&self, r: &mut [f64], l: &[f64], c: f64) {
         let lock_masks = match &self.scope {
             Scope::Yaml { lock_masks, .. } if !self.mask.is_empty() => lock_masks,
