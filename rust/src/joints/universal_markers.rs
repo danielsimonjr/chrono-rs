@@ -5,7 +5,7 @@
 
 use super::{components, pair, AnchorReaction, Joint, Rotation};
 use crate::{
-    math::{Quat, Vec3},
+    math::{Frame, Quat, Vec3},
     mbd_matrix::{Matrix, Matrix33},
     physics::Body,
     solver::Constraint,
@@ -77,29 +77,56 @@ pub(super) fn reactions(
     rows: &[Constraint],
     dt: f64,
 ) -> Result<[AnchorReaction; 2], ()> {
-    let Joint::Anchored {
-        a,
-        b,
-        local_a,
-        local_b,
-        rotation: Rotation::UniversalMarkers { marker_a, marker_b },
-    } = joint
-    else {
-        return Err(());
-    };
-    let (first, second) = (&bodies[a], &bodies[b]);
-    let turns = [first.frame().rotation, second.frame().rotation];
-    let couple = couple([marker_a, marker_b], turns, rows[3].lambda / dt).ok_or(())?;
-    let pa = first.frame().transform_point(local_a);
-    let pb = second.frame().transform_point(local_b);
     let force = Vec3::new(rows[0].lambda, rows[1].lambda, rows[2].lambda) / dt;
-    Ok([
-        AnchorReaction::new(pa, first.position, force, couple + (pb - pa).cross(force))?,
-        AnchorReaction::new(pb, second.position, -force, -couple)?,
-    ])
+    joint.universal_marker_loads(bodies, force, rows[3].lambda / dt)
 }
 
 impl Joint {
+    /// Convert a solver row to the corresponding GetConstraintViolation or
+    /// StateGatherReactions sign. ChLinkUniversal uses point B minus point A.
+    pub(crate) fn output_row_sign(&self, row: usize) -> f64 {
+        if row < 3
+            && matches!(
+                self,
+                Joint::Anchored {
+                    rotation: Rotation::Universal { .. } | Rotation::UniversalMarkers { .. },
+                    ..
+                }
+            )
+        {
+            -1.
+        } else {
+            1.
+        }
+    }
+
+    pub(crate) fn universal_marker_loads(
+        &self,
+        bodies: &[Body],
+        force: Vec3,
+        dot: f64,
+    ) -> Result<[AnchorReaction; 2], ()> {
+        let Joint::Anchored {
+            a,
+            b,
+            local_a,
+            local_b,
+            rotation: Rotation::UniversalMarkers { marker_a, marker_b },
+        } = *self
+        else {
+            return Err(());
+        };
+        let (first, second) = (&bodies[a], &bodies[b]);
+        let turns = [first.frame().rotation, second.frame().rotation];
+        let couple = couple([marker_a, marker_b], turns, dot).ok_or(())?;
+        let pa = first.frame().transform_point(local_a);
+        let pb = second.frame().transform_point(local_b);
+        Ok([
+            AnchorReaction::new(pa, first.position, force, couple + (pb - pa).cross(force))?,
+            AnchorReaction::new(pb, second.position, -force, -couple)?,
+        ])
+    }
+
     /// The compiled universal joint of ChMultiLink at a world point: ChLinkUniversal on the matrix of the columns
     /// `axis_a`, `axis_b` and their cross product, with the quaternion of ChMatrix33::GetQuaternion as it is. The axes
     /// are neither normalized nor made perpendicular. None when the quaternion is more than 0.05 from unit length.
@@ -124,6 +151,22 @@ impl Joint {
             marker_b: second.frame().rotation.conjugate() * frame,
         };
         Self::anchored(a, b, point, bodies, rotation)
+    }
+
+    /// ChLinkUniversal initialized with a common world-space frame. Its X axis
+    /// follows A, its Y axis follows B and both marker frames survive a restart.
+    /// Use this form for marker-local reactions in system output.
+    pub fn universal_frame(a: usize, b: usize, frame: Frame, bodies: &[Body]) -> Option<Self> {
+        let (first, second) = pair(a, b, bodies)?;
+        if !frame.rotation.norm().is_normal() {
+            return None;
+        }
+        let q = frame.rotation.normalized();
+        let rotation = Rotation::UniversalMarkers {
+            marker_a: (first.frame().rotation.conjugate() * q).normalized(),
+            marker_b: (second.frame().rotation.conjugate() * q).normalized(),
+        };
+        Self::anchored(a, b, frame.position, bodies, rotation)
     }
 }
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash system-output-connectors.sh BUILD OUT [--trajectory|--spherical|--revolute|--weld]
+# Usage: bash system-output-connectors.sh BUILD OUT [--trajectory|--spherical|--revolute|--universal|--weld]
 # cpp.csv: sample, six multipliers, then the revolute-translational and revolute-spherical
 # reactions (force 1, force 2, torque 1, torque 2, each xyz) and violations (4 then 2).
 # Sample 0 combines all rows. Samples 1-6 isolate each row after a 1/8 m slide.
@@ -10,7 +10,8 @@
 # independently, repeat each basis load and finish with zero multipliers.
 # --revolute: five multipliers and five violations with a rotated hinge frame.
 # --weld: six multipliers and six violations for a ChLinkLockLock.
-# For all three lock joints, exercise every row before and after rotating both bodies.
+# --universal: four rows for a ChLinkUniversal in a rotated frame.
+# For these four fixed-frame cases, exercise every row before and after rotating both bodies.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -26,8 +27,9 @@ case ${3:-} in
     --trajectory) mode=(trajectory) ;;
     --spherical) mode=(spherical) ;;
     --revolute) mode=(revolute) ;;
+    --universal) mode=(universal) ;;
     --weld) mode=(weld) ;;
-    *) echo "Expected --trajectory, --spherical, --revolute, --weld or no option" >&2; exit 1 ;;
+    *) echo "Expected --trajectory, --spherical, --revolute, --universal, --weld or no option" >&2; exit 1 ;;
 esac
 cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/functions/ChFunctionRamp.h"
@@ -37,6 +39,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/physics/ChLinkLockTrajectory.h"
 #include "chrono/physics/ChLinkRevoluteSpherical.h"
 #include "chrono/physics/ChLinkRevoluteTranslational.h"
+#include "chrono/physics/ChLinkUniversal.h"
 #include "chrono/physics/ChSystemNSC.h"
 #include <iomanip>
 #include <iostream>
@@ -48,9 +51,10 @@ int main(int argc, char** argv) {
     const bool spherical = argc == 2 && std::string(argv[1]) == "spherical";
     const bool revolute = argc == 2 && std::string(argv[1]) == "revolute";
     const bool weld = argc == 2 && std::string(argv[1]) == "weld";
-    const bool lock = spherical || revolute || weld;
+    const bool universal = argc == 2 && std::string(argv[1]) == "universal";
+    const bool fixed_frames = spherical || revolute || weld || universal;
     const bool single = argc == 2;
-    const bool trajectory = single && !lock;
+    const bool trajectory = single && !fixed_frames;
     ChSystemNSC sys;
     auto a = chrono_types::make_shared<ChBody>();
     auto b = chrono_types::make_shared<ChBody>();
@@ -64,6 +68,11 @@ int main(int argc, char** argv) {
         auto link = chrono_types::make_shared<ChLinkLockRevolute>();
         link->Initialize(a, b, ChFramed({0.25, -0.5, 0.125}, ChQuaterniond(0.5, -0.5, 0.5, 0.5)));
         link->SetName("hinge");
+        sys.AddLink(link);
+    } else if (universal) {
+        auto link = chrono_types::make_shared<ChLinkUniversal>();
+        link->Initialize(a, b, ChFramed({0.25, -0.5, 0.125}, ChQuaterniond(0.5, -0.5, 0.5, 0.5)));
+        link->SetName("cardan");
         sys.AddLink(link);
     } else if (weld) {
         auto link = chrono_types::make_shared<ChLinkLockLock>();
@@ -96,8 +105,8 @@ int main(int argc, char** argv) {
     }
     sys.Setup();
     std::cout << std::setprecision(17);
-    const int rows = !single || weld ? 6 : revolute ? 5 : 3;
-    const int samples = lock ? 2 * rows + 3 : trajectory ? 6 : 8;
+    const int rows = !single || weld ? 6 : revolute ? 5 : universal ? 4 : 3;
+    const int samples = fixed_frames ? 2 * rows + 3 : trajectory ? 6 : 8;
     for (int sample = 0; sample < samples; ++sample) {
         if (single) {
             sys.SetChTime(sample * 0.125);
@@ -115,11 +124,13 @@ int main(int argc, char** argv) {
             L.head(3) << 2, -3, 5;
             if (revolute)
                 L.tail(2) << -7, -4;
+            if (universal)
+                L(3) = -7;
             if (rows == 6)
                 L.tail(3) << -7, -4, 3;
         } else if (sample <= rows) {
             L(sample - 1) = 1;
-        } else if (lock && sample < samples - 1) {
+        } else if (fixed_frames && sample < samples - 1) {
             L(sample - rows - 2) = 1;
         }
         sys.StateScatterReactions(L);
@@ -133,7 +144,7 @@ int main(int argc, char** argv) {
         for (int j = 0; j < (single ? 1 : 2); ++j) {
             const int count = single ? rows : (j == 0 ? 4 : 2);
             const char* name = weld ? "'weld'" : revolute ? "'hinge'" : spherical ? "'pivot'" :
-                               single ? "'path'" : (j == 0 ? "'slide'" : "'ball'");
+                               universal ? "'cardan'" : single ? "'path'" : (j == 0 ? "'slide'" : "'ball'");
             std::string key;
             while (text >> key && key != "Joint") {}
             if (!(text >> key >> key) || key != name)

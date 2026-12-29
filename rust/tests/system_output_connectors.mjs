@@ -89,12 +89,18 @@ for (const [sample, line] of samples.entries()) {
 }
 
 // Exercise each independent row on both sides of a change of orientation.
-await checkLock("system-output-spherical.csv", "pivot", 3, world => world.addLockSpherical(0, 1, pivot));
-await checkLock("system-output-revolute.csv", "hinge", 5,
+await checkMarkers("system-output-spherical.csv", "pivot", 3, world => world.addLockSpherical(0, 1, pivot));
+await checkMarkers("system-output-revolute.csv", "hinge", 5,
     world => world.addLockRevolute(0, 1, pivot, [0.5, -0.5, 0.5, 0.5]));
-await checkLock("system-output-weld.csv", "weld", 6, world => world.addWeld(0, 1, pivot));
+await checkMarkers("system-output-weld.csv", "weld", 6, world => world.addWeld(0, 1, pivot));
 
-async function checkLock(file, name, rows, install) {
+await checkMarkers("system-output-universal.csv", "cardan", 4, world => {
+    assert.throws(() => world.addUniversalFrame(0, 1, pivot, [0, 0, 0, 0]), RangeError);
+    assert.throws(() => world.addUniversalFrame(0, 0, pivot, [1, 0, 0, 0]), RangeError);
+    return world.addUniversalFrame(0, 1, pivot, [1, -1, 1, 1]);
+});
+
+async function checkMarkers(file, name, rows, install) {
     const world = await createSystem(wasm, [0, 0, 0]);
     world.addBody({});
     world.addBody({});
@@ -122,7 +128,12 @@ async function checkLock(file, name, rows, install) {
             // Restore the output label separately from the numerical state.
             world.setItemName(item, name);
         }
-        world.stateScatterReactions(row.slice(1, rows + 1));
+        const lambda = row.slice(1, rows + 1);
+        // Only the three point rows of ChLinkUniversal change sign in the solver.
+        if (name === "cardan") {
+            for (let i = 0; i < 3; ++i) lambda[i] = -lambda[i];
+        }
+        world.stateScatterReactions(lambda);
         world.openOutput({ format: "ascii" });
         assert.equal(world.writeOutput(sample), true);
         checkJoint(world.finishOutput(), sample, name, row.slice(rows + 1));
