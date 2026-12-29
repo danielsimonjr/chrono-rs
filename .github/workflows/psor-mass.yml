@@ -111,7 +111,7 @@ jobs:
           def read(path):
               with open(path) as stream:
                   rows = [[float(x) for x in row] for row in csv.reader(stream)]
-              assert len(rows) == 248 and all(len(row) == 48 for row in rows)
+              assert len(rows) == 496 and all(len(row) == 48 for row in rows)
               return rows
           expected = read('rust/tests/mbs-yaml-integrators.csv')
           actual = read(sys.argv[1])
