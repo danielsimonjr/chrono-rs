@@ -2782,10 +2782,11 @@ fn increment_position(b: &mut RigidBody, lin: Vec3, w: Vec3, dt: f64) {
     } else {
         abs * (1. / length)
     };
-    let halfang = angle / 2.;
-    let sinhalf = halfang.sin();
+    // A one-bit difference in this increment can change the next step's
+    // constraint residual. Use the same small-angle pair as the body solver.
+    let (sinhalf, coshalf) = crate::math::half_sin_cos(angle);
     let delta = Quat::new(
-        halfang.cos(),
+        coshalf,
         axis.x * sinhalf,
         axis.y * sinhalf,
         axis.z * sinhalf,
