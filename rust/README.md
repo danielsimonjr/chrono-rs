@@ -7162,8 +7162,8 @@ its tread and to the next one, the contact surface (nodes or triangles) and the 
 of the shoes. `AncfBelt::new` closes a belt of shoes at given frames. `AncfMotion` steps
 the treads and the shells of a belt together with the linearized implicit Euler step, and
 `tension(s)` is the force of the web on tread `s`. Wheels and wheel contacts are not part
-of this motion, and a `System` refuses an assembly with this belt. A held edge curvature
-is part of the belt but not of the motion.
+of this standalone motion. The coupled installation below integrates both tracks with
+the vehicle. A held edge curvature is part of the belt but not of the motion.
 
 By default the steel layer is that of the file, a shoe has the inertia of its own web, and
 the tension is the sum over the edge. `compiled_quirks` gives the numbers of the C++
@@ -7172,6 +7172,47 @@ first node. In JavaScript call `world.trackAncfBelt(json, parts, options)`,
 `world.trackAncfMotion(json, parts, { shoes, timeStep, steps })` and
 `world.trackAncfShapes(type)`. `src/tests/rust/track-ancf.sh` writes the compiled belts.
 
+#### M113 ANCF4 installation limits
+
+The [coupled installer](src/driveline/track/ancf.rs) builds one mesh for each
+track. Each web with `L` shells along the belt and `W` across it adds
+`L W` shells, `(L+1)(W+1)` six-coordinate nodes and `4(W+1)` body links.
+The links constrain both position and slope at both ends. The M113 has 105
+left and 106 right treads, with one web per tread.
+
+| Grid | Shells | Node coordinates | Body links | Mesh matrix entries |
+| --- | ---: | ---: | ---: | ---: |
+| 1×1 | 211 | 5,064 | 1,688 | 121,536 |
+| 2×1 | 422 | 7,596 | 1,688 | 212,688 |
+| 1×2 | 422 | 7,596 | 2,532 | 212,688 |
+| 2×2 | 844 | 11,394 | 2,532 | 372,204 |
+| 3×1 | 633 | 10,128 | 1,688 | 303,840 |
+| 4×1 | 844 | 12,660 | 1,688 | 394,992 |
+| 1×3 | 633 | 10,128 | 3,376 | 303,840 |
+| 1×4 | 844 | 12,660 | 4,220 | 394,992 |
+| 3×2 | 1,266 | 15,192 | 2,532 | 531,720 |
+| 2×3 | 1,266 | 15,192 | 3,376 | 531,720 |
+| 3×4 | 2,532 | 25,320 | 4,220 | 987,480 |
+| Wasm limits | 1,024 | 16,384 | 4,096 | 786,432 |
+
+[Mesh::add_element](src/ancf_core/mesh.rs) applies the shell limit to
+each mesh. [System::add_mesh](src/physics/fea_mesh.rs) checks it again
+across **all** meshes, together with the total unknown count. That total
+includes node coordinates and any internal mesh link rows. Here the links
+to the treads are separate, with a system limit of 4,096 on Rust and Wasm.
+For example, 3×2 fits on each side but cannot install both tracks in Wasm.
+The supplied 3×4 grid exceeds the shell limit on each side and all four
+limits in the table.
+
+The [mesh matrix](src/ancf_core/mesh.rs) stores every coordinate pair of
+nodes sharing an element, including structural zeros. Each axis with
+`n` elements has `n+1` diagonal and `2n` adjacent ordered pairs. Each
+web therefore stores `36(3L+1)(3W+1)` entries. The system checks the
+combined mesh storage and the [joined solver](src/joints/implicit/joined.rs)
+also budgets for rigid and constraint rows. Its Wasm factors have a separate
+2,097,152-entry limit. Passing the table checks alone does not establish that
+a grid will solve. The [vehicle replay](tests/vehicle-yaml-band.csv) lists
+the grids tested with the C++ vehicle.
 
 ### Band track parts
 
