@@ -46377,7 +46377,7 @@ export async function createVehicleModels(source) {
         lumpedTireSteps(name, { resolution, ground, dt, steps = 1, tireContactSurface = {}, ...options }) {
             const { type = "nodeCloud", size = 0.01, family = 13 } = tireContactSurface;
             check(type === "nodeCloud" && Number.isFinite(size) && size > 0
-                && Number.isInteger(family) && family >= 0 && family <= 15);
+                && Number.isInteger(family) && family >= 0 && family < 15);
             check(Array.isArray(resolution) && resolution.length === 4
                 && resolution.every(x => Number.isInteger(x) && x > 0 && x <= 1024));
             check(ground && [ground.center, ground.lengths].every(v =>
@@ -46405,7 +46405,7 @@ export async function createVehicleModels(source) {
                 type = ["nodeCloud", "triangleMesh"].indexOf(tireContactSurface.type);
                 size = tireContactSurface.size ?? size;
                 family = tireContactSurface.family ?? family;
-                check(type >= 0 && Number.isFinite(size) && size >= 0 && Number.isInteger(family) && family >= 0 && family <= 15);
+                check(type >= 0 && Number.isFinite(size) && size >= 0 && Number.isInteger(family) && family >= 0 && family < 15);
             }
             writeText(wasm, wrapperText(name, options));
             const n = wasm.vehicle_model_deformable(type, size, family);

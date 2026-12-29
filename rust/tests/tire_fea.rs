@@ -643,7 +643,7 @@ fn tire_switches_and_offset() {
     assert_eq!(own.pressure, Some(150e3));
     assert!(s.assemble(&wheel, 0., &pressure(f64::NAN), false).is_err());
     assert!(s.assemble(&wheel, f64::NAN, &none, false).is_err());
-    for (size, family) in [(-1., 0), (f64::NAN, 0), (0.01, 16)] {
+    for (size, family) in [(-1., 0), (f64::NAN, 0), (0.01, 15), (0.01, 16)] {
         let contact = ContactSettings {
             size,
             family,
