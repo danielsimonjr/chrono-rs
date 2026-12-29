@@ -195,6 +195,74 @@ impl CsrMatrix {
         }
     }
 
+    /// Keep the ordinary order when it fits. For separate finite element components
+    /// coupled through rigid bodies, off-diagonal pivots can connect one component
+    /// to the next, producing much more fill than the symbolic estimate.
+    pub(crate) fn factor_lu_joined(
+        &self,
+        mesh: std::ops::Range<usize>,
+        max_entries: usize,
+    ) -> Result<SparseLu, LinearError> {
+        match self.factor_lu_ordered(max_entries) {
+            Err(LinearError::StorageLimit)
+                if !mesh.is_empty() && self.values.len() <= max_entries => {}
+            result => return result,
+        }
+        let n = self.offsets.len() - 1;
+        if mesh.end > n {
+            return Err(LinearError::InvalidInput);
+        }
+
+        // The descriptor stores rigid variables, mesh variables, then constraint rows.
+        // Find the components that remain when the rigid variables are taken out.
+        // The node blocks and the paired Jacobian blocks have symmetric patterns.
+        let mut group = vec![n; n];
+        let mut stack = Vec::new();
+        let mut components = 0;
+        for seed in mesh.clone() {
+            if group[seed] != n {
+                continue;
+            }
+            components += 1;
+            group[seed] = seed;
+            stack.push(seed);
+            while let Some(i) = stack.pop() {
+                for &j in &self.columns[self.offsets[i]..self.offsets[i + 1]] {
+                    if j >= mesh.start && group[j] == n {
+                        group[j] = seed;
+                        stack.push(j);
+                    }
+                }
+            }
+        }
+
+        if components < 2 {
+            return Err(LinearError::StorageLimit);
+        }
+
+        // Place each component immediately before its attachment rows. Use
+        // minimum degree within each group, then the original order for the
+        // remaining rigid system. The pivot test and factor budget are unchanged.
+        let entries = (0..n).flat_map(|i| {
+            self.columns[self.offsets[i]..self.offsets[i + 1]]
+                .iter()
+                .map(move |&j| (i, j))
+        });
+        let (mut position, _) = order::order_and_fill(n, entries, &self.deferred_rows())?;
+        let mut sequence: Vec<_> = (0..n).collect();
+        sequence.sort_unstable_by_key(|&i| {
+            if group[i] == n {
+                (n, false, i)
+            } else {
+                (group[i], i >= mesh.end, position[i])
+            }
+        });
+        for (k, i) in sequence.into_iter().enumerate() {
+            position[i] = k;
+        }
+        self.factor_in_order((position, 0), max_entries)
+    }
+
     /// [Self::factor_lu_ordered] in the order `position` (the new place of each variable) with the expected
     /// strictly lower fill `fill`.
     fn factor_in_order(
@@ -216,5 +284,60 @@ impl CsrMatrix {
             .ok_or(LinearError::NumericalBreakdown)?;
         lu.order = order;
         Ok(lu)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coupled_mesh_fallback_respects_the_same_storage_limit() {
+        // Two light, two-node webs join the same rigid pair in opposite directions.
+        let k = 1e-4;
+        let mut entries = vec![(0, 0, 1.), (1, 1, 1.)];
+        for q in [2, 4] {
+            entries.extend([(q, q + 1, -k), (q + 1, q, -k)]);
+        }
+        for (q, body) in [(2, 0), (3, 1), (4, 1), (5, 0)] {
+            let row = q + 4;
+            entries.extend([
+                (q, q, 2. * k),
+                (q, row, 1.),
+                (row, q, 1.),
+                (body, row, -1.),
+                (row, body, -1.),
+            ]);
+        }
+        let a = CsrMatrix::from_triplets(10, entries).unwrap();
+        let standard = a.factor_lu_ordered(64).unwrap();
+        let joined = a.factor_lu_joined(2..6, 64).unwrap();
+        let rhs = [1., 2., 0., 3. * k, 3. * k, 0., 0., 0., 0., 0.];
+        assert_eq!(joined.stored_entries(), standard.stored_entries());
+        assert_eq!(joined.solve(&rhs).unwrap(), standard.solve(&rhs).unwrap());
+        // The ordinary order takes 46 entries. The two separate webs take 36.
+        let cap = 36;
+        assert!(matches!(
+            a.factor_lu_ordered(cap),
+            Err(LinearError::StorageLimit)
+        ));
+        assert!(matches!(
+            a.factor_lu_joined(2..2, cap),
+            Err(LinearError::StorageLimit)
+        ));
+        let fallback = a.factor_lu_joined(2..6, cap).unwrap();
+        assert!(fallback.stored_entries() <= cap);
+        for (x, expected) in fallback
+            .solve(&rhs)
+            .unwrap()
+            .iter()
+            .zip([1., 2., 1., 2., 2., 1., 0., 0., 0., 0.])
+        {
+            assert!((x - expected).abs() < 1e-12);
+        }
+        assert!(matches!(
+            a.factor_lu_joined(2..6, cap - 1),
+            Err(LinearError::StorageLimit)
+        ));
     }
 }
