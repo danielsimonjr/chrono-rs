@@ -16770,7 +16770,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // an engine and a transmission file for a ChPowertrainAssembly. EngineShafts, EngineSimple and EngineSimpleMap
         // can use a shaft transmission or AutomaticTransmissionSimpleMap. Simple engines can also use
         // AutomaticTransmissionSimpleCVT. simplePowertrain() reads queries for fully algebraic pairs. Mixed shaft and
-        // algebraic pairs do not support checkpoints or the optional shaft torque lag.
+        // algebraic pairs support setPowertrainLag. Checkpoints require two shaft or two algebraic components.
         // One such vehicle exists in a world: a second one is refused until reset() or a
         // restore of a checkpoint without the vehicle removes the first. Options spin (wheel angular velocities in rad/s,
         // front left to rear right; SetInitWheelAngVel) and compiledQuirks (start in the state of the C++ Initialize: only the

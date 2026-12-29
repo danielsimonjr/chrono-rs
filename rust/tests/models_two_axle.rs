@@ -877,6 +877,45 @@ fn powertrains_by_type_match_cpp() {
                 TOLERANCE,
             );
         }
+        if (engine == EngineKind::Shafts) == maps {
+            // Restart with a fixed chassis and prescribe a rolling driveshaft.
+            let mut world = System::new(Vec3::ZERO);
+            let (mut train, mut links) = (Train::default(), Couplings::default());
+            let mut car = spec(3)
+                .install_powered(
+                    texts,
+                    (&mut world, &mut train, &mut links),
+                    pose(),
+                    0.,
+                    [0.; 4],
+                )
+                .unwrap();
+            world.body_mut(car.car.chassis.body).unwrap().fixed = true;
+            car.set_powertrain_lag(true);
+            let rolling = rows(12, "L");
+            let mut count = 0;
+            for sample in rolling.iter().filter(|sample| sample[..2] == row[..2]) {
+                count += 1;
+                assert_eq!(sample[2], count.to_string());
+                train.shafts[car.car.line.drive].speed = 12.;
+                car.synchronize(&mut world, &mut train, &driver).unwrap();
+                car.advance(&mut world, &mut train, &mut links, 0.001)
+                    .unwrap();
+                let motor = &train.shafts[bare];
+                check(
+                    row[2],
+                    &[
+                        motor.torque,
+                        motor.speed,
+                        car.powertrain_output_torque(&train).unwrap(),
+                    ],
+                    &numbers(&sample[3..]),
+                    1.,
+                    TOLERANCE,
+                );
+            }
+            assert_eq!(count, 6);
+        }
         installed += 1;
         // The two other kinds of vehicles have no step.
         for variant in [7, 8] {

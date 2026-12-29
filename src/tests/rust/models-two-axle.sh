@@ -30,6 +30,7 @@
 #       left spindle.
 #    P  engine type, transmission type, the classes that CreateAndInitializePowertrain builds and the inertia of each
 #       shaft that it adds. Mixed pairs also print the two Synchronize samples used by the tests to stderr.
+#    L  mixed engine and transmission types, step, applied motor load (N m), motor speed (rad/s), output torque (N m)
 # Two choices of FEDA_Vehicle are left out: the damper mode 1 has a shock with internal states, and a chassis collision
 # type adds contact shapes.
 set -euo pipefail
@@ -44,6 +45,14 @@ eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/models-two-axle.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cat > "$tmp/reference.cpp" <<'CPP'
+#include "chrono/physics/ChSystemSMC.h"
+#include "chrono_models/vehicle/generic/Generic_Chassis.h"
+#include "chrono_models/vehicle/generic/powertrain/Generic_EngineShafts.h"
+#include "chrono_models/vehicle/generic/powertrain/Generic_EngineSimple.h"
+#include "chrono_models/vehicle/generic/powertrain/Generic_EngineSimpleMap.h"
+#include "chrono_models/vehicle/generic/powertrain/Generic_AutomaticTransmissionShafts.h"
+#include "chrono_models/vehicle/generic/powertrain/Generic_AutomaticTransmissionSimpleMap.h"
+#include "chrono_models/vehicle/generic/powertrain/Generic_ManualTransmissionShafts.h"
 #include <cxxabi.h>
 #include <fstream>
 #include <functional>
@@ -316,6 +325,34 @@ static std::unique_ptr<Generic_Vehicle> make(const Choice& c) {
     return v;
 }
 
+// Prescribe the driveline speed and fix the chassis so the powertrain can
+// be measured without feedback from the suspension and tires.
+template <class Engine, class Gearbox>
+static void rolling(int e, int t) {
+    ChSystemSMC sys;
+    auto chassis = chrono_types::make_shared<generic::Generic_Chassis>("frame");
+    chassis->m_body = chrono_types::make_shared<ChBodyAuxRef>();
+    sys.AddBody(chassis->m_body);
+    chassis->m_body->SetFixed(true);
+    sys.SetSolverType(ChSolver::Type::PSOR);
+    sys.GetSolver()->AsIterative()->SetMaxIterations(500);
+    sys.GetSolver()->AsIterative()->SetTolerance(1e-13);
+    auto engine = chrono_types::make_shared<Engine>("engine");
+    auto transmission = chrono_types::make_shared<Gearbox>("transmission");
+    ChPowertrainAssembly assembly(engine, transmission);
+    assembly.Initialize(chassis);
+    DriverInputs inputs{};
+    inputs.m_throttle = 0.5;
+    const auto& motor = sys.GetShafts().front();
+    for (int i = 0; i < 6; ++i) {
+        assembly.Synchronize(i * 0.001, inputs, 12.);
+        assembly.Advance(0.001);
+        sys.DoStepDynamics(0.001);
+        row("L") << ',' << e << ',' << t << ',' << i + 1 << ',' << motor->GetAppliedLoad() << ',' << motor->GetPosDt()
+                 << ',' << transmission->GetOutputDriveshaftTorque() << '\n';
+    }
+}
+
 static void generic_vehicle(const Choice& c) {
     auto p = make(c);
     auto& v = *p;
@@ -415,6 +452,13 @@ int main(int, char** argv) {
                 }
             }
         }
+    rolling<generic::Generic_EngineShafts, generic::Generic_AutomaticTransmissionSimpleMap>(0, 1);
+    for (int t : {0, 2}) {  // The CVT selector falls back to the automatic shaft transmission.
+        rolling<generic::Generic_EngineSimpleMap, generic::Generic_AutomaticTransmissionShafts>(1, t);
+        rolling<generic::Generic_EngineSimple, generic::Generic_AutomaticTransmissionShafts>(2, t);
+    }
+    rolling<generic::Generic_EngineSimpleMap, generic::Generic_ManualTransmissionShafts>(1, 3);
+    rolling<generic::Generic_EngineSimple, generic::Generic_ManualTransmissionShafts>(2, 3);
     if (!table || !csv)
         throw std::runtime_error("failed to write the outputs");
 }
