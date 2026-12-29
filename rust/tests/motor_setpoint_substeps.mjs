@@ -24,6 +24,10 @@ const calls = (scene, step, scheduled) => {
         [(step - 1) % 4 === 0 && step < 49, step === 21, [1, 0.5, 6.5][scene] * 0.9];
     return !called ? [] : twice ? [first, scheduled] : [scheduled];
 };
+const frames = (await readFile(new URL("system-output-setpoint.csv", import.meta.url), "utf8")).trim().split("\n")
+    .map(line => line.split(",").map(Number));
+assert.equal(frames.length, rows.length);
+let frameIndex = 0;
 let worst = 0;
 for (let scene = 0; scene < 4; scene++) {
     const world = await createSystem(module, [0, 0, 0]);
@@ -43,7 +47,7 @@ for (let scene = 0; scene < 4; scene++) {
     for (const v of rows.filter(r => r[0] === scene)) {
         for (const setpoint of calls(scene, v[1], scene === 3 ? everyStep(v[1]) : v[3])) command(setpoint);
         world.step(DT);
-        // A checkpoint keeps the history of the function and the residual of the last Update (drive tags 19 and 20).
+        // Restore the command history, turn count and torque projection before writing the frame.
         const kept = world.setpointState(motor);
         world.restore(world.checkpoint());
         assert.deepEqual(world.setpointState(motor), kept);
@@ -53,6 +57,22 @@ for (let scene = 0; scene < 4; scene++) {
         const s = world.state(body);
         const q = s.orientation[0] * v[6] < 0 ? s.orientation.map(x => -x) : s.orientation;
         const sign = scene !== 1 ? -1 : 1;
+        // Angular drives measure the truss relative to the moving body in these scenes.
+        // Read the actual output coordinate without inferring turns from the reference.
+        world.openOutput({ format: "ascii" });
+        assert.equal(world.writeOutput(v[1]), true);
+        const format = scene === 1 ? /POS\/VEL: (\S+) (\S+)\s+FORCE: +(\S+)/ : /ANG\/VEL: (\S+) (\S+)\s+TORQUE: *(\S+)/;
+        const output = format.exec(world.finishOutput());
+        assert.ok(output);
+        const frame = frames[frameIndex++];
+        assert.equal(frame.length, 5);
+        assert.deepEqual(frame.slice(0, 2), v.slice(0, 2));
+        for (let i = 0; i < 3; i++) {
+            const value = sign * Number(output[i + 1]), expected = frame[i + 2];
+            // Six significant digits in ASCII, seventeen in the C++ reference.
+            assert.ok(Math.abs(value - expected) <= 1e-9 + 5e-6 * Math.abs(expected),
+                `output scene ${scene} step ${v[1]} field ${i}: ${value} vs ${expected}`);
+        }
         assert.ok(sign * before.value === v[3] && sign * before.rate === v[4],
             `scene ${scene} step ${v[1]}: function ${[sign * before.value, sign * before.rate]} vs ${v.slice(3, 5)}`);
         // GetMotorAngle counts the turns: the angle takes the turn of the expected value.
@@ -68,6 +88,8 @@ for (let scene = 0; scene < 4; scene++) {
         });
     }
 }
+assert.equal(frameIndex, frames.length);
+
 // ChFunctionSetpoint starts with last_x = 0 and last_Y = 0, so a motor added at system time T and commanded with Y at
 // once takes the rate Y / T; the clock of a motor added at time zero starts at zero.
 for (const angle of [true, false]) {

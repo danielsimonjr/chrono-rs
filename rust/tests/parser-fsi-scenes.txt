@@ -312,3 +312,62 @@ fsi:
   name: No reference height
 simulation:
   time_step: 1e-3
+=== motor.yaml
+chrono-version: 11.0
+type: FSI
+mbs: "motor_mbs.yaml"
+fluid: "sph_quiet.yaml"
+fsi:
+  name: Actuated sphere
+  data_path:
+    type: RELATIVE
+    root: "."
+  fsi_bodies:
+    - name: ball
+      shapes:
+        - type: SPHERE
+          location: [0, 0, 0]
+          radius: 0.1
+simulation:
+  time_step: 2.5e-4
+  gravity: [0, 0, -9]
+=== motor_mbs.yaml
+chrono-version: 11.0
+type: MBS
+model: "motor_model.yaml"
+solver: "solver.yaml"
+simulation:
+  end_time: 1
+=== motor_model.yaml
+chrono-version: 11.0
+model:
+  name: Driven sphere
+  data_path:
+    type: RELATIVE
+    root: "."
+  bodies:
+    - name: ball
+      location: [0.05, 0, 0.3]
+      mass: 3.5
+      inertia:
+        moments: [0.02, 0.03, 0.04]
+        products: [0, 0, 0]
+    - name: floor
+      location: [0, 0, -5]
+      mass: 1
+      fixed: true
+      inertia:
+        moments: [1, 1, 1]
+        products: [0, 0, 0]
+  motors:
+    - name: drive
+      type: LINEAR
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0, 0, 1]
+      actuation_type: POSITION
+      actuation_function:
+        type: SINE
+        amplitude: 0.0001
+        frequency: 80

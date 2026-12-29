@@ -82,6 +82,12 @@ const none = { sprocket: false, idler: false, suspension: false, idlerWheel: fal
 assert.deepEqual(world.trackRigVisuals(json, parts, none),
     { shapes: [], tensioner: null, shocks: [null, null, null, null, null] });
 assert.deepEqual([...new Set(world.trackRigVisuals(json, parts, { ...none, sprocket: true }).shapes.map(s => s.body))], [1]);
+// The optional idler OBJ is absent from the catalog. Both primitive rims remain visible.
+const idler = "M113/idler_wheel/M113_DoubleIdlerWheel_Left.json";
+const missing = parts[idler].replace("vehicle/M113/meshes/Idler_L.obj", "missing-idler.obj");
+assert.notEqual(missing, parts[idler]);
+const rims = world.trackRigVisuals(json, { ...parts, [idler]: missing }, { ...none, idlerWheel: true });
+assert.deepEqual(rims.shapes.map(s => s.type), ["cylinder", "cylinder"]);
 assert.throws(() => world.trackRigVisuals(json, parts, { wheels: true }));
 assert.throws(() => world.trackRigVisuals(json, parts, { shoe: 1 }));
 console.log(`track visual: ${count} shapes, worst ${worst}`);

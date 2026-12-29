@@ -77,6 +77,10 @@ void SingleTrackWheel::CreateContactMaterial(ChContactMethod contact_method) {
 void SingleTrackWheel::AddVisualizationAssets(VisualizationType vis) {
     if (vis == VisualizationType::MESH && m_has_mesh) {
         auto trimesh = ChTriangleMeshConnected::CreateFromWavefrontFile(GetVehicleDataFile(m_meshFile), true, true);
+        if (!trimesh) {
+            ChSingleTrackWheel::AddVisualizationAssets(VisualizationType::PRIMITIVES);
+            return;
+        }
         auto trimesh_shape = chrono_types::make_shared<ChVisualShapeTriangleMesh>();
         trimesh_shape->SetMesh(trimesh);
         trimesh_shape->SetName(std::filesystem::path(m_meshFile).stem().string());

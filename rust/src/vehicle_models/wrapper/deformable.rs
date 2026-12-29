@@ -1,8 +1,13 @@
-//! HMMWV::Initialize for flexible tires, up to and including the rim links.
-use super::{ContactMethod, Couplings, ModelError, System, TireKind, Train, Vec3, VehicleModel};
+//! HMMWV flexible tire assembly and bounded ANCF4 vehicle stepping.
+use super::{
+    ContactMethod, Couplings, ModelError, ModelVehicle, System, TireKind, Train, Vec3,
+    VehicleModel, WheeledVehicle,
+};
 use crate::{
+    ancf_core::{ContactMaterial, ContactSettings as MeshContact},
+    physics::{HertzMaterial, Material, SmcMaterial},
     tire_fea::{
-        links::{ContactSettings, TireAssembly, TireOptions},
+        links::{ContactSettings, ContactSurfaceType, TireAssembly, TireOptions},
         TireSpec, WheelFrame,
     },
     wheel::Side,
@@ -61,12 +66,21 @@ impl VehicleModel {
         let mut links = Couplings::default();
         let car =
             self.initialize_components((&mut world, &mut train, &mut links), files, None, true)?;
+        self.mount_deformable_tires(&world, &car, &spec)
+    }
+
+    fn mount_deformable_tires(
+        &self,
+        world: &System,
+        car: &WheeledVehicle,
+        spec: &TireSpec,
+    ) -> Result<[MountedTire; 4], ModelError> {
         let options = TireOptions {
             contact: Some(self.tire_surface),
             ..Default::default()
         };
         let mount = |axle, side| {
-            let spindle = car.spindle(&world, axle, side).ok_or(ModelError::Invalid)?;
+            let spindle = car.spindle(world, axle, side).ok_or(ModelError::Invalid)?;
             let frame = WheelFrame {
                 position: spindle.frame.position,
                 rotation: spindle.frame.rotation,
@@ -89,5 +103,144 @@ impl VehicleModel {
             mount(1, Side::Left)?,
             mount(1, Side::Right)?,
         ])
+    }
+}
+
+/// An ANCF4 lumped tire in the coupled vehicle system. The tire nodes retain
+/// their assembly order. The last node carries the stationary test surface.
+#[derive(Clone, Copy, Debug)]
+pub struct CoupledTire {
+    pub mesh: usize,
+    pub ground_node: usize,
+}
+
+impl VehicleModel {
+    /// Install four pressure-loaded HMMWV ANCF4 lumped tires with point and
+    /// slope links on the vehicle spindles. Resolution is circumference, bead,
+    /// sidewall and tread divisions as in SetMeshResolution. The portable
+    /// aggregate limit is 1024 elements. Requires SMC node clouds.
+    ///
+    /// Ground is one stationary, axis-aligned box (centre and side lengths
+    /// in m) with default SMC material. Each mesh evaluates only its own
+    /// contacts against this box. The requested collision family does not
+    /// filter these pairs. Sum the four ground reactions for the
+    /// total. The tire handles are in FL, FR, RL, RR order.
+    pub fn initialize_lumped_tires(
+        &self,
+        files: &dyn Fn(&str) -> Option<String>,
+        [circ, bead, side, tread]: [usize; 4],
+        (centre, lengths): (Vec3, Vec3),
+    ) -> Result<(ModelVehicle, [CoupledTire; 4]), ModelError> {
+        if !matches!(self.name(), "HMMWV_Full" | "HMMWV_Reduced")
+            || self.options.tire != TireKind::Ancf4Lumped
+        {
+            return Err(ModelError::NoTireClass);
+        }
+        if self.options.contact_method != ContactMethod::Smc
+            || self.tire_surface.surface != ContactSurfaceType::NodeCloud
+        {
+            return Err(ModelError::Unsupported(
+                "coupled tires require SMC node clouds",
+            ));
+        }
+        // Four tires, two symmetric halves across the width. Check each
+        // dimension before multiplying, including on 32-bit targets.
+        const PORTABLE_ELEMENTS: usize = 1024;
+        if circ < 3
+            || [circ, bead, side, tread]
+                .iter()
+                .any(|n| !(1..=PORTABLE_ELEMENTS).contains(n))
+            || 8 * circ * (bead + side + tread) > PORTABLE_ELEMENTS
+        {
+            return Err(ModelError::Invalid);
+        }
+        let spec = TireSpec::hmmwv_ancf4_lumped(circ, bead, side, tread);
+        let mut world = System::new(-9.81 * Vec3::Z);
+        let smc = Default::default();
+        if !world.set_smc(Some(smc)) {
+            return Err(ModelError::Invalid);
+        }
+        let mut train = Train::default();
+        let mut links = Couplings::default();
+        let vehicle =
+            self.initialize_components((&mut world, &mut train, &mut links), files, None, true)?;
+        let tires = self.mount_deformable_tires(&world, &vehicle, &spec)?;
+        let mut installed = Vec::new();
+        let hubs = vehicle.axles().flat_map(|a| a.spindles());
+        for (hub, tire) in hubs.zip(tires) {
+            let refused = |_| ModelError::Invalid;
+            let m = tire.assembly.contact_material.ok_or(ModelError::Invalid)?;
+            let material = ContactMaterial {
+                material: Material {
+                    friction: Some(m.friction.static_friction.into()),
+                    restitution: Some(m.friction.restitution.into()),
+                    ..Default::default()
+                },
+                hertz: HertzMaterial {
+                    young: m.young_modulus.into(),
+                    poisson: m.poisson_ratio.into(),
+                },
+                smc: SmcMaterial {
+                    kn: m.kn.into(),
+                    kt: m.kt.into(),
+                    gn: m.gn.into(),
+                    gt: m.gt.into(),
+                    ..Default::default()
+                },
+            };
+            let mut mesh = tire
+                .assembly
+                .shell_mesh(world.gravity, self.compiled_quirks)
+                .map_err(|_| ModelError::Invalid)?;
+            // Replay the compiled Euler damping convention only when requested.
+            mesh.set_compiled_quirks(self.compiled_quirks);
+            mesh.set_contact(MeshContact {
+                smc,
+                envelope: 0.,
+                margin: 0.01,
+            })
+            .map_err(refused)?;
+            let ids: Vec<_> = (0..tire.assembly.mesh.nodes.len()).collect();
+            mesh.add_node_cloud(&ids, tire.contact.size, material)
+                .map_err(refused)?;
+            let ground_node = mesh
+                .add_rotation_node(
+                    [centre.x, centre.y, centre.z],
+                    [1., 0., 0., 0.],
+                    [0.; 3],
+                    [0.; 3],
+                    true,
+                )
+                .map_err(refused)?;
+            mesh.set_node_mass(ground_node, 1., [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]])
+                .map_err(refused)?;
+            mesh.add_contact_box(
+                ground_node,
+                [lengths.x, lengths.y, lengths.z],
+                Default::default(),
+            )
+            .map_err(refused)?;
+            let mesh = world.add_mesh(mesh).ok_or(ModelError::Invalid)?;
+            for c in tire.assembly.rim {
+                for link in [
+                    world.node_frame_link(mesh, c.node, hub, None),
+                    world.node_slope_frame_link(mesh, c.node, hub, None),
+                ] {
+                    world
+                        .add_mesh_link(mesh, link.ok_or(ModelError::Invalid)?)
+                        .ok_or(ModelError::Invalid)?;
+                }
+            }
+            installed.push(CoupledTire { mesh, ground_node });
+        }
+        Ok((
+            ModelVehicle {
+                world,
+                train,
+                links,
+                vehicle,
+            },
+            installed.try_into().map_err(|_| ModelError::Invalid)?,
+        ))
     }
 }

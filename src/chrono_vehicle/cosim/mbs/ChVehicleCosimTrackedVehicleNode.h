@@ -42,6 +42,8 @@ namespace vehicle {
 
 /// Tracked vehicle co-simulation node.
 /// The vehicle system is co-simulated with track nodes and a terrain node.
+/// Initialization selects SparseLU if the vehicle installs bushings and the node
+/// still has its original BB solver. A caller-supplied solver takes precedence.
 class CH_VEHICLE_API ChVehicleCosimTrackedVehicleNode : public ChVehicleCosimTrackedMBSNode {
   public:
     /// Construct a tracked vehicle node using the provided vehicle and powertrain JSON specification files.
@@ -138,6 +140,7 @@ class CH_VEHICLE_API ChVehicleCosimTrackedVehicleNode : public ChVehicleCosimTra
     ChVector3d m_init_loc;  ///< initial vehicle location (relative to center of terrain top surface)
     double m_init_yaw;      ///< initial vehicle yaw
 
+    std::weak_ptr<ChSolver> m_default_solver;  ///< identifies the inherited solver without retaining it after replacement
     TerrainForces m_shoe_forces[2];  ///< terrain forces acting on track shoes
 };
 

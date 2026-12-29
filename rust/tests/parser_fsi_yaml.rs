@@ -1537,3 +1537,78 @@ fn floating_joint_output() {
     }
     assert!(inputs.next().is_none() && rows.next().is_none());
 }
+
+// The SPH and multibody step is 100 µs. Each 250 µs exchange has a shorter
+// final substep and must sample the actuator on all three MBD substeps.
+#[test]
+fn sph_motors_follow_multibody_time() {
+    let rows: Vec<Vec<f64>> = include_str!("parser-fsi-motors.csv")
+        .lines()
+        .map(|r| r.split(',').map(|x| x.parse().unwrap()).collect())
+        .collect();
+    assert_eq!(rows.len(), 18);
+    let model = "motor_model.yaml";
+    for (kind, amplitude) in ["0.0001", "0.08", "30", "0.001", "1.5", "0.2"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut parser = changed(
+            "motor.yaml",
+            &[
+                (
+                    model,
+                    "LINEAR",
+                    if kind < 3 { "LINEAR" } else { "ROTATION" },
+                ),
+                (model, "POSITION", ["POSITION", "SPEED", "FORCE"][kind % 3]),
+                (model, "0.0001", amplitude),
+            ],
+        )
+        .unwrap();
+        let mut system = parser.create_fsi_system(&|_| None).unwrap();
+        let CoupledSystem::Sph(s) = &mut system else {
+            panic!("expected SPH")
+        };
+        assert_eq!(s.fsi.step_sizes(), (1e-4, 1e-4));
+        for step in 0..3 {
+            s.fsi.step(&mut s.system, s.step).unwrap();
+            let b = s.system.body(s.bodies[0].1).unwrap();
+            let fz = s.fsi.body_load(0).unwrap().0.z;
+            let actual = [
+                s.system.time(),
+                b.position.z,
+                b.velocity.z,
+                b.orientation.z,
+                b.angular_velocity.z,
+                fz,
+            ];
+            let row = &rows[3 * kind + step];
+            assert_eq!(&row[..2], &[kind as f64, (step + 1) as f64]);
+            assert_eq!(row.len(), 8);
+            for (j, x) in actual.into_iter().enumerate() {
+                let delta = (x - row[j + 2]).abs();
+                let bound = [1e-15, 1e-10, 1e-8, 1e-10, 1e-8, 1e-6][j];
+                assert!(
+                    delta < bound,
+                    "kind {kind} step {step} col {j}: {x} vs {}",
+                    row[j + 2]
+                );
+            }
+        }
+        if kind == 3 {
+            // Remove the motor joint: a staged command must fail atomically.
+            assert!(s.system.remove_joint(0));
+            let before = (s.fsi.clone(), motion(&s.system), s.system.time());
+            assert!(s.fsi.step(&mut s.system, s.step).is_err());
+            assert_eq!(s.fsi, before.0);
+            assert_eq!(motion(&s.system), before.1);
+            assert_eq!(s.system.time(), before.2);
+        }
+    }
+    let mut parser = changed("motor.yaml", &[(model, "SINE", "CONTROLLER")]).unwrap();
+    assert!(parser
+        .create_fsi_system(&|_| None)
+        .unwrap_err()
+        .to_string()
+        .contains("External motor"));
+}
