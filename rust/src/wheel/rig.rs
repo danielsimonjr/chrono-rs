@@ -1098,7 +1098,7 @@ impl WheelTestRig {
             total_mass: 0.,
             load_applied: false,
             slip_pos: Vec3::new(0., 0., -0.4),
-            wheel_pos: Vec3::new(0., 0.3, -0.4),
+            wheel_pos: model::WHEEL_AT,
             wheel_rot: Quat::from_axis_angle(Vec3::X, -self.camber),
         };
         if self.gravity > 0. {
