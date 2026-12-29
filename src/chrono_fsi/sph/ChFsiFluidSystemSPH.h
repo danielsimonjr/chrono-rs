@@ -192,23 +192,23 @@ class CH_FSI_API ChFsiFluidSystemSPH : public ChFsiFluidSystem {
 
     /// Set the active domain for the body with specified index (as returned by AddRigidBody).
     /// By default, this is an inverted AABB.
-    /// This setting is used only for CRM problems and ignored for CFD problems.
+    /// See SetActiveDomain for the implicit SPH restriction.
     void SetActiveDomainBody(size_t i, const ChAABB& aabb);
 
     /// Set the active domain for nodes of the 1D mesh with specified index (as returned by AddFeaMesh1D).
     /// By default, this is an inverted AABB.
-    /// This setting is used only for CRM problems and ignored for CFD problems.
+    /// See SetActiveDomain for the implicit SPH restriction.
     void SetActiveDomainMesh1D(size_t i, const ChAABB& aabb);
 
     /// Set the active domain for nodes of the 2D mesh with specified index (as returned by AddFeaMesh2D).
     /// By default, this is an inverted AABB.
-    /// This setting is used only for CRM problems and ignored for CFD problems.
+    /// See SetActiveDomain for the implicit SPH restriction.
     void SetActiveDomainMesh2D(size_t i, const ChAABB& aabb);
 
     /// Set the active domain for all FSI solids (bodies and nodes) to an AABB of given dimensions, centered at the origin.
     /// If this function is called (and therefore a default AABB  is defined), the default AABB will be used for all solids
     /// with an invalid (inverted) AABB; this includes solids for which an explicit AABB was not provided.
-    /// This setting is used only for CRM problems and ignored for CFD problems.
+    /// Implicit SPH includes the halo and throws before marker updates if the extended set omits any marker.
     void SetActiveDomain(const ChVector3d& box_dim);
 
     /// Specify initial duration of CRM free flow (default: 0).
@@ -271,7 +271,7 @@ class CH_FSI_API ChFsiFluidSystemSPH : public ChFsiFluidSystem {
     /// state that relates pressure to density.
     void SetIntegrationScheme(IntegrationScheme scheme);
 
-    /// Set the number of steps between successive updates to neighbor lists (default: 4).
+    /// Set the search interval. Changes to active or extended membership force an earlier search.
     void SetNumProximitySearchSteps(int steps);
 
     /// Set use variable time step.

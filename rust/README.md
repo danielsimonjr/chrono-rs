@@ -11310,7 +11310,7 @@ nodes and `mesh_forces` returns the fluid force on each node; `use_node_directio
 given directions. `add_boundary` is `AddFsiBoundary`, fixed markers at points in a frame, and `set_active_domain_mesh_1d`
 and `set_active_domain_mesh_2d` give the nodes of one mesh their own active box. In JavaScript these are the option
 `meshes` and the functions `setMeshStates`, `meshForces`, `useNodeDirections`, `addFsiBoundary`, `setActiveDomainMesh1D`
-and `setActiveDomainMesh2D` of `createSphRun`. `sph-fea-run` replays four runs of the real kernels with two cables and two
+and `setActiveDomainMesh2D` of `createSphRun`. `sph-fea-run` replays five runs of the real kernels with two cables and two
 shells: RK2 with averaged directions, the implicit step with given directions, boxes of single meshes, and a Cam-Clay
 block. `add_rigid_body` (`addRigidBody`) is `ChFsiSystemSPH::AddRigidBody` with explicit markers at points in a frame
 relative to the body. A coupling with given directions (EXACT) places the markers on straight elements until the first states with
@@ -11331,7 +11331,7 @@ densityProjection, solver, relTol }`: the velocity and pressure equations solved
 correction and the shifting; `solver: "BICGSTAB"` or `"GMRES"` solves the pressure by that method to `absTol` or
 `relTol`, falling back on the Jacobi iteration; `record("solves")` gives the iterations and the mean density error; at most 2^19
 neighbor entries in Wasm; the compiled self term of
-the shifting with `compiledQuirks`; `proximitySearchSteps: n` searches neighbors at every n-th step only, as
+the shifting with `compiledQuirks`; `proximitySearchSteps: n` schedules a neighbor search every n steps, as
 `num_proximity_search_steps`; `domain: { min, max, periodic }` is SetComputationalDomain with periodic axes, which
 wrap the fluid after each Euler stage but, as compiled with `compiledQuirks`, not after the midpoint stage of SYMPLECTIC
 (SphFluidDynamics.cu:164); `densityReinitSteps` is density_reinit_steps; `consistentGradient` and
@@ -11399,10 +11399,13 @@ to 0.05 m, into its tank and prints the height, speed and fluid force of each co
 
 `setActiveDomain(size)`, `setActiveDomainBody(id, { min, max })` and `setFreeFlowDuration(t)` on the object of
 `createSphRun` are SetActiveDomain, SetActiveDomainBody and SetFreeFlowDuration (`System::set_active_domain` natively):
-from the free-flow duration on, a particle outside every active box sleeps (it keeps its place and loses its velocity)
-and one outside every box grown by 2 h_multiplier h takes no part in the step, as UpdateActivityD and the proximity
-search over the extended activity do. The explicit schemes with a proximity search at every step take them; the step
-is refused for the implicit scheme, for a search that skips steps and for a body marker outside the extended boxes.
+after the free-flow interval a marker outside all active boxes starts the step with zero velocity.
+Explicit integration holds its position and excludes markers outside all boxes grown by 2 h_multiplier h.
+A change in either membership forces a new search even between scheduled searches. Implicit SPH includes
+all sleeping halo markers in the pressure solve and refreshes their input velocities each step.
+A truncated or empty implicit domain fails before changing the marker state or clock. Every scheme
+requires all solid markers in the extended boxes. Cases 29–31 replay a moving wheel with delayed
+activation, an implicit solve with a full halo and moving cable and shell boxes.
 Case 17 of `sph-run` replays a held, turned sphere with an active box. Case 19 takes the implicit step
 with `densityProjection: true` and `beta: 0.5`, bit for bit. `timeStep(variable)` switches use_variable_time_step
 (without an argument the setting of the fluid file stays) and returns the
