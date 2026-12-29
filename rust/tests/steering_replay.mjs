@@ -122,7 +122,10 @@ function compareSample(row, { system, world, steering, ids, offsets, column }, p
     check("shaft motor violation", Math.abs(motor.violation - row[44]), position_tolerance);
 }
 
-function compareRack(world, row, step) {
+function compareRack({ world, steering }, row, step) {
+    // Checkpoints restore the dynamics but omit link names. Identify the actuator
+    // by the same handle after every restore before reading its ASCII record.
+    world.setItemName({ kind: "joint", index: steering.actuator }, "rack actuator");
     assert.equal(row.length, 15);
     assert.equal(row[1], step);
     world.openOutput({ format: "ascii" });
@@ -160,14 +163,13 @@ async function replay(family, files, outputFile) {
         }
         const s = await stand(family, file, !!output);
         const records = output?.filter(r => r[0] === index)[Symbol.iterator]();
-        if (records) s.world.setItemName({ kind: "joint", index: s.steering.actuator }, "rack actuator");
         context = file;
         const summary = rows.find(r => r[1] === 0);
         assert.equal(s.ids.length, summary[2], `${file}: bodies`);
         const samples = rows.filter(r => r[1] === 5)[Symbol.iterator]();
         context = `${file} step 0`;
         compareSample(samples.next().value, s, ASSEMBLY);
-        if (records) compareRack(s.world, records.next().value, 0);
+        if (records) compareRack(s, records.next().value, 0);
         let previous = 0;
         for (const [phase, load] of LOADS.entries()) {
             for (let k = 1; k <= 40; k++) {
@@ -192,7 +194,7 @@ async function replay(family, files, outputFile) {
                 assert.equal(row[5], load);
                 context = `${file} step ${row[2]} load ${load}`;
                 compareSample(row, s, bounds.position);
-                if (records) compareRack(s.world, records.next().value, row[2]);
+                if (records) compareRack(s, records.next().value, row[2]);
             }
         }
         assert.ok(samples.next().done);
