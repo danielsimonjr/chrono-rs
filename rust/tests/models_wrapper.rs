@@ -638,3 +638,81 @@ fn steering_column() {
         }
     }
 }
+
+/// HMMWV::SetTireContactSurfaceType and the four initialized FEA tires, before Advance.
+#[test]
+fn hmmwv_deformable_surfaces() {
+    use chrono_rs::tire_fea::links::{ContactSettings, ContactSurface, ContactSurfaceType};
+    let rows: Vec<Vec<f64>> = include_str!("models-hmmwv-surfaces.csv")
+        .lines()
+        .map(|line| line.split(',').map(|n| n.parse().unwrap()).collect())
+        .collect();
+    assert_eq!(rows.len(), 28);
+    for group in rows.chunks_exact(4) {
+        let first = &group[0];
+        let name = if first[0] == 0. {
+            "HMMWV_Full"
+        } else {
+            "HMMWV_Reduced"
+        };
+        let mut model = VehicleModel::new(name).unwrap();
+        model.set_tire_type(
+            [TireKind::Ancf, TireKind::Ancf4Lumped, TireKind::Reissner][first[1] as usize],
+        );
+        model.set_contact_method(ContactMethod::Smc);
+        if first[2] >= 0. {
+            let surface = if first[2] == 0. {
+                ContactSurfaceType::NodeCloud
+            } else {
+                ContactSurfaceType::TriangleMesh
+            };
+            assert!(model.set_tire_contact_surface_type(ContactSettings {
+                surface,
+                size: 0.006,
+                family: 7
+            }));
+        }
+        for (size, family) in [(-0.01, 5), (f64::NAN, 13), (0.01, 16)] {
+            assert!(!model.set_tire_contact_surface_type(ContactSettings {
+                size,
+                family,
+                ..Default::default()
+            }));
+        }
+        let tires = model.initialize_deformable_tires(&|_| None).unwrap();
+        for (i, (tire, row)) in tires.iter().zip(group).enumerate() {
+            let a = &tire.assembly;
+            let mesh = &a.mesh;
+            let (kind, size, count) = match a.contact.as_ref().unwrap() {
+                ContactSurface::Nodes(r) => (0., *r, mesh.nodes.len()),
+                ContactSurface::Faces(f, r) => (1., *r, f.len()),
+            };
+            assert_eq!(
+                &row[3..11],
+                &[
+                    i as f64,
+                    kind,
+                    size,
+                    tire.contact.family as f64,
+                    mesh.nodes.len() as f64,
+                    mesh.elements.len() as f64,
+                    a.rim.len() as f64,
+                    count as f64
+                ]
+            );
+            let p = mesh.nodes[0].position;
+            for (x, expected) in [p.x, p.y, p.z].into_iter().zip(&row[11..]) {
+                assert!(
+                    (x - expected).abs() < 1e-12,
+                    "{name} wheel {i}: {x} != {expected}"
+                );
+            }
+        }
+    }
+    let mut other = VehicleModel::new("FEDA").unwrap();
+    assert!(!other.set_tire_contact_surface_type(Default::default()));
+    assert!(other.initialize_deformable_tires(&|_| None).is_err());
+    let mut non_smc = VehicleModel::new("HMMWV_Full").unwrap();
+    non_smc.set_tire_type(TireKind::Ancf);
+    assert!(non_smc.initialize_deformable_tires(&|_| None).is_err());
+}

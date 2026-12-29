@@ -30,7 +30,7 @@ A missing reason or an invalid name reopens the Rust column.
 
 | Named items only | Modules only | Mixed items and modules | Outside rust/src |
 | ---: | ---: | ---: | ---: |
-| 28111 | 2 | 0 | 3 |
+| 28112 | 2 | 0 | 3 |
 
 | Source | Line | Reference | Rationale |
 | --- | --- | --- | --- |
@@ -998,7 +998,7 @@ A missing reason or an invalid name reopens the Rust column.
 | [Generic_RigidTire.h](Generic_RigidTire.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
 | [Generic_TMeasyTire.h](Generic_TMeasyTire.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [Generic_TMsimpleTire.h](Generic_TMsimpleTire.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
-| [HMMWV.h](HMMWV.h.tsv) | 46 | 1 | 2 | 43 | 1 / 2 / 43 | 1 / 2 / 43 | 1 / 2 / 43 | 97.7% | 97.7% | 97.7% |
+| [HMMWV.h](HMMWV.h.tsv) | 46 | 1 | 2 | 43 | 0 / 2 / 44 | 0 / 2 / 44 | 1 / 2 / 43 | 100.0% | 100.0% | 97.7% |
 | [HMMWV_Chassis.h](HMMWV_Chassis.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_Vehicle.h](HMMWV_Vehicle.h.tsv) | 8 | 0 | 1 | 7 | 0 / 1 / 7 | 0 / 1 / 7 | 0 / 1 / 7 | 100.0% | 100.0% | 100.0% |
 | [HMMWV_VehicleFull.h](HMMWV_VehicleFull.h.tsv) | 12 | 0 | 1 | 11 | 0 / 1 / 11 | 0 / 1 / 11 | 0 / 1 / 11 | 100.0% | 100.0% | 100.0% |
@@ -1836,7 +1836,7 @@ A missing reason or an invalid name reopens the Rust column.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
-| **All reviewed declarations** | 33738 | 12 | 5611 | 28115 | 6 / 5616 / 28116 | 6 / 5647 / 28085 | 12 / 5643 / 28083 | 99.98% | 99.98% | 99.96% |
+| **All reviewed declarations** | 33738 | 12 | 5611 | 28115 | 5 / 5616 / 28117 | 5 / 5647 / 28086 | 12 / 5643 / 28083 | 99.98% | 99.98% | 99.96% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
