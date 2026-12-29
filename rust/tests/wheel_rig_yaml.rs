@@ -297,14 +297,15 @@ fn a_refused_call_keeps_the_parser() {
         p.description = kept;
         assert_eq!(p.rig().unwrap().hub(), before);
     }
-    // Granular terrain with a rigid tire passes the check of the tire and is refused by name.
+    // The 3 x 1 x 0.24 m bed in wheel_rig_granular.yaml exceeds the 4096-particle limit.
     p.description.terrain = chrono_rs::mbs_yaml::vehicle::TerrainType::Granular;
     p.description.tire_json = "vehicle/hmmwv/tire/HMMWV_RigidTire.json".into();
+    p.description.patch.length = 3.;
+    p.description.patch.width = 1.;
+    p.description.patch.depth = 0.24;
     let e = p.create_rig(&data).err().unwrap();
-    assert!(
-        e.reason.contains("granular terrain is not supported"),
-        "{e}"
-    );
+    assert!(e.reason.contains("4096 particles"), "{e}");
+    assert_eq!(p.rig().unwrap().hub(), before);
     // The recorded frame is still there: SUSPEND never measures.
     assert_eq!(p.generate_plots().unwrap().warnings.len(), 1);
 }
@@ -382,5 +383,36 @@ fn soil_parameters_reach_the_terrain() {
             .fold(0., f64::max);
         println!("{name}: {d:e}");
         assert!(d > 1e-3, "{name}: {d:e}");
+    }
+}
+
+#[test]
+fn granular_yaml_with_a_rigid_tire() {
+    let mut scenes = sections(SCENES);
+    let wrapper = scenes["7.yaml"].replace("rig_wheel.yaml", "rig_mesh.yaml");
+    scenes.insert(
+        "terrain_granular.yaml",
+        "chrono-version: 11.0
+type: GRANULAR
+patch:
+  length: 1.6
+  width: 0.35
+  depth: 0.1
+granular:
+  radius: 0.05
+"
+        .into(),
+    );
+    let smc = scenes["solver_smc.yaml"].clone();
+    let nsc = scenes["solver_nsc.yaml"].replace("SPARSE_QR", "PSOR");
+    for solver in [smc, nsc] {
+        scenes.insert("solver_smc.yaml", solver);
+        let mut p = load(&wrapper, &scenes);
+        let m = p.create_rig(&data).unwrap();
+        let patch = m.granular_patch().unwrap();
+        assert_eq!(patch.particle_count(), 57);
+        assert!((patch.patch_bottom() - (m.rig().terrain_location().0 - 0.2)).abs() < 1e-14);
+        p.rig_mut().unwrap().advance(1e-4).unwrap();
+        assert!(p.rig().unwrap().granular_patch().unwrap().patch_moved());
     }
 }

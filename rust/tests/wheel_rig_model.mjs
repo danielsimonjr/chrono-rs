@@ -142,7 +142,7 @@ assert.ok(memory < 96 * 2 ** 20, `${memory} bytes`);
 
 // Rejected input: a terrain that the model does not take, a soil field of another type, texts and settings.
 await assert.rejects(open(7, { terrain: "NONE" }));
-await assert.rejects(open(7, { terrain: "GRANULAR" }));
+await assert.rejects(open(7, { terrain: "GRANULAR", patch: { length: 1.6, width: 0.35 }, soil: { radius: 0.05 } }));
 await assert.rejects(open(7, { soil: { kPhi: 1e6 } }));
 await assert.rejects(open(7, { soil: { mu: -1 } }));
 await assert.rejects(open(7, { camber: 1.6 }));
@@ -200,3 +200,29 @@ const sum = await wheelTestRigTerrainForce(module, [
 assert.deepEqual(sum, { force: [5, 0, 10], moment: [0, -15, -9] });
 await assert.rejects(wheelTestRigTerrainForce(module, [{ pos: [NaN, 0, 0], force: [0, 0, 0], torque: [0, 0, 0] }], [0, 0, 0]));
 console.log(`wheel_rig_model.mjs: ${count} states, ${(memory / 2 ** 20).toFixed(1)} MiB`);
+
+// Moving granular patches from src/tests/rust/wheel-rig-granular.sh.
+const beds = (await text("wheel-rig-granular.csv")).trim().split("\n").map(l => l.split(",").map(Number));
+for (const layers of [1, 2]) {
+    const m = await open(2, {
+        terrain: "GRANULAR", mode: "SUSPEND", stepSize: 1e-4, camber: 0,
+        patch: { length: 1.6, width: 0.35, depth: 0.1 * (layers - 1) },
+        soil: { radius: 0.05, density: 2000, friction: 0.75, cohesion: 10, young: 1e6 },
+    });
+    let step = 0;
+    for (const row of beds.filter(r => r[0] === layers)) {
+        assert.equal(row[1], step);
+        if (step++) m.advance(1e-4);
+        const { rear, front, left, right, bottom, particles } = m.granularPatch();
+        const state = m.state();
+        const got = [particles.length, rear, front, left, right, bottom, state.wheelPos[2],
+            ...particles[0].position, ...particles[0].velocity, ...state.tireForce, ...state.tireMoment];
+        assert.equal(row.length, got.length + 2);
+        got.forEach((a, i) => assert.ok(Math.abs(a - row[i + 2]) <= (i < 13 ? 1e-13 : 1e-10),
+            `layers ${layers} step ${row[1]} column ${i + 2}: ${a} vs ${row[i+2]}`));
+    }
+    assert.equal(step, 5);
+}
+await assert.rejects(open(2, {
+    terrain: "GRANULAR", patch: { length: 3, width: 1, depth: 0.24 }, soil: {},
+}), /4096 particles/);

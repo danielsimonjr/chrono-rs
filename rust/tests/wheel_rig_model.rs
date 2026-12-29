@@ -538,3 +538,112 @@ fn linear_actuator_slides_a_rack() {
     }
     assert!(worst <= 1e-12, "{worst:e}");
 }
+
+#[test]
+fn moving_granular_patch() {
+    let table = include_str!("wheel-rig-granular.csv");
+    for layers in [1, 2] {
+        let mut rig = WheelTestRig::new(true);
+        rig.step_size = 1e-4;
+        rig.normal_load = 3500.;
+        assert!(rig.set_terrain(
+            WheelRigTerrain::Granular,
+            TerrainPatchSize {
+                length: 1.6,
+                width: 0.35,
+                depth: 0.1 * f64::from(layers - 1),
+            }
+        ));
+        let soil = WheelRigSoil::Granular(TerrainParamsGranular {
+            radius: 0.05,
+            density: 2000.,
+            friction: 0.75,
+            cohesion: 10.,
+            young: 1e6,
+        });
+        let mut model =
+            WheelRigModel::new(world(), rig, &assembly(2), soil, WheelRigMode::Suspend, 0.1)
+                .unwrap();
+        let mut count = 0;
+        for line in table.lines() {
+            let r: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
+            if r[0] != f64::from(layers) {
+                continue;
+            }
+            assert_eq!(r[1], f64::from(count));
+            if count > 0 {
+                model.advance(1e-4).unwrap();
+            }
+            let patch = model.granular_patch().unwrap();
+            let first = model.system().body(patch.particle_bodies().start).unwrap();
+            let load = model.tire_force();
+            let mut got = vec![
+                patch.particle_count() as f64,
+                patch.patch_rear(),
+                patch.patch_front(),
+                patch.patch_left(),
+                patch.patch_right(),
+                patch.patch_bottom(),
+                model.wheel_pos().unwrap().z,
+            ];
+            for x in [first.position, first.velocity, load.force, load.moment] {
+                got.extend([x.x, x.y, x.z]);
+            }
+            // The first sphere is relocated at step 1. Load sums reach 46 kN
+            // and differ by about 1.4e-11 N between the two solvers.
+            assert_eq!(r.len(), got.len() + 2);
+            for (i, (a, b)) in got.iter().zip(&r[2..]).enumerate() {
+                let tol = if i < 13 { 1e-13 } else { 1e-10 };
+                assert!(
+                    (a - b).abs() <= tol,
+                    "layers {layers}, step {count}, field {i}: {a} vs {b}"
+                );
+            }
+            count += 1;
+        }
+        assert_eq!(count, 5);
+    }
+}
+
+#[test]
+fn granular_nsc_material_and_limits() {
+    let build = |radius: f64, depth: f64, case| {
+        let mut rig = WheelTestRig::new(true);
+        rig.normal_load = 3500.;
+        assert!(rig.set_terrain(
+            WheelRigTerrain::Granular,
+            TerrainPatchSize {
+                length: 1.6,
+                width: 0.35,
+                depth,
+            }
+        ));
+        let mut system = System::new(Vec3::ZERO);
+        assert!(system.set_nsc(Some(chrono_rs::physics::Nsc::default())));
+        let soil = WheelRigSoil::Granular(TerrainParamsGranular {
+            radius,
+            cohesion: 100.,
+            ..TerrainParamsGranular::default()
+        });
+        WheelRigModel::new(
+            system,
+            rig,
+            &assembly(case),
+            soil,
+            WheelRigMode::Suspend,
+            0.1,
+        )
+    };
+    let m = build(0.05, 0.1, 2).unwrap();
+    let bed = m.granular_patch().unwrap();
+    assert_eq!(bed.collision_envelope(), Some(0.05 * 0.05));
+    let impulse = std::f64::consts::PI * 0.05 * 0.05 * 100. * 1e-3;
+    assert_eq!(
+        bed.contact_material().cohesion_impulse,
+        f64::from(impulse as f32)
+    );
+    assert!(build(0., 0.1, 2).is_none());
+    assert!(build(0.05, -0.1, 2).is_none());
+    assert!(build(0.05, 0.1, 7).is_none()); // handling tire
+    assert!(build(0.15, 0.1, 2).is_none()); // insufficient room to shift the bed
+}

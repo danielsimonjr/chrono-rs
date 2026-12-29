@@ -16,8 +16,9 @@ use crate::chrono_postprocess::gnuplot::{GnuPlot, GnuPlotRun, Terminal};
 use crate::color::Color;
 use crate::terrain::DiscMethod;
 use crate::wheel::{
-    self, TerrainParamsRigid, TerrainParamsScm, TerrainPatchSize, WheelAssembly, WheelRigMode,
-    WheelRigModel, WheelRigSoil, WheelRigTerrain, WheelRigTire, WheelTestRig,
+    self, TerrainParamsGranular, TerrainParamsRigid, TerrainParamsScm, TerrainPatchSize,
+    WheelAssembly, WheelRigMode, WheelRigModel, WheelRigSoil, WheelRigTerrain, WheelRigTire,
+    WheelTestRig,
 };
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -229,8 +230,8 @@ impl WheelRigParser {
     /// `CreateRig`: build the test rig in a copy of the system of the file and initialize it. `read` gives the text of a
     /// file by the name that the description holds, and of the mesh of a rigid tire by the name in the tire file. A
     /// new call replaces the rig. Refused, with the parser unchanged: a custom assembly without a factory, a handling
-    /// tire on a terrain that is not rigid, a file or a number that is not valid, and granular or CRM
-    /// terrain, which [WheelRigModel] does not hold.
+    /// tire on a terrain that is not rigid, a file or a number that is not valid, an oversized granular patch or CRM
+    /// terrain.
     pub fn create_rig(
         &mut self,
         read: &dyn Fn(&str) -> Option<String>,
@@ -253,9 +254,13 @@ impl WheelRigParser {
                 grid_spacing: d.scm.grid_spacing,
                 vis_mesh: d.scm.visualize_mesh,
             }),
-            TerrainType::Granular => {
-                return refuse(Part::Input, "", "granular terrain is not supported")
-            }
+            TerrainType::Granular => WheelRigSoil::Granular(TerrainParamsGranular {
+                radius: d.granular.radius,
+                density: d.granular.density,
+                friction: d.granular.friction,
+                cohesion: d.granular.cohesion,
+                young: d.granular.young_modulus,
+            }),
             TerrainType::Crm => return refuse(Part::Input, "", "CRM terrain is not supported"),
         };
         let mode = match d.test.mode {
@@ -268,6 +273,9 @@ impl WheelRigParser {
             WheelRigModel::new(world, rig, &assembly, soil, mode, d.test.drop_speed)
         });
         let Some(mut model) = model else {
+            if matches!(soil, WheelRigSoil::Granular(_)) {
+                return refuse(Part::Input, &d.name, "cannot build granular rig (requires a rigid tire and a valid moving patch of at most 4096 particles)");
+            }
             return refuse(Part::Input, &d.name, "the test rig cannot be built");
         };
         // A custom assembly keeps the tire of its factory. A rigid tire has no collision type.

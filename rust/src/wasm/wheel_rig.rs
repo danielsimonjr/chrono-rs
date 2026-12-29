@@ -34,7 +34,8 @@ fn flag(value: bool) -> f64 {
 /// empty). DATA holds the mode (0 SUSPEND, 1 DROP, 2 TEST), the drop speed in m/s, 1 for the compiled quirks of
 /// the parts or 0, and the terrain parameters: friction,
 /// restitution and Young modulus in Pa of a rigid patch, or Kphi, Kc, n, cohesion in Pa, friction angle in degrees,
-/// Janosi parameter in m and grid spacing in m of an SCM patch. False, with the previous model kept, for rejected input.
+/// Janosi parameter in m and grid spacing in m of an SCM patch, or radius in m, density in kg/m³,
+/// friction, cohesion and Young modulus in Pa of a granular patch. False on failure, keeping the previous model.
 #[no_mangle]
 pub extern "C" fn wheel_rig_model_new() -> bool {
     let input = Input::take();
@@ -66,6 +67,15 @@ fn build([wheel, tire, mesh, suspension]: [&str; 4], numbers: &[f64]) -> Option<
             cr: cr as f32,
             young: young as f32,
         }),
+        [radius, density, friction, cohesion, young] => {
+            WheelRigSoil::Granular(TerrainParamsGranular {
+                radius,
+                density,
+                friction,
+                cohesion,
+                young,
+            })
+        }
         [k_phi, k_c, n, cohesion, friction_deg, janosi, grid_spacing] => {
             WheelRigSoil::Scm(TerrainParamsScm {
                 k_phi,
@@ -114,6 +124,32 @@ pub extern "C" fn wheel_rig_model_state() -> usize {
     MODEL
         .with_borrow(|m| state(m.as_ref()?))
         .map_or(0, |v| set_data(&v))
+}
+
+/// Rear, front, left, right and bottom coordinates of a granular patch followed by
+/// particle positions and velocities in body order. Zero without a granular rig.
+#[no_mangle]
+pub extern "C" fn wheel_rig_model_granular() -> usize {
+    MODEL
+        .with_borrow(|m| {
+            let model = m.as_ref()?;
+            let patch = model.granular_patch()?;
+            let mut v = vec![
+                patch.patch_rear(),
+                patch.patch_front(),
+                patch.patch_left(),
+                patch.patch_right(),
+                patch.patch_bottom(),
+            ];
+            for i in patch.particle_bodies() {
+                let b = model.system().body(i)?;
+                for p in [b.position, b.velocity] {
+                    v.extend([p.x, p.y, p.z]);
+                }
+            }
+            Some(set_data(&v))
+        })
+        .unwrap_or(0)
 }
 
 /// Installed tire and suspension visuals, in the format of vehicle_model_visuals.

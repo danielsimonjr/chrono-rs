@@ -41491,7 +41491,7 @@ export async function createWheelTestRig(source, options = {}) {
 }
 
 // The multibody model of ChWheelTestRig: a wheel, or a wheel on a suspension, that a carrier moves over a terrain
-// patch. Options are those of createWheelTestRig (terrain "RIGID" or "SCM", patch with a length and a width) with
+// patch. Options are those of createWheelTestRig (terrain "RIGID", "SCM" or "GRANULAR", patch with length, width and optional depth) with
 // steeringAngle (rad) or steeringActuator (m) functions, steeringFeedback (time constant in s), mode "SUSPEND", "DROP"
 // or "TEST", dropSpeed (m/s) and soil (the fields of wheelTestRigTerrainDefaults, which gives the omitted ones).
 // `files` holds the JSON texts { wheel, tire, suspension } and the OBJ text { mesh } of a rigid tire.
@@ -41501,8 +41501,8 @@ export async function createWheelRigModel(source, files, options = {}) {
     wheelTestRigSettings(wasm, {...settings, terrain});
     const code = ["SUSPEND", "DROP", "TEST"].indexOf(mode);
     const defaults = readRigTerrainDefaults(wasm);
-    const base = terrain === "SCM" ? defaults.scm : defaults.rigid;
-    check(code >= 0 && (terrain === "SCM" || terrain === "RIGID") && Object.keys(soil).every(k => k in base));
+    const base = terrain === "SCM" ? defaults.scm : terrain === "GRANULAR" ? defaults.granular : defaults.rigid;
+    check(code >= 0 && ["SCM", "RIGID", "GRANULAR"].includes(terrain) && Object.keys(soil).every(k => Object.hasOwn(base, k)));
     const {visMesh, ...numbers} = {...base, ...soil};
     const values = [code, dropSpeed, settings.compiledQuirks ? 1 : 0, ...Object.values(numbers)];
     check(values.every(Number.isFinite));
@@ -41510,9 +41510,23 @@ export async function createWheelRigModel(source, files, options = {}) {
     check(texts.every(t => typeof t === "string" && !t.includes("\0")));
     writeVectors(wasm, wasm.mesh_values, values);
     writeText(wasm, texts.join("\0"));
-    check(wasm.wheel_rig_model_new());
+    const built = wasm.wheel_rig_model_new();
+    if (!built && terrain === "GRANULAR")
+        throw new RangeError("Cannot build granular rig (requires a rigid tire and a valid moving patch of at most 4096 particles)");
+    check(built);
     const data = n => Array.from(geometryResult(wasm, n));
     return {
+        // Bounds in metres and particle positions and velocities, or null on other terrains.
+        granularPatch() {
+            const n = wasm.wheel_rig_model_granular();
+            if (!n) return null;
+            const d = data(n);
+            const [rear, front, left, right, bottom] = d;
+            const particles = [];
+            for (let i = 5; i < n; i += 6)
+                particles.push({ position: d.slice(i, i + 3), velocity: d.slice(i + 3, i + 6) });
+            return { rear, front, left, right, bottom, particles };
+        },
         visualization() { return wheelRigVisuals(wasm, wasm.wheel_rig_model_visuals()); },
         // Local tire and suspension shapes with body IDs, and link shapes with TSDA or distance IDs.
         assemblyVisuals() { return readVehicleShapes(wasm, wasm.wheel_rig_model_assembly_visuals()); },

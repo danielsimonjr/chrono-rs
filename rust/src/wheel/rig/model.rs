@@ -1,8 +1,9 @@
 //! The multibody model of `ChWheelTestRig`: `CreateMechanism`, `CreateTerrain`, `Initialize` and `Advance` for the
-//! wheel assemblies of its class VehicleWheelAssembly, on rigid and on SCM terrain.
+//! wheel assemblies of its class VehicleWheelAssembly, on rigid, SCM and granular terrain.
 use super::{
     hub_yaw, loaded_travel, steering_map, HubState, LoadedTravel, RigEvents, RigOutputs,
-    TerrainParamsRigid, TerrainParamsScm, WheelRigMode, WheelRigTerrain, WheelTestRig,
+    TerrainParamsGranular, TerrainParamsRigid, TerrainParamsScm, WheelRigMode, WheelRigTerrain,
+    WheelTestRig,
 };
 use crate::{
     coupled::{Coupling, Couplings},
@@ -12,12 +13,12 @@ use crate::{
     joints::Joint,
     math::{Frame, Quat, Vec3},
     mbs_yaml::vehicle::SteeringInput,
-    physics::{Body, System},
+    physics::{Body, HertzMaterial, SmcMaterial, System},
     rotation::AngleSequence,
     scm::{ActiveDomain, Grid},
     shaft::{checkpoint::Train, MotorFunction, MotorMode, SetpointState, Shaft},
     soil::Soil,
-    terrain::{DiscMethod, Terrain},
+    terrain::{DiscMethod, GranularMaterial, GranularTerrain, Terrain, MAX_GRANULAR_PARTICLES},
     vehicle_cosim::TerrainForce,
     vehicle_models::wrapper::{VehiclePart, VehicleShapes},
     wheel::TireVisual,
@@ -152,6 +153,8 @@ pub enum WheelRigSoil {
     Rigid(TerrainParamsRigid),
     /// `SetTerrainSCM`, for a rigid tire.
     Scm(TerrainParamsScm),
+    /// `SetTerrainGranular`, for a rigid tire and at most [MAX_GRANULAR_PARTICLES] spheres.
+    Granular(TerrainParamsGranular),
 }
 
 /// `ChWheelTestRig::SteeringActuator`: the motor that steers the wheel. Its coordinate is zero as installed.
@@ -275,7 +278,7 @@ struct Parts {
 /// The ground is body 0 of the rig, the carrier slides on it along X and the chassis on the carrier along Z. The
 /// chassis holds the wheel through the slip body, or the suspension. Each substep has the order of the C++: the tire
 /// loads of the substep before act on the hub, the speed motors follow their functions at the start of the substep and
-/// the position motors correct toward the function at the last update. Granular and CRM terrain and the terrain type
+/// the position motors correct toward the function at the last update. CRM terrain and the terrain type
 /// NONE, which `Advance` dereferences as a null pointer, are refused.
 #[derive(Clone, Debug)]
 pub struct WheelRigModel {
@@ -291,6 +294,7 @@ pub struct WheelRigModel {
     slip_held: [f64; 2],
     steer_held: f64,
     force: TerrainForce,
+    granular: Option<GranularTerrain>,
 }
 
 fn position(world: &System, id: usize) -> Option<Vec3> {
@@ -354,12 +358,13 @@ impl WheelRigModel {
         let kind = match soil {
             WheelRigSoil::Rigid(_) => WheelRigTerrain::Rigid,
             WheelRigSoil::Scm(_) => WheelRigTerrain::Scm,
+            WheelRigSoil::Granular(_) => WheelRigTerrain::Granular,
         };
         let rigid = matches!(assembly.tire, WheelRigTire::Rigid(..));
         if !world.bodies().is_empty() || rig.terrain != kind || !rig.valid_settings() {
             return None;
         }
-        if kind == WheelRigTerrain::Scm && !rigid {
+        if kind != WheelRigTerrain::Rigid && !rigid {
             return None;
         }
         world.gravity = Vec3::new(0., 0., -rig.gravity);
@@ -564,6 +569,7 @@ impl WheelRigModel {
             slip_held: [0.; 2],
             steer_held: 0.,
             force: TerrainForce::default(),
+            granular: None,
         };
         model.settle()?;
         let hub = position(&model.world, parts.hub)?;
@@ -676,6 +682,7 @@ impl WheelRigModel {
                 body.validate().ok()?;
                 *self.world.wheel_terrain_mut() = terrain;
             }
+            WheelRigSoil::Granular(p) => self.lay_granular(p)?,
             WheelRigSoil::Scm(p) => {
                 let soil = Soil {
                     k_phi: p.k_phi,
@@ -702,6 +709,82 @@ impl WheelRigModel {
             }
         }
         Some(())
+    }
+
+    /// `CreateTerrainGranular` centers the container on X=0, unlike a rigid patch.
+    fn lay_granular(&mut self, p: TerrainParamsGranular) -> Option<()> {
+        let size = self.rig.size;
+        let (height, offset) = self.rig.terrain_location();
+        let diameter = 2. * p.radius;
+        let layers = (size.depth / diameter).floor() + 1.;
+        if !(1.0..=MAX_GRANULAR_PARTICLES as f64).contains(&layers)
+            || p.friction < 0.
+            || p.cohesion < 0.
+            || !p.young.is_finite()
+            || p.young <= 0.
+        {
+            return None;
+        }
+        let center = Vec3::new(0., offset, height - layers * diameter);
+        let cohesion = std::f64::consts::PI * p.radius * p.radius * p.cohesion;
+        let mut terrain = GranularTerrain::new(&mut self.world);
+        terrain.set_compiled_quirks(self.rig.compiled_quirks);
+        let mut material = GranularMaterial {
+            friction: p.friction as f32,
+            restitution: 0.,
+            ..GranularMaterial::default()
+        };
+        if self.world.smc().is_some() {
+            material.hertz = HertzMaterial {
+                young: f64::from(p.young as f32),
+                poisson: f64::from(0.3f32),
+            };
+            material.smc = SmcMaterial {
+                kn: 1e6,
+                gn: 60.,
+                kt: 4e5,
+                gt: 40.,
+                adhesion: f64::from(cohesion as f32),
+                ..SmcMaterial::default()
+            };
+        } else {
+            // ChWheelTestRig uses a fixed 1 ms estimate for the NSC impulse.
+            material.cohesion_impulse = f64::from((cohesion * 1e-3) as f32);
+            terrain
+                .set_collision_envelope(0.05 * p.radius)
+                .then_some(())?;
+        }
+        terrain
+            .set_contact_material(&mut self.world, material)
+            .then_some(())?;
+        terrain
+            .initialize(
+                &mut self.world,
+                center,
+                size.length,
+                size.width,
+                layers as u32,
+                p.radius,
+                p.density,
+                Vec3::ZERO,
+            )
+            .then_some(())?;
+        terrain
+            .set_moving_patch(
+                &self.world,
+                self.parts.hub,
+                2. * self.rig.radius,
+                0.5 * self.rig.radius,
+                Vec3::new(0., 0., -2.),
+            )
+            .then_some(())?;
+        self.granular = Some(terrain);
+        Some(())
+    }
+
+    /// Moving granular patch, with particle indices in [Self::system].
+    pub fn granular_patch(&self) -> Option<&GranularTerrain> {
+        self.granular.as_ref()
     }
 
     /// The contact mesh of a rigid tire as the soil rays of Bullet meet it. None for a cylinder, which the grid takes
@@ -804,6 +887,13 @@ impl WheelRigModel {
             actuator
                 .command(&mut self.world, value, rate, self.steer_held)
                 .then_some(())?;
+        }
+        if let Some(terrain) = &mut self.granular {
+            terrain.synchronize(&mut self.world, time)?;
+            // Couplings advances the same system, including particle and tire
+            // contacts. Supply the custom wall contacts for that single step.
+            let hits = terrain.boundary_contacts(&self.world);
+            self.world.set_custom_contacts(&hits).then_some(())?;
         }
         let contact = self.world.tire_report(self.parts.wheel).map(|r| r.frame);
         self.couplings
