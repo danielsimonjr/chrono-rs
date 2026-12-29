@@ -1653,3 +1653,57 @@ fn replay_drives(csv: &str, controlled: bool) {
         }
     }
 }
+
+/// The C++ host parser transforms the OBJ and its interior seed, creates BCE
+/// markers, and removes embedded fluid before returning either position list.
+#[test]
+fn rigid_mesh_markers_and_pruning() {
+    let load = |obj: &str| {
+        FsiParser::load(
+            &scene("mesh.yaml").unwrap(),
+            &|name| match name {
+                "scenes/./cuboid.obj" => Some(obj.to_owned()),
+                _ => scene(name),
+            },
+            "scenes",
+            &|_| true,
+            DOCUMENTED,
+        )
+        .unwrap()
+    };
+    let obj = scene("cuboid.obj").unwrap();
+    let mut parser = load(&obj);
+    let CoupledSystem::Sph(system) = parser.create_fsi_system(&|_| None).unwrap() else {
+        panic!("expected SPH")
+    };
+    let state = system.fsi.fluid().state();
+    assert_eq!(system.removed, [92]);
+    for (group, code) in [(0, -1.), (1, 1.)] {
+        let mut expected = Vec::new();
+        for line in include_str!("parser-fsi-mesh.csv").lines() {
+            let mut parts = line.split(',');
+            if parts.next().unwrap().parse::<usize>().unwrap() == group {
+                let mut next = || parts.next().unwrap().parse::<f64>().unwrap();
+                expected.push(Vec3::new(next(), next(), next()));
+            }
+        }
+        let mut actual: Vec<_> = state
+            .position
+            .iter()
+            .zip(&state.rho_pres_mu)
+            .filter_map(|(&p, m)| (m[3] == code).then_some(p))
+            .collect();
+        // The C++ grid comes from an unordered set.
+        let key = |p: &Vec3| [p.x, p.y, p.z].map(|x| (x * 1e9).round() as i64);
+        expected.sort_by_key(key);
+        actual.sort_by_key(key);
+        assert_eq!(actual.len(), expected.len(), "group {group}");
+        for (p, q) in actual.iter().zip(expected) {
+            assert!((*p - q).norm() < 1e-13, "{p:?}, expected {q:?}");
+        }
+    }
+    for bad in ["bad obj", obj.split("f 1 2").next().unwrap()] {
+        let err = load(bad).create_fsi_system(&|_| None).unwrap_err();
+        assert!(err.reason.contains("mesh"), "{err}");
+    }
+}
