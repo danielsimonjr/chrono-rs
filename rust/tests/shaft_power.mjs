@@ -81,4 +81,14 @@ for (const trial of [0, 1]) {
 }
 assert.equal(count, rows.length);
 assert.ok(warnings.every(n => n > 0));
+
+// Reverse at 0.536 s. The squared capacity-scaled pump speed is just above a rounding midpoint.
+{
+    const t = await createShaftSystem(module);
+    for (const speed of [60.38322788211137, 8.79188373892562, 0.0033238252909882585]) {
+        t.addShaft({ inertia: 1, speed });
+    }
+    const c = t.addTorqueConverter(0, 1, 2, [[0, 15], [0.25, 15]], [[0, 2], [0.25, 1.8]]);
+    assert.deepEqual(t.converterState(c).torques, [-16.205040930946634, 30.523110024501765, -14.318069093555131]);
+}
 console.log({ steps: count, warnings, maxError });
