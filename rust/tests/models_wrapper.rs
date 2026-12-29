@@ -745,6 +745,7 @@ fn hmmwv_lumped_tires_validate_configuration() {
     }
     assert!(model.set_tire_contact_surface_type(ContactSettings {
         surface: ContactSurfaceType::TriangleMesh,
+        size: 0.,
         ..Default::default()
     }));
     assert!(model
@@ -765,21 +766,29 @@ fn hmmwv_lumped_tires_match_cpp() {
         .lines()
         .map(|r| r.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), 64);
-    for (resolution, grid) in [[5, 1, 1, 2], [10, 1, 2, 2]]
-        .into_iter()
-        .zip(rows.as_chunks::<32>().0)
-    {
+    use chrono_rs::tire_fea::links::ContactSurfaceType::{NodeCloud, TriangleMesh};
+    let cases = [
+        ([5, 1, 1, 2], NodeCloud),
+        ([5, 1, 1, 2], TriangleMesh),
+        ([10, 1, 2, 2], NodeCloud),
+    ];
+    assert_eq!(rows.len(), 32 * cases.len());
+    for ((resolution, surface), grid) in cases.into_iter().zip(rows.as_chunks::<32>().0) {
         for (name, block) in ["HMMWV_Reduced", "HMMWV_Full"]
             .into_iter()
             .zip(grid.as_chunks::<16>().0)
         {
-            check_lumped_model(name, resolution, block);
+            check_lumped_model(name, resolution, surface, block);
         }
     }
 }
 
-fn check_lumped_model(name: &str, resolution: [usize; 4], rows: &[Vec<f64>]) {
+fn check_lumped_model(
+    name: &str,
+    resolution: [usize; 4],
+    surface: chrono_rs::tire_fea::links::ContactSurfaceType,
+    rows: &[Vec<f64>],
+) {
     use chrono_rs::tire_fea::links::ContactSettings;
     let [circ, bead, side, tread] = resolution;
     let elements = 2 * circ * (bead + side + tread);
@@ -791,6 +800,7 @@ fn check_lumped_model(name: &str, resolution: [usize; 4], rows: &[Vec<f64>]) {
     let ground = |height| (Vec3::new(-1., 0., height), Vec3::new(10., 10., 0.2));
     assert!(model.set_tire_contact_surface_type(ContactSettings {
         family: 7,
+        surface,
         ..Default::default()
     }));
     let mut free = [[0.; 2]; 8];
@@ -826,6 +836,17 @@ fn check_lumped_model(name: &str, resolution: [usize; 4], rows: &[Vec<f64>]) {
                 assert_eq!(row.len(), 21);
                 let mesh = m.world.mesh(t.mesh).unwrap();
                 assert_eq!((t.ground_node, mesh.element_count()), (nodes, elements));
+                assert_eq!(mesh.contact_surface_count(), 1);
+                if surface == chrono_rs::tire_fea::links::ContactSurfaceType::TriangleMesh {
+                    let faces = mesh.contact_triangles(0).unwrap();
+                    assert_eq!(faces.len(), 2 * elements);
+                    assert!(mesh
+                        .contacts()
+                        .iter()
+                        .all(|c| c.cloud == 0 && c.node < faces.len()));
+                } else {
+                    assert_eq!(mesh.contact_surface(0).unwrap().0.len(), nodes);
+                }
                 let lowest = (0..nodes)
                     .min_by(|&a, &b| {
                         mesh.node(a).unwrap().0[2].total_cmp(&mesh.node(b).unwrap().0[2])
