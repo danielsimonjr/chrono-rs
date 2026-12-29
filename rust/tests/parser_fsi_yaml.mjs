@@ -479,6 +479,41 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
         });
     }
 
+    // Six ChLinkMotor variants on the immersed sphere of parser-fsi-motors.sh.
+    {
+        const rows = (await text("parser-fsi-motors.csv")).trim().split("\n").map(r => r.split(",").map(Number));
+        assert.equal(rows.length, 18);
+        const model = "motor_model.yaml";
+        for (const [kind, amplitude] of [0.0001, 0.08, 30, 0.001, 1.5, 0.2].entries()) {
+            const p = await changed("motor.yaml", [
+                [model, "LINEAR", kind < 3 ? "LINEAR" : "ROTATION"],
+                [model, "POSITION", ["POSITION", "SPEED", "FORCE"][kind % 3]],
+                [model, "0.0001", String(amplitude)],
+            ]);
+            const s = p.createFsiSystem();
+            for (let step = 0; step < 3; ++step) {
+                s.step();
+                const { time, stepCfd, stepMbd, bodies: [ball] } = s.state();
+                assert.deepEqual([stepCfd, stepMbd], [1e-4, 1e-4]);
+                const actual = [time, ball.position[2], ball.velocity[2], ball.rotation[3], ball.angularVelocity[2], ball.force[2]];
+                const row = rows[3 * kind + step];
+                assert.equal(row.length, 8);
+                assert.deepEqual(row.slice(0, 2), [kind, step + 1]);
+                actual.forEach((x, j) => {
+                    const bound = [1e-15, 1e-10, 1e-8, 1e-10, 1e-8, 1e-6][j];
+                    assert.ok(Math.abs(x - row[j + 2]) < bound, `kind ${kind} step ${step} col ${j}: ${x} vs ${row[j + 2]}`);
+                });
+            }
+            if (kind === 0) {
+                const before = s.state();
+                assert.throws(() => s.step(10));
+                assert.deepEqual(s.state(), before);
+            }
+        }
+        const controlled = await changed("motor.yaml", [[model, "SINE", "CONTROLLER"]]);
+        assert.throws(() => controlled.createFsiSystem(), /External motor/);
+    }
+
     // Scene 6 of fsi-coupling.csv supplies gravity before each C++ step.
     // With no coupled bodies the free ball only accelerates under gravity.
     const frame = `time_step: 1e-3
