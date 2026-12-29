@@ -1,12 +1,14 @@
-// The exact dyadic values in system-output-connectors.csv fit ASCII's six significant digits.
+// The exact dyadic values in both fixtures fit ASCII's six significant digits.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
 
-const s = await createSystem(await readFile(process.argv[2]), [0, 0, 0]);
+const wasm = await readFile(process.argv[2]);
+const s = await createSystem(wasm, [0, 0, 0]);
 s.addBody({});
 s.addBody({});
-const x = [-0.5, 0.25, 0, 0.5, 0.5, 0.5, 0.5, 1, -0.25, 0.5, 0.5, -0.5, -0.5, -0.5];
+const initial = [-0.5, 0.25, 0, 0.5, 0.5, 0.5, 0.5, 1, -0.25, 0.5, 0.5, -0.5, -0.5, -0.5];
+const x = initial.slice();
 const v = Array(12).fill(0);
 s.stateScatter(x, v, 0);
 const pivot = [0.25, -0.5, 0.125], axis = [1, 0, 0];
@@ -43,14 +45,45 @@ for (const [sample, line] of trace.entries()) {
     assert.equal(s.writeOutput(sample), true);
     const text = s.finishOutput();
     for (const [name, expected] of [["slide", row.slice(7, 23)], ["ball", row.slice(23)]]) {
-        const joint = text.split(`'${name}'`)[1];
-        const actual = [];
-        for (const label of ["REACTION FORCE 1/2:", "REACTION TORQUE 1/2:", "VIOLATIONS:"]) {
-            const values = joint.split(label)[1].split("\n")[0];
-            actual.push(...values.trim().split(/\s+/).filter(v => v !== "|").map(Number));
-        }
-        assert.equal(actual.length, expected.length);
-        for (const [i, value] of actual.entries())
-            assert.ok(value === expected[i], `sample ${sample} ${name} field ${i}: ${value} vs ${expected[i]}`);
+        checkJoint(text, sample, name, expected);
     }
+}
+
+function checkJoint(text, sample, name, expected) {
+    const joint = text.split(`'${name}'`)[1];
+    const actual = [];
+    for (const label of ["REACTION FORCE 1/2:", "REACTION TORQUE 1/2:", "VIOLATIONS:"]) {
+        const values = joint.split(label)[1].split("\n")[0];
+        actual.push(...values.trim().split(/\s+/).filter(v => v !== "|").map(Number));
+    }
+    assert.equal(actual.length, expected.length);
+    for (const [i, value] of actual.entries())
+        assert.ok(value === expected[i], `sample ${sample} ${name} field ${i}: ${value} vs ${expected[i]}`);
+}
+
+const path = await createSystem(wasm, [0, 0, 0]);
+path.addBody({});
+path.addBody({});
+const pose = initial.slice();
+path.stateScatter(pose, v, 0);
+const law = { kind: "ramp", intercept: 0.8125, slope: 1 };
+const index = path.addTrajectory(0, 1, pivot, [[-0.25, 0.5, 0], [0.75, 0, 0.5]], law, true);
+path.setItemName({ kind: "joint", index }, "path");
+const trajectory = await readFile(new URL("system-output-trajectory.csv", import.meta.url), "utf8");
+const samples = trajectory.trimEnd().split("\n");
+assert.equal(samples.length, 6);
+for (const [sample, line] of samples.entries()) {
+    const row = line.split(",").map(Number);
+    assert.equal(row.length, 19);
+    assert.equal(row[0], sample);
+    if (sample === 1) pose[8] += 0.125;
+    if (sample === 4) {
+        pose.fill(-0.5, 4, 7);
+        pose.fill(0.5, 11, 14);
+    }
+    path.stateScatter(pose, v, sample * 0.125);
+    path.stateScatterReactions(row.slice(1, 4));
+    path.openOutput({ format: "ascii" });
+    assert.equal(path.writeOutput(sample), true);
+    checkJoint(path.finishOutput(), sample, "path", row.slice(4));
 }

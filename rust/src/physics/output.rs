@@ -143,7 +143,10 @@ impl System {
                         });
                         continue;
                     }
-                    let mate = match (joint, &reaction) {
+                    let local_reactions = match (joint, &reaction) {
+                        (Joint::Marker(link), Some(r)) => {
+                            link.trajectory_reactions(bodies, &r.multipliers)
+                        }
                         (Joint::MotionImposed(link), Some(r)) => Some(link.output_reactions(
                             bodies,
                             self.time(),
@@ -184,7 +187,7 @@ impl System {
                         _ => None,
                     };
                     let part = |k: usize| {
-                        if let Some(w) = mate.or(connector) {
+                        if let Some(w) = local_reactions.or(connector) {
                             return [w[k].force, w[k].torque];
                         }
                         if let Some(tension) = self.distance_reaction(i) {

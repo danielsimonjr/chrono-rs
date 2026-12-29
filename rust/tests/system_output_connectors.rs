@@ -4,21 +4,27 @@ use chrono_rs::{
         output::{OutputFormat, OutputMode},
         output_database::OutputDatabase,
     },
-    joints::Joint,
+    joints::{Joint, LineSegment},
     math::Vec3,
     physics::{Body, Item, System},
+    shaft::MotorFunction,
 };
 
-#[test]
-fn connector_reactions_follow_scattered_rows() {
+fn scene() -> (System, [f64; 14]) {
     let mut s = System::new(Vec3::ZERO);
     for _ in 0..2 {
         s.add_body(Body::new(1., Vec3::ZERO).unwrap());
     }
-    let mut x = [
+    let x = [
         -0.5, 0.25, 0., 0.5, 0.5, 0.5, 0.5, 1., -0.25, 0.5, 0.5, -0.5, -0.5, -0.5,
     ];
     s.state_scatter(&x, &[0.; 12], 0.).unwrap();
+    (s, x)
+}
+
+#[test]
+fn connector_reactions_follow_scattered_rows() {
+    let (mut s, mut x) = scene();
     let p = Vec3::new(0.25, -0.5, 0.125);
     let end = p + Vec3::Y;
     let slide = Joint::revolute_translational_at(
@@ -70,4 +76,68 @@ fn connector_reactions_follow_scattered_rows() {
     let text = String::from_utf8(db.finish().unwrap()).unwrap();
     assert_eq!(text.matches("'slide'").count(), 8);
     assert_eq!(text.matches("'ball'").count(), 8);
+}
+
+#[test]
+fn trajectory_reactions_use_current_marker_axes() {
+    let (mut s, mut x) = scene();
+    let line = LineSegment {
+        a: Vec3::new(-0.25, 0.5, 0.),
+        b: Vec3::new(0.75, 0., 0.5),
+    };
+    let law = MotorFunction::Ramp {
+        intercept: 0.8125,
+        slope: 1.,
+    };
+    let path = Joint::trajectory(
+        0,
+        1,
+        Vec3::new(0.25, -0.5, 0.125),
+        line,
+        law,
+        true,
+        s.bodies(),
+    )
+    .unwrap();
+    s.joints.push(path);
+    assert!(s.set_item_name(Item::Joint(0), "path"));
+    let trace = include_str!("system-output-trajectory.csv");
+    assert_eq!(trace.lines().count(), 6);
+    let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
+    for (sample, line) in trace.lines().enumerate() {
+        let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
+        assert_eq!(row.len(), 19);
+        assert_eq!(row[0], sample as f64);
+        if sample == 1 {
+            x[8] += 0.125;
+        }
+        if sample == 4 {
+            x[4..7].fill(-0.5);
+            x[11..14].fill(0.5);
+        }
+        s.state_scatter(&x, &[0.; 12], sample as f64 * 0.125)
+            .unwrap();
+        s.state_scatter_reactions(&row[1..4]).unwrap();
+        let frame = s.output_components().unwrap();
+        assert_eq!(frame.joints.len(), 1);
+        let j = &frame.joints[0];
+        let mut actual = Vec::new();
+        for v in [j.force1, j.force2, j.torque1, j.torque2] {
+            actual.extend([v.x, v.y, v.z]);
+        }
+        actual.extend(&j.violations);
+        assert_eq!(actual, &row[4..], "sample {sample}");
+        let loads = s.link_reaction(0).unwrap().loads;
+        for (i, (f, t)) in [(j.force1, j.torque1), (j.force2, j.torque2)]
+            .into_iter()
+            .enumerate()
+        {
+            let axes = s.bodies()[i].orientation;
+            assert_eq!(loads[i].force, axes.rotate(f));
+            assert_eq!(loads[i].torque, axes.rotate(t));
+        }
+        s.write_output(sample as i32, &mut db).unwrap();
+    }
+    let text = String::from_utf8(db.finish().unwrap()).unwrap();
+    assert_eq!(text.matches("'path'").count(), 6);
 }

@@ -2041,8 +2041,11 @@ from before #671, set `CompiledQuirks::imposed_reaction_arm` or call
 the torque arm from the original frame 2. Revolute-spherical and
 revolute-translational links reconstruct both moving frames from their
 anchors and directions. The [connector replay](tests/system-output-connectors.csv)
-checks every row individually, a combined load and a zero reset. Other
-joints without a stored pair still use world axes. Steering actuators report their stored coordinates. See
+checks every row individually, a combined load and a zero reset.
+[Trajectory links](tests/system-output-trajectory.csv) report each wrench
+in its body's axes. The second torque uses the actual displacement
+between the markers even when the prescribed point wraps to the start
+of the line. Other joints without a stored pair still use world axes. Steering actuators report their stored coordinates. See
 `tests/system_output.rs` and `tests/system_output.mjs`.
 
 `exchange_povray::PovRay` writes the ChPovRay files: the main script, the
