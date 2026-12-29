@@ -171,6 +171,8 @@ fn spherical_reactions_follow_both_markers_across_restart() {
             let saved = s.checkpoint().unwrap();
             s = System::from_checkpoint(&saved).unwrap();
             assert_eq!(s.checkpoint().unwrap(), saved);
+            // Joint output names are application metadata outside this checkpoint.
+            assert!(s.set_item_name(Item::Joint(0), "pivot"));
         }
         s.state_scatter_reactions(&row[1..4]).unwrap();
         let frame = s.output_components().unwrap();

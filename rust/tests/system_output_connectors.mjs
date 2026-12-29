@@ -113,6 +113,8 @@ for (const [sample, line] of sphereTrace.entries()) {
         const checkpoint = pivotWorld.checkpoint();
         pivotWorld.restore(checkpoint);
         assert.deepEqual(pivotWorld.checkpoint(), checkpoint);
+        // Restore the output label separately from the numerical state.
+        pivotWorld.setItemName({ kind: "joint", index: pivotId }, "pivot");
     }
     pivotWorld.stateScatterReactions(row.slice(1, 4));
     pivotWorld.openOutput({ format: "ascii" });
