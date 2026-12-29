@@ -763,6 +763,7 @@ modal-cms-system.csv	modal-cms-system		modal-cms-system.csv
 modal-cms-links.csv	modal-cms-system	--links	modal-cms-links.csv
 modal-slew.csv	modal-slew		cpp.csv
 models-drivelines.csv	models-drivelines		drivelines.csv
+models-hmmwv-coupled.csv	models-hmmwv-coupled		models-hmmwv-coupled.csv
 models-leafsprings-forces.csv	models-leafsprings		leafsprings-forces.csv
 models-leafsprings.csv	models-leafsprings		leafsprings.csv
 models-leafsprings-sae.csv	models-leafsprings		leafsprings-sae.csv

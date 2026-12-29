@@ -26,26 +26,14 @@ fn list(v: Vec3) -> [f64; 3] {
 }
 
 impl TireAssembly {
-    /// The nodes (fixed where no element uses them), shells, lugs, pressure loads, lug attachments and rim links of
-    /// the tire on the free body `frame` of `mass` kg with the inertia `inertia` (kg m², body axes). `gravity` (m/s²)
-    /// acts on the tire when `automatic_gravity` is set (`ChMesh::SetAutomaticGravity`) and on the spindle in any
-    /// case. `compiled_quirks` shares the damping matrices of the Reissner layers as compiled (see
-    /// [`super::analysis::internal_forces`]).
-    pub fn stepped(
+    /// Build the tire before attaching it to a free or installed spindle.
+    pub(crate) fn shell_mesh(
         &self,
-        frame: &WheelFrame,
-        (mass, inertia): (f64, [[f64; 3]; 3]),
-        gravity: Vec3,
-        automatic_gravity: bool,
+        of_mesh: Vec3,
         compiled_quirks: bool,
-    ) -> Result<SteppedTire, Error> {
+    ) -> Result<Mesh<Element>, Error> {
         let refused = |_| Error::Element;
         let tire = &self.mesh;
-        let of_mesh = if automatic_gravity {
-            gravity
-        } else {
-            Vec3::ZERO
-        };
         let mut mesh = Mesh::new_mixed(list(of_mesh)).map_err(refused)?;
         // ChANCFTire::CreateMeshANCF8 also creates the centre of each element, which no element uses. The sparse QR
         // of Chrono leaves the zero rows of such a node alone; here the node is fixed.
@@ -105,6 +93,30 @@ impl TireAssembly {
                 mesh.add_pressure(id, -p, 2, false).map_err(refused)?;
             }
         }
+        Ok(mesh)
+    }
+
+    /// The nodes (fixed where no element uses them), shells, lugs, pressure loads, lug attachments and rim links of
+    /// the tire on the free body `frame` of `mass` kg with the inertia `inertia` (kg m², body axes). `gravity` (m/s²)
+    /// acts on the tire when `automatic_gravity` is set (`ChMesh::SetAutomaticGravity`) and on the spindle in any
+    /// case. `compiled_quirks` shares the damping matrices of the Reissner layers as compiled (see
+    /// [`super::analysis::internal_forces`]).
+    pub fn stepped(
+        &self,
+        frame: &WheelFrame,
+        (mass, inertia): (f64, [[f64; 3]; 3]),
+        gravity: Vec3,
+        automatic_gravity: bool,
+        compiled_quirks: bool,
+    ) -> Result<SteppedTire, Error> {
+        let refused = |_| Error::Element;
+        let tire = &self.mesh;
+        let of_mesh = if automatic_gravity {
+            gravity
+        } else {
+            Vec3::ZERO
+        };
+        let mut mesh = self.shell_mesh(of_mesh, compiled_quirks)?;
         let q = frame.rotation;
         let turning = q.conjugate().rotate(frame.angular_velocity);
         let spindle = mesh

@@ -716,3 +716,120 @@ fn hmmwv_deformable_surfaces() {
     non_smc.set_tire_type(TireKind::Ancf);
     assert!(non_smc.initialize_deformable_tires(&|_| None).is_err());
 }
+
+#[test]
+fn hmmwv_lumped_tires_move_the_spindles() {
+    use chrono_rs::tire_fea::links::{ContactSettings, ContactSurfaceType};
+    let rows: Vec<Vec<f64>> = include_str!("models-hmmwv-coupled.csv")
+        .lines()
+        .map(|r| r.split(',').map(|x| x.parse().unwrap()).collect())
+        .collect();
+    assert_eq!(rows.len(), 16);
+    let mut model = VehicleModel::new("HMMWV_Reduced").unwrap();
+    model.set_tire_type(TireKind::Ancf4Lumped);
+    model.set_compiled_quirks(true);
+    let ground = |height| (Vec3::new(-1., 0., height), Vec3::new(10., 10., 0.2));
+    let resolution = [5, 1, 1, 2];
+    assert!(model
+        .initialize_lumped_tires(&|_| None, resolution, ground(0.))
+        .is_err());
+    model.set_contact_method(ContactMethod::Smc);
+    for invalid in [
+        ground(f64::NAN),
+        (Vec3::ZERO, Vec3::new(1., 1., 0.)),
+        (Vec3::ZERO, Vec3::new(-1., 1., 1.)),
+    ] {
+        assert!(model
+            .initialize_lumped_tires(&|_| None, resolution, invalid)
+            .is_err());
+    }
+    for divisions in [[40, 1, 2, 2], [usize::MAX, 1, 1, 2], [5, 0, 1, 2]] {
+        assert!(model
+            .initialize_lumped_tires(&|_| None, divisions, ground(0.))
+            .is_err());
+    }
+    assert!(model.set_tire_contact_surface_type(ContactSettings {
+        surface: ContactSurfaceType::TriangleMesh,
+        ..Default::default()
+    }));
+    assert!(model
+        .initialize_lumped_tires(&|_| None, resolution, ground(0.))
+        .is_err());
+    assert!(model.set_tire_contact_surface_type(ContactSettings {
+        family: 7,
+        ..Default::default()
+    }));
+    let mut free = [[0.; 2]; 8];
+    for (hit, z) in [-0.1, 0.45].into_iter().enumerate() {
+        let (mut m, tires) = model
+            .initialize_lumped_tires(&|_| None, resolution, ground(z))
+            .unwrap();
+        for step in 0..2 {
+            m.synchronize(&DriverCommands::default()).unwrap();
+            m.advance(1e-5).unwrap();
+            let count: usize = tires
+                .iter()
+                .map(|t| m.world.mesh(t.mesh).unwrap().contacts().len())
+                .sum();
+            let fz: f64 = tires
+                .iter()
+                .map(|t| {
+                    m.world
+                        .mesh(t.mesh)
+                        .unwrap()
+                        .contact_force(t.ground_node)
+                        .unwrap()
+                        .0[2]
+                })
+                .sum();
+            for (i, t) in tires.iter().enumerate() {
+                let index = 4 * step + i;
+                let row = &rows[hit * 8 + index];
+                assert_eq!(row.len(), 21);
+                assert_eq!(
+                    &row[..5],
+                    &[hit as f64, (step + 1) as f64, i as f64, 40., count as f64]
+                );
+                let mesh = m.world.mesh(t.mesh).unwrap();
+                assert_eq!((t.ground_node, mesh.element_count()), (45, 40));
+                let hub = m
+                    .vehicle
+                    .spindle(
+                        &m.world,
+                        i / 2,
+                        if i % 2 == 0 { Side::Left } else { Side::Right },
+                    )
+                    .unwrap();
+                let p = hub.frame.position;
+                let v = hub.velocity;
+                let rim = mesh.node(0).unwrap().1;
+                let (point, speed) = mesh.node(40).unwrap();
+                let actual = [
+                    fz, p.x, p.y, p.z, v.x, v.y, v.z, rim[0], rim[1], rim[2], point[0], point[1],
+                    point[2], speed[0], speed[1], speed[2],
+                ];
+                for (j, x) in actual.into_iter().enumerate() {
+                    let bound = match j {
+                        0 => 1e-3,
+                        1..=3 | 10..=12 => 1e-10,
+                        _ => 1e-7,
+                    };
+                    assert!(
+                        (x - row[5 + j]).abs() < bound,
+                        "hit={hit} step={step} wheel={i} field={j}: {x} vs {}",
+                        row[5 + j]
+                    );
+                }
+                // A detached mesh cannot change the spindle when the ground is raised.
+                for (j, col) in [11, 14].into_iter().enumerate() {
+                    let error = actual[col - 5] - row[col];
+                    if hit == 0 {
+                        free[index][j] = error;
+                    } else {
+                        assert!((error - free[index][j]).abs() < 1e-8);
+                    }
+                }
+            }
+        }
+    }
+}
