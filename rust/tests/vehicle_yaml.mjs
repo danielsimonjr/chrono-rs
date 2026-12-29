@@ -129,29 +129,35 @@ function compare(p, heads, parts, steps, inputs, bodies) {
     return worst;
 }
 
-// Case 3 with the complete ANCF band vehicle, one four-node element per web.
-{
+// Case 3 with the complete ANCF band vehicle. Each shell has four nodes.
+const band = (await text("vehicle-yaml-band.csv")).trim().split("\n").map(l => l.split(",").map(Number));
+for (const [length, width] of [[1, 1], [2, 1]]) {
     const model = scenes["m113.yaml"].replace("SinglePin_BDS", "BandANCF");
     const files = await filesOf(3, model);
     // C++ requires SMC in debug builds. The collision-disabled Release NSC run
-    // matched all 183 SMC rows byte for byte, so the replay keeps NSC.
+    // matched the SMC rows byte for byte, so the replay keeps NSC.
     const extra = { "m113.yaml": model, "lu_nsc.yaml": scenes["lu_nsc.yaml"].replace("1e-3", "1e-5") };
-    const full = await open(3, files, extra);
-    assert.throws(() => full.createVehicle(), /1x1 ANCF4/);
-    assert.equal(full.info().hasVehicle, false);
     const shoe = "M113/track_shoe/M113_TrackShoeBandANCF.json";
-    files[shoe] = files[shoe].replace('"Number Elements Length": 3', '"Number Elements Length": 1')
-        .replace('"Number Elements Width": 4', '"Number Elements Width": 1');
+    const web = (l, w) => files[shoe].replace('"Number Elements Length": 3', `"Number Elements Length": ${l}`)
+        .replace('"Number Elements Width": 4', `"Number Elements Width": ${w}`);
+    if (length === 1 && width === 1) {
+        for (const unsupported of [web(1, 2), web(2, 2), web(3, 1), files[shoe]]) {
+            const rejected = await open(3, { ...files, [shoe]: unsupported }, extra);
+            assert.throws(() => rejected.createVehicle(), /ANCF4 webs/);
+            assert.equal(rejected.info().hasVehicle, false);
+        }
+    }
+    files[shoe] = web(length, width);
     const p = await open(3, files, extra);
     p.createVehicle();
     assert.equal(p.info().timestep, 1e-5);
-    const band = (await text("vehicle-yaml-band.csv")).trim().split("\n").map(l => l.split(",").map(Number));
-    const heads = band.filter(r => r[0] === 1), parts = band.filter(r => r[0] === 2);
+    const selected = band.filter(r => r[1] === 10 * length + width);
+    const heads = selected.filter(r => r[0] === 1), parts = selected.filter(r => r[0] === 2);
     assert.deepEqual([heads.length, parts.length], [3, 180]);
     const bounds = JSON.parse(/const BAND_BOUNDS[^=]*= (\[[^;]+\]);/.exec(native)[1]);
     const worst = compare(p, heads, parts, 2, () => ({}), 238);
-    worst.forEach((w, i) => assert.ok(w <= bounds[i], `ANCF error ${i}: ${w} above ${bounds[i]}`));
-    console.log("ANCF band", worst);
+    worst.forEach((w, i) => assert.ok(w <= bounds[i], `ANCF ${length}x${width} error ${i}: ${w} above ${bounds[i]}`));
+    console.log(`ANCF band ${length}x${width}`, worst, p.memoryBytes() / 2 ** 20, "MiB");
 }
 
 // The inputs of a step act in that step, and one step late in the compiled classes.

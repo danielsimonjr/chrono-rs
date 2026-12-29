@@ -24,8 +24,9 @@
 #   4, case, point xyz, GetHeight, GetNormal xyz, GetCoefficientFriction after the last step (a mesh patch
 #      answers from the first step on)
 #   5, case, whether chassis, each axle or track assembly, each steering and the driveline give output, as counts
-# vehicle-yaml-band.csv uses rows 1 and 2 of case 3 with the BandANCF vehicle, 1x1 webs, zero driver inputs and
-# two 10 microsecond steps with SMC. Every fourth body is sampled before stepping and after each step.
+# vehicle-yaml-band.csv uses rows 1 and 2 of scene 3 with the BandANCF vehicle, zero driver inputs and two
+# 10 microsecond steps with SMC. The case column is 10 * web elements along the belt + elements across it.
+# Every fourth body is sampled before stepping and after each step.
 # vehicle-yaml.txt: "=== N" and the text of PrintOutputFileInfo after SetOutputDir("OUT").
 set -euo pipefail
 build=$(realpath "${1:?Provide the shared Chrono build directory}")
@@ -42,6 +43,7 @@ cat > "$tmp/car.cpp" <<'CPP'
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <string>
 #include "chrono_parsers/yaml/ChParserVehicleYAML.h"
 #include "chrono_vehicle/ChVehicleDataPath.h"
 #include "chrono_vehicle/ChPowertrainAssembly.h"
@@ -203,7 +205,10 @@ int main(int argc, char** argv) {
     SetChronoDataPath("");
     SetVehicleDataPath("vehicle/");
     if (argc == 4) {
-        numbers = std::fopen((out + "/vehicle-yaml-band.csv").c_str(), "w");
+        int resolution = std::stoi(argv[3]);
+        size_t length = resolution / 10;
+        size_t width = resolution % 10;
+        numbers = std::fopen((out + "/vehicle-yaml-band.csv").c_str(), resolution == 11 ? "w" : "a");
         ChParserVehicleYAML parser(scenes + "/3.yaml", false);
         auto sys = parser.CreateSystem();
         parser.CreateVehicle(*sys);
@@ -213,12 +218,13 @@ int main(int argc, char** argv) {
             return 1;
         size_t shoes = 105;
         for (auto& mesh : sys->GetMeshes()) {
-            if (mesh->GetNumNodes() != 4 * shoes || mesh->GetNumElements() != shoes)
+            if (mesh->GetNumNodes() != (length + 1) * (width + 1) * shoes ||
+                mesh->GetNumElements() != length * width * shoes)
                 return 1;
             ++shoes;
         }
         for (int step = 0; step <= 2; ++step) {
-            record(3, step, 2, *vehicle);
+            record(resolution, step, 2, *vehicle);
             if (step < 2) {
                 vehicle->Synchronize(sys->GetChTime(), DriverInputs{});
                 vehicle->Advance(parser.GetTimestep());
@@ -255,6 +261,9 @@ cd "$tmp/data"
 sed -i 's/SinglePin_BDS/BandANCF/' "$tmp/scenes/m113.yaml"
 # The C++ ANCF assembly asserts SMC. With collisions disabled a Release NSC run gave byte-identical rows.
 sed -i -e 's/contact_method: NSC/contact_method: SMC/' -e 's/1e-3/1e-5/' "$tmp/scenes/lu_nsc.yaml"
-sed -i -e 's/"Number Elements Length": 3/"Number Elements Length": 1/' \
-       -e 's/"Number Elements Width": 4/"Number Elements Width": 1/' vehicle/M113/track_shoe/M113_TrackShoeBandANCF.json
-OMP_NUM_THREADS=1 "$tmp/car" "$tmp/scenes" "$out" band
+shoe=vehicle/M113/track_shoe/M113_TrackShoeBandANCF.json
+for resolution in 11 21; do
+    sed -e 's/"Number Elements Length": 3/"Number Elements Length": '"${resolution:0:1}"'/' \
+        -e 's/"Number Elements Width": 4/"Number Elements Width": '"${resolution:1:1}"'/' "$root/data/$shoe" > "$shoe"
+    OMP_NUM_THREADS=1 "$tmp/car" "$tmp/scenes" "$out" "$resolution"
+done
