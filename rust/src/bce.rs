@@ -520,7 +520,9 @@ pub fn cylinder(
             let delta_th = TAU / np_th as f64;
             for it in 0..np_th {
                 let theta = it as f64 * delta_th;
-                column(&mut cloud, r * theta.cos(), r * theta.sin(), height, np_h)?;
+                // A one-ulp change at π/4 can alter the implicit wheel pressure solve.
+                let (sin, cos) = crate::math::turn_sin_cos(theta);
+                column(&mut cloud, r * cos, r * sin, height, np_h)?;
             }
         }
         if !fill {
@@ -536,7 +538,8 @@ pub fn cylinder(
                 let delta_th = TAU / np_th as f64;
                 for it in 0..np_th {
                     let theta = it as f64 * delta_th;
-                    caps(&mut cloud, r * theta.cos(), r * theta.sin(), height)?;
+                    let (sin, cos) = crate::math::turn_sin_cos(theta);
+                    caps(&mut cloud, r * cos, r * sin, height)?;
                 }
             }
         }

@@ -114,6 +114,17 @@ fn compare(id: usize, actual: &[Vec<f64>], expected: &[Vec<f64>]) {
 }
 
 #[test]
+fn implicit_wheel_diagonal_preserves_the_two_rounded_coordinates() {
+    // sph-run case 13. At binary64 π/4, sine rounds one ulp below cosine.
+    let points = bce::cylinder(0.06, 0.04, 0.04, 4, false, true).unwrap();
+    assert_eq!(points.len(), 26);
+    let x = 0.042426406871192854;
+    let y = 0.04242640687119285;
+    assert_eq!(points[12], Vec3::new(x, y, -0.02));
+    assert_eq!(points[13], Vec3::new(x, y, 0.02));
+}
+
+#[test]
 fn bce_markers_match_the_upstream_generators() {
     let cases = cases();
     let mut seen = [0usize; 4];
