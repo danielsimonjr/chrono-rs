@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Usage: bash system-output-motor.sh BUILD OUT
+# Usage: bash system-output-motor.sh BUILD OUT [--drive]
 # C++ ChSystem::WriteOutput, ASCII frames. Columns are step, measured angle
 # (rad), measured rate (rad/s) and motor torque (N m). The rotor starts
 # aligned despite a 0.35 rad command offset, turns forward then reverses.
+# --drive uses a free spindle with angle drift correction off, matching
+# Drive::rotation. The rotor starts turned relative to its joint frame.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -24,7 +26,8 @@ cat > "$tmp/reference.cpp" <<'CPP'
 
 using namespace chrono;
 
-int main() {
+int main(int argc, char** argv) {
+    const bool drive = argc == 2 && std::string(argv[1]) == "--drive";
     ChSystemNSC sys;
     sys.SetGravitationalAcceleration(VNULL);
     sys.SetTimestepperType(ChTimestepper::Type::EULER_IMPLICIT_LINEARIZED);
@@ -35,13 +38,20 @@ int main() {
     auto rotor = chrono_types::make_shared<ChBody>();
     stator->SetFixed(true);
     rotor->SetInertiaXX({1, 1, 1});
+    if (drive)
+        rotor->SetRot(QuatFromAngleZ(0.7));
     sys.AddBody(stator);
     sys.AddBody(rotor);
     auto speed = chrono_types::make_shared<ChFunctionConst>(20.);
     auto motor = chrono_types::make_shared<ChLinkMotorRotationSpeed>();
     motor->Initialize(rotor, stator, ChFramed(VNULL, QUNIT));
     motor->SetSpeedFunction(speed);
-    motor->SetAngleOffset(0.35);
+    if (drive) {
+        motor->SetSpindleConstraint(ChLinkMotorRotation::SpindleConstraint::FREE);
+        motor->AvoidAngleDrift(false);
+    } else {
+        motor->SetAngleOffset(0.35);
+    }
     sys.AddLink(motor);
     std::cout << std::setprecision(17);
     for (int i = 0; i <= 140; ++i) {
@@ -66,4 +76,4 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-"$tmp/reference" > "$out/cpp.csv"
+"$tmp/reference" "${@:3}" > "$out/cpp.csv"

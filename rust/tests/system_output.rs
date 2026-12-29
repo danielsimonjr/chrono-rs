@@ -105,7 +105,22 @@ fn swapping_joints_cannot_mix_series_with_the_same_slot_names() {
 
 #[test]
 fn rotation_speed_output_tracks_measured_turns_across_restart() {
-    use chrono_rs::{joints::Solver, math::Frame, physics::Nsc, solver::ChronoPsor};
+    compare_motor_output(false);
+}
+
+#[test]
+fn drive_output_measures_turns_from_the_mount_orientation() {
+    compare_motor_output(true);
+}
+
+fn compare_motor_output(compact: bool) {
+    use chrono_rs::{
+        drive::Drive,
+        joints::Solver,
+        math::{Frame, Quat},
+        physics::Nsc,
+        solver::ChronoPsor,
+    };
 
     let mut s = System::new(Vec3::ZERO);
     assert!(s.set_nsc(Some(Nsc::default())));
@@ -120,18 +135,31 @@ fn rotation_speed_output_tracks_measured_turns_across_restart() {
     let a = s.add_body(stator);
     let mut rotor = Body::new(1., Vec3::ZERO).unwrap();
     rotor.inertia = Vec3::new(1., 1., 1.);
+    if compact {
+        rotor.orientation = Quat::from_axis_angle(Vec3::Z, 0.7);
+    }
     let b = s.add_body(rotor);
-    s.joints
-        .push(Joint::rotation_speed(b, a, Frame::IDENTITY, 20., 0.35, s.bodies()).unwrap());
-
-    let trace = include_str!("system-output-motor.csv");
+    let trace = if compact {
+        s.joints.push(Joint::Drive(
+            Drive::rotation(a, b, Vec3::Z, 20., None, s.bodies()).unwrap(),
+        ));
+        include_str!("system-output-drive.csv")
+    } else {
+        s.joints
+            .push(Joint::rotation_speed(b, a, Frame::IDENTITY, 20., 0.35, s.bodies()).unwrap());
+        include_str!("system-output-motor.csv")
+    };
     assert_eq!(trace.lines().count(), 141);
     let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
     for (i, row) in trace.lines().enumerate() {
         if i == 49 {
             // The saved angle exceeds a full turn. Reverse immediately after restoring.
             s = System::from_checkpoint(&s.checkpoint().unwrap()).unwrap();
-            assert!(s.joints[0].set_rotation_speed(-20.));
+            if let Joint::Drive(drive) = &mut s.joints[0] {
+                assert!(drive.set_speed(-20.));
+            } else {
+                assert!(s.joints[0].set_rotation_speed(-20.));
+            }
         }
         if i > 0 {
             s.step(0.01).unwrap();
@@ -152,6 +180,129 @@ fn rotation_speed_output_tracks_measured_turns_across_restart() {
     let ascii = String::from_utf8(db.finish().unwrap()).unwrap();
     assert_eq!(ascii.matches("  ANG/VEL: ").count(), 141);
     assert!(ascii.contains("  ANG/VEL: 0 0\n"));
-    assert!(ascii.contains("  ANG/VEL: 9.95 20\n"));
-    assert!(ascii.contains("  ANG/VEL: -8.45 -20\n"));
+    if compact {
+        assert!(ascii.contains("  ANG/VEL: 9.6 20\n"));
+        assert!(ascii.contains("  ANG/VEL: -8.8 -20\n"));
+    } else {
+        assert!(ascii.contains("  ANG/VEL: 9.95 20\n"));
+        assert!(ascii.contains("  ANG/VEL: -8.45 -20\n"));
+    }
+}
+
+#[test]
+fn shaft_output_tracks_acceleration_across_restart_and_load_reversal() {
+    let mut s = System::default();
+    let a = s
+        .add_shaft(Shaft {
+            torque: 5.,
+            ..Default::default()
+        })
+        .unwrap();
+    let b = s.add_shaft(Shaft::default()).unwrap();
+    s.add_shaft_link(Link::Gear { a, b, ratio: 2. }).unwrap();
+    let trace = include_str!("system-output-shafts.csv");
+    assert_eq!(trace.lines().count(), 9);
+    let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
+    for (i, row) in trace.lines().enumerate() {
+        if i == 4 {
+            assert!(s.set_shaft(
+                a,
+                Shaft {
+                    torque: -10.,
+                    ..*s.shaft(a).unwrap()
+                }
+            ));
+        }
+        if i > 0 {
+            s.step(0.125).unwrap();
+        }
+        if i == 3 {
+            s = System::from_checkpoint(&s.checkpoint().unwrap()).unwrap();
+        }
+        let frame = s.output_components().unwrap();
+        let [x, y] = &frame.shafts[..] else {
+            panic!("expected two shafts")
+        };
+        let g = &frame.couples[0];
+        let actual = [
+            i as f64,
+            x.pos,
+            x.vel,
+            x.acc,
+            x.load,
+            y.pos,
+            y.vel,
+            y.acc,
+            y.load,
+            g.pos,
+            g.vel,
+            g.acc,
+            g.reaction1,
+            g.reaction2,
+        ];
+        let expected: Vec<f64> = row.split(',').map(|v| v.parse().unwrap()).collect();
+        assert_eq!(expected.len(), actual.len());
+        for (value, reference) in actual.into_iter().zip(expected) {
+            assert!(
+                (value - reference).abs() < 1e-12,
+                "step {i}: {value} vs {reference}"
+            );
+        }
+        s.write_output(i as i32, &mut db).unwrap();
+    }
+    let ascii = String::from_utf8(db.finish().unwrap()).unwrap();
+    assert_eq!(ascii.matches("  REL POS/VEL/ACC: ").count(), 9);
+    assert!(ascii.contains("  REL POS/VEL/ACC: -0.109375 -0.125 2\n"));
+}
+
+#[test]
+fn linear_output_measures_displacement_between_off_center_anchors() {
+    use chrono_rs::{drive::Drive, joints::Solver, physics::Nsc, solver::ChronoPsor};
+    let mut s = System::new(Vec3::ZERO);
+    assert!(s.set_nsc(Some(Nsc::default())));
+    s.joint_solver = Solver::ChronoPsor;
+    assert!(s.set_chrono_psor_settings(ChronoPsor {
+        max_iterations: 30,
+        tolerance: 0.,
+        ..Default::default()
+    }));
+    let mut base = Body::new(1., Vec3::ZERO).unwrap();
+    base.fixed = true;
+    let a = s.add_body(base);
+    let b = s.add_body(Body::new(1., Vec3::Z * 2.).unwrap());
+    let drive = Drive::linear(a, b, Vec3::Z * 1.5, Vec3::Z, 2., None, s.bodies()).unwrap();
+    s.joints.push(Joint::Drive(drive));
+    let trace = include_str!("system-output-linear.csv");
+    assert_eq!(trace.lines().count(), 9);
+    let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
+    for (i, row) in trace.lines().enumerate() {
+        if i == 4 {
+            let Joint::Drive(drive) = &mut s.joints[0] else {
+                unreachable!()
+            };
+            assert!(drive.set_speed(-1.));
+        }
+        if i > 0 {
+            s.step(0.125).unwrap();
+        }
+        if i == 3 {
+            s = System::from_checkpoint(&s.checkpoint().unwrap()).unwrap();
+        }
+        let expected: Vec<f64> = row.split(',').map(|v| v.parse().unwrap()).collect();
+        let frame = s.output_components().unwrap();
+        let motor = &frame.lin_motors[0];
+        assert_eq!(expected.len(), 4);
+        for (value, reference) in [i as f64, motor.pos, motor.vel, motor.load]
+            .into_iter()
+            .zip(expected)
+        {
+            assert!(
+                (value - reference).abs() < 1e-12,
+                "step {i}: {value} vs {reference}"
+            );
+        }
+        s.write_output(i as i32, &mut db).unwrap();
+    }
+    let ascii = String::from_utf8(db.finish().unwrap()).unwrap();
+    assert!(ascii.contains("  POS/VEL: 0.625 -1\n"));
 }

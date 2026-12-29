@@ -3490,7 +3490,10 @@ impl System {
         std::mem::swap(&mut self.contact_loads, &mut self.trial_contact_loads);
         for (index, joint) in self.joints.iter_mut().enumerate() {
             match joint {
-                crate::joints::Joint::Drive(drive) => drive.advance_target(dt),
+                crate::joints::Joint::Drive(drive) => {
+                    drive.advance_target(dt);
+                    drive.record_rotation(&self.next);
+                }
                 crate::joints::Joint::RotationSpeed(_) => {
                     joint.advance_rotation_speed(dt, &self.next)
                 }

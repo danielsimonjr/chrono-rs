@@ -33,23 +33,28 @@ assert.equal(s.writeOutput(7), true);
 assert.deepEqual(Array.from(s.finishOutput().slice(0, 4)), [137, 72, 68, 70]);
 
 // The output angle starts at zero despite the imposed offset, then crosses
-// full turns in both directions. Restore after the forward turns.
-{
+// full turns in both directions. The compact drive has a rotor mounted
+// at 0.7 rad instead of a command offset. Restore after the forward turns.
+for (const compact of [false, true]) {
     const world = await createSystem(await readFile(process.argv[2]), [0, 0, 0]);
     world.setNsc();
     world.setJointSolver("chrono-psor");
     world.setChronoPsorSettings({ maxIterations: 30, tolerance: 0 });
     const stator = world.addBody({ fixed: true }), rotor = world.addBody({});
     world.setInertia(rotor, [1, 1, 1]);
-    const motor = world.addRotationSpeedMotor(rotor, stator,
+    if (compact) world.setOrientation(rotor, [Math.cos(0.35), 0, 0, Math.sin(0.35)]);
+    const motor = compact ? world.addRotationMotor(stator, rotor, [0, 0, 1], 20)
+        : world.addRotationSpeedMotor(rotor, stator,
         { position: [0, 0, 0], rotation: [1, 0, 0, 0] }, { speed: 20, offset: 0.35 });
-    const csv = await readFile(new URL("system-output-motor.csv", import.meta.url), "utf8");
+    const path = compact ? "system-output-drive.csv" : "system-output-motor.csv";
+    const csv = await readFile(new URL(path, import.meta.url), "utf8");
     const rows = csv.trimEnd().split("\n");
     assert.equal(rows.length, 141);
     for (const [i, row] of rows.entries()) {
         if (i === 49) {
             world.restore(world.checkpoint());
-            world.setRotationSpeed(motor, -20);
+            if (compact) world.setMotorSpeed(motor, -20);
+            else world.setRotationSpeed(motor, -20);
         }
         if (i > 0) world.step(0.01);
         world.openOutput({ format: "ascii" });
@@ -64,5 +69,61 @@ assert.deepEqual(Array.from(s.finishOutput().slice(0, 4)), [137, 72, 68, 70]);
             assert.ok(Math.abs(Number(values[k]) - ref[k]) <= 1e-9 + 5e-6 * Math.abs(ref[k]),
                 `step ${i} field ${k}: ${values[k]} vs ${ref[k]}`);
         }
+    }
+}
+
+// A System records acceleration for its shafts and their gear without
+// requiring separate motion controls. Read the restored frame before stepping.
+{
+    const world = await createSystem(await readFile(process.argv[2]));
+    const input = world.addShaft({ torque: 5 }), output = world.addShaft();
+    world.addShaftGear(input, output, 2);
+    const csv = await readFile(new URL("system-output-shafts.csv", import.meta.url), "utf8");
+    const rows = csv.trimEnd().split("\n");
+    assert.equal(rows.length, 9);
+    for (const [i, row] of rows.entries()) {
+        if (i === 4) world.setSystemShaft(input, { torque: -10 });
+        if (i > 0) world.step(0.125);
+        if (i === 3) world.restore(world.checkpoint());
+        world.openOutput({ format: "ascii" });
+        assert.equal(world.writeOutput(i), true);
+        const text = world.finishOutput();
+        const shafts = [...text.matchAll(/  POS\/VEL\/ACC: (\S+) (\S+) (\S+)\s+LOAD: +(\S+)/g)];
+        const gear = /REL POS\/VEL\/ACC: (\S+) (\S+) (\S+)\s+REACTION 1\/2: +(\S+) (\S+)/.exec(text);
+        assert.equal(shafts.length, 2);
+        assert.ok(gear);
+        const values = [i, ...[...shafts, gear].flatMap(match => match.slice(1).map(Number))];
+        const expected = row.split(",").map(Number);
+        assert.equal(expected.length, values.length);
+        for (const [k, value] of values.entries())
+            assert.ok(Math.abs(value - expected[k]) < 1e-12, `step ${i} field ${k}: ${value} vs ${expected[k]}`);
+    }
+}
+
+// The anchors coincide 1.5 m from the base. Their separation starts at zero.
+{
+    const world = await createSystem(await readFile(process.argv[2]), [0, 0, 0]);
+    world.setNsc();
+    world.setJointSolver("chrono-psor");
+    world.setChronoPsorSettings({ maxIterations: 30, tolerance: 0 });
+    const base = world.addBody({ fixed: true }), slider = world.addBody({ position: [0, 0, 2] });
+    const motor = world.addLinearMotor(base, slider, [0, 0, 1.5], [0, 0, 1], 2);
+    const csv = await readFile(new URL("system-output-linear.csv", import.meta.url), "utf8");
+    const rows = csv.trimEnd().split("\n");
+    assert.equal(rows.length, 9);
+    for (const [i, row] of rows.entries()) {
+        if (i === 4) world.setMotorSpeed(motor, -1);
+        if (i > 0) world.step(0.125);
+        if (i === 3) world.restore(world.checkpoint());
+        world.openOutput({ format: "ascii" });
+        assert.equal(world.writeOutput(i), true);
+        const values = /POS\/VEL: (\S+) (\S+)\s+FORCE: +(\S+)/.exec(world.finishOutput());
+        assert.ok(values);
+        const expected = row.split(",").map(Number);
+        assert.equal(expected.length, 4);
+        assert.equal(expected[0], i);
+        for (let k = 1; k <= 3; ++k)
+            assert.ok(Math.abs(Number(values[k]) - expected[k]) < 1e-12,
+                `step ${i} field ${k}: ${values[k]} vs ${expected[k]}`);
     }
 }

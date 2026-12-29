@@ -4,7 +4,7 @@ use super::{frames, Drive, Kind};
 use crate::shaft::SetpointState;
 use crate::{
     archive::{Reader, Writer},
-    math::Vec3,
+    math::{Quat, Vec3},
     physics::Body,
 };
 
@@ -24,7 +24,14 @@ impl Drive {
             w.f64(limit)?;
         }
         match self.kind {
-            Kind::Rotation => w.u8(0),
+            Kind::Rotation { neutral, measured } => {
+                if neutral == Quat::IDENTITY && measured == 0. {
+                    return w.u8(0);
+                }
+                w.u8(29)?;
+                w.quat(neutral)?;
+                w.f64(measured)
+            }
             Kind::Brake {
                 max_torque,
                 modulation,
@@ -65,8 +72,13 @@ impl Drive {
                 }
                 Some(())
             }
-            Kind::Linear { local_b } => {
-                w.u8(1)?;
+            Kind::Linear { local_a, local_b } => {
+                if local_a == Vec3::ZERO {
+                    w.u8(1)?;
+                } else {
+                    w.u8(30)?;
+                    w.vec3(local_a)?;
+                }
                 w.vec3(local_b)
             }
             Kind::TrackedLinear {
@@ -221,8 +233,26 @@ impl Drive {
             None
         };
         let kind = match r.u8()? {
-            0 => Kind::Rotation,
-            1 => Kind::Linear { local_b: r.vec3()? },
+            // Legacy drives measured from the body axes with no turn history.
+            0 => Kind::Rotation {
+                neutral: Quat::IDENTITY,
+                measured: 0.,
+            },
+            29 => {
+                let neutral = r.quat()?;
+                if (neutral.norm() - 1.).abs() > 1e-10 {
+                    return None;
+                }
+                Kind::Rotation {
+                    neutral,
+                    measured: r.f64()?,
+                }
+            }
+            // Legacy drives measured from the support's center.
+            tag @ (1 | 30) => Kind::Linear {
+                local_a: if tag == 30 { r.vec3()? } else { Vec3::ZERO },
+                local_b: r.vec3()?,
+            },
             9 if limit.is_none() => {
                 let local_a = r.vec3()?;
                 let local_b = r.vec3()?;
@@ -960,7 +990,10 @@ mod tests {
             },
             Drive {
                 limit: Some(-1.0),
-                kind: Kind::Rotation,
+                kind: Kind::Rotation {
+                    neutral: crate::math::Quat::IDENTITY,
+                    measured: 0.,
+                },
                 ..gear
             },
             Drive {

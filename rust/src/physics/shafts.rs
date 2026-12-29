@@ -512,6 +512,14 @@ impl System {
             return self.step_with_loads(dt, |_| {});
         };
         let backup = (items.train.clone(), items.couplings.clone());
+        // ChSystem scatters acceleration to every active ChShaft. Enable the
+        // train's optional motion storage even when no controls were set,
+        // including for shafts restored from an older system checkpoint.
+        for id in 0..items.train.shafts.len() {
+            if !items.removed.contains(&id) {
+                items.train.motion.entry(id).or_default();
+            }
+        }
         let result = items.couplings.step(self, &mut items.train, dt);
         items.error = result.err();
         if result.is_err() {

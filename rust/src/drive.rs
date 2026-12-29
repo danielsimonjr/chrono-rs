@@ -19,7 +19,12 @@ const ANGULAR_RECOVERY_SPEED: f64 = 0.6;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
-    Rotation,
+    Rotation {
+        /// Orientation of B in A at the shared motor frame's initialization.
+        neutral: Quat,
+        /// Multi-turn reading at the last successful step.
+        measured: f64,
+    },
     Brake {
         max_torque: f64,
         modulation: f64,
@@ -34,6 +39,7 @@ enum Kind {
         tie: Option<f64>,
     },
     Linear {
+        local_a: Vec3,
         local_b: Vec3,
     },
     TrackedLinear {
@@ -183,7 +189,7 @@ impl Drive {
         limit: Option<f64>,
         bodies: &[Body],
     ) -> Option<Self> {
-        let (first, _) = frames(a, b, bodies)?;
+        let (first, second) = frames(a, b, bodies)?;
         if !speed.is_finite() || limit.is_some_and(|v| !v.is_finite() || v < 0.0) {
             return None;
         }
@@ -195,7 +201,10 @@ impl Drive {
             limit,
             work: None,
             stale: false,
-            kind: Kind::Rotation,
+            kind: Kind::Rotation {
+                neutral: (first.rotation.conjugate() * second.rotation).normalized(),
+                measured: 0.,
+            },
         })
     }
 
@@ -216,7 +225,7 @@ impl Drive {
         if !local_a.is_finite() || !local_b.is_finite() {
             return None;
         }
-        drive.kind = Kind::Linear { local_b };
+        drive.kind = Kind::Linear { local_a, local_b };
         Some(drive)
     }
 
@@ -905,7 +914,7 @@ impl Drive {
     fn is_motor(&self) -> bool {
         matches!(
             self.kind,
-            Kind::Rotation | Kind::Linear { .. } | Kind::TrackedLinear { .. }
+            Kind::Rotation { .. } | Kind::Linear { .. } | Kind::TrackedLinear { .. }
         )
     }
 
@@ -1110,13 +1119,15 @@ impl Drive {
                 let world = second.rotation.rotate(twist);
                 (-first.rotation.conjugate().rotate(world), twist)
             }
-            Kind::Rotation | Kind::Brake { .. } | Kind::AngularStop { .. } => (-self.axis_a, twist),
+            Kind::Rotation { .. } | Kind::Brake { .. } | Kind::AngularStop { .. } => {
+                (-self.axis_a, twist)
+            }
             Kind::Linear { .. }
             | Kind::TrackedLinear { .. }
             | Kind::PositionLinear { .. }
             | Kind::Steering { .. } => {
                 let local_b = match self.kind {
-                    Kind::Linear { local_b }
+                    Kind::Linear { local_b, .. }
                     | Kind::TrackedLinear { local_b, .. }
                     | Kind::PositionLinear { local_b, .. } => local_b,
                     _ => Vec3::ZERO,
@@ -1190,6 +1201,26 @@ pub(crate) mod work;
 pub use work::MotorWork;
 
 impl Drive {
+    // ChLinkMotorRotation::Update projects the relative rotation vector on
+    // the frame's Z axis. Express both in A and remove the initial B pose.
+    fn rotation_reading(&self, bodies: &[Body]) -> Option<f64> {
+        let Kind::Rotation { neutral, measured } = self.kind else {
+            return None;
+        };
+        let (a, b) = (bodies.get(self.a)?, bodies.get(self.b)?);
+        let relative = a.orientation.conjugate() * b.orientation * neutral.conjugate();
+        let angle = relative.rotation_vector()?.dot(self.axis_a);
+        Some(crate::robot::motor::unwrap_turns(measured, angle))
+    }
+
+    pub(crate) fn record_rotation(&mut self, bodies: &[Body]) {
+        if let Some(angle) = self.rotation_reading(bodies) {
+            if let Kind::Rotation { measured, .. } = &mut self.kind {
+                *measured = angle;
+            }
+        }
+    }
+
     /// Linear flag, measured position and speed in the drive's scalar coordinate.
     pub(crate) fn output_motor(&self, bodies: &[Body]) -> Option<(bool, f64, f64)> {
         let (a, b) = (bodies.get(self.a)?, bodies.get(self.b)?);
@@ -1203,22 +1234,21 @@ impl Drive {
                     s.velocity,
                 ));
             }
-            Kind::Rotation => {
-                let q = a.orientation.conjugate() * b.orientation;
-                let angle = 2. * q.vector().dot(self.axis_a).atan2(q.w);
+            Kind::Rotation { .. } => {
+                let angle = self.rotation_reading(bodies)?;
                 return Some((
                     false,
                     angle,
                     axis.dot(b.angular_velocity - a.angular_velocity),
                 ));
             }
-            Kind::TrackedLinear {
+            Kind::Linear { local_a, local_b }
+            | Kind::TrackedLinear {
                 local_a, local_b, ..
             }
             | Kind::PositionLinear {
                 local_a, local_b, ..
             } => (local_a, local_b),
-            Kind::Linear { local_b } => (Vec3::ZERO, local_b),
             _ => return None,
         };
         let point = b.point_to_world(local_b);
