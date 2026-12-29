@@ -553,9 +553,10 @@ fn lock_rows(
 // For nearly aligned hinge axes, atan2(y, x) can round differently from
 // y / x even at angles below sqrt(epsilon). A one-bit difference in this
 // constraint changes the BB iterate during braking. Use the same corrected
-// atan2 as tire camber only in this small-angle range.
-fn hinge_angle(sine: f64, cosine: f64) -> f64 {
-    if cosine > 0. && sine <= f64::EPSILON.sqrt() * cosine {
+// atan2 as tire camber only in this small-angle range on Windows.
+// Native Linux and Wasm retain their compiled replay conventions.
+fn hinge_angle(sine: f64, cosine: f64, correct_small_angles: bool) -> f64 {
+    if correct_small_angles && cosine > 0. && sine <= f64::EPSILON.sqrt() * cosine {
         crate::math::camber_atan2(sine, cosine)
     } else {
         sine.atan2(cosine)
@@ -610,7 +611,7 @@ fn angular_rows(
             let dot = x.dot(y);
             let sine = cross.norm();
             let error = if sine > 0.0 {
-                cross.normalized() * hinge_angle(sine, dot)
+                cross.normalized() * hinge_angle(sine, dot, cfg!(windows))
             } else if dot < 0.0 {
                 basis[0] * std::f64::consts::PI
             } else {
@@ -1852,13 +1853,21 @@ mod tests {
         // BMW E90 braking window. In the first case Windows rounded one
         // bit high. In the second, returning the sine would be one bit low.
         let y = 8.52542930853904e-9;
-        assert_eq!(hinge_angle(y, 1_f64.next_down()), y);
+        assert_eq!(hinge_angle(y, 1_f64.next_down(), true), y);
         let y = 5.738465299501207e-9;
-        assert_eq!(hinge_angle(y, 1_f64.next_down().next_down()), y.next_up());
+        assert_eq!(
+            hinge_angle(y, 1_f64.next_down().next_down(), true),
+            y.next_up()
+        );
+
+        assert_eq!(
+            hinge_angle(y, 1_f64.next_down(), false),
+            y.atan2(1_f64.next_down())
+        );
 
         // The established formula still selects the quadrant for opposing axes.
         for (sine, cosine) in [(1.0, 0.0), (y, -1.), (1e-6, 1.), (0., -1.)] {
-            assert_eq!(hinge_angle(sine, cosine), sine.atan2(cosine));
+            assert_eq!(hinge_angle(sine, cosine, true), sine.atan2(cosine));
         }
     }
 
