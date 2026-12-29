@@ -3592,8 +3592,8 @@ mod implicit;
 pub use failure::StepFailure;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use implicit::JACOBIAN_UPDATES;
-pub(crate) use implicit::{SpeedDrive, YamlDrives};
 pub use implicit::{ImplicitStepper, MAX_STEP_SOLVES};
+pub(crate) use implicit::{SpeedDrive, YamlDrives};
 mod matrices;
 pub use matrices::{MatrixKind, SystemMatrix};
 mod residuals;
