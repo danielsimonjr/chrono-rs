@@ -215,7 +215,64 @@ for (const [lon, lat, alt] of [[0, 0, 0], [-89.4, 43.07, 260], [179.9995, 0, 0]]
     }
 }
 
+// Decode binary CDR directly for full-sized RGBA frames (without hex expansion).
+{
+    const h = await createRosHandler(wasm, { kind: "camera", rate: 0, frame: "camera", topic: "/camera", width: 640, height: 480 });
+    for (const [time, acquisitionTime, width, height] of [[1.10, 1, 640, 480], [1.11, 1, 640, 480], [1.25, 1.25, 320, 240]]) {
+        const rgba = new Uint8Array(width * height * 4);
+        for (let i = 0; i < width * height; ++i) rgba.set([i % width, i / width, i >> 16, 255], 4 * i);
+        const size = width === 640 ? {} : { width, height };
+        const { bytes } = h.advance({ time, dt: 0.01, subscribers: 1, acquisitionTime, ...size }, rgba).publications[0];
+        const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+        const u32 = offset => data.getUint32(offset, true);
+        assert.equal(u32(4) + u32(8) / 1e9, acquisitionTime);
+        // Header includes a length-prefixed frame ID. Strings include the trailing NUL.
+        const image = 16 + Math.ceil(u32(12) / 4) * 4;
+        assert.deepEqual([u32(image), u32(image + 4)], [height, width]);
+        const encoding = image + 12;
+        assert.equal(new TextDecoder().decode(bytes.slice(encoding, encoding + 5)), "rgba8");
+        const stride = encoding + Math.ceil((u32(image + 8) + 1) / 4) * 4;
+        assert.deepEqual([u32(stride), u32(stride + 4)], [4 * width, rgba.length]);
+        assert.deepEqual(bytes.subarray(stride + 8), rgba);
+    }
+    assert.throws(() => h.advance({ time: 2, dt: 0, subscribers: 1, width: 1 }, pixels));
+    h.close();
+}
+
+{
+    const cloud = await schemaFor("PointCloud2");
+    const h = await createRosHandler(wasm, { kind: "lidar", message: "pointCloud2", rate: 0, sensorRate: 10,
+        frame: "lidar", topic: "/cloud", width: 2, height: 2, hfov: 1, maxDistance: 25 });
+    const step = { time: 1.1, dt: 0.01, subscribers: 1, compacted: true, acquisitionTime: 0 };
+    assert.equal(h.advance({ ...step, compacted: false }).publications.length, 0);
+    for (const n of [8, 4, 2, 0]) {
+        const xyzi = f32(Array.from({ length: 4 * n }, (_, i) => i + 1));
+        const p = h.advance(step, xyzi).publications[0];
+        const [data, ...fields] = await rosMessageRead(wasm, cloud, hex(p.bytes), [
+            ["blob", "data"], ["time", "header.stamp"], ["uint", "width"], ["uint", "height"],
+            ["uint", "point_step"], ["uint", "row_step"]]);
+        assert.deepEqual(fields, [0, String(n), "1", "16", String(16 * n)]);
+        assert.equal(data.bytes, hex(xyzi));
+    }
+    assert.throws(() => h.advance(step, new Uint8Array(17)));
+    assert.throws(() => h.advance(step, new Uint8Array(9 * 16)));
+    h.close();
+}
+
 const laser = await schemaFor("LaserScan");
+{
+    const h = await createRosHandler(wasm, { kind: "lidar", message: "laserScan", rate: 0, sensorRate: 10,
+        frame: "lidar", topic: "/scan", width: 2, height: 1, hfov: 1, maxDistance: 25 });
+    for (const time of [1.10, 1.11]) {
+        const p = h.advance({ time, dt: 0.01, subscribers: 1, row: true, acquisitionTime: 1, collectionWindow: 0.0625 },
+            f32([1, 2, 0.1, 0.2])).publications[0];
+        const stamp = await rosMessageRead(wasm, laser, hex(p.bytes), [
+            ["uint", "header.stamp.sec"], ["uint", "header.stamp.nanosec"]]);
+        assert.deepEqual(stamp, ["0", "937500000"]);
+    }
+    h.close();
+}
+
 for (const width of [1, 2, 3, 1024]) {
     const hfov = Math.fround(1.2);
     const h = await createRosHandler(wasm, { kind: "lidar", message: "laserScan", rate: 0, sensorRate: 10, frame: "lidar",
@@ -237,3 +294,29 @@ for (const width of [1, 2, 3, 1024]) {
     h.close();
 }
 console.log(`ros handlers ok ${rows.length}`);
+
+// The motion channels receive world linear derivatives and body angular derivatives.
+const baseHandler = await createRosHandler(wasm, { kind: "body", name: "base", topic: "/robot", worldFrame: "map" });
+for (const [rotation, local] of [
+    [[1, 0, 0, 0], [1, 0, 0]],
+    [[Math.SQRT1_2, 0, 0, Math.SQRT1_2], [0, -1, 0]],
+    [[1, 2, 3, 4].map(x => x / Math.sqrt(30)), [-2 / 3, 2 / 15, 11 / 15]],
+]) {
+    const { publications } = baseHandler.advance({ time: 1.25, dt: 0.01, body: {
+        position: [1, 2, 3], rotation, linearVelocity: [1, 0, 0], angularVelocity: local,
+        linearAcceleration: [2, 0, 0], angularAcceleration: local.map(x => 2 * x),
+    } });
+    assert.deepEqual(publications.map(p => p.topic), ["/robot/pose", "/robot/twist", "/robot/accel"]);
+    for (const [i, p] of publications.entries()) {
+        const schema = await rosSchema(wasm, { type: p.type });
+        const fields = i === 0 ? ["pose.position.z", "pose.orientation.w"] :
+            ["linear", "angular"].flatMap(k => ["x", "y", "z"].map(axis => `${i === 1 ? "twist" : "accel"}.${k}.${axis}`));
+        const [frame, stamp, ...values] = await rosMessageRead(wasm, schema, hex(p.bytes),
+            [["string", "header.frame_id"], ["time", "header.stamp"], ...fields.map(f => ["double", f])]);
+        assert.equal(frame, i === 0 ? "map" : "base");
+        assert.equal(stamp, 1.25);
+        if (i === 0) assert.deepEqual(values, [3, rotation[0]]);
+        else values.forEach((value, j) => assert.ok(Math.abs(value - i * local[j % 3]) < 1e-12));
+    }
+}
+baseHandler.close();

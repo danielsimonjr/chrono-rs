@@ -39370,6 +39370,9 @@ function rosCall(wasm, json, payload = new Uint8Array(0), run) {
 }
 // For a sensor with axis "magneticField", sample is in gauss (Chrono input).
 // The ROS publication uses tesla for the vector and tesla squared for its covariance.
+// A body handler publishes its COM pose in worldFrame (default "world").
+// Supply world linear derivatives and body angular derivatives. The twist
+// and acceleration messages express both vectors in the named body frame.
 // A chrono_ros handler from a description { kind, rate, topic, frame, ... }: clock, body,
 // tf, sensor, gps, camera, lidar, robotModel, driverInputs or viper. Sensor, GPS, camera and
 // lidar handlers take `filters`, the class names of the filters of their sensor, which
@@ -39378,6 +39381,12 @@ function rosCall(wasm, json, payload = new Uint8Array(0), run) {
 // [{ parent, parentName, parentFrame, frame: { position, rotation }, childFrame }] and
 // `urdf` with `urdfBodies`, then takes `bodies` (frames) in advance. robotModel takes
 // `model`, or `urdf`, `directory` and `compiledQuirks` (RobotModelHandler::from_urdf).
+// Camera and lidar advance() accept acquisitionTime (collection end in seconds,
+// defaults to time). LaserScan subtracts collectionWindow for its first ray.
+// Camera width and height are pixels after filtering, independent of ray sampling.
+// Supply both on advance() for resized frames. For PointCloud2 use compacted: true
+// with the returned XYZI tuples only, including an empty payload for an all-miss scan.
+// Without compacted, the payload is an organized width by height grid.
 export async function createRosHandler(source, description) {
     const wasm = await instantiate(source);
     const call = (json, payload, run) => rosCall(wasm, json, payload, run);

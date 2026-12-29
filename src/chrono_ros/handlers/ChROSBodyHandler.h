@@ -43,9 +43,13 @@ class ChROSPublisher;
 class CH_ROS_API ChROSBodyHandler : public ChROSHandler {
   public:
     /// @param update_rate publish rate (Hz, sim time); 0 = every step.
-    /// @param body the body whose state is published.
+    /// @param body the body whose local axes and name define the twist and acceleration frame.
     /// @param topic base topic; "/pose", "/twist", "/accel" are appended.
-    ChROSBodyHandler(double update_rate, std::shared_ptr<ChBody> body, const std::string& topic = "~/");
+    /// @param world_frame frame ID for the body's absolute COM pose.
+    ChROSBodyHandler(double update_rate,
+                     std::shared_ptr<ChBody> body,
+                     const std::string& topic = "~/",
+                     const std::string& world_frame = "world");
 
     /// Creates the pose, twist, and accel publishers.
     virtual bool Initialize(ChROSBridge& bridge) override;
@@ -61,6 +65,7 @@ class CH_ROS_API ChROSBodyHandler : public ChROSHandler {
 
     std::shared_ptr<ChBody> m_body;
     const std::string m_topic;
+    const std::string m_world_frame;
 
     std::shared_ptr<ChROSPublisher> m_pose_publisher;
     std::shared_ptr<ChROSPublisher> m_twist_publisher;

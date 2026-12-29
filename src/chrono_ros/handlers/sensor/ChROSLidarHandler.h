@@ -71,9 +71,6 @@ class CH_ROS_API ChROSLidarHandler : public ChROSHandler {
     const std::string m_topic_name;
     const ChROSLidarHandlerMessageType m_msg_type;
     std::shared_ptr<ChROSPublisher> m_publisher;
-
-    unsigned int m_width = 0;
-    unsigned int m_height = 0;
 };
 
 /// @} ros_sensor_handlers
