@@ -145,12 +145,12 @@ pub fn install(
             })
         }
         "Kraz" => {
-            // Both or neither: the trailer is installed on copies of the three systems.
+            // Both or neither: share one trial across tractor and trailer.
             let tractor = spec("Kraz_tractor", MultiAxleSpec::from_json)?;
             let trailer = spec("Kraz_trailer", TrailerSpec::from_json)?;
             let (mut w, mut t, mut l) = (world.clone(), train.clone(), links.clone());
-            let car = tractor.install(&mut w, &mut t, &mut l, frame, speed, &six)?;
-            let back = trailer.install(&mut w, &mut t, &mut l, &car.chassis, [rl, rr])?;
+            let car = tractor.install_on_trial(&mut w, &mut t, &mut l, frame, speed, &six)?;
+            let back = trailer.install_on_trial(&mut w, &mut t, &mut l, &car.chassis, [rl, rr])?;
             (*world, *train, *links) = (w, t, l);
             Some(TruckVehicle {
                 chassis: vec![car.chassis.body, back.chassis.body],
