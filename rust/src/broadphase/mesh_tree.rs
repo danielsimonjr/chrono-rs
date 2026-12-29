@@ -567,6 +567,20 @@ impl MeshTree {
             !fixed
         });
         tree.update_ranks(existing, &rebound, changes);
+        // A pair of shape lists can be registered in the opposite order
+        // from the public body IDs. Only adjust new proxies. Subsequent
+        // filter edits and rebindings continue to use update_ranks.
+        for leaf in existing + 1..n {
+            let [a, b] = [leaf - 1, leaf].map(|i| bodies[tree.body_ids[i]].shapes.as_ref());
+            if let (Some(a), Some(b)) = (a, b) {
+                if b.bind_before == Some(a.id()) {
+                    if tree.binding_ranks.is_empty() {
+                        tree.binding_ranks.extend(0..n);
+                    }
+                    tree.binding_ranks.swap(leaf - 1, leaf);
+                }
+            }
+        }
         tree.optimize(&mut budget)?;
         Some(tree)
     }

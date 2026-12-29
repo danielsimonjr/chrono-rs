@@ -28,6 +28,7 @@
 #include "chrono/physics/ChLinkLock.h"
 #include "chrono/physics/ChLinkMotorLinearPosition.h"
 #include "chrono/physics/ChLinkMotorRotationSpeed.h"
+#include "chrono/physics/ChLinkRevoluteTranslational.h"
 #include "chrono/physics/ChLoadsBody.h"
 #include "chrono/physics/ChMarker.h"
 #include "chrono/physics/ChShaftsGear.h"
@@ -244,6 +245,65 @@ TEST(OutputSchema, SelectedMarkerFrames) {
     record += "  POS: 1  2  3\n  VEL: 4  5  6\n  ACC: 7  8  9\n";
     const std::string header = "=====================================\nTime: ";
     EXPECT_EQ(text.str(), header + "0.125\n" + record + header + "0.25\n" + record + record);
+}
+
+TEST(OutputSchema, RevoluteTranslationalReactions) {
+    ChSystemNSC system;
+    auto a = chrono_types::make_shared<ChBody>();
+    auto b = chrono_types::make_shared<ChBody>();
+    a->SetPos({-0.1, 0.3, 0.2});
+    b->SetPos({1.2, -0.4, 0.6});
+    a->SetRot(QuatFromAngleX(0.3));
+    b->SetRot(QuatFromAngleZ(-0.8));
+    system.AddBody(a);
+    system.AddBody(b);
+
+    const ChVector3d p(0.4, -0.5, 1.2);
+    const auto q = QuatFromAngleY(0.4) * QuatFromAngleZ(-0.7);
+    auto joint = chrono_types::make_shared<ChLinkRevoluteTranslational>();
+    joint->Initialize(a, b, false, p, q.Rotate(VECT_Z), p + q.Rotate({1, 0.5, 0}), q.Rotate(VECT_X), q.Rotate(VECT_Y));
+    std::shared_ptr<ChLink> link = joint;
+    system.AddLink(link);
+    system.Setup();
+    system.Update(UpdateFlags::UPDATE_ALL);
+    a->Variables().SetOffset(0);
+    b->Variables().SetOffset(6);
+
+    ChVectorDynamic<> L(4), residual(12), gathered(4);
+    L << 2, -3, 5, -7;
+    residual.setZero();
+    link->IntLoadResidual_CqL(0, residual, L, 1);
+    auto check = [&](double scale) {
+        constexpr double tol = 1e-12;
+        link->IntStateGatherReactions(0, gathered);
+        EXPECT_NEAR((gathered - scale * L).norm(), 0, tol);
+
+        // Cq^T L gives world forces and body-local moments about the mass centers.
+        // Compare both reactions about the world origin, including the lever arms.
+        const auto w1 = link->GetFrame1Abs().TransformWrenchLocalToParent(link->GetReaction1());
+        const auto w2 = link->GetFrame2Abs().TransformWrenchLocalToParent(link->GetReaction2());
+        auto compare = [&](const ChWrenchd& w, const ChBody& body, int i) {
+            ChVector3d force(residual.segment<3>(i));
+            ChVector3d torque(residual.segment<3>(i + 3));
+            auto moment = body.GetRot().Rotate(torque) + Vcross(body.GetPos(), force);
+            EXPECT_NEAR((w.force - scale * force).Length(), 0, tol);
+            EXPECT_NEAR((w.torque - scale * moment).Length(), 0, tol);
+        };
+        compare(w1, *a, 0);
+        compare(w2, *b, 6);
+        EXPECT_NEAR((link->GetReaction1().force - scale * ChVector3d(7, 0, -5)).Length(), 0, tol);
+        EXPECT_NEAR((w1.force + w2.force).Length(), 0, tol);
+        EXPECT_NEAR((w1.torque + w2.torque).Length(), 0, tol);
+    };
+
+    link->IntStateScatterReactions(0, L);
+    check(1);
+    ChVectorDynamic<> zero = ChVectorDynamic<>::Zero(4);
+    link->IntStateScatterReactions(0, zero);
+    check(0);
+    link->IntToDescriptor(0, ChStateDelta(), residual, 0, L, zero);
+    link->ConstraintsFetch_react(2.5);
+    check(2.5);
 }
 
 TEST(OutputSchema, AsciiAllowsSharedMeshNames) {

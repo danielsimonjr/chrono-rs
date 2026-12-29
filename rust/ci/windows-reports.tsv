@@ -40,6 +40,7 @@ vehicle_cosim_granular_rig	nsc_granular_terrain_against_recorded_spindle_states	
 vehicle_cosim_wheeled	the_node_runs_as_the_compiled_node_through_its_messages	71b49d42d3	case 0: output record value 2 error 2.550946061101884e-2 above 1.9e-2
 vehicle_cosim_wheeled	restarts_of_the_node_through_braking_match_the_compiled_node	71b49d42d3	restarted, 100 sweeps: position error 3.598512406646215e-4 above 3.4e-4
 wheeled_chassis_loads	external_loads_turn_with_the_chassis	71b49d42d3	[4.7728416882648405e-5, 0.00026029447699811353, 0.0002920385960503167] vs [3.0363112252982636e-5, 7.470312417987802e-5, 1.0462
+wheeled_parking	parking_brake_matches_the_compiled_vehicle	f47827c2c1	Case 0 step 2400 lateral coordinate 0.002675164461149 vs 0.0027013101136776647 m
 wheeled_relocate	relocation_matches_the_compiled_vehicle	71b49d42d3	column 8 at 340: 0.05620343770067035 vs 0.07797304241404825
 wheeled_sync	smoke_test_restarts_from_each_compiled_state_at_150_sweeps	71b49d42d3	column 3 at step 1700: -0.1494796979103463 vs -0.149387913762981
 wheeled_sync	converged_restarts_match_the_rows_to_2_08_s	71b49d42d3	converged: column 2 at step 1660: 2.6800188506021376 vs 2.6800187738548678
