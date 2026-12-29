@@ -84,10 +84,11 @@ ChTrackAssemblyBandANCF::ChTrackAssemblyBandANCF(const std::string& name, Vehicl
       m_alpha(0.05) {}
 
 ChTrackAssemblyBandANCF::~ChTrackAssemblyBandANCF() {
-    auto sys = m_track_mesh->GetSystem();
-    if (sys) {
+    if (!m_track_mesh)
+        return;
+
+    if (auto sys = m_track_mesh->GetSystem())
         sys->Remove(m_track_mesh);
-    }
 }
 
 // -----------------------------------------------------------------------------
