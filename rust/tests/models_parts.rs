@@ -188,3 +188,23 @@ fn model_parts_match_cpp() {
     assert_eq!(text.lines().count(), CLASSES.len());
     eprintln!("{count} values, largest relative error {worst:e}");
 }
+
+#[test]
+fn citybus_moments_admit_a_nonnegative_mass_distribution() {
+    let catalog = vehicle_models::json("CityBus_Chassis").unwrap();
+    let shipped = include_str!("../../data/vehicle/citybus/chassis/CityBus_Chassis.json");
+    let model = ChassisSpec::from_json(&catalog).unwrap().properties;
+    assert_eq!(model, ChassisSpec::from_json(shipped).unwrap().properties);
+    assert_eq!(model.mass, 13_000.);
+    let j = model.inertia;
+    // The three differences are twice the nonnegative second moments of mass.
+    for i in 0..3 {
+        let (a, b) = ((i + 1) % 3, (i + 2) % 3);
+        assert!(j[i][i].is_finite() && j[i][i] > 0.);
+        assert_eq!((j[i][a], j[a][i]), (0., 0.));
+        assert!(j[a][a] + j[b][b] >= j[i][i]);
+    }
+    let width = 2. * 1.259703;
+    let estimate = j[0][0] + j[2][2] - model.mass * width * width / 6.;
+    assert_eq!(j[1][1], (estimate / 100.).round() * 100.);
+}

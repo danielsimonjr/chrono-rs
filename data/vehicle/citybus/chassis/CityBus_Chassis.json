@@ -11,7 +11,7 @@
                               "Orientation": [1, 0, 0, 0]
                             },
      "Mass":                13000,
-     "Moments of Inertia":  [13.5e3, 13.5e3, 115.1e3],
+     "Moments of Inertia":  [13.5e3, 114.8e3, 115.1e3],
      "Products of Inertia": [0, 0, 0],
      "Void":                false
    }

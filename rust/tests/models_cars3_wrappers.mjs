@@ -147,7 +147,15 @@ for (const [variant, name] of NAMES.entries()) {
             b.velocity.forEach((x, j) => note(2, x - c[7 + j]));
             b.angularVelocity.forEach((x, j) => note(3, x - c[10 + j]));
         });
-        next.shafts.forEach(([, speed], i) => note(4, system.train.state(shafts[i]).speed - speed));
+        next.shafts.forEach(([, speed], i) => {
+            const delta = system.train.state(shafts[i]).speed - speed;
+            // See the C++ front axle sweep comparison in models_cars3_wrappers.rs.
+            if (name === "CityBus" && i < 2) {
+                assert.ok(Math.abs(delta) <= 5.1e-4, `front shaft ${i} at ${next.step}: ${delta}`);
+            } else {
+                note(4, delta);
+            }
+        });
         const power = car.simplePowertrain();
         assert.equal(power.gear, next.gear, `${name} gear at step ${next.step}`);
         note(5, (power.driveshaftTorque - next.power[3]) / Math.max(1, Math.abs(next.power[3])));
