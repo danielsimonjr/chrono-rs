@@ -32,7 +32,7 @@ int main(int, char** argv) {
     const std::vector<std::string> solvers = {"SPARSE_LU", "PSOR"};
     const std::vector<std::string> methods = {"EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT",
                                                "EULER_IMPLICIT_PROJECTED", "HHT", "HHT", "EULER_IMPLICIT"};
-    const std::vector<std::string> cases = {"joint_lock", "motor_rotation_force_constant"};
+    const std::vector<std::string> cases = {"joint_lock", "motor_rotation_force_constant", "motor_rotation_force_sine", "motor_linear_force_sine"};
     for (size_t s = 0; s < solvers.size(); ++s)
     for (size_t m = 0; m < methods.size(); ++m)
     for (size_t c = 0; c < cases.size(); ++c)

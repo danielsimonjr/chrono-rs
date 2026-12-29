@@ -9,7 +9,7 @@ const read = path => readFile(new URL(path, import.meta.url), "utf8");
 const scene = "chrono-version: 11.0\ntype: MBS\nmodel: model\nsolver: solver\n" +
     "simulation:\n  end_time: 1\n  gravity: [0.5, -1, -9.81]\n";
 const [head, ...parts] = (await read("mbs-yaml-kinds-models.yaml")).split(/^# case /m);
-const cases = ["joint_lock", "motor_rotation_force_constant"];
+const cases = ["joint_lock", "motor_rotation_force_constant", "motor_rotation_force_sine", "motor_linear_force_sine"];
 const methods = ["EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED", "HHT", "HHT", "EULER_IMPLICIT"];
 const settings = (s, m, r) => `chrono-version: 11.0
 contact_method: NSC
@@ -54,7 +54,7 @@ await replay((await read("mbs-yaml-integrators-archive.csv")).trim().split("\n")
 async function replay(rows, legacy) {
     let index = 0, failures = 0;
     for (const s of [0, 1]) for (const [m, method] of methods.entries())
-        for (const [c, name] of cases.entries()) for (const r of [0, 1]) {
+        for (const [c, name] of (legacy ? cases.slice(0, 2) : cases).entries()) for (const r of [0, 1]) {
             const sim = await load(settings(s, m, r), name);
             if (legacy) sim.setLegacyPsorMassFactor(true);
             checkMethod(sim, m);
@@ -91,7 +91,7 @@ async function replay(rows, legacy) {
                 reactions.forEach((x, i) => check(3, x, 42 + i));
             }
         }
-    assert.deepEqual([index, failures], legacy ? [208, 16] : [248, 8]);
+    assert.deepEqual([index, failures], legacy ? [208, 16] : [496, 16]);
     assert.equal(rows.length, index);
 }
 
@@ -115,6 +115,6 @@ for (const m of [1, 3]) for (const [from, to] of [
     ["rel_tolerance: 1e-6", "rel_tolerance: -1"], ["iterations: 16", "iterations: 0"],
     ["iterations: 16", "iterations: 100001"], ["PSOR", "APGD"], ["PSOR", "PSOR\n  warm_start: true"],
 ]) await assert.rejects(load(settings(1, m, 0).replace(from, to), cases[0], false), new RegExp(methods[m]));
-for (const name of ["bushing_lock", "motor_rotation_speed_revolute", "motor_rotation_force_sine"])
+for (const name of ["bushing_lock", "motor_rotation_speed_revolute", "motor_rotation_force_polynomial"])
     await assert.rejects(load(settings(0, 3, 0), name, false), /HHT/);
 console.log("MBS YAML integrators, pose, velocity, gap, multiplier errors", worst);
