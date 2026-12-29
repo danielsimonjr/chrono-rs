@@ -36,6 +36,7 @@ const onGear = c => GEARS.includes(c.a) || GEARS.includes(c.b);
 const differences = (got, want, count = 154, shafts = 8) => {
     assert.equal(got.bodies.length, count);
     assert.equal(got.shaftSpeeds.length, shafts);
+    assert.equal(want.shaftSpeeds.length, shafts);
     const e = [0, 0, 0, 0, Math.max(...got.shaftSpeeds.map((s, i) => Math.abs(s - want.shaftSpeeds[i])))];
     got.bodies.forEach((a, i) => {
         const b = want.bodies[i];
@@ -191,8 +192,7 @@ function vehicleFiles(folder) {
         const table = readTable(file);
         assert.equal(table.length, shafts === 8 ? 1014 : 1012);
         const rows = indexRows(table);
-        assert.equal(car.state().shaftSpeeds.length, shafts);
-        assert(differences(car.state(), state(0, rows)).every(e => e <= 1e-15));
+        assert(differences(car.state(), state(0, rows), 154, shafts).every(e => e <= 1e-15));
         function checkDrive(step) {
             const d = car.driveState(), p = d.powertrain;
             const actual = [d.time, ...d.sprocketTorques, d.driveshaftSpeed, p.driveshaftTorque, p.motorSpeed, p.gear];
@@ -206,7 +206,7 @@ function vehicleFiles(folder) {
             car.setState(state(step, rows));
             replayStep(car, rows("C", step).map(contact), rows, step, true);
             checkDrive(step + 1);
-            const e = differences(car.state(), state(step + 1, rows));
+            const e = differences(car.state(), state(step + 1, rows), 154, shafts);
             assert(e.every((d, k) => d <= STATE[k]), `${file} step ${step}: ${e}`);
         }
     }
