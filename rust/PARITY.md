@@ -18,7 +18,7 @@ measure inventory status and cannot be converted to a completion percentage.
 ### Measured parity
 
 <!-- progress:start -->
-**Declaration coverage is 99.96%** (28,116 of 28,128 applicable entries).
+**Declaration coverage is 99.96%** (28,115 of 28,127 applicable entries).
 Rust covers **99.98%** of its applicable items and JavaScript covers **99.98%**.
 The audit has 12 open and 5,611 inapplicable entries.
 [Rust references](audits/README.md#rust-references) include 2 module-only and 0 mixed entries. Each declaration counts once.
@@ -258,12 +258,12 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 12 | 5611 | 28116 | 99.96% |
-| Rust items | 6 | 5616 | 28117 | 99.98% |
-| JavaScript items | 6 | 5647 | 28086 | 99.98% |
-| Tests | 12 | 5643 | 28084 | 99.96% |
+| Entries | 12 | 5611 | 28115 | 99.96% |
+| Rust items | 6 | 5616 | 28116 | 99.98% |
+| JavaScript items | 6 | 5647 | 28085 | 99.98% |
+| Tests | 12 | 5643 | 28083 | 99.96% |
 
-The 1607 audits have 33739 entries.
+The 1607 audits have 33738 entries.
 Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1. Embedded library folder audits: 1.
 <!-- audits:end -->
 
@@ -2685,15 +2685,15 @@ class version is refused, where the compiled readers ignore the number.
   error; a string size is not checked (`ChArchiveBinary.cpp:311`), and after an
   unknown pointer tag it goes on (`ChArchiveBinary.cpp:262`) and crashes. Rust writes
   text that reads back and refuses the damaged streams.
-- C++ defects of the class factory (class-factory): `ClassUnregister` reads through a
-  null pointer for a name that is not registered (`ChClassFactory.h:305`), and after the
-  last class the freed factory is used again (`ChClassFactory.cpp:29`, both found by
-  AddressSanitizer). A name registered again for another type leaves the first type
-  registered for good (`ChClassFactory.h:300`), and unregistering one of two names of a
-  type takes the type from the other (`ChClassFactory.h:305`). `ChCastingMap::Convert`
-  returns the pointer unchanged and no error for a class that is no base
-  (`ChClassFactory.cpp:61`). Rust refuses the unknown name and the conversion, and a type
-  is registered exactly while a name is; `compiled_quirks` keeps the compiled types.
+- Class registry (class-factory, #598). C++ keeps the registry available when empty.
+  A duplicate owner of the same tag and type may be destroyed in either order.
+  Rebinding a tag to another type withdraws the old type when no alias remains.
+  The Rust and Wasm defaults match the corrected RTTI rows. The historical
+  `compiled_quirks` and `compiledQuirks` modes retain the old type after a rebind
+  and drop the shared type when one alias is removed. Unknown withdrawals leave
+  both registries unchanged. Rust and Wasm report an error and C++ returns silently.
+  `ChCastingMap::Convert` can still return an unchanged pointer for an unrelated
+  class, which the portable bindings reject.
 - C++ defects of the function archives (archive-laws and its three companions):
   `ChFunctionPositionLine::ArchiveOut` (`ChFunctionPositionLine.cpp:79`) and
   `ChFunctionPositionXYZFunctions::ArchiveOut` (`ChFunctionPositionXYZFunctions.cpp:52`)
