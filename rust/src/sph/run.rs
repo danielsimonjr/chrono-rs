@@ -37,8 +37,9 @@
 //! fluid file of `ChParserSphYAML`, and [crate::fsi::FsiSystem] couples the step with a
 //! multibody system. [Integrator::Implicit] runs the implicit step of [super::isph] for the fluid
 //! problem. [System::set_variable_time_step] gives `computeTimeStep` ([System::current_step_size])
-//! for the sub-steps of [crate::fsi::FsiSystem]. Not ported: active
-//! domains with the implicit step or with a proximity search that skips steps. Two settings are
+//! for the sub-steps of [crate::fsi::FsiSystem]. A change of active or extended membership
+//! refreshes the cached search. The implicit solver requires all markers in the extended
+//! domain and includes the sleeping halo in the pressure system. Two settings are
 //! refused because they have no compiled behaviour: `IntegrationScheme::VERLET`, for which
 //! `DoStepDynamics` has no case, and `BCType::INLET_OUTLET`, whose kernel launch is commented out
 //! (SphFluidDynamics.cu:1010).
@@ -388,6 +389,8 @@ pub struct System {
     /// search, which the steps between searches reuse; None forces a search.
     frame: u64,
     neighbors: Option<grid::Neighbors>,
+    /// Per-marker activity at the cached search, in original order.
+    search_activity: Vec<(i32, i32)>,
     /// The markers that the last proximity search listed: the first entries of its order.
     listed: usize,
     /// The listed markers of activity 1 of the last step.
@@ -841,6 +844,7 @@ impl System {
             density_counter: 0,
             frame: 0,
             neighbors: None,
+            search_activity: Vec::new(),
             listed: 0,
             default_box: None,
             free_flow_duration: 0.,
@@ -1588,17 +1592,24 @@ impl System {
         // UpdateActivity: the activity of each marker; the proximity search lists the markers of
         // extended activity 1 (fillActiveListD). A sleeping marker is a neighbor that does not
         // move; a marker outside the extended boxes or the domain takes no part in the step.
-        let uses_domains = self.active_domains().is_some();
-        if uses_domains
-            && (c.proximity_search_steps != 1 || matches!(c.integrator, Integrator::Implicit(_)))
-        {
-            return Err(Error::InvalidInput);
-        }
         let mut base = self.state.clone();
         let activity = self.update_activity(&mut base);
         let active: Vec<u32> = (0..n as u32)
             .filter(|&i| activity[i as usize].1 == 1)
             .collect();
+        // SphForceISPH sizes and normalizes the pressure system for every marker.
+        // A full halo is valid, but a truncated array would lose pressure rows.
+        let implicit = matches!(c.integrator, Integrator::Implicit(_));
+        if implicit && active.len() != n {
+            return Err(Error::InvalidInput);
+        }
+        // The sorted activity bits are only populated by the search. Compare by
+        // original index, since two markers can trade places with unchanged totals.
+        // ISPH also steps halo velocities, so re-gather their zeroed inputs.
+        let track = c.proximity_search_steps > 1 && self.active_domains().is_some();
+        let refresh = track
+            && (self.search_activity != activity
+                || (implicit && activity.iter().any(|&(a, _)| a == 0)));
         // ProximitySearch at every num_proximity_search_steps-th step (or when forced); the
         // steps between keep the sorted order and the lists. The sorted arrays that the C++ keeps
         // equal the original ones gathered in that order: CopySortedToOriginal copies every field
@@ -1606,9 +1617,10 @@ impl System {
         let mut listed = self.listed;
         let nb = match &self.neighbors {
             Some(nb)
-                if !self
-                    .frame
-                    .is_multiple_of(u64::from(c.proximity_search_steps)) =>
+                if !refresh
+                    && !self
+                        .frame
+                        .is_multiple_of(u64::from(c.proximity_search_steps)) =>
             {
                 nb.clone()
             }
@@ -1806,7 +1818,6 @@ impl System {
             }
         }
         // OnExchangeSolidForces for the meshes.
-        let implicit = matches!(c.integrator, Integrator::Implicit(_));
         let mesh_forces = record
             .rates
             .last()
@@ -1843,6 +1854,9 @@ impl System {
         // The lists serve the steps up to the next search; with a search at every step they are
         // never read again, so the system does not hold them.
         self.neighbors = (c.proximity_search_steps > 1).then_some(nb);
+        if track {
+            self.search_activity = activity;
+        }
         self.listed = listed;
         self.active = moving.iter().filter(|m| **m).count();
         if !strain.is_empty() {

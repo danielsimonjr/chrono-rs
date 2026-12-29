@@ -65,10 +65,10 @@ function options(r, shape, first, patch = false) {
         velocity: r[1] === 16 ? [12, -11, 0] : [0, 0, 0],
         // The implicit cases (row 18): case 10 stops the pressure iteration at 1e-5 Pa s, case 11 after 2 iterations with
         // the compiled self term of the shifting; 9 and 10 take the default without it.
-        implicit: { absTol: r[1] === 10 ? 1e-5 : 0, maxIter: r[1] === 11 ? 2 : 1000,
+        implicit: { absTol: r[1] === 10 || r[1] === 30 ? 1e-5 : 0, maxIter: r[1] === 11 ? 2 : 1000,
             beta: r[1] === 19 ? 0.5 : r[1] === 25 ? 0 : 1, densityProjection: r[1] === 19 },
         // Case 12 searches at every fifth step.
-        proximitySearchSteps: r[1] === 12 ? 5 : 1,
+        proximitySearchSteps: r[1] === 12 || r[1] >= 29 ? 5 : 1,
         // Cases 20 to 23 take the Holmes boundary.
         boundaryMethod: r[1] >= 20 && r[1] < 24 ? "holmes" : "adami",
         compiledQuirks: r[4] !== 3 || r[1] === 11 || r[1] === 25,
@@ -173,7 +173,7 @@ async function replayCase(id) {
     pressureStep = id >= 24 && id < 28 && !crm ? head[15] ** 2 * 2 ** -43 : 0;
     const motion = mine.filter(r => r[0] === 15);
     const moves = mine.filter(r => r[0] === 17);
-    const fea = id >= 24 && id < 28 ? feaMeshes(mine, head[9]) : null;
+    const fea = (id >= 24 && id < 28) || id === 31 ? feaMeshes(mine, head[9]) : null;
     const run = id === 18 ? await yamlTank(head) : await createSphRun(module, { ...options(head, mine.find(r => r[0] === 16), motion[0], moves.length > 0),
         meshes: fea?.surfaces ?? [] });
     let checked = 1;
@@ -183,6 +183,11 @@ async function replayCase(id) {
         run.setActiveDomain([0.2, 0.2, 0.2]);
         run.setFreeFlowDuration(2e-4);
     }
+    if (id === 29) {
+        run.setActiveDomain([0.12, 0.12, 0.12]);
+        run.setFreeFlowDuration(2e-4);
+    }
+    if (id === 30) run.setActiveDomain([0.38, 0.38, 0.38]);
     const s0 = run.state();
     assert.deepEqual([s0.fluid, s0.wall, s0.markers.length - s0.fluid - s0.wall - mine.filter(r => r[0] === 23).length], head.slice(11, 14), `case ${id} counts`);
     assert.equal(run.markers, s0.markers.length);
@@ -261,6 +266,10 @@ async function replayCase(id) {
             assert.ok(0 < active && active < extended && extended < run.markers, `${active} ${extended}`);
         }
         const at = tag => mine.filter(r => r[0] === tag && r[2] === step);
+        for (const r of at(32)) {
+            assert.deepEqual(run.activeCounts(), { active: r[3], extended: r[4] });
+            checked++;
+        }
         const rows10 = at(10), rows11 = at(11), rows12 = at(12), rows13 = at(13), rows14 = at(14);
         // Rows 20 (cases 0, 3, 4 and 18): computeTimeStep after the step, the next step size with the variable time step.
         for (const r of at(20)) {
@@ -374,7 +383,7 @@ async function replayCase(id) {
 
 let checked = 0;
 // Case 2 (d0 = 0.01 m, 131099 markers) is above the Wasm marker limit of 2^15 and is rejected; the native replay covers it.
-for (const id of [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]) checked += await replayCase(id);
+for (const id of [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]) checked += await replayCase(id);
 const caseRows = id => all.filter(r => r[1] === id);
 const caseOptions = id => options(caseRows(id).find(r => r[0] === 1), caseRows(id).find(r => r[0] === 16));
 // An unknown boundary method is refused.
@@ -392,6 +401,19 @@ await assert.rejects(createSphRun(module, { ...caseOptions(22), boundaryMethod: 
     run.setActiveDomainBody(0, { min: [1, 1, 1], max: [1, 1, 1] });
     assert.throws(() => run.step(1e-4));
     assert.equal(JSON.stringify(run.state()), before);
+}
+// A delayed, truncated or empty pressure domain must fail even on a reuse step.
+for (const center of [[0, 0, 0], [10, 10, 10]]) {
+    const run = await createSphRun(module, caseOptions(30));
+    run.setActiveDomainBody(0, { min: center, max: center });
+    run.setFreeFlowDuration(1e-4);
+    run.step(1e-4);
+    const before = run.state(), counts = run.activeCounts();
+    assert.throws(() => run.step(1e-4));
+    assert.deepEqual(run.state(), before);
+    assert.deepEqual(run.activeCounts(), counts);
+    run.setActiveDomainBody(0, { min: [-1, -1, -1], max: [1, 1, 1] });
+    run.step(1e-4);
 }
 // The ChTerrain queries of CRMTerrain on the moving patch of case 6 (GetHeight, GetPoint, GetNormal,
 // GetCoefficientFriction); a system that is not a moving patch has none.

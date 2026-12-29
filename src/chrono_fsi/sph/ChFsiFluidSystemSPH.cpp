@@ -2102,10 +2102,10 @@ void ChFsiFluidSystemSPH::PrintTimeSteps(const std::string& path) const {
 void ChFsiFluidSystemSPH::OnDoStepDynamics(double time, double step) {
     SynchronizeCopyStream();
     // Update particle activity
-    m_fluid_dynamics->UpdateActivity(m_data_mgr->sphMarkers_D, time);
+    const bool refresh = m_fluid_dynamics->UpdateActivity(m_data_mgr->sphMarkers_D, time);
 
     // Perform proximity search
-    bool proximity_search = m_frame % m_paramsH->num_proximity_search_steps == 0 || m_force_proximity_search;
+    bool proximity_search = refresh || m_frame % m_paramsH->num_proximity_search_steps == 0 || m_force_proximity_search;
     if (proximity_search) {
         // Resize arrays
         bool resize_arrays = m_fluid_dynamics->CheckActivityArrayResize();

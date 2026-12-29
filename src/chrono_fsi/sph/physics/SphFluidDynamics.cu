@@ -17,6 +17,8 @@
 
 #include <thrust/execution_policy.h>
 #include <thrust/scan.h>
+#include <thrust/extrema.h>
+#include <stdexcept>
 #include <thrust/logical.h>
 
 #include "chrono/utils/ChConstants.h"
@@ -237,7 +239,9 @@ __global__ void UpdateActivityD(const Real4* posRadD,
                                 int32_t* activityIdentifierD,
                                 int32_t* extendedActivityIdD,
                                 const Real4* rhoPreMuD,
-                                double time) {
+                                double time,
+                                uint* decision = nullptr,
+                                bool implicit = false) {
     uint index = blockIdx.x * blockDim.x + threadIdx.x;
     if (index >= countersD.numAllMarkers) {
         return;
@@ -248,12 +252,10 @@ __global__ void UpdateActivityD(const Real4* posRadD,
 
     // Set particle activity: a particle is active if it is within the active AABB of a body or mesh node
     // All particles are considered active during a settling phase
-    activityIdentifierD[index] = 1;
-    extendedActivityIdD[index] = 1;
+    int32_t active = 1;
+    int32_t extended = 1;
     if (has_ad && time >= paramsD.free_flow_duration) {
-        checkActivityD(pos, ad_body_D, ad_node1D_D, ad_node2D_D, activityIdentifierD[index], extendedActivityIdD[index]);
-        if (activityIdentifierD[index] == 0)
-            velMasD[index] = mR3(0.0);
+        checkActivityD(pos, ad_body_D, ad_node1D_D, ad_node2D_D, active, extended);
     }
 
     // Check if the particle is outside the zombie domain
@@ -282,28 +284,56 @@ __global__ void UpdateActivityD(const Real4* posRadD,
         }
 
         if (outside_domain) {
-            activityIdentifierD[index] = -1;
-            extendedActivityIdD[index] = -1;
-            velMasD[index] = mR3(0.0);
+            active = -1;
+            extended = -1;
         }
     }
 
-    return;
+    if (decision) {
+        // Inspect membership in original order before changing velocities or activity.
+        // 2 rejects an incomplete pressure graph. 1 refreshes the sorted activity flags
+        // and gathers zeroed halo velocities after a previous implicit step.
+        const bool changed = active != activityIdentifierD[index] || extended != extendedActivityIdD[index];
+        decision[index] = (implicit && extended != 1) ? 2u : (changed || (implicit && active == 0) ? 1u : 0u);
+        return;
+    }
+
+    activityIdentifierD[index] = active;
+    extendedActivityIdD[index] = extended;
+    if (active != 1)
+        velMasD[index] = mR3(0.0);
 }
 
-void SphFluidDynamics::UpdateActivity(std::shared_ptr<SphMarkerDataD> sphMarkersD, double time) {
+bool SphFluidDynamics::UpdateActivity(std::shared_ptr<SphMarkerDataD> sphMarkersD, double time) {
+    const bool implicit = m_data_mgr.paramsH->integration_scheme == IntegrationScheme::IMPLICIT_SPH;
+    const auto n = m_data_mgr.countersH->numAllMarkers;
+    if (n == 0)
+        throw std::runtime_error("SPH requires at least one marker.");
     uint numBlocks, numThreads;
-    computeGridSize((uint)m_data_mgr.countersH->numAllMarkers, 1024, numBlocks, numThreads);
+    computeGridSize((uint)n, 1024, numBlocks, numThreads);
 
-    UpdateActivityD<<<numBlocks, numThreads>>>(                                                                                         //
-        mR4CAST(sphMarkersD->posRadD), mR3CAST(sphMarkersD->velMasD),                                                                   //
-        mR3CAST(m_data_mgr.fsiBodyState_D->pos), mR3CAST(m_data_mgr.fsiMesh1DState_D->pos), mR3CAST(m_data_mgr.fsiMesh2DState_D->pos),  //
-        m_data_mgr.has_ad,
-        thrust::raw_pointer_cast(m_data_mgr.ad_body_D.data()),                                                           //
-        thrust::raw_pointer_cast(m_data_mgr.ad_node1D_D.data()),                                                         //
-        thrust::raw_pointer_cast(m_data_mgr.ad_node2D_D.data()),                                                         //
-        INT_32CAST(m_data_mgr.activityIdentifierOriginalD), INT_32CAST(m_data_mgr.extendedActivityIdentifierOriginalD),  //
-        mR4CAST(sphMarkersD->rhoPresMuD), time);
+    auto launch = [&](uint* decision) {
+        UpdateActivityD<<<numBlocks, numThreads>>>(
+            mR4CAST(sphMarkersD->posRadD), mR3CAST(sphMarkersD->velMasD), mR3CAST(m_data_mgr.fsiBodyState_D->pos),
+            mR3CAST(m_data_mgr.fsiMesh1DState_D->pos), mR3CAST(m_data_mgr.fsiMesh2DState_D->pos), m_data_mgr.has_ad,
+            thrust::raw_pointer_cast(m_data_mgr.ad_body_D.data()), thrust::raw_pointer_cast(m_data_mgr.ad_node1D_D.data()),
+            thrust::raw_pointer_cast(m_data_mgr.ad_node2D_D.data()), INT_32CAST(m_data_mgr.activityIdentifierOriginalD),
+            INT_32CAST(m_data_mgr.extendedActivityIdentifierOriginalD), mR4CAST(sphMarkersD->rhoPresMuD), time,
+            decision, implicit);
+    };
+
+    bool refresh = false;
+    if (implicit || (m_data_mgr.has_ad && m_data_mgr.paramsH->num_proximity_search_steps > 1)) {
+        // This scratch array is rebuilt by CheckActivityArrayResize before each search.
+        auto& decision = m_data_mgr.prefixSumExtendedActivityIdD;
+        launch(U1CAST(decision));
+        const uint action = *thrust::max_element(thrust::device, decision.begin(), decision.end());
+        if (action == 2)
+            throw std::runtime_error("Implicit SPH requires all markers in the extended domain.");
+        refresh = action == 1;
+    }
+    launch(nullptr);
+    return refresh;
 }
 
 // -----------------------------------------------------------------------------
@@ -337,7 +367,8 @@ bool SphFluidDynamics::CheckActivityArrayResize() {
 
     countersH->numExtendedParticles = lastPrefixVal + lastFlag;
 
-    return countersH->numExtendedParticles < countersH->numAllMarkers;
+    // A previously truncated list can also grow back to the full marker count.
+    return countersH->numExtendedParticles != m_data_mgr.sortedSphMarkers2_D->posRadD.size();
 }
 
 // -----------------------------------------------------------------------------
