@@ -14,6 +14,9 @@ pub(crate) enum AngleConvention {
     Suspension,
 }
 
+/// Torsion index, free angle in radians and tabulated torque law.
+pub(crate) type TorsionCurve = (usize, f64, crate::force_functors::ForceFunctor);
+
 /// Rotational spring with a reference frame on each body.
 #[derive(Clone, Copy, Debug)]
 pub struct Link {
@@ -76,22 +79,22 @@ impl Link {
             stiffness,
             damping,
             bodies,
-            AngleConvention::Coaxial,
+            (AngleConvention::Coaxial, Quat::IDENTITY),
         )
     }
 
     pub(crate) fn with_convention(
         a: usize,
         b: usize,
-        axis_world: Vec3,
+        axis: Vec3,
         stiffness: f64,
         damping: f64,
         bodies: &[Body],
-        convention: AngleConvention,
+        (convention, rotation): (AngleConvention, Quat),
     ) -> Option<Self> {
         if a == b
-            || !axis_world.is_finite()
-            || axis_world.norm() < f64::MIN_POSITIVE
+            || !axis.is_finite()
+            || axis.norm() < f64::MIN_POSITIVE
             || ![stiffness, damping]
                 .into_iter()
                 .all(|x| x.is_finite() && x >= 0.)
@@ -106,7 +109,7 @@ impl Link {
         }
         let qa = orientation(bodies.get(a)?)?.conjugate();
         let qb = orientation(bodies.get(b)?)?.conjugate();
-        let axis = axis_world.normalized();
+        let axis = axis.normalized();
         let reference = match convention {
             AngleConvention::Coaxial => {
                 let basis = if axis.x.abs() < 0.8 { Vec3::X } else { Vec3::Y };
@@ -122,6 +125,14 @@ impl Link {
                     x.normalized()
                 }
             }
+        };
+        // ChParserMbsYAML constructs the transverse basis before applying
+        // the instance rotation. Rebuilding it from the world axis would
+        // measure a different angle when the two frames tilt.
+        let (axis, reference) = if rotation == Quat::IDENTITY {
+            (axis, reference)
+        } else {
+            (rotation.rotate(axis), rotation.rotate(reference))
         };
         Some(Self {
             a,

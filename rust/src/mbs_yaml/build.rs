@@ -32,6 +32,7 @@ use crate::joints::{
     wrapper::{bushing_matrices, WrapperJoint},
     Joint, Mode, MotorKind, Rotation, Solver,
 };
+use crate::links::TorsionCurve;
 use crate::loads::{Bushing, LoadFunction, Modulation};
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::{BbContactSettings, Body, Smc, System};
@@ -406,7 +407,7 @@ pub struct Model {
     /// motor with a controller solves a step with the constraint error of the actuation of the step before.
     pub compiled_quirks: bool,
     /// The torsion index, free angle (rad) and table law of each nonlinear RSDA.
-    pub(super) curves: Vec<(usize, f64, ForceFunctor)>,
+    pub(super) curves: Vec<TorsionCurve>,
     pub(super) system: System,
     timestep: f64,
     end_time: f64,
@@ -453,7 +454,7 @@ struct Builder<'a> {
     frame: Frame,
     prefix: &'a str,
     ids: BTreeMap<String, usize>,
-    curves: Vec<(usize, f64, ForceFunctor)>,
+    curves: Vec<TorsionCurve>,
     system: System,
     loads: Vec<usize>,
     mounts: Vec<WrapperJoint>,
@@ -1059,14 +1060,20 @@ impl Builder<'_> {
             // The element starts at zero angle, so a free angle acts as a constant torque.
             let preload = preload + k * r.free_angle;
             let id = self.system.torsion_count();
-            if self
-                .system
-                .add_torsion(a, b, self.direction(r.axis), k, c, preload)
-                .is_err()
-            {
+            let tabulated = !(spring.is_empty() && damper.is_empty());
+            let added = if tabulated && self.system.implicit_stepper().is_some() {
+                self.system
+                    .add_model_rsda(a, b, r.axis, self.frame.rotation, [k, c, preload])
+                    .is_some()
+            } else {
+                self.system
+                    .add_torsion(a, b, self.direction(r.axis), k, c, preload)
+                    .is_ok()
+            };
+            if !added {
                 return refuse(Part::Rsda, name, "invalid torque law or axis");
             }
-            if !(spring.is_empty() && damper.is_empty()) {
+            if tabulated {
                 // The table laws of ChForceFunctors have one evaluation for a TSDA and an RSDA.
                 let Some(law) = ForceFunctor::nonlinear_spring_damper(spring, damper, preload)
                 else {
@@ -1571,12 +1578,11 @@ impl Model {
         let constraints = b.constraints()?;
         let tsdas = b.tsdas()?;
         let rsdas = b.rsdas()?;
-        if b.system.implicit_stepper().is_some() && !b.curves.is_empty() {
-            return refuse(
-                Part::Integrator,
-                b.system.timestepper_type().name(),
-                "tabulated RSDAs require linearized Euler",
-            );
+        if !self.compiled_quirks
+            && b.system.implicit_stepper().is_some()
+            && b.system.sample_torsion_curves(&b.curves).is_none()
+        {
+            return refuse(Part::Rsda, prefix, "invalid initial torque");
         }
         let controllers = b.loads()?;
         let mut motors = b.motors()?;
@@ -1793,16 +1799,10 @@ impl Model {
     /// Give the motors and the nonlinear RSDAs in `system`, a copy of the system of the model, their commands and
     /// torques for the step that starts now. None if a function has no value.
     pub(crate) fn drive(&self, system: &mut System) -> Option<()> {
-        let t = system.time();
         for m in &self.motors {
             m.drive(system, self.compiled_quirks)?;
         }
-        for (id, free, law) in &self.curves {
-            let [_, angle, rate] = system.torsion(*id)?.state(system.bodies())?;
-            let torque = law.evaluate(t, *free, angle, rate)?;
-            system.set_torsion_law(*id, 0., 0., torque).then_some(())?;
-        }
-        Some(())
+        system.sample_torsion_curves(&self.curves)
     }
 
     /// `ChSystem::DoStepDynamics` of `system` with the solver of the solver file.
@@ -1835,7 +1835,7 @@ impl Model {
                 }
             }
             return system
-                .advance_yaml_implicit(dt, lock_masks, solver.warm_start, pending)
+                .advance_yaml_implicit(dt, lock_masks, solver.warm_start, pending, &self.curves)
                 .ok();
         }
         system
