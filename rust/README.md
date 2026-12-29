@@ -2027,11 +2027,15 @@ shaft states, their relative acceleration and gear reactions, including
 the restored frame and a load reversal. Standalone trains still use
 optional motion tracking.
 
-This adapter has partial coverage. Compact links and loads use one-based
-indices. Joint gaps follow the solver row convention. Rod forces follow
-the inward X axes and stored pairs of joint markers supply the reaction
-axes. Joints without a stored marker pair use world axes. Steering
-actuators still report their stored coordinates. See
+The [rotated mate reference](tests/system-output-mate.csv) compares both
+reaction wrenches in their marker axes and checks that the output link ID
+matches the hierarchy. Links assigned identities by `set_item_name` or
+`show_hierarchy` use those IDs. Other links and loads use one-based indices.
+
+Joint gaps follow the solver row convention. Rod forces follow the inward
+X axes. Static mates and joints with stored marker pairs use marker axes.
+Moving imposed frames and joints without a stored pair still use world
+axes. Steering actuators still report their stored coordinates. See
 `tests/system_output.rs` and `tests/system_output.mjs`.
 
 `exchange_povray::PovRay` writes the ChPovRay files: the main script, the

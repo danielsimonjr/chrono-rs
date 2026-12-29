@@ -37,6 +37,19 @@ pub struct MotionImposedLink {
 }
 
 impl MotionImposedLink {
+    /// At rest the two mate frames are the reaction frames. An imposed
+    /// motion instead uses a moving frame M on B, possibly offset from q2.
+    pub(crate) fn static_mate_axes(&self, bodies: &[crate::physics::Body]) -> Option<[Quat; 2]> {
+        let rest = [MotorFunction::Constant(0.); 3];
+        if self.position != rest || self.angles != rest {
+            return None;
+        }
+        Some([
+            bodies.get(self.a)?.orientation * self.q1,
+            bodies.get(self.b)?.orientation * self.q2,
+        ])
+    }
+
     pub(super) fn valid(&self) -> bool {
         self.p1.is_finite()
             && self.p2.is_finite()
