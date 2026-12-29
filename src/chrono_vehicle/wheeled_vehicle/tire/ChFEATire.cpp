@@ -16,6 +16,10 @@
 //
 // =============================================================================
 
+#include <stdexcept>
+
+#include "chrono/fea/ChContactSurfaceMesh.h"
+#include "chrono/fea/ChContactSurfaceNodeCloud.h"
 #include "chrono/physics/ChMassProperties.h"
 #include "chrono_vehicle/wheeled_vehicle/tire/ChFEATire.h"
 
@@ -50,6 +54,9 @@ ChFEATire::~ChFEATire() {
 
 // -----------------------------------------------------------------------------
 void ChFEATire::Initialize(std::shared_ptr<ChWheel> wheel) {
+    if (m_contact_enabled && (m_collision_family < 0 || m_collision_family >= 15))
+        throw std::invalid_argument("FEA tire collision family must be between 0 and 14");
+
     ChDeformableTire::Initialize(wheel);
 
     ChSystemSMC* system = dynamic_cast<ChSystemSMC*>(wheel->GetSpindle()->GetSystem());
@@ -84,6 +91,21 @@ void ChFEATire::Initialize(std::shared_ptr<ChWheel> wheel) {
         CreateContactMaterial();
         assert(m_contact_mat && m_contact_mat->GetContactMethod() == ChContactMethod::SMC);
         CreateContactSurface();
+
+        // Set only the group. Disabling self-collisions would also change the primitive masks.
+        auto set_family = [this](const auto& primitives) {
+            for (const auto& primitive : primitives)
+                primitive->GetCollisionModel()->SetFamily(m_collision_family);
+        };
+        for (const auto& surface : m_mesh->GetContactSurfaces()) {
+            if (auto cloud = std::dynamic_pointer_cast<ChContactSurfaceNodeCloud>(surface)) {
+                set_family(cloud->GetNodes());
+                set_family(cloud->GetNodesRot());
+            } else if (auto mesh = std::dynamic_pointer_cast<ChContactSurfaceMesh>(surface)) {
+                set_family(mesh->GetTrianglesXYZ());
+                set_family(mesh->GetTrianglesXYZRot());
+            }
+        }
     }
 
     // Enable tire connection to rim

@@ -1111,6 +1111,15 @@ impl<F: FluidPhase> StagedStep<F> {
     /// Run the next sub-step or exchange. False once the coupling step is complete. An error ends
     /// the step; drop it, the systems of [FsiSystem::begin_step] are unchanged.
     pub fn advance(&mut self) -> Result<bool, Error> {
+        self.advance_with(&mut |world, h| world.step(h).map_err(Error::Rigid))
+    }
+
+    /// As advance, but let the owner of a separate shaft train advance it together
+    /// with the staged bodies at each MBS substep. The owner stages the train too.
+    pub(crate) fn advance_with(
+        &mut self,
+        solve: &mut dyn FnMut(&mut System, f64) -> Result<(), Error>,
+    ) -> Result<bool, Error> {
         if let Some((stage, start, h)) = self.open.take() {
             let seconds = self.work.elapsed(start);
             match stage {
@@ -1122,7 +1131,7 @@ impl<F: FluidPhase> StagedStep<F> {
         while let Some((&stage, rest)) = self.stages.split_first() {
             let start = match stage {
                 Stage::Cfd | Stage::Mbs => {
-                    if let Some(open) = self.substep(stage)? {
+                    if let Some(open) = self.substep(stage, solve)? {
                         self.open = Some(open);
                         return Ok(true);
                     }
@@ -1152,7 +1161,11 @@ impl<F: FluidPhase> StagedStep<F> {
 
     // One pass of the loop of AdvanceCFD or AdvanceMBS, or the callback of AdvanceMBS; None at the
     // end of the phase.
-    fn substep(&mut self, stage: Stage) -> Result<Option<(Stage, u64, f64)>, Error> {
+    fn substep(
+        &mut self,
+        stage: Stage,
+        solve: &mut dyn FnMut(&mut System, f64) -> Result<(), Error>,
+    ) -> Result<Option<(Stage, u64, f64)>, Error> {
         const MIN_STEP: f64 = 1e-6;
         let work = &mut self.work;
         if self.t >= self.step {
@@ -1218,7 +1231,7 @@ impl<F: FluidPhase> StagedStep<F> {
             }
             command(&mut self.system)?;
             start = work.now();
-            self.system.step(h).map_err(Error::Rigid)?;
+            solve(&mut self.system, h)?;
             self.system.gravity = gravity;
             work.cached_gravity = Some(gravity);
         }
