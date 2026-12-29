@@ -32,9 +32,11 @@ fn settings(s: usize, m: usize, r: usize) -> String {
         ["1e-3", "5e-4"][r],
         if m == 5 { 1 } else { 16 },
         m == 4,
-        ["SPARSE_LU", "PSOR"][s],
+        if s == 0 { "SPARSE_LU" } else { "PSOR" },
     );
-    format!("chrono-version: 11.0\ncontact_method: NSC\nintegrator:\n  type: {method}\n  time_step: {step}\n  max_iterations: {limit}\n  rel_tolerance: 1e-6\n  abs_tolerance_states: 1e-9\n  abs_tolerance_multipliers: 1e-7\n  use_stepsize_control: {modified}\n  use_modified_newton: {modified}\nsolver:\n  type: {solver}\n  max_iterations: 100\n")
+    let sweeps = [100, 100, 15, 5][s];
+    let warm = if s >= 2 { "\n  warm_start: true" } else { "" };
+    format!("chrono-version: 11.0\ncontact_method: NSC\nintegrator:\n  type: {method}\n  time_step: {step}\n  max_iterations: {limit}\n  rel_tolerance: 1e-6\n  abs_tolerance_states: 1e-9\n  abs_tolerance_multipliers: 1e-7\n  use_stepsize_control: {modified}\n  use_modified_newton: {modified}\nsolver:\n  type: {solver}\n  max_iterations: {sweeps}{warm}\n")
 }
 
 fn build(solver: &str, case: &str, compiled: bool) -> Result<Model, BuildError> {
@@ -104,12 +106,15 @@ fn replay(reference: &str, legacy: bool) {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), if legacy { 208 } else { 496 });
+    assert_eq!(rows.len(), if legacy { 208 } else { 600 });
     let mut worst = [0f64; 4];
     let mut failures = 0;
     let mut index = 0;
-    for s in 0..2 {
+    for s in 0..if legacy { 2 } else { 4 } {
         for (m, method) in METHODS.iter().enumerate() {
+            if (s == 2 && !matches!(m, 1 | 2)) || (s == 3 && m != 1) {
+                continue;
+            }
             for (c, case) in CASES[..if legacy { 2 } else { CASES.len() }]
                 .iter()
                 .enumerate()
@@ -126,7 +131,7 @@ fn replay(reference: &str, legacy: bool) {
                         assert_eq!(row.len(), 48);
                         assert_eq!(&row[..4], [s as f64, m as f64, c as f64, r as f64]);
                         if row[4] < 0. {
-                            assert!(m == 5 || legacy && s == 1 && matches!(m, 3 | 4));
+                            assert!(s == 3 || m == 5 || legacy && s == 1 && matches!(m, 3 | 4));
                             assert_eq!(row[4], if m == 4 { -1. } else { -2. });
                             let before = model.system().state_gather().unwrap();
                             let reactions = model.system().state_gather_reactions().unwrap();
@@ -187,7 +192,10 @@ fn replay(reference: &str, legacy: bool) {
             }
         }
     }
-    assert_eq!((index, failures), (rows.len(), 16));
+    assert_eq!(
+        (index, failures),
+        (rows.len(), if legacy { 16 } else { 24 })
+    );
     println!("pose, velocity, gap, multiplier errors {worst:?}");
 }
 
@@ -212,6 +220,10 @@ fn substitution_and_settings_are_observable() {
         assert!((linear - expected).abs() > 1e-9);
         assert!((first_y(&settings(0, m, 0)) - expected).abs() < BOUNDS[0]);
     }
+    // The five-sweep failures in the replay must disappear with warm starts off.
+    assert!(
+        first_y(&settings(3, 1, 0).replace("warm_start: true", "warm_start: false")).is_finite()
+    );
     let psor = settings(1, 2, 0);
     assert!(
         (first_y(&psor) - first_y(&psor.replace("iterations: 100", "iterations: 1"))).abs() > 1e-9
@@ -241,13 +253,17 @@ fn reject_invalid_settings_and_unsupported_models_by_method() {
             ("iterations: 16", "iterations: 0"),
             ("iterations: 16", "iterations: 100001"),
             ("PSOR", "APGD"),
-            ("PSOR", "PSOR\n  warm_start: true"),
+            ("PSOR", "APGD\n  warm_start: true"),
         ] {
             let err = build(&settings(1, m, 0).replace(from, to), CASES[0], false).unwrap_err();
             assert_eq!(err.part, Part::Integrator);
             assert_eq!(err.name, METHODS[m]);
         }
     }
+    assert_eq!(
+        build(&settings(2, 3, 0), CASES[0], false).unwrap_err().part,
+        Part::Integrator
+    );
     for case in [
         "bushing_lock",
         "motor_rotation_speed_revolute",
