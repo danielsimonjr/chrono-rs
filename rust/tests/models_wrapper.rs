@@ -648,7 +648,7 @@ fn hmmwv_deformable_surfaces() {
         .map(|line| line.split(',').map(|n| n.parse().unwrap()).collect())
         .collect();
     assert_eq!(rows.len(), 28);
-    for group in rows.chunks_exact(4) {
+    for group in rows.as_chunks::<4>().0 {
         let first = &group[0];
         let name = if first[0] == 0. {
             "HMMWV_Full"
