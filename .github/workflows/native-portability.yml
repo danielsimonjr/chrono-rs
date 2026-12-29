@@ -27,6 +27,8 @@ on:
       - 'rust/src/terrain/random_surface.rs'
       - 'rust/tests/terrain_random_surface.rs'
       - 'rust/tests/blender_maps.rs'
+      - 'rust/src/physics/external_dynamics/models.rs'
+      - 'rust/tests/external_dynamics.rs'
       - 'rust/tests/output_hdf5.rs'
       - 'rust/src/chrono_io/output*.rs'
   workflow_dispatch:

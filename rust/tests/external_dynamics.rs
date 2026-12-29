@@ -537,12 +537,13 @@ fn ulp_spread(id: usize, stepper: usize) -> f64 {
         .fold(0., f64::max)
 }
 
-/// Bounds of the Wasm replay (external_dynamics.mjs) for the models with finite differences, where the sine of the
-/// Wasm libm differs from the one of glibc in the last bit: model 1 (finite-difference Jacobian) with the implicit
-/// stepper, model 5 (finite-difference Jacobian and Ct) with the implicit stepper and, where the acceleration bias
-/// differences the finite-difference Ct again over dt/100, with the explicit steppers. Each bound is above the spread
-/// that one ulp of the time function gives in the port alone.
-const WASM_FD: [((usize, usize), f64); 7] = [
+/// Sensitivity to amplitude changes, independent of the replay tolerances.
+/// The Van der Pol forcing now uses the portable sine for this entire trace.
+/// Its implicit replay uses TOL on both targets, even though a one-ulp change
+/// to its input still produces a larger error. The pendulum (model 5) retains
+/// these input perturbation bounds. The identical-input replay uses the same
+/// limits on both targets, including TOL_FD for the implicit pendulum.
+const SPREAD_BOUNDS: [((usize, usize), f64); 7] = [
     ((1, 0), 3e-8),
     ((1, 2), TOL),
     ((5, 0), 3e-6),
@@ -554,7 +555,7 @@ const WASM_FD: [((usize, usize), f64); 7] = [
 
 #[test]
 fn finite_difference_noise_bounds_models_1_and_5() {
-    for ((id, stepper), bound) in WASM_FD {
+    for ((id, stepper), bound) in SPREAD_BOUNDS {
         let spread = ulp_spread(id, stepper);
         eprintln!("one-ulp spread of model {id}, stepper {stepper}: {spread:e}");
         assert!(spread < bound / 5., "{id} {stepper}: {spread:e}");

@@ -56,8 +56,10 @@ impl OdeModel for VanDerPolOde {
     }
     fn rhs(&mut self, t: f64, y: &[f64], rhs: &mut [f64]) -> Option<()> {
         rhs[0] = y[1];
-        rhs[1] =
-            self.mu * (1. - y[0] * y[0]) * y[1] - y[0] + self.amplitude * (self.omega * t).sin();
+        // The finite-difference Jacobian amplifies a one-ulp change in
+        // the drive. Use the same forcing for all three oscillator modes.
+        let forcing = self.amplitude * crate::math::turn_sin_cos(self.omega * t).0;
+        rhs[1] = self.mu * (1. - y[0] * y[0]) * y[1] - y[0] + forcing;
         Some(())
     }
     fn jacobian(&mut self, _t: f64, y: &[f64], _rhs: &[f64], j: &mut [f64]) -> Option<bool> {
@@ -174,10 +176,12 @@ pub struct PendulumDae {
 }
 
 impl PendulumDae {
+    // The acceleration bias differences Ct, itself a finite difference
+    // of this length. Keep its time dependence identical across hosts.
     fn length_at(&self, t: f64) -> f64 {
         self.length
             + if self.rheonomous {
-                self.amplitude * (self.omega * t).sin()
+                self.amplitude * crate::math::turn_sin_cos(self.omega * t).0
             } else {
                 0.
             }
@@ -247,10 +251,11 @@ impl DaeModel for PendulumDae {
     }
     fn initial_conditions(&self, y0: &mut [f64], yd0: &mut [f64]) {
         let l = self.length_at(0.);
-        y0[0] = l * self.theta.sin();
-        y0[1] = -l * self.theta.cos();
-        yd0[0] = self.spin * l * self.theta.cos();
-        yd0[1] = self.spin * l * self.theta.sin();
+        let (sine, cosine) = crate::math::turn_sin_cos(self.theta);
+        y0[0] = l * sine;
+        y0[1] = -l * cosine;
+        yd0[0] = self.spin * l * cosine;
+        yd0[1] = self.spin * l * sine;
     }
     fn mass_matrix(&self, m: &mut [f64]) -> Option<()> {
         m.copy_from_slice(&[self.mass, self.coupling, self.coupling, self.mass]);
@@ -303,7 +308,10 @@ impl DaeModel for PendulumDae {
         if !self.analytic {
             return Some(false);
         }
-        ct[0] = -2. * self.length_at(t) * (self.amplitude * self.omega) * (self.omega * t).cos();
+        ct[0] = -2.
+            * self.length_at(t)
+            * (self.amplitude * self.omega)
+            * crate::math::turn_sin_cos(self.omega * t).1;
         Some(true)
     }
     fn constraint_jacobian(&mut self, _t: f64, y: &[f64], _c: &[f64], j: &mut [f64]) -> Option<()> {
