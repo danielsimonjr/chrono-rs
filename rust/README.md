@@ -7153,6 +7153,11 @@ the treads and the shells of a belt together with the linearized implicit Euler 
 of this motion, and a `System` refuses an assembly with this belt. A held edge curvature
 is part of the belt but not of the motion.
 
+`AncfBelt::counts()[2]` and JavaScript `belt.counts.states` report the stored coordinates of the
+mesh before constraints. A shared node contributes once, including its curvature when present.
+The previous element-local total is available from `AncfBelt::element_coordinates()` and
+`belt.elementCoordinates`. Both quantities have the same meaning in either compatibility mode.
+
 By default the steel layer is that of the file, a shoe has the inertia of its own web, and
 the tension is the sum over the edge. `compiled_quirks` gives the numbers of the C++
 library: the default steel, the web of the whole belt in each shoe, and the force of the

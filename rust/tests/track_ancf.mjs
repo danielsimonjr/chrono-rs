@@ -52,10 +52,16 @@ const check = (name, e, limit, what) => {
 };
 for (const id of [0, 1, 2, 5]) {
     const h = one(0, id), side = id === 1 ? "Right" : "Left", layers = one(1, id);
-    const belt = system.trackAncfBelt(angles(files[side], layers.slice(20, 23)), parts[side], { web: web(h),
+    const build = compiledQuirks => system.trackAncfBelt(angles(files[side], layers.slice(20, 23)), parts[side], { web: web(h),
         contact: ["none", "nodes", "triangles"][h[4]], chassis: { position: h.slice(5, 8), rotation: h.slice(8, 12) },
-        location: h.slice(12), compiledQuirks: true });
-    assert.deepEqual(Object.values(belt.counts), one(2, id));
+        location: h.slice(12), compiledQuirks });
+    const belt = build(true);
+    for (const b of [belt, build(false)]) {
+        assert.deepEqual(Object.values(b.counts), one(2, id));
+        const local = b.elements.reduce((sum, e) => sum + e.length * (h[0] ? 9 : 6), 0);
+        assert.equal(b.elementCoordinates, local);
+        assert.equal(b.counts.states === local, id === 5);
+    }
     const flat = m => [m.density, ...m.young, ...m.poisson, ...m.shear];
     assert.ok(error([...flat(belt.rubber), ...flat(belt.steel), belt.damping], [...layers.slice(0, 20), layers[23]]) <= 1e-15);
     // C++ keeps the contact material in single precision.
