@@ -312,9 +312,9 @@ void SphFluidDynamics::UpdateActivity(std::shared_ptr<SphMarkerDataD> sphMarkers
 // Custom functor for exclusive scan that treats -1 (zombie particles) the same as 0 (sleep particles)
 struct ActivityScanOp {
     __host__ __device__ int operator()(const int& a, const int& b) const {
-        // Treat -1 the same as 0 (only add positive values)
-        int b_value = (b <= 0) ? 0 : b;
-        return a + b_value;
+        // A parallel scan may place a raw flag on either side of a partial sum.
+        // Clamp both operands so regrouping cannot cancel a listed marker.
+        return (a > 0 ? a : 0) + (b > 0 ? b : 0);
     }
 };
 
