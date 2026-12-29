@@ -95,6 +95,35 @@ TEST(LoadAssembly, TrialVelocitiesArePrivate) {
     check(multiple, multiple.load_Q);
 }
 
+TEST(LoadAssembly, CenteredDamperIsIndependentOfWorldOrigin) {
+    ChMatrix66d damping = ChMatrix66d::Zero();
+    damping.diagonal().head<3>().setConstant(3.5e6);
+    for (double scale : {0., 1., 10., 1000.}) {
+        SCOPED_TRACE(scale);
+        auto a = chrono_types::make_shared<ChBody>();
+        auto b = chrono_types::make_shared<ChBody>();
+        auto p = scale * ChVector3d(5, 1.0795, 0.64);
+        a->SetPos(p);
+        b->SetPos(p);
+        b->SetRot(QuatFromAngleY(0.7));
+        b->SetAngVelLocal(ChVector3d(30, -60, 50));
+        ChLoadBodyBodyBushingGeneric damper(a, b, ChFrame<>(p, b->GetRot()), ChMatrix66d::Zero(), damping);
+
+        // Both attachments lie at their body origins. Pure spin cannot move either point.
+        damper.Update(0, UpdateFlags::UPDATE_ALL);
+        EXPECT_NEAR(damper.GetQ().norm(), 0., 1e-10);
+        const auto& R = damper.GetJacobians()->R;
+        EXPECT_NEAR((R.block<3, 3>(0, 9).cwiseAbs().maxCoeff()), 0., 1e-8);
+        EXPECT_NEAR((R.block<3, 3>(6, 9).cwiseAbs().maxCoeff()), 0., 1e-8);
+
+        // A real relative velocity must still produce equal and opposite forces.
+        b->SetPosDt(VECT_X);
+        damper.Update(0, UpdateFlags::UPDATE_ALL);
+        EXPECT_NEAR(damper.GetQ()(0), 3.5e6, 1e-8);
+        EXPECT_NEAR(damper.GetQ()(6), -3.5e6, 1e-8);
+    }
+}
+
 TEST(LoadAssembly, TrialYieldDoesNotChangeHistory) {
     auto a = chrono_types::make_shared<ChBody>();
     auto b = chrono_types::make_shared<ChBody>();
