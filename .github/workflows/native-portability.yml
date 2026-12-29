@@ -13,6 +13,8 @@ on:
       - 'rust/src/geometry.rs'
       - 'rust/src/vehicle_core/world_frame.rs'
       - 'rust/tests/vehicle_chassis.rs'
+      - 'rust/src/joints.rs'
+      - 'rust/tests/models_fleet_wrappers.rs'
       - 'rust/src/rotation.rs'
       - 'rust/src/rotation_law.rs'
       - 'rust/tests/fea_ffrf_nastran.rs'
