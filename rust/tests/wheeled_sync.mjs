@@ -275,7 +275,7 @@ assert.equal(rows.at(-1)[14], 2);
 }
 console.log("wheeled sync 150-sweep restart smoke test, largest errors", worst.slice(2, 19).map(v => v.toPrecision(2)).join(" "));
 
-const windowScene = { system, car, vehicleRow, vehicleState, inputs, installed };
+const windowScene = { system, car, vehicleRow, vehicleState, inputs, installed, converged: CONVERGED };
 await vehicleWindows(windowScene, "raw", 4096);
 await vehicleWindows(windowScene, "normalized", 4096);
 await vehicleWindows(windowScene, "steering", 4096);
