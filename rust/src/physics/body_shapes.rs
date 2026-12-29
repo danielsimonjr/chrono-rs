@@ -31,8 +31,8 @@ impl Body {
         self.try_collision_model(model, false).is_some()
     }
 
-    /// The vehicle wrapper also supplies a material for every shape, in the system's contact method.
-    pub(crate) fn set_vehicle_collision_model(&mut self, model: &CollisionModel) -> bool {
+    /// For callers that supply a material per shape in the system's contact method.
+    pub(crate) fn set_collision_model_with_materials(&mut self, model: &CollisionModel) -> bool {
         self.try_collision_model(model, true).is_some()
     }
 

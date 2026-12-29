@@ -83,7 +83,8 @@ pub(super) fn install(
         for &id in &ids.shoes {
             let body = world.body_mut(id)?;
             body.collide = true;
-            body.set_vehicle_collision_model(&model).then_some(())?;
+            body.set_collision_model_with_materials(&model)
+                .then_some(())?;
         }
     }
     Some(())

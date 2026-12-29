@@ -38,17 +38,20 @@ CPP
 mbs_yaml_build
 tests="$root/rust/tests"
 cases=()
-for i in 1 2 3 4; do
+for i in 1 2 3 4 5; do
     mkdir "$i"
     cp "$tests/mbs-yaml-compound.yaml" "$i/scene.yaml"
     cp "$root/data/yaml/mbs/solver_nonstiff.yaml" "$i/solver.yaml"
     {
-        cat "$tests/mbs-build-compound-model.yaml"
-        awk -v selected="$i" '/^# probe$/ { ++n; next } !n || n == selected || selected == 4' \
+        # Only case 5 uses the softer material on the centered box.
+        awk -v selected="$i" 'selected == 5 && !changed && /material: steel/ {
+            sub(/material: steel/, "material: rubber"); changed = 1
+        } { print }' "$tests/mbs-build-compound-model.yaml"
+        awk -v selected="$i" '/^# probe$/ { ++n; next } !n || n == selected || selected >= 4' \
             "$tests/mbs-yaml-compound-probes.yaml"
     } > "$i/model.yaml"
     cases+=("$PWD/$i/scene.yaml")
 done
 ./reference "$out/mbs-yaml-compound.csv" "${cases[@]}"
-awk -F, 'NF != 17 || /nan|inf/ || ($2 == 1 && $3 != ($1 == 3 ? 3 : 1)) { exit 1 }
-         END { if (NR != 404) exit 1 }' "$out/mbs-yaml-compound.csv"
+awk -F, 'NF != 17 || /nan|inf/ || ($2 == 1 && $3 != ($1 >= 3 ? 3 : 1)) { exit 1 }
+         END { if (NR != 505) exit 1 }' "$out/mbs-yaml-compound.csv"

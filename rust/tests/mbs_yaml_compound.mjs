@@ -13,10 +13,11 @@ const block = await read("mbs-build-compound-model.yaml");
 const [head, ...probes] = (await read("mbs-yaml-compound-probes.yaml")).split("# probe\n");
 assert.equal(probes.length, 3);
 const rows = (await read("mbs-yaml-compound.csv")).trim().split("\n");
-assert.equal(rows.length, 404);
+assert.equal(rows.length, 505);
 let index = 0;
-for (let i = 0; i < 4; ++i) {
-    const model = block + head + (i === 3 ? probes.join("") : probes[i]);
+for (let i = 0; i < 5; ++i) {
+    const body = i === 4 ? block.replace("material: steel", "material: rubber") : block;
+    const model = body + head + (i >= 3 ? probes.join("") : probes[i]);
     const sim = await parseMbsYaml(source, scene, { "model.yaml": model, "solver.yaml": solver });
     assert.deepEqual(sim.bodies.map(b => b.name), ["block", "probe"]);
     for (let step = 0; step <= 100; ++step) {

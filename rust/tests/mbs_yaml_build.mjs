@@ -89,7 +89,7 @@ for (const [index, name] of wrappers.entries()) {
     await assert.rejects(parseMbsYaml(source, scene, catalog, { compiledQuirks: 1 }));
     assert.equal((await parseMbsYaml(source, scene, catalog, { compiledQuirks: true })).bodies.length, 5);
 }
-// The same three contact primitives and rejected material combination as in Rust.
+// The same three contact primitives and material name checks as in Rust.
 {
     const scene = "chrono-version: 11.0\ntype: MBS\nmodel: m.yaml\nsolver: s.yaml\nsimulation:\n  end_time: 1\n  gravity: [0, 0, 0]\n";
     const solver = "chrono-version: 11.0\ncontact_method: SMC\nintegrator:\n  type: Euler_implicit_linearized\n  time_step: 1e-3\nsolver:\n  type: Barzilai_Borwein\n";
@@ -98,6 +98,9 @@ for (const [index, name] of wrappers.entries()) {
     const sim = await parseMbsYaml(source, scene, catalog);
     assert.deepEqual(sim.step().bodies[0].position, [0, 0, 0]);
     catalog["m.yaml"] = model.replace("material: steel", "material: rubber");
-    await assert.rejects(parseMbsYaml(source, scene, catalog), /mixed materials/);
+    const mixed = await parseMbsYaml(source, scene, catalog);
+    assert.deepEqual(mixed.step().bodies[0].position, [0, 0, 0]);
+    catalog["m.yaml"] = model.replace("material: steel", "material: absent");
+    await assert.rejects(parseMbsYaml(source, scene, catalog));
 }
 console.log("mbs_yaml_build.mjs: ok");
