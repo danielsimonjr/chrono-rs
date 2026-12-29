@@ -7341,8 +7341,8 @@ sprocket, the idler and the road wheels, with all radii grown until the belt clo
 Each shoe is a tread body and its web segments, joined by the bushings of the shoe. `src/tests/rust/track-rig-band.sh`
 steps the 105 shoes of the M113 with `ChSolverSparseLU` and two bodies that start in motion: the belt matches to
 2.8e-17 m, and four steps to 3.4e-5 m/s, the size of the compiled rounding, with bushing forces of 6.9 MN to
-24 N. The file constructor of the compiled rig dereferences a null assembly for a band file
-(ChTrackTestRig.cpp:98-104), so the generator reads the assembly first. `BandContacts` is the collision
+24 N. The rig now uses the same track assembly reader for band and pin files. The reference generator
+passes the filename directly for both. `BandContacts` is the collision
 callback of `ChSprocketBand`: the tooth tip on the outer circle, the two flanks and the guide pin, matched on
 601 poses with `src/tests/rust/track-band-sprocket.sh`. The profile and callback place the tip one tooth
 height above the upper face of the web. With the stock M113 dimensions, measuring from half the pad
