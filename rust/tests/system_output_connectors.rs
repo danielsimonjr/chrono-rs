@@ -166,6 +166,16 @@ fn revolute_reactions_follow_both_markers_across_restart() {
     );
 }
 
+#[test]
+fn weld_reactions_follow_both_markers_across_restart() {
+    check_lock(
+        "weld",
+        6,
+        include_str!("system-output-weld.csv"),
+        |pivot, bodies| Joint::weld_at(0, 1, pivot, bodies).unwrap(),
+    );
+}
+
 fn check_lock(name: &str, rows: usize, trace: &str, install: impl FnOnce(Vec3, &[Body]) -> Joint) {
     let (mut s, mut x) = scene();
     let pivot = Vec3::new(0.25, -0.5, 0.125);

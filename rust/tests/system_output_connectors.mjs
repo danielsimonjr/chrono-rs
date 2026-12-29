@@ -92,6 +92,7 @@ for (const [sample, line] of samples.entries()) {
 await checkLock("system-output-spherical.csv", "pivot", 3, world => world.addLockSpherical(0, 1, pivot));
 await checkLock("system-output-revolute.csv", "hinge", 5,
     world => world.addLockRevolute(0, 1, pivot, [0.5, -0.5, 0.5, 0.5]));
+await checkLock("system-output-weld.csv", "weld", 6, world => world.addWeld(0, 1, pivot));
 
 async function checkLock(file, name, rows, install) {
     const world = await createSystem(wasm, [0, 0, 0]);
