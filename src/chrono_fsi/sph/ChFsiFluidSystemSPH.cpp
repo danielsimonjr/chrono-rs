@@ -1178,24 +1178,28 @@ void PrintRefArrays(const thrust::host_vector<int4>& referenceArray, const thrus
 ////   - consider using monotone cubic Hermite interpolation instead of cubic Bezier
 
 void ChFsiFluidSystemSPH::OnAddRigidBody(std::shared_ptr<FsiBody> fsi_body, bool check_embedded) {
+    OnAddRigidBody(fsi_body, check_embedded, false);
+}
+
+void ChFsiFluidSystemSPH::OnAddRigidBody(std::shared_ptr<FsiBody> fsi_body, bool check_embedded, bool use_grid_bce) {
     ChAssertAlways(!m_is_initialized);
 
     FsiSphBody b;
     b.fsi_body = fsi_body;
     b.check_embedded = check_embedded;
 
-    CreateRigidBodyBce(fsi_body, b.bce_ids, b.bce_coords, b.bce);
+    CreateRigidBodyBce(fsi_body, use_grid_bce, b.bce_ids, b.bce_coords, b.bce);
     m_num_rigid_bodies++;
 
     m_bodies.push_back(b);
     m_ad_body.push_back(ChAABB());
 }
 
-void ChFsiFluidSystemSPH::CreateRigidBodyBce(std::shared_ptr<FsiBody> fsi_body, std::vector<int>& bce_ids, std::vector<ChVector3d>& bce_coords, std::vector<ChVector3d>& bce) {
+void ChFsiFluidSystemSPH::CreateRigidBodyBce(std::shared_ptr<FsiBody> fsi_body, bool use_grid_bce, std::vector<int>& bce_ids, std::vector<ChVector3d>& bce_coords, std::vector<ChVector3d>& bce) {
     const auto& geometry = fsi_body->geometry;
     if (geometry) {
         for (const auto& sphere : geometry->coll_spheres) {
-            auto points = CreatePointsSphereInterior(sphere.radius, true);
+            auto points = CreatePointsSphereInterior(sphere.radius, !use_grid_bce);
             for (auto& p : points)
                 p += sphere.pos;
             bce_coords.insert(bce_coords.end(), points.begin(), points.end());
@@ -1207,7 +1211,7 @@ void ChFsiFluidSystemSPH::CreateRigidBodyBce(std::shared_ptr<FsiBody> fsi_body, 
             bce_coords.insert(bce_coords.end(), points.begin(), points.end());
         }
         for (const auto& cyl : geometry->coll_cylinders) {
-            auto points = CreatePointsCylinderInterior(cyl.radius, cyl.length, true);
+            auto points = CreatePointsCylinderInterior(cyl.radius, cyl.length, !use_grid_bce);
             for (auto& p : points)
                 p = cyl.pos + cyl.rot.Rotate(p);
             bce_coords.insert(bce_coords.end(), points.begin(), points.end());
