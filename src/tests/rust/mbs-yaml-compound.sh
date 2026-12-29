@@ -114,3 +114,68 @@ done
 ./reference "$out/mbs-yaml-obj.csv" "${cases[@]}"
 awk -F, 'NF != 17 || /nan|inf/ || ($2 == 1 && $3 < 1) { exit 1 }
          END { if (NR != 1616) exit 1 }' "$out/mbs-yaml-obj.csv"
+
+# Same columns. Keep the transverse cylinder for an isolated contact
+# and for simultaneous contact with all three children under each solver.
+cases=()
+for solver in PSOR Barzilai_Borwein APGD; do
+    for i in 3 4; do
+        d="cylinder-$solver-$i"
+        mkdir "$d"
+        cp "$i"/{scene,model}.yaml "$d/"
+        cp "$solver-$i/solver.yaml" "$d/"
+        cases+=("$PWD/$d/scene.yaml")
+    done
+done
+# Reverse just the body declarations to exercise the other GJK argument order.
+for i in 3 4; do
+    d="reversed-$i"
+    mkdir "$d"
+    cp "PSOR-$i"/{scene,solver}.yaml "$d/"
+    awk '/^    - name: block/ { block = 1 }
+         /^    - name: probe/ { block = 0 }
+         block { body = body $0 "\n"; next }
+         { print }
+         END { printf "%s", body }' "$i/model.yaml" > "$d/model.yaml"
+    cases+=("$PWD/$d/scene.yaml")
+done
+# A single sweep exposes the contact ordering before convergence hides it.
+for solver in PSOR swapped APGD; do
+    d="one-$solver"
+    mkdir "$d"
+    cp PSOR-3/scene.yaml "$d/"
+    sed 's/max_iterations: 100$/max_iterations: 1/' "${solver/swapped/PSOR}-3/solver.yaml" > "$d/solver.yaml"
+    if [[ $solver == swapped ]]; then
+        awk '/^    - name: probe/ { probe = 1 }
+             probe && /- type: sphere/ { ++n }
+             n == 1 { first = first $0 "\n"; next }
+             { print }
+             END { printf "%s", first }' PSOR-3/model.yaml > "$d/model.yaml"
+    else
+        cp PSOR-3/model.yaml "$d/"
+    fi
+    cases+=("$PWD/$d/scene.yaml")
+done
+# One transverse cylinder and one centered sphere. No other child shapes.
+for solver in PSOR Barzilai_Borwein APGD; do
+    d="single-$solver"
+    mkdir "$d"
+    cp "$solver-3"/{scene,solver}.yaml "$d/"
+    awk '/- type: box/ { skip = 1 }
+         /- type: cylinder/ { skip = 0 }
+         /^    - name: probe/ { probe = 1 }
+         !skip {
+            if (probe) {
+                sub(/location: \[0, 0, 0\]/, "location: [0, 0, -0.297]")
+                sub(/location: \[-1, 0, -0.297\]/, "location: [0, 0, 0]")
+            } else {
+                sub(/location: \[-1, 0, 0\]/, "location: [0, 0, 0]")
+            }
+            print
+         }' 3/model.yaml > "$d/model.yaml"
+    cases+=("$PWD/$d/scene.yaml")
+done
+./reference "$out/mbs-yaml-binding.csv" "${cases[@]}"
+awk -F, 'NF != 17 || /nan|inf/ { exit 1 }
+         $2 == 1 && $3 != ($1 >= 11 ? 1 : $1 >= 8 ? 2 : ($1 % 2 ? 3 : 1)) { exit 1 }
+         END { if (NR != 1414) exit 1 }' "$out/mbs-yaml-binding.csv"

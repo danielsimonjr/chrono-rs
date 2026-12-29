@@ -743,11 +743,11 @@ impl Builder<'_> {
         let method = match self.d.sim.contact_method {
             "SMC" => ContactMethod::Smc,
             "NSC" => {
-                if !g.coll_cylinders.is_empty() {
+                if self.d.bodies.len() > 2 && !g.coll_cylinders.is_empty() {
                     return refuse(
                         Part::Contact,
                         name,
-                        "NSC contact does not support cylinders",
+                        "NSC cylinder contact requires at most two bodies per model",
                     );
                 }
                 let solver = self.d.sim.solver.kind;
@@ -867,6 +867,18 @@ impl Builder<'_> {
                 body.velocity = b.lin_vel + w.cross(com.position - reference.position);
             }
             self.contact(name, b, &mut body, assets)?;
+            // Populate iterates an unordered_map. With exactly two keys
+            // libstdc++ visits the second insertion first, even in one bucket.
+            // Preserve YAML body IDs but bind the two shape lists in that order
+            // for NSC. Larger maps need the actual bucket and rehash order.
+            if self.d.bodies.len() == 2 && names.len() == 1 && self.system.nsc().is_some() {
+                if let (Some(previous), Some(current)) = (
+                    self.system.bodies().last().and_then(|b| b.shapes.as_ref()),
+                    body.shapes.as_mut(),
+                ) {
+                    Arc::make_mut(current).bind_before = Some(previous.id());
+                }
+            }
             if body.validate().is_err() {
                 invalid("invalid mass, inertia or state")?;
             }
