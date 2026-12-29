@@ -200,13 +200,24 @@ function vehicleFiles(folder) {
     for (const bad of [{ files: two }, { vehicleJSON: mixed }, { vehicleJSON: files["M113/vehicle/M113_Vehicle_BandBushing.json"] }])
         await assert.rejects(createSteppedTrackedVehicle(wasm, { ...double, ...bad }), RangeError);
 
-    const gear = h => h.a === 1 || h.a === 140;
-    for (const compiledQuirks of [true, false]) {
-        const sample = indexRows(readTable(compiledQuirks
-            ? "vehicle-cosim-tracked-double-pin-legacy.csv" : "vehicle-cosim-tracked-double-pin.csv"));
+    const compliant = { ...two };
+    for (const side of ["Left", "Right"]) {
+        const name = `M113/track_assembly/M113_TrackAssemblyDoublePin_${side}.json`;
+        compliant[name] = two[name].replace('"Number Shoes":',
+            '"Bushing Data": {"Stiffness Linear": 7e7, "Damping Linear": 3500, "Stiffness Rotational": 1e5, "Damping Rotational": 50}, "Number Shoes":');
+        if (side === "Left") await assert.rejects(createSteppedTrackedVehicle(wasm, { ...double, files: compliant }), RangeError);
+    }
+    for (const [separate, compiledQuirks, file] of [
+        [false, true, "vehicle-cosim-tracked-double-pin-legacy.csv"],
+        [false, false, "vehicle-cosim-tracked-double-pin.csv"],
+        [true, false, "vehicle-cosim-tracked-two-connectors.csv"],
+    ]) {
+        const gear = h => h.a === 1 || h.a === (separate ? 203 : 140);
+        const count = separate ? 408 : 281;
+        const sample = indexRows(readTable(file));
         const contacts = sample("C", 1).map(contact);
-        const tracked = await createSteppedTrackedVehicle(wasm, { ...double, compiledQuirks });
-        const start = differences(tracked.state(), state(0, sample), 281);
+        const tracked = await createSteppedTrackedVehicle(wasm, { ...double, files: separate ? compliant : files, compiledQuirks });
+        const start = differences(tracked.state(), state(0, sample), count);
         assert(start.every(e => e <= 1e-15));
         tracked.setState(state(1, sample));
         const wheels = contacts.filter(h => !gear(h));
@@ -214,7 +225,7 @@ function vehicleFiles(folder) {
         tracked.wheelContacts(wheels);
         tracked.advance(STEP);
         const reports = tracked.contacts();
-        const e = differences(tracked.state(), state(2, sample), 281);
+        const e = differences(tracked.state(), state(2, sample), count);
 
         let caps = 0, guides = 0, point = 0, force = 0, normal = 0;
         contacts.forEach((want, i) => {

@@ -3,7 +3,7 @@
 //! sprocket XZ plane. This step does not solve for tension or move the idler.
 use super::{SinglePinShoe, SprocketProfile, TrackSprocket};
 use crate::geometry::Contact;
-use crate::math::{Frame, Quat, Vec3};
+use crate::math::{camber_atan2, cardan_asin, turn_sin_cos, Frame, Quat, Vec3};
 use core::f64::consts::{PI, TAU};
 
 const TEETH: usize = 10;
@@ -60,7 +60,10 @@ struct Chain {
 impl Chain {
     fn add(&mut self, angle: f64) -> Option<()> {
         self.remaining = self.remaining.checked_sub(1)?;
-        let end = self.pin + Vec3::new(angle.cos(), 0., -angle.sin()) * self.stride;
+        // The next pin starts at this endpoint. Even a one-ulp change in the
+        // top run's pitch or half angle affects many joints in the moving rig.
+        let (sin, cos) = turn_sin_cos(angle);
+        let end = self.pin + Vec3::new(cos, 0., -sin) * self.stride;
         let center = (self.pin + end) * 0.5;
         if !center.is_finite()
             || center == self.pin
@@ -69,9 +72,11 @@ impl Chain {
         {
             return None;
         }
+        let (sin, cos) = turn_sin_cos(0.5 * angle);
+        let v = Vec3::Y * sin;
         self.layout
             .shoes
-            .push(Frame::new(center, Quat::from_axis_angle(Vec3::Y, angle)));
+            .push(Frame::new(center, Quat::new(cos, v.x, v.y, v.z)));
         self.layout.pins.push(end);
         self.pin = end;
         Some(())
@@ -153,18 +158,18 @@ impl SinglePinSpec {
 
         // Sprocket chord, top run, then idler chord. Chrono carries the
         // top run's orientation into the first idler shoe.
-        let ds = sign * (pitch / (2. * rs)).asin();
+        let ds = sign * cardan_asin(pitch / (2. * rs));
         let mut angle = ds;
         while angle.abs() < PI && chain.remaining > 0 {
             chain.add(angle)?;
             angle += 2. * ds;
         }
         let dz = (s.z + rs) - (i.z + ri);
-        angle = sign * (PI + dz.atan2(dx.abs()));
+        angle = sign * (PI + camber_atan2(dz, dx.abs()));
         while sign * (i.x - chain.pin.x) > pitch && chain.remaining > 0 {
             chain.add(angle)?;
         }
-        let di = sign * (pitch / (2. * ri)).asin();
+        let di = sign * cardan_asin(pitch / (2. * ri));
         while angle.abs() < TAU && chain.remaining > 0 {
             chain.add(angle)?;
             angle += 2. * di;
@@ -173,7 +178,7 @@ impl SinglePinSpec {
         // Descend to the road wheels. Retain the full turns in Chrono's
         // pitch angles so even the signs of the quaternions match.
         let dz = (i.z - ri) - (near_i.z - rw);
-        angle = -TAU - sign * dz.atan2(sign * (i.x - near_i.x));
+        angle = -TAU - sign * camber_atan2(dz, sign * (i.x - near_i.x));
         while sign * (chain.pin.x - near_i.x) > 0. && chain.remaining > 0 {
             chain.add(angle)?;
         }
@@ -198,8 +203,10 @@ impl SinglePinSpec {
                 chain.add(angle)?;
             }
         } else if chain.remaining > 0 {
-            let alpha = sign * delta.z.atan2(-sign * delta.x);
-            let beta = (gap / length).acos();
+            let alpha = sign * camber_atan2(delta.z, -sign * delta.x);
+            // acos(gap / length), retaining the small difference near closure.
+            let ratio = gap / length;
+            let beta = 2. * cardan_asin(((1. - ratio) * 0.5).sqrt());
             let half = chain.remaining / 2;
             for a in [alpha - sign * beta, alpha + sign * beta] {
                 for _ in 0..half {

@@ -252,6 +252,45 @@ impl BuiltMotor {
         Some([value, rate])
     }
 
+    /// Apply this command at the start of one multibody step, including an FSI substep.
+    pub(crate) fn drive(&self, system: &mut System, compiled_quirks: bool) -> Option<()> {
+        let t = system.time();
+        let [mut value, rate] = self.sample(t)?;
+        // Analytic forces are evaluated at each trial time. ChFunctionSetpoint
+        // holds the controller command for all corrections of the outer step.
+        let law =
+            if system.implicit_stepper().is_some() && self.function != FunctionSpec::Controller {
+                modulation(&self.function)?
+            } else {
+                Modulation::Constant(value)
+            };
+        let mut joint = self.joint.map(|i| system.joints.get_mut(i));
+        let joint = joint.as_mut().and_then(Option::as_deref_mut);
+        let ok = match self.kind {
+            MotorKind::LinearPosition | MotorKind::RotationAngle => {
+                if compiled_quirks {
+                    value = self
+                        .previous
+                        .filter(|_| self.function == FunctionSpec::Controller)
+                        .unwrap_or(value);
+                }
+                if self.linear {
+                    joint?.set_z_position(MotorFunction::Ramp {
+                        intercept: value - rate * t,
+                        slope: rate,
+                    })
+                } else {
+                    joint?.set_rotation_angle(value, rate)
+                }
+            }
+            MotorKind::LinearSpeed => joint?.set_z_speed(value, t),
+            MotorKind::RotationSpeed => joint?.set_rotation_speed(value),
+            MotorKind::LinearForce => system.set_linear_motor_force(self.load?, law),
+            MotorKind::RotationTorque => system.set_motor_load(self.load?, law),
+        };
+        ok.then_some(())
+    }
+
     /// The motor frame 1 in the motor frame 2.
     fn relative(&self, bodies: &[Body]) -> Frame {
         let frame = |id: usize, side: usize| {
@@ -1756,40 +1795,7 @@ impl Model {
     pub(crate) fn drive(&self, system: &mut System) -> Option<()> {
         let t = system.time();
         for m in &self.motors {
-            let [mut value, rate] = m.sample(t)?;
-            // Analytic forces are evaluated at each trial time. ChFunctionSetpoint
-            // holds the controller command for all corrections of the outer step.
-            let law =
-                if system.implicit_stepper().is_some() && m.function != FunctionSpec::Controller {
-                    modulation(&m.function)?
-                } else {
-                    Modulation::Constant(value)
-                };
-            let mut joint = m.joint.map(|i| system.joints.get_mut(i));
-            let joint = joint.as_mut().and_then(Option::as_deref_mut);
-            let ok = match m.kind {
-                MotorKind::LinearPosition | MotorKind::RotationAngle => {
-                    if self.compiled_quirks {
-                        value = m
-                            .previous
-                            .filter(|_| m.function == FunctionSpec::Controller)
-                            .unwrap_or(value);
-                    }
-                    if m.linear {
-                        joint?.set_z_position(MotorFunction::Ramp {
-                            intercept: value - rate * t,
-                            slope: rate,
-                        })
-                    } else {
-                        joint?.set_rotation_angle(value, rate)
-                    }
-                }
-                MotorKind::LinearSpeed => joint?.set_z_speed(value, t),
-                MotorKind::RotationSpeed => joint?.set_rotation_speed(value),
-                MotorKind::LinearForce => system.set_linear_motor_force(m.load?, law),
-                MotorKind::RotationTorque => system.set_motor_load(m.load?, law),
-            };
-            ok.then_some(())?;
+            m.drive(system, self.compiled_quirks)?;
         }
         for (id, free, law) in &self.curves {
             let [_, angle, rate] = system.torsion(*id)?.state(system.bodies())?;

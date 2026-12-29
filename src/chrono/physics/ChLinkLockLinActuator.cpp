@@ -13,6 +13,7 @@
 // =============================================================================
 
 #include <cmath>
+#include <limits>
 
 #include "chrono/physics/ChLinkLockLinActuator.h"
 
@@ -49,12 +50,11 @@ void ChLinkLockLinActuator::UpdateTime(double time) {
     ChVector3d mx = Vnorm(absdist);
 
     ChVector3d my = ma.GetAxisY();
-    if (Vequal(mx, my)) {
-        if (mx.x() == 1.0)
-            my = VECT_Y;
-        else
-            my = VECT_X;
-    }
+    // A rack initially places both markers along local Y. Roundoff after a
+    // rotated mount can leave a tiny cross product even when the axes are
+    // parallel or antiparallel. Normalizing it would destroy orthogonality.
+    if (Vcross(mx, my).Length2() < std::numeric_limits<double>::epsilon())
+        my = std::abs(mx.x()) < 0.9 ? VECT_X : VECT_Y;
     ChVector3d mz = Vnorm(Vcross(mx, my));
     my = Vnorm(Vcross(mz, mx));
 

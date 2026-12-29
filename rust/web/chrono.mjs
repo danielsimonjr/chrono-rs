@@ -5574,7 +5574,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isFinite(value));
             return value;
         },
-        // Fresh proxy bounds at current poses. Local bounds omit padding.
+        // Fresh proxy bounds at current poses. Local bounds include mesh sweep and omit the NSC envelope.
         modelBounds(body, local = false) {
             check(typeof local === "boolean");
             const size = wasm.model_bounds(id(body), local);
@@ -40877,7 +40877,8 @@ export async function createCosimTrackedRank(source, trace, rank, vehicleJSON, f
 // For older port snapshots with a left shaft brake, swap indices 1 and 2 once before setState().
 // Set chassisFixed to hold the chassis at the initial pose under load.
 // Supply vehicleJSON, engineJSON, transmissionJSON and the part files together
-// to construct a vehicle with single-pin or one-connector double-pin tracks.
+// to construct a vehicle with matching single-pin or double-pin tracks. A double-pin
+// shoe with two connector bodies requires bushing data in each track assembly.
 // compiledQuirks replays the archived double-pin connector inertia and skipped right arc.
 export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0], yaw = 0, terrainHeight = 0, compiledQuirks = false, chassisFixed = false,
     vehicleJSON, engineJSON, transmissionJSON, files } = {}) {
@@ -45966,6 +45967,8 @@ function ancfBelt(numbers) {
     const counts = take(4), lengths = take(2), thickness = take(3), angles = take(3);
     const material = () => ({ density: take(1)[0], young: take(3), poisson: take(3), shear: take(3) });
     return { counts: { elements: counts[0], nodes: counts[1], states: counts[2], constraints: counts[3] },
+        // ANCF4 has four 6-coordinate nodes per shell, ANCF8 has eight 9-coordinate nodes.
+        elementCoordinates: elements * (size === 4 ? 24 : 72),
         elementLengths: lengths, layers: thickness.map((t, i) => ({ thickness: t, angle: angles[i] })),
         rubber: material(), steel: material(), damping: take(1)[0],
         contactMaterial: (([friction, restitution, kn, gn]) => ({ friction, restitution, kn, gn }))(take(4)),
@@ -46371,8 +46374,32 @@ export async function createVehicleModels(source) {
             return JSON.parse(pathString(wasm, n));
         },
         tir(file) { return get(2, file); },
+        // SetMeshResolution and a coupled, zero-input HMMWV run on a fixed SMC box.
+        // Ground force is the tire's contribution in world axes. Distances in m, times in s.
+        lumpedTireSteps(name, { resolution, ground, dt, steps = 1, tireContactSurface = {}, ...options }) {
+            const { type = "nodeCloud", size = 0.01, family = 13 } = tireContactSurface;
+            check(type === "nodeCloud" && Number.isFinite(size) && size > 0
+                && Number.isInteger(family) && family >= 0 && family <= 15);
+            check(Array.isArray(resolution) && resolution.length === 4
+                && resolution.every(x => Number.isInteger(x) && x > 0 && x <= 1024));
+            check(ground && [ground.center, ground.lengths].every(v =>
+                Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)));
+            check(ground.lengths.every(x => x > 0));
+            check(Number.isFinite(dt) && dt > 0 && Number.isInteger(steps) && steps >= 1 && steps <= 64);
+            writeText(wasm, wrapperText(name, options));
+            const n = wasm.vehicle_model_lumped_steps(...resolution, size, family, ...ground.center, ...ground.lengths, dt, steps);
+            check(n > 0);
+            const data = geometryResult(wasm, n);
+            let at = 0;
+            const take = () => Array.from(data.subarray(at, at += 3));
+            const state = () => ({ position: take(), velocity: take() });
+            const nodes = (n / (4 * steps) - 10) / 6;
+            return Array.from({ length: steps }, () => Array.from({ length: 4 }, () => ({
+                contacts: data[at++], groundForce: take(), hub: state(), nodes: Array.from({ length: nodes }, state),
+            })));
+        },
         // HMMWV::Initialize through the creation of four deformable tires on the initial spindle frames.
-        // The result is an initial mesh snapshot. No coupled vehicle advance is provided for these tires.
+        // Returns initial mesh snapshots. Use lumpedTireSteps for coupled ANCF4 steps at explicit resolution.
         initializeDeformableTires(name, { tireContactSurface, ...options } = {}) {
             let type = -1, size = 0.01, family = 13;
             if (tireContactSurface !== undefined) {

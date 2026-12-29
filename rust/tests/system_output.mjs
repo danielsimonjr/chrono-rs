@@ -179,3 +179,43 @@ for (const [moving, legacy] of [[false, false], [true, false], [true, true]]) {
             assert.ok(value === Number(expected[k].toPrecision(6)), `step ${i + 1} field ${k}: ${value} vs ${expected[k]}`);
     }
 }
+
+// Compare the relationships between process-global IDs, including the first
+// snapshot before any link has been named or printed by showHierarchy.
+{
+    const world = await createSystem(await readFile(process.argv[2]));
+    const a = world.addBody({}), b = world.addBody({ position: [2, 0, 0] });
+    world.addSpring(a, b, 2, 0, 0);
+    world.addDistance(a, b, 2);
+    const x = world.addShaft(), y = world.addShaft();
+    world.addShaftGear(x, y, 2);
+    world.addBushing(a, b, { position: [1, 0, 0], stiffness: Array(6).fill(0), damping: Array(6).fill(0) });
+    let first;
+    const rows = [];
+    for (let frame = 0; frame < 3; ++frame) {
+        if (frame === 1) {
+            const hierarchy = world.showHierarchy();
+            for (const [kind, id] of first)
+                if (kind === "Joint" || kind === "TSDA")
+                    assert.ok(hierarchy.includes(`LINK:       ${id} _obj_${id} `));
+        }
+        if (frame === 2) {
+            world.setItemName({ kind: "joint", index: 0 }, "rod");
+            world.setItemName({ kind: "spring", index: 0 }, "elastic");
+        }
+        world.openOutput({ format: "ascii" });
+        assert.equal(world.writeOutput(frame), true);
+        const entries = [...world.finishOutput().matchAll(/^(Body|Shaft|Joint|TSDA|Couple|Body-body load) (\d+) '([^']*)'/gm)];
+        const ids = entries.map(([, kind, id]) => [kind, id]);
+        first ??= ids;
+        assert.deepEqual(ids, first);
+        const unique = new Set(ids.map(([, id]) => id)).size;
+        const defaults = entries.filter(([, , id, name]) => name === `_obj_${id}`).length;
+        rows.push([frame, unique, defaults].join(","));
+        if (frame === 2) {
+            assert.equal(entries.find(([, kind]) => kind === "Joint")[3], "rod");
+            assert.equal(entries.find(([, kind]) => kind === "TSDA")[3], "elastic");
+        }
+    }
+    assert.equal(rows.join("\n") + "\n", await readFile(new URL("system-output-identities.csv", import.meta.url), "utf8"));
+}

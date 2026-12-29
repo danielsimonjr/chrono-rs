@@ -20,10 +20,14 @@ concurrency:
 jobs:
   mesh:
     runs-on: ubuntu-latest
-    # The compiler on amd64v3 runners can enable AVX even with CH_USE_SIMD=OFF.
-    # Build both sides of the Eigen ABI for the reference CPU.
+    # Build the whole core and its generator for the same Eigen target.
+    # The moving cable failed at step one on the v3 build in #368.
+    strategy:
+      fail-fast: false
+      matrix:
+        cpu: [x86-64, x86-64-v3]
     env:
-      GEN_ARCH_FLAGS: -march=x86-64
+      GEN_ARCH_FLAGS: -march=${{ matrix.cpu }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,7 +47,7 @@ jobs:
         run: bash src/tests/rust/system-mesh-beam.sh "$RUNNER_TEMP/cpp" "$RUNNER_TEMP/results" --sensitivity
       - uses: actions/upload-artifact@v4
         with:
-          name: system-mesh-cpp
+          name: system-mesh-cpp-${{ matrix.cpu }}
           path: ${{ runner.temp }}/results/*.csv
           if-no-files-found: error
       - name: Replay the generated reference from native Rust and WebAssembly

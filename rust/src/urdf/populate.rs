@@ -496,7 +496,11 @@ impl<'a> Builder<'a> {
                     MeshCollisionType::NodeCloud => None,
                 };
                 if let Some(geometry) = geometry {
-                    made.push((CollisionShape::new(geometry, material), frame));
+                    let mut shape = CollisionShape::new(geometry, material);
+                    if self.quirks() {
+                        shape = shape.map(CollisionShape::with_legacy_mesh_bounds);
+                    }
+                    made.push((shape, frame));
                 } else {
                     let vertices = placed.mesh.mesh.vertices();
                     count_shapes(&mut self.used, vertices.len())?;
