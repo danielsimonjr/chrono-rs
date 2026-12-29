@@ -621,12 +621,18 @@ const BAND_BOUNDS: [f64; 5] = [1e-12, 1e-12, 1e-9, 5e-9, 1e-8];
 
 #[test]
 fn both_ancf_tracks_and_the_vehicle_share_one_step() {
+    for (length, width) in [(1, 1), (2, 1)] {
+        band_step(length, width);
+    }
+}
+
+fn band_step(length: usize, width: usize) {
     let mut scenes = sections(SCENES);
     let model = scenes["m113.yaml"].replace("SinglePin_BDS", "BandANCF");
     let mut files = model_files(model.clone());
     scenes.insert("m113.yaml", model);
     // C++ requires SMC in debug builds. The collision-disabled Release NSC run
-    // matched all 183 SMC rows byte for byte, so the replay keeps NSC.
+    // matched the SMC rows byte for byte, so the replay keeps NSC.
     scenes.insert("lu_nsc.yaml", scenes["lu_nsc.yaml"].replace("1e-3", "1e-5"));
     let get = |name: &str| scenes.get(name).or_else(|| files.get(name)).cloned();
     let d = VehicleDescription::load(&scenes["3.yaml"], &get, "", &|name| {
@@ -635,37 +641,48 @@ fn both_ancf_tracks_and_the_vehicle_share_one_step() {
     .unwrap();
     let mut p = VehicleParser::new(d, true).unwrap();
     let shoe = "M113/track_shoe/M113_TrackShoeBandANCF.json";
-    let coarse = files[shoe]
-        .replace("Number Elements Length\": 3", "Number Elements Length\": 1")
-        .replace("Number Elements Width\": 4", "Number Elements Width\": 1");
-    let full = files.insert(shoe.into(), coarse).unwrap();
+    let full = files[shoe].clone();
+    let web = |length: usize, width: usize| {
+        full.replace(
+            "Number Elements Length\": 3",
+            &format!("Number Elements Length\": {length}"),
+        )
+        .replace(
+            "Number Elements Width\": 4",
+            &format!("Number Elements Width\": {width}"),
+        )
+    };
+    files.insert(shoe.into(), web(length, width));
     assert_eq!(p.timestep(), 1e-5);
     p.create_vehicle(&view(&files)).unwrap();
     let c = p.created_mut().unwrap();
     assert_eq!(c.world.mesh_count(), 2);
-    assert_eq!(c.world.mesh_link_count(), 1688);
+    // Both end sections of each web have position and slope links.
+    let links = 4 * (width + 1);
+    assert_eq!(c.world.mesh_link_count(), 211 * links);
     assert_eq!(c.world.bodies().len(), 238);
     for (id, count) in [105, 106].into_iter().enumerate() {
         let mesh = c.world.mesh(id).unwrap();
-        assert_eq!(mesh.element_count(), count);
-        assert_eq!(mesh.node_count(), 4 * count);
+        assert_eq!(mesh.element_count(), length * width * count);
+        assert_eq!(mesh.node_count(), (length + 1) * (width + 1) * count);
     }
+    let case = (10 * length + width) as f64;
     let rows = |kind| {
         include_str!("vehicle-yaml-band.csv")
             .lines()
             .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
-            .filter(|r: &Vec<f64>| r[0] == kind)
+            .filter(|r: &Vec<f64>| r[0] == kind && r[1] == case)
             .collect::<Vec<_>>()
     };
     let (heads, parts) = (rows(1.), rows(2.));
     assert_eq!([heads.len(), parts.len()], [3, 180]);
     let worst = compare(c, &heads, &parts, 2, 1e-5, |_| DriverCommands::default());
-    println!("ANCF {worst:?}");
+    println!("ANCF {length}x{width} {worst:?}");
     for (error, bound) in worst.into_iter().zip(BAND_BOUNDS) {
-        assert!(error <= bound, "{worst:?}");
+        assert!(error <= bound, "{length}x{width} {worst:?}");
     }
     // Each web is attached to both treads, with actual force transfer on both tracks.
-    for side in [0..840, 840..1688] {
+    for side in [0..105 * links, 105 * links..211 * links] {
         assert!(side.step_by(2).any(|id| c
             .world
             .mesh_link_reaction(id)
@@ -673,7 +690,10 @@ fn both_ancf_tracks_and_the_vehicle_share_one_step() {
             .iter()
             .any(|&force| force != 0.)));
     }
-    files.insert(shoe.into(), full);
-    assert!(p.create_vehicle(&view(&files)).is_err());
-    assert_eq!(p.created().unwrap().world.time(), 2e-5);
+    // The limit applies separately to length and width.
+    for unsupported in [web(1, 2), web(2, 2), web(3, 1), full] {
+        files.insert(shoe.into(), unsupported);
+        assert!(p.create_vehicle(&view(&files)).is_err());
+        assert_eq!(p.created().unwrap().world.time(), 2e-5);
+    }
 }
