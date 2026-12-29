@@ -7181,8 +7181,8 @@ its tread and to the next one, the contact surface (nodes or triangles) and the 
 of the shoes. `AncfBelt::new` closes a belt of shoes at given frames. `AncfMotion` steps
 the treads and the shells of a belt together with the linearized implicit Euler step, and
 `tension(s)` is the force of the web on tread `s`. Wheels and wheel contacts are not part
-of this motion, and a `System` refuses an assembly with this belt. A held edge curvature
-is part of the belt but not of the motion.
+of this standalone motion. The coupled installation below integrates both tracks with
+the vehicle. A held edge curvature is part of the belt but not of the motion.
 
 `AncfBelt::counts()[2]` and JavaScript `belt.counts.states` report the stored coordinates of the
 mesh before constraints. A shared node contributes once, including its curvature when present.
@@ -7196,6 +7196,49 @@ first node. In JavaScript call `world.trackAncfBelt(json, parts, options)`,
 `world.trackAncfMotion(json, parts, { shoes, timeStep, steps })` and
 `world.trackAncfShapes(type)`. `src/tests/rust/track-ancf.sh` writes the compiled belts.
 
+#### M113 ANCF4 installation limits
+
+The [coupled installer](src/driveline/track/ancf.rs) builds one mesh for each
+track. Each web with `L` shells along the belt and `W` across it adds
+`L W` shells, `(L+1)(W+1)` six-coordinate nodes and `4(W+1)` body links.
+The links constrain both position and slope at both ends. The M113 has 105
+left and 106 right treads, with one web per tread.
+
+| Grid | Shells | Node coordinates | Body links | Mesh matrix entries |
+| --- | ---: | ---: | ---: | ---: |
+| 1×1 | 211 | 5,064 | 1,688 | 121,536 |
+| 2×1 | 422 | 7,596 | 1,688 | 212,688 |
+| 1×2 | 422 | 7,596 | 2,532 | 212,688 |
+| 2×2 | 844 | 11,394 | 2,532 | 372,204 |
+| 3×1 | 633 | 10,128 | 1,688 | 303,840 |
+| 4×1 | 844 | 12,660 | 1,688 | 394,992 |
+| 1×3 | 633 | 10,128 | 3,376 | 303,840 |
+| 1×4 | 844 | 12,660 | 4,220 | 394,992 |
+| 3×2 | 1,266 | 15,192 | 2,532 | 531,720 |
+| 2×3 | 1,266 | 15,192 | 3,376 | 531,720 |
+| 3×4 | 2,532 | 25,320 | 4,220 | 987,480 |
+| Wasm limits | 1,024 | 16,384 | 4,096 | 786,432 |
+
+[Mesh::add_element](src/ancf_core/mesh.rs) applies the shell limit to
+each mesh. [System::add_mesh](src/physics/fea_mesh.rs) checks it again
+across **all** meshes, together with the total unknown count. That total
+includes node coordinates and any internal mesh link rows. Here the links
+to the treads are separate, with a system limit of 4,096 on Rust and Wasm.
+For example, 3×2 fits on each side but cannot install both tracks in Wasm.
+The supplied 3×4 grid exceeds the shell limit on each side and all four
+limits in the table.
+
+The [mesh matrix](src/ancf_core/mesh.rs) stores every coordinate pair of
+nodes sharing an element, including structural zeros. Each axis with
+`n` elements has `n+1` diagonal and `2n` adjacent ordered pairs. Each
+web therefore stores `36(3L+1)(3W+1)` entries. The system checks the
+combined mesh storage and the [joined solver](src/joints/implicit/joined.rs)
+also budgets for rigid and constraint rows. Its Wasm factors have a separate
+2,097,152-entry limit. Passing the table checks alone does not establish that
+a grid will solve. For example, a 1×3 trial passed these checks but the
+second Wasm step returned `World(ConstraintFailure)`, so both APIs reject 1×3
+during installation. The [vehicle replay](tests/vehicle-yaml-band.csv)
+compares the six supported grids with the C++ vehicle.
 
 ### Band track parts
 
@@ -7215,7 +7258,7 @@ of Chrono says. The ANCF band shoe uses the separate `AncfBelt` mesh. The
 [vehicle replay](tests/vehicle-yaml-band.csv) joins the web edges to the treads
 with position and slope constraints. It disables wheel and sprocket contact.
 The C++ generator selects SMC as required by the ANCF assembly assertion.
-With collisions disabled the Release NSC reference produced the same 549
+With collisions disabled the Release NSC reference produced the same 1,098
 rows byte for byte. The Rust and Wasm replays use NSC.
 
 In JavaScript call `world.trackBandShoe(json)`, `world.trackBandProfile(json)`
@@ -7341,12 +7384,14 @@ sprocket, the idler and the road wheels, with all radii grown until the belt clo
 Each shoe is a tread body and its web segments, joined by the bushings of the shoe. `src/tests/rust/track-rig-band.sh`
 steps the 105 shoes of the M113 with `ChSolverSparseLU` and two bodies that start in motion: the belt matches to
 2.8e-17 m, and four steps to 3.4e-5 m/s, the size of the compiled rounding, with bushing forces of 6.9 MN to
-24 N. The file constructor of the compiled rig dereferences a null assembly for a band file
-(ChTrackTestRig.cpp:98-104), so the generator reads the assembly first. `BandContacts` is the collision
+24 N. The rig now uses the same track assembly reader for band and pin files. The reference generator
+passes the filename directly for both. `BandContacts` is the collision
 callback of `ChSprocketBand`: the tooth tip on the outer circle, the two flanks and the guide pin, matched on
-600 poses with `src/tests/rust/track-band-sprocket.sh` (4.2e-14). The callback places the tooth tip half the
-tread thickness above the tread centre (ChSprocketBand.cpp:261), where the tooth profile has half the web
-thickness; `BandContacts::compiled_quirks` keeps the compiled height. In JavaScript call
+601 poses with `src/tests/rust/track-band-sprocket.sh`. The profile and callback place the tip one tooth
+height above the upper face of the web. With the stock M113 dimensions, measuring from half the pad
+thickness instead shortens the tooth by 1.612 mm and misses the controlled 1 mm overlap (#719).
+`BandContacts::compiled_quirks` and the JavaScript `compiledQuirks` option preserve that historical
+behavior. Use `--legacy` to reproduce the earlier 600-pose table. In JavaScript call
 `world.bandSprocketContacts(sprocket, shoe, gear, tread, options)`.
 `TrackAssembly::visuals(parts, select)` gives the primitive visualization shapes that `AddVisualizationAssets` of
 each part makes, in the axes of the bodies: gear outlines, wheel rims, arm and carrier rods, shoe primitives,
@@ -7496,7 +7541,7 @@ speed in m/s may be negative. Only the chassis receives the initial velocity.
 This installs the two track assemblies, brakes and driveline without a
 powertrain. The system supplies the contact method. For an ANCF band, the
 coupled installation requires zero initial speed, NSC, a direct solver and
-one or two four-node shells per web, split along either axis. Each `TrackAssembly` holds
+one to four ANCF4 shells per web with up to two across. Each `TrackAssembly` holds
 the optional mesh index and reference belt in `ancf`. Rust callers constructing assemblies by
 literal should add `ancf: None` for assemblies without shell webs.
 
@@ -12470,7 +12515,7 @@ LD_LIBRARY_PATH="$PWD/target/debug" bash rust/bindings/checkpoint-exchange.sh \
 - `mbs_yaml::rig::WheelRigParser::new(description, compiled_quirks)` or `await createWheelRigYamlParser(source, wrapper, files, reference, options)` is ChParserWheelRigYAML: `create_rig(&read)` (`createRig`) builds the multibody test rig of a WHEEL_RIG file on rigid, SCM or bounded granular terrain, `register_wheel_assembly(name, factory)` gives the wheel assembly of a CUSTOM model, `write_output(frame, time)` writes the output channels to the ASCII database of the file and records them, and `generate_plots()` returns the Gnuplot script, file name and command of each figure with the warnings. The caller writes the scripts and runs Gnuplot. The stock `wheel_rig_granular.yaml` bed exceeds the 4096-particle limit. For NSC granular contacts choose an inequality solver such as PSOR. An NSC mesh rig with SPARSE_QR failed on its first step in the short-bed test. CRM terrain is read but cannot be installed.
 - `mbs_yaml::fluid::FluidParser::load(label, text, &read, options)` or `await createFluidYamlParser(source, text, files, reference, options)` is ChParserSphYAML and ChParserTdpfYAML: `kind()` (`type`), `create(bodies, &data)` for the fluid system that takes steps, and `write_output`. `mbs_yaml::fluid::FsiParser::load(...)` or `await createFsiYamlParser(source, wrapper, files, reference, options)` is ChParserFsiYAML: `create_fsi_system` (`createFsiSystem()`) couples the multibody model of a wrapper with its SPH or potential-flow fluid, `multibody_system` gives its bodies, and `set_output_dir` and `output(time)` write the frames of both phases. The caller gives the texts of the YAML files and the bytes of the hydrodynamic files (`options.data`, at most 16 files and 8 MiB). The [replay](tests/parser_fsi_yaml.rs) compares every call of the three compiled parsers with all its arguments; these parsers are compiled against stand-in headers that record the calls, so it checks what the parsers do and not the fluid. Systems made by hand from the same numbers take the same steps to the bit. Each enabled phase tracks its own output rate and frame number. Use `set_frames` (`setFrames`) to resume the two schedules. Potential-flow wrappers write lock, revolute and prismatic reactions in each marker frame from the last successful step. Reactions are zero before stepping and after reset. The [C++ reference](tests/parser-fsi-reactions.csv) uses prescribed loads and shifted added mass. SPH wrappers sample prescribed linear and rotational motor functions at the start of each multibody substep, including a shorter final step. The [motor replay](tests/parser-fsi-motors.csv) compares an immersed sphere with the compiled ChParserFsiYAML model and SPH kernels running on the host. On the coupled SPH handle use `setActuation(name, value)` or `setLoad(name, [x, y, z])` before stepping. The Rust equivalents are `SphFsi::set_actuation` and `SphFsi::set_load`. Commands persist until changed. By default the new load and position target apply immediately. To replay the [C++ command traces](tests/parser-fsi-commands.csv), call `setCompiledQuirks(true)` on the handle or `fsi.set_compiled_quirks(true)` in Rust before stepping. This also selects C++ gravity and coupling interface behavior. The first multibody substep after a change uses the cached load or position target. Motor rates use the current command. SPH wrappers accept closed rigid triangle meshes in Wavefront OBJ format. Pass OBJ text through the same `read` callback or JS file catalog, using the resolved key from the wrapper's data path (for example, `scenes/./cuboid.obj`). The OBJ origin must be inside the solid. The parser applies scale, orientation and location to both the vertices and this interior point. The particle grid must resolve the closed surface. FEA meshes and hulls remain unsupported.
   Rust callers constructing `FsiDescription` literals must add `rigid_mesh_files: Default::default()` for wrappers without meshes, or supply a map of resolved filenames to `Arc<str>` contents. The load methods populate this field.
-- `mbs_yaml::car::VehicleParser::new(description, compiled_quirks)` or `await createVehicleYamlParser(source, wrapper, files, reference, options)` is ChParserVehicleYAML: `create_vehicle(&files)` (`createVehicle`) builds the wheeled or tracked vehicle of a VEHICLE file with its powertrain, tires and terrain from the texts of the JSON and OBJ files, and `synchronize` and `advance` (`advance(inputs, step)`) step it as the loop of demo_YAML_vehicle does. `report`, `parts` (`vehicle()`), `visuals`, `outputs` (`info()`) and the terrain queries (`terrain(point)`) give its state. The [replay](tests/vehicle_yaml.rs) compares eight cases with the real parser: positions match within 1.7e-14 m for the Marder and 1.2e-13 m for the M113, 7.2e-10 m for the Polaris on a plane, 1.8e-8 m for three axles and 9.9e-8 m for the HMMWV with shafts. After a steering step of 0.9 in one time step the HMMWV matches within 9.8e-6 m: the direct solver of the port refuses some of those steps and `Solver::ChronoBb` takes them. By default the driver inputs act in their step; `compiled_quirks` delays them by one step as the compiled classes do. A tracked vehicle has no contacts unless the caller gives them. A height map is given as a gray image in the plain PGM format. The [M113 BandANCF replay](tests/vehicle-yaml-band.csv) uses the full 105 left and 106 right shoes. Set the length and width element counts in the shoe JSON to 1×1, 2×1 or 1×2, use NSC with SparseLU, and start at rest. With 2×1 webs the two meshes have 422 elements, 1,266 nodes and 1,688 position and slope links to the treads. The 1×2 webs have the same element and node counts with 2,532 links. Only the end sections of each web attach to the treads. If sparse factorization exceeds its storage budget, the solver retries by grouping each mesh component with its link rows under the same limit. The supplied 3×4 webs need 2,532 elements and 4,220 links, exceeding the Wasm element limit and the system link limit. The replay disables collisions. As with other tracked YAML models, the caller supplies contacts externally. A terrain file makes the terrain queryable but does not generate track or web contacts.
+- `mbs_yaml::car::VehicleParser::new(description, compiled_quirks)` or `await createVehicleYamlParser(source, wrapper, files, reference, options)` is ChParserVehicleYAML: `create_vehicle(&files)` (`createVehicle`) builds the wheeled or tracked vehicle of a VEHICLE file with its powertrain, tires and terrain from the texts of the JSON and OBJ files, and `synchronize` and `advance` (`advance(inputs, step)`) step it as the loop of demo_YAML_vehicle does. `report`, `parts` (`vehicle()`), `visuals`, `outputs` (`info()`) and the terrain queries (`terrain(point)`) give its state. The [replay](tests/vehicle_yaml.rs) compares eight cases with the real parser: positions match within 1.7e-14 m for the Marder and 1.2e-13 m for the M113, 7.2e-10 m for the Polaris on a plane, 1.8e-8 m for three axles and 9.9e-8 m for the HMMWV with shafts. After a steering step of 0.9 in one time step the HMMWV matches within 9.8e-6 m: the direct solver of the port refuses some of those steps and `Solver::ChronoBb` takes them. By default the driver inputs act in their step; `compiled_quirks` delays them by one step as the compiled classes do. A tracked vehicle has no contacts unless the caller gives them. A height map is given as a gray image in the plain PGM format. The [M113 BandANCF replay](tests/vehicle-yaml-band.csv) uses the full 105 left and 106 right shoes. Set the length and width element counts in the shoe JSON to 1×1, 2×1, 1×2, 2×2, 3×1 or 4×1, use NSC with SparseLU, and start at rest. With 2×1 webs the two meshes have 422 elements, 1,266 nodes and 1,688 position and slope links to the treads. The 1×2 webs have the same element and node counts with 2,532 links. The 2×2 webs have 844 elements, 1,899 nodes and 2,532 links. Only the end sections of each web attach to the treads. If sparse factorization exceeds its storage budget, the solver retries by grouping each mesh component with its link rows under the same limit. If that still exceeds the limit, it keeps the input node order within each component, so adjacent sections of a structured web stay together. The supplied 3×4 webs need 2,532 elements and 4,220 links, exceeding the Wasm element limit and the system link limit. The replay disables collisions. As with other tracked YAML models, the caller supplies contacts externally. A terrain file makes the terrain queryable but does not generate track or web contacts.
 - `mbs_yaml::vehicle::VehicleDescription::load(wrapper, &read, reference, &exists)` and `WheelRigDescription::load` (JS kinds `"vehicle"` and `"wheelrig"` of `describeMbsYaml`) read the Chrono::Vehicle files: the vehicle wrapper with its model file (the JSON files of the vehicle, engine, transmission, tire and terrain, the vehicle type from the `Template` of the vehicle JSON, the initial pose and the chase camera) and the wheel rig wrapper with its rig, terrain and solver files (a JSON-based or custom wheel assembly with its parameters, the tire collision type, normal load and camber, rigid, SCM and granular terrain with the patch size, the test mode, speed, slip-angle and steering functions, constant slip, the active domain and the plot figures). The caller supplies the files, and `exists` answers for each JSON file by its resolved name. The vehicle JSON may carry comments, as the C++ reader allows. A terrain of type SPH is a CRM patch (`LoadTerrainSPH`): `WheelRigDescription::crm` holds the SPH and soil parameters, the step, the walls, the initial pressure and the settings of the visualization plugin, and the box of the fluid domain gives the size of the patch. The [replay](tests/rig_crm_yaml.rs) compares them with the real parser, compiled with CHRONO_CRM against stand-in headers of Chrono::FSI, so it checks the reader and not a fluid. `load_with` with `RigOptions { crm: false, .. }` (JS `crm: false`) refuses the file as a parser built without CRM does.
 - `mbs_yaml::fsi::FsiDescription::load(wrapper, &read, reference, &exists)` (JS kind `"fsi"` of `describeMbsYaml`) reads a Chrono::FSI wrapper as `ChParserFsiYAML` does: the multibody wrapper into an `MbsDescription`, the fluid type (SPH or TDPF) from the `type` of the fluid file as `ChParserCfdYAML::ReadFluidSystemType` does, the `fsi` block (name, angle unit, data path, FSI bodies with their collision shapes, node directions, FSI meshes with their BCE patterns) and the co-simulation settings (step, end time, gravity, frame acceleration, output, visualization). Unknown node-direction modes and BCE patterns, a wrapper not of type FSI and a fluid file of another type are refused as in the C++. The fluid file is read by the SPH or TDPF reader below into `fluid_model`; `FsiDescription::load_with` passes their `ReadOptions` (JS `compiledQuirks`). The shipped `wave_tank` wrapper loads with the default settings. The [replay](tests/parser_mbs_yaml.rs) compares the ten wrappers of `data/yaml/fsi` with the C++ reader bodies compiled against stand-ins of the Chrono::FSI types.
 - `mbs_yaml::sph::SphDescription::load(label, text, &read, options)` and `mbs_yaml::tdpf::TdpfDescription::load(...)` (JS kinds `"sph"` and `"tdpf"` of `describeMbsYaml`) read a Chrono::FSI fluid file with its model and solver files as `ChParserSphYAML` and `ChParserTdpfYAML` do: for SPH the physics problem, geometry type, fluid and soil properties, initial states, wave tank (with its bottom profile, at most 10,000 points, and delayed actuation), fluid domain, container, computational domain and every `SPHParameters` value with the defaults of its constructor; for TDPF the HDF5 file and reference points, the none, regular and irregular sea states (at most 2^20 frequency and direction bins, and at most 10,000 reference points, which bound the memory of one read), radiation kernel processing, state-space options, excitation and diagnostics. Keys that neither the schema nor the C++ reads, enumeration names outside the schema and values outside its ranges are errors; keys that the schema allows where the C++ does not read them (the height, period, phase and stretching of a wave type that does not use them, the domains beside a wave tank) are accepted with a note; with `ReadOptions { compiled_quirks: true }` (JS option `compiledQuirks`) the readers keep what the compiled C++ keeps: unknown keys ignored, legacy defaults for unknown names (including XSPH for the old `DIFUSSION` typo, now rejected by C++), numbers outside the schema ranges kept, a zero wave period giving an infinite frequency, a smoothing window below 3 widened, and the `BoxSide` bits that `ReadWallFlagsCylindrical` sets for the bottom and top walls of a cylindrical domain (by default the `CylSide` bits that the schema means). The [replay](tests/parser_fluid_yaml.rs) compares 2086 values of the 10 fluid files of `data/yaml/fsi` and 24 synthetic files with the real readers (largest relative error 1.1e-16), and checks that the 10 files that they reject are rejected.
