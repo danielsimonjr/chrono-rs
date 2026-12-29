@@ -44718,12 +44718,12 @@ export async function createMbsYamlParser(source, files = {}, options = {}) {
     const numbers = count => count > 0 ? Array.from(geometryResult(wasm, count)) : [];
     writeBytes(wasm, new TextEncoder().encode(texts.join("\0")));
     answer(wasm.mbs_parser_load(quirks));
-    const info = () => {
-        const [hasModel, hasSolver, count, present, nsc, gx, gy, gz, time, timeStep, ...firstBodies] =
+    const readInfo = () => {
+        const [hasModel, hasSolver, count, present, nsc, gx, gy, gz, time, timeStep, implicit, ...firstBodies] =
             numbers(wasm.mbs_parser_info());
         check(firstBodies.length === present);
         return { hasModelData: !!hasModel, hasSolverData: !!hasSolver, numInstances: count,
-            contactMethod: nsc ? "NSC" : "SMC", gravity: [gx, gy, gz], time, timeStep, firstBodies };
+            contactMethod: nsc ? "NSC" : "SMC", gravity: [gx, gy, gz], time, timeStep, implicit: !!implicit, firstBodies };
     };
     const at = instance => {
         check(instance === null || Number.isInteger(instance) && instance >= 0 && instance < 2 ** 31);
@@ -44772,7 +44772,10 @@ export async function createMbsYamlParser(source, files = {}, options = {}) {
     return Object.assign(parser, {
         ...yamlParserMethods(wasm),
         // HasModelData, HasSolverData, GetNumInstances and the system of CreateSystem.
-        info,
+        info() {
+            const { implicit, ...result } = readInfo();
+            return result;
+        },
         // Populate at { position (m), rotation } with a prefix for the names; returns the instance.
         populate({ position = [0, 0, 0], rotation = [1, 0, 0, 0] } = {}, prefix = "") {
             check(position?.length === 3 && rotation?.length === 4);
@@ -44812,14 +44815,28 @@ export async function createMbsYamlParser(source, files = {}, options = {}) {
         applyMotorControllerActuations: actuations => apply(true, actuations),
         // DoStepDynamics; returns the new state. A failed step throws and leaves the system as it was.
         step() {
-            const { time, timeStep } = info();
-            for (const { controller, slot, motor } of controllers) {
-                controller.synchronize?.(time);
-                controller.advance?.(timeStep);
-                const [x, y, z] = motor ? [controller.getActuation(), 0, 0] : vector(controller.getLoad());
-                check(Number.isFinite(x) && wasm.mbs_parser_set_controller(slot, x, y, z));
+            const { time, timeStep, implicit } = readInfo();
+            // Stateful motor controllers can save their state in synchronize()
+            // and implement rollback() to undo a rejected implicit step.
+            const advanced = [];
+            try {
+                for (const { controller, slot, motor } of controllers) {
+                    if (implicit && motor) advanced.push(controller);
+                    controller.synchronize?.(time);
+                    controller.advance?.(timeStep);
+                    const [x, y, z] = motor ? [controller.getActuation(), 0, 0] : vector(controller.getLoad());
+                    check(Number.isFinite(x) && wasm.mbs_parser_set_controller(slot, x, y, z));
+                }
+                check(wasm.mbs_parser_step());
+            } catch (error) {
+                const errors = [error];
+                for (const controller of advanced.reverse()) {
+                    try { controller.rollback?.(); }
+                    catch (failure) { errors.push(failure); }
+                }
+                if (errors.length > 1) throw new AggregateError(errors, "MBS step and controller rollback failed");
+                throw error;
             }
-            check(wasm.mbs_parser_step());
             return state();
         },
         // { time, bodies: [{ position, rotation, velocity, angularVelocity } or null] }, world axes.

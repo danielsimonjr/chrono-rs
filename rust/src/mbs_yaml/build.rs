@@ -537,14 +537,16 @@ impl Builder<'_> {
             m.actuation != MotorActuation::Force
                 || !matches!(
                     m.function,
-                    FunctionSpec::Constant(_) | FunctionSpec::Sine { .. }
+                    FunctionSpec::Constant(_)
+                        | FunctionSpec::Sine { .. }
+                        | FunctionSpec::Controller
                 )
         }) || !self.d.load_controllers.is_empty()
         {
             return refuse(
                 Part::Integrator,
                 kind.name(),
-                "only constant or sinusoidal force or torque motors, without controllers",
+                "only constant, sinusoidal or controller force or torque motors, without body load controllers",
             );
         }
         Ok(())
@@ -1637,13 +1639,17 @@ impl Model {
 
     /// Advance exactly one step (`ChParserMbsYAML::DoStepDynamics`). The attached controllers are synchronized and
     /// advanced and give their loads and actuations, and the motor functions are sampled at the start of the step. A
-    /// failed step leaves the system unchanged; an attached controller keeps its new state.
+    /// failed step leaves the system unchanged. For implicit corrections we also restore the
+    /// motor setpoints and request that advanced motor controllers roll back their own state.
     pub fn step(&mut self) -> Option<()> {
         let t = self.system.time();
         if self.end_time >= 0. && t >= self.end_time {
             return None;
         }
-        self.run_controllers(t)?;
+        self.with_controllers(t, Self::step_driven)
+    }
+
+    fn step_driven(&mut self) -> Option<()> {
         let mut trial = self.system.clone();
         for c in &self.controllers {
             let value = match c.previous {
@@ -1685,13 +1691,14 @@ impl Model {
         let t = system.time();
         for m in &self.motors {
             let [mut value, rate] = m.sample(t)?;
-            // Implicit corrections evaluate forces at each trial time. A held
-            // sample would give every Newton iteration the previous step's load.
-            let law = if system.implicit_stepper().is_some() {
-                modulation(&m.function)?
-            } else {
-                Modulation::Constant(value)
-            };
+            // Analytic forces are evaluated at each trial time. ChFunctionSetpoint
+            // holds the controller command for all corrections of the outer step.
+            let law =
+                if system.implicit_stepper().is_some() && m.function != FunctionSpec::Controller {
+                    modulation(&m.function)?
+                } else {
+                    Modulation::Constant(value)
+                };
             let mut joint = m.joint.map(|i| system.joints.get_mut(i));
             let joint = joint.as_mut().and_then(Option::as_deref_mut);
             let ok = match m.kind {

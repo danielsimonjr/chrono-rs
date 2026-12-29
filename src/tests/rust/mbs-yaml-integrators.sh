@@ -17,6 +17,20 @@ cat > reference.cpp <<'CPP'
 using namespace chrono;
 using namespace chrono::parsers;
 
+// #582: sample at the accepted start time and reverse at the 2 ms
+// boundary. Elapsed time includes Advance(dt) before GetActuation().
+struct Drive : ChMotorController {
+    double start = -1, elapsed = 0;
+    int calls = 0;
+    void Initialize(const ChParserMbsYAML&, int) override {}
+    void Synchronize(double time) override { start = time; }
+    void Advance(double dt) override {
+        ++calls;
+        elapsed += dt;
+    }
+    double GetActuation() const override { return (start < 0.002 ? 0.25 : -0.3) + 30 * elapsed; }
+};
+
 int main(int, char** argv) {
     std::ofstream out(argv[1]);
     out << std::setprecision(17);
@@ -32,7 +46,8 @@ int main(int, char** argv) {
     const std::vector<std::string> solvers = {"SPARSE_LU", "PSOR", "PSOR", "PSOR"};
     const std::vector<std::string> methods = {"EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT",
                                                "EULER_IMPLICIT_PROJECTED", "HHT", "HHT", "EULER_IMPLICIT"};
-    const std::vector<std::string> cases = {"joint_lock", "motor_rotation_force_constant", "motor_rotation_force_sine", "motor_linear_force_sine"};
+    const std::vector<std::string> cases = {"joint_lock", "motor_rotation_force_constant", "motor_rotation_force_sine", "motor_linear_force_sine",
+                                            "motor_rotation_force_controller", "motor_linear_force_controller"};
     for (size_t s = 0; s < solvers.size(); ++s)
     for (size_t m = 0; m < methods.size(); ++m)
     for (size_t c = 0; c < cases.size(); ++c)
@@ -54,15 +69,22 @@ int main(int, char** argv) {
         parser.LoadModelData(YAML::Load(head + texts.at(cases[c])));
         auto sys = parser.CreateSystem();
         parser.Populate(*sys);
+        auto drive = std::make_shared<Drive>();
+        if (c >= 4)
+            parser.AttachMotorController(drive, "m", 0);
         auto it = std::dynamic_pointer_cast<ChTimestepperImplicit>(sys->GetTimestepper());
         for (int step = 1; step <= (r ? 8 : 4); ++step) {
             out << s << ',' << m << ',' << c << ',' << r << ',';
+            const double start = sys->GetChTime();
             bool threw = false;
             try {
                 parser.DoStepDynamics();
             } catch (const std::runtime_error&) {
                 threw = true;
             }
+            if (c >= 4 && (drive->calls != step || drive->start != start ||
+                           drive->elapsed != start + (r ? 5e-4 : 1e-3)))
+                throw std::runtime_error("unexpected controller timing");
             if (threw || (it && it->GetNumTerminated())) {
                 out << (threw ? -1 : -2);
                 for (int i = 0; i < 43; ++i)
