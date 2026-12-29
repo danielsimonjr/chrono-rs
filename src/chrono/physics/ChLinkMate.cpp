@@ -410,6 +410,16 @@ void ChLinkMateGeneric::IntStateGatherReactions(const unsigned int off_L, ChVect
     }
 }
 
+// The force and projected couple are expressed in the effective second frame.
+// ChLinkMotionImposed overrides GetFrame2Rel to include the motion of frame M.
+static ChVector3d MateReactionTorque(const ChLinkMateGeneric& mate,
+                                     const ChVector3d& force,
+                                     const ChVector3d& couple) {
+    const auto frame2 = mate.GetFrame2Abs();
+    const auto arm = frame2.TransformPointParentToLocal(mate.GetFrame1Abs().GetPos());
+    return Vcross(arm, force) + couple;
+}
+
 void ChLinkMateGeneric::IntStateScatterReactions(const unsigned int off_L, const ChVectorDynamic<>& L) {
     react_force = VNULL;
     react_torque = VNULL;
@@ -465,10 +475,7 @@ void ChLinkMateGeneric::IntStateScatterReactions(const unsigned int off_L, const
     // the torques are expressed in the local frame of B1,B2, respectively.
     // This is consistent with the mixed basis of rigid bodies and nodes.
     react_force = gamma_f;
-    ChFrame<> F1_W = m_frame1 >> (*this->m_body1);
-    ChFrame<> F2_W = m_frame2 >> (*this->m_body2);
-    ChVector3d r12_F2 = F2_W.GetRotMat().transpose() * (F1_W.GetPos() - F2_W.GetPos());
-    react_torque = ChStarMatrix33<>(r12_F2) * gamma_f + this->P * gamma_m;
+    react_torque = MateReactionTorque(*this, gamma_f, P * gamma_m);
 }
 
 void ChLinkMateGeneric::IntLoadResidual_CqL(const unsigned int off_L,
@@ -645,11 +652,7 @@ void ChLinkMateGeneric::ConstraintsFetch_react(double factor) {
     }
 
     react_force = gamma_f;
-
-    ChFrame<> F1_W = m_frame1 >> (*this->m_body1);
-    ChFrame<> F2_W = m_frame2 >> (*this->m_body2);
-    ChVector3d r12_F2 = F2_W.GetRotMat().transpose() * (F1_W.GetPos() - F2_W.GetPos());
-    react_torque = ChStarMatrix33<>(r12_F2) * gamma_f + this->P * gamma_m;
+    react_torque = MateReactionTorque(*this, gamma_f, P * gamma_m);
 }
 
 void ChLinkMateGeneric::ArchiveOut(ChArchiveOut& archive_out) {

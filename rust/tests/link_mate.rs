@@ -25,8 +25,12 @@ fn bodies(row: &[f64]) -> [Frame; 2] {
 
 /// The input row and the pose rows of each case, without the two leading fields.
 fn cases() -> Vec<(Vec<f64>, Vec<Vec<f64>>)> {
+    read_cases(include_str!("link-mate.csv"), 12)
+}
+
+fn read_cases(text: &str, count: usize) -> Vec<(Vec<f64>, Vec<Vec<f64>>)> {
     let mut out: Vec<(Vec<f64>, Vec<Vec<f64>>)> = Vec::new();
-    for line in include_str!("link-mate.csv").lines() {
+    for line in text.lines() {
         let v: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
         if v[0] == 0. {
             out.push((v[2..].to_vec(), Vec::new()));
@@ -34,7 +38,7 @@ fn cases() -> Vec<(Vec<f64>, Vec<Vec<f64>>)> {
             out.last_mut().unwrap().1.push(v[2..].to_vec());
         }
     }
-    assert_eq!(out.len(), 12);
+    assert_eq!(out.len(), count);
     assert!(out.iter().all(|c| c.1.len() == 8));
     out
 }
@@ -133,8 +137,11 @@ fn step(link: &mut MateLink, k: usize, row: &[f64]) -> Vec<f64> {
 #[test]
 fn compiled_mates_match_chrono() {
     let mut worst = 0_f64;
-    for (c, (input, rows)) in cases().iter().enumerate() {
-        let mut link = make(input, bodies(&rows[0]), true);
+    let archived = read_cases(include_str!("link-mate-archive.csv"), 4);
+    for (c, (input, rows)) in cases().into_iter().chain(archived).enumerate() {
+        // Generic mates still require the compiled stiffness convention.
+        // Imposed links use the old reaction arm only in the archived cases.
+        let mut link = make(&input, bodies(&rows[0]), input[0] != 2. || c >= 12);
         for (k, row) in rows.iter().enumerate() {
             let (got, want) = (step(&mut link, k, row), &row[16..]);
             assert_eq!(got.len(), want.len());
@@ -158,8 +165,8 @@ fn load(w: Wrench, f: Frame, b: Frame) -> [f64; 6] {
     [force.x, force.y, force.z, t.x, t.y, t.z]
 }
 
-/// By default the reactions are the loads of the rows on both bodies, at every pose. The compiled reactions of an imposed
-/// motion are not.
+/// By default the reactions are the loads of the rows on both bodies, at every pose. Pre-#671 imposed reactions
+/// include an extra torque from the original marker offset.
 #[test]
 fn reactions_are_the_loads_of_the_rows() {
     for (input, rows) in cases() {

@@ -315,20 +315,31 @@ fn linear_output_measures_displacement_between_off_center_anchors() {
 fn rotated_mate_reports_registered_link_id_and_marker_reactions() {
     let trace: Vec<_> = include_str!("system-output-mate.csv").lines().collect();
     assert_eq!(trace.len(), 9);
-    replay_mate(false, &trace[..3]);
-    replay_mate(true, &trace[3..]);
+    replay_mate(false, false, &trace[..3]);
+    replay_mate(true, false, &trace[3..]);
+    let old: Vec<_> = include_str!("system-output-mate-archive.csv")
+        .lines()
+        .collect();
+    assert_eq!(old.len(), 6);
+    replay_mate(true, true, &old);
 }
 
-fn replay_mate(moving: bool, trace: &[&str]) {
+fn replay_mate(moving: bool, legacy: bool, trace: &[&str]) {
     use chrono_rs::{
         joints::Solver,
         math::{Frame, Quat},
-        physics::Nsc,
+        physics::{CompiledQuirks, Nsc},
         rotation::AngleSequence,
         shaft::MotorFunction,
         solver::ChronoPsor,
     };
     let mut s = System::new(Vec3::new(-1., -3., -5.));
+    if legacy {
+        s.set_compiled_quirks(CompiledQuirks {
+            imposed_reaction_arm: true,
+            ..Default::default()
+        });
+    }
     assert!(s.set_nsc(Some(Nsc::default())));
     s.joint_solver = Solver::ChronoPsor;
     assert!(s.set_chrono_psor_settings(ChronoPsor {

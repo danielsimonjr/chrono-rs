@@ -44,13 +44,13 @@ impl MotionImposedLink {
         bodies: &[crate::physics::Body],
         time: f64,
         multipliers: &[f64],
+        legacy_arm: bool,
     ) -> Option<[crate::math::Wrench; 2]> {
         let poses = [bodies.get(self.a)?.frame(), bodies.get(self.b)?.frame()];
         let frames = [Frame::new(self.p1, self.q1), Frame::new(self.p2, self.q2)];
         let mut mate = super::MateLink::new(self.mask);
-        // ChLinkMateGeneric::IntStateScatterReactions measures the force arm
-        // from frame 2 even when GetFrame2Rel returns the moving frame M.
-        mate.set_compiled_quirks(true);
+        // Only pre-#671 samples use the arm from the original second marker.
+        mate.set_compiled_quirks(legacy_arm);
         if !mate.initialize_frames(poses, true, frames)
             || !mate.set_laws(super::MotionLaws {
                 position: self.position,

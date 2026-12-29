@@ -127,10 +127,10 @@ impl MateLink {
         self.laws
     }
 
-    /// Whether the joint does what the compiled classes do against their documentation: the stiffness of a mate mixes the
-    /// axes of a turned body 2 (ChLinkMate.cpp, `LoadKRMMatrices`), and the reaction torque of an imposed motion is taken
-    /// about the origin of frame 2 instead of that of the frame M in which it is given (`IntStateScatterReactions`), and
-    /// the forms of `Initialize` with frames lose the choice of `SetFlipped`, though `IsFlipped` stays true.
+    /// Replay the C++ mate stiffness and frame initialization conventions. The stiffness mixes axes
+    /// when body 2 turns, and initializing with frames loses the effect of `SetFlipped` while
+    /// `IsFlipped` stays true. For imposed motion this also replays the pre-#671 moment arm
+    /// from the original second marker. By default the reaction uses moving frame M.
     pub fn compiled_quirks(&self) -> bool {
         self.compiled
     }
@@ -372,7 +372,7 @@ impl MateLink {
     pub fn reaction2(&self) -> Wrench {
         let (force, _) = pair3(self.gamma);
         let [f1, f2] = self.frames_abs();
-        // The compiled class measures the arm from frame 2, in the axes of frame 2.
+        // Before #671 the compiled class measured the arm in the original frame 2.
         let from = if self.compiled {
             self.visual_model_frame()
         } else {

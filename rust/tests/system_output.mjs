@@ -136,8 +136,9 @@ for (const compact of [false, true]) {
 
 // The marker frame cyclically permutes the world axes. Compare process-local
 // IDs to the hierarchy of the same process, as in the C++ reference.
-for (const moving of [false, true]) {
+for (const [moving, legacy] of [[false, false], [true, false], [true, true]]) {
     const world = await createSystem(await readFile(process.argv[2]), [-1, -3, -5]);
+    if (legacy) world.setCompiledQuirks({ imposedReactionArm: true });
     world.setNsc();
     world.setJointSolver("chrono-psor");
     world.setChronoPsorSettings({ maxIterations: 30, tolerance: 0 });
@@ -155,10 +156,11 @@ for (const moving of [false, true]) {
         : world.addMate(part, base, frame, frame, Array(6).fill(true));
     world.setItemName({ kind: "joint", index }, "coupler");
     const id = /LINK:\s+(\d+) coupler /.exec(world.showHierarchy())[1];
-    const csv = await readFile(new URL("system-output-mate.csv", import.meta.url), "utf8");
+    const file = legacy ? "system-output-mate-archive.csv" : "system-output-mate.csv";
+    const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const trace = csv.trimEnd().split("\n");
-    assert.equal(trace.length, 9);
-    const rows = moving ? trace.slice(3) : trace.slice(0, 3);
+    assert.equal(trace.length, legacy ? 6 : 9);
+    const rows = legacy ? trace : moving ? trace.slice(3) : trace.slice(0, 3);
     for (const [i, row] of rows.entries()) {
         world.step(0.125);
         world.openOutput({ format: "ascii" });

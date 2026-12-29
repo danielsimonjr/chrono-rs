@@ -145,9 +145,12 @@ impl System {
                         continue;
                     }
                     let mate = match (joint, &reaction) {
-                        (Joint::MotionImposed(link), Some(r)) => {
-                            Some(link.output_reactions(bodies, self.time(), &r.multipliers)?)
-                        }
+                        (Joint::MotionImposed(link), Some(r)) => Some(link.output_reactions(
+                            bodies,
+                            self.time(),
+                            &r.multipliers,
+                            self.compiled_quirks.imposed_reaction_arm,
+                        )?),
                         _ => None,
                     };
                     let loads = reaction

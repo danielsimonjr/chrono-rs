@@ -1245,7 +1245,7 @@ These are the calls of `ChSystem` about a step as a whole.
 
 ### Mates and imposed motions
 
-`joints::MateLink` is ChLinkMateGeneric between two body frames, outside a world: `new` takes the constrained movements of frame 1 with respect to frame 2, `revolute` is ChLinkMateRevolute with `set_flipped`, and `motion_imposed` is ChLinkMotionImposed with three laws for the position and three for the angles. The joint gives its rows, the moving frame M, the reactions on both bodies, the solver terms and, with `set_use_tangent_stiffness`, the stiffness of `LoadKRMMatrices`. JavaScript: `createLinkMate(source, { constrain, revolute, motion, flipped, tangentStiffness })`. The mates of a world and these joints share the rows. Three things follow the documentation and differ from the compiled classes, which `set_compiled_quirks(true)` gives: a flipped mate holds opposed axes after every form of `Initialize` (compiled: the forms with frames lose the choice), the stiffness of a mate is the derivative of its loads also when body 2 is turned (compiled: the blocks of the rotation of body 2 miss a turn, `ChLinkMate.cpp`), and the reaction of an imposed motion acts in the frame M, in which it is given (compiled: the torque has the arm from frame 2).
+`joints::MateLink` is ChLinkMateGeneric between two body frames, outside a world: `new` takes the constrained movements of frame 1 with respect to frame 2, `revolute` is ChLinkMateRevolute with `set_flipped`, and `motion_imposed` is ChLinkMotionImposed with three laws for the position and three for the angles. The joint gives its rows, the moving frame M, the reactions on both bodies, the solver terms and, with `set_use_tangent_stiffness`, the stiffness of `LoadKRMMatrices`. JavaScript: `createLinkMate(source, { constrain, revolute, motion, flipped, tangentStiffness })`. The mates of a world and these joints share the rows. A flipped mate holds opposed axes after each form of `Initialize`, and the stiffness follows the derivative of the loads when body 2 turns. Use `set_compiled_quirks(true)` to replay C++ frame initialization and stiffness conventions. This option also reproduces the historical imposed-motion torque from before #671. By default, the imposed reaction acts at the origin of moving frame M, in its axes.
 
 ### Motors
 
@@ -2035,7 +2035,9 @@ matches the hierarchy. Links assigned identities by `set_item_name` or
 Joint gaps follow the solver row convention. Rod forces follow the inward
 X axes. Mates and joints with stored marker pairs use marker axes.
 For `ChLinkMotionImposed`, output uses the moving frame M at the end of
-the step. It follows the compiled `ChLinkMateGeneric` convention of measuring
+the step. To reproduce [historical reactions](tests/system-output-mate-archive.csv)
+from before #671, set `CompiledQuirks::imposed_reaction_arm` or call
+`setCompiledQuirks({ imposedReactionArm: true })`. These replays measure
 the torque arm from the original frame 2. Joints without a stored pair
 still use world axes. Steering actuators report their stored coordinates. See
 `tests/system_output.rs` and `tests/system_output.mjs`.
