@@ -65,6 +65,10 @@ enum Kind {
     },
     AngularSteering {
         neutral: Quat,
+        /// Continuous motor reading, distinct from the steering query's principal angle.
+        measured: f64,
+        /// Ratio of the updated to the solved projection for the reported torque.
+        output_scale: f64,
         travel: f64,
         input: f64,
         /// History of a ChFunctionSetpoint, or None for a ChFunctionConst, which has no rate.
@@ -577,6 +581,8 @@ impl Drive {
         let neutral = bodies[a].frame().rotation.conjugate() * bodies[b].frame().rotation;
         drive.stale = setpoint.is_some();
         drive.kind = Kind::AngularSteering {
+            measured: 0.,
+            output_scale: 1.,
             neutral,
             travel,
             input: 0.,
@@ -946,6 +952,26 @@ impl Drive {
         second.rotation.conjugate() * first.rotation * turn * neutral
     }
 
+    fn angular_target(&self, bodies: &[Body], fresh: bool) -> Option<f64> {
+        let Kind::AngularSteering {
+            travel,
+            setpoint,
+            updated,
+            ..
+        } = self.kind
+        else {
+            return None;
+        };
+        let stale = self.stale && !fresh;
+        Some(match setpoint {
+            Some(s) => s.residual_value(stale),
+            None => match updated {
+                Some(input) if stale => travel * input,
+                _ => self.steering_state(bodies)?.target,
+            },
+        })
+    }
+
     /// The scalar part of the residual quaternion of a [Self::angular_steering] drive at the poses of `bodies` for the
     /// turn `held` in radians; None for the other drives.
     pub(crate) fn residual_scalar(&self, held: f64, bodies: &[Body]) -> Option<f64> {
@@ -1036,11 +1062,7 @@ impl Drive {
             }
             speed
         } else if let Kind::AngularSteering {
-            neutral,
-            travel,
-            setpoint,
-            updated,
-            ..
+            neutral, setpoint, ..
         } = self.kind
         {
             // ChLinkMotorRotationAngle with a ChFunctionSetpoint: the residual is the Z part of the quaternion (e0, v)
@@ -1050,13 +1072,7 @@ impl Drive {
             // half of the setpoint rate (ChLinkMotorRotationAngle::IntLoadConstraint_Ct). The whole row is divided
             // by e0 / 2, so that its force is the torque about the axis.
             let rate = setpoint.map_or(0., |s| s.rate);
-            let held = match setpoint {
-                Some(s) => s.residual_value(self.stale && !fresh),
-                None => match updated {
-                    Some(input) if self.stale && !fresh => travel * input,
-                    _ => self.steering_state(previous).ok_or(())?.target,
-                },
-            };
+            let held = self.angular_target(previous, fresh).ok_or(())?;
             let q = self.angular_residual(neutral, held, first, second);
             let z = neutral.conjugate().rotate(self.axis_a);
             twist = z + q.vector().cross(z) / q.w;
@@ -1213,11 +1229,43 @@ impl Drive {
         Some(crate::robot::motor::unwrap_turns(measured, angle))
     }
 
-    pub(crate) fn record_rotation(&mut self, bodies: &[Body]) {
-        if let Some(angle) = self.rotation_reading(bodies) {
+    /// Called before the command history advances, while the solved target is still available.
+    pub(crate) fn record_rotation(&mut self, previous: &[Body], bodies: &[Body], fresh: bool) {
+        if let Kind::AngularSteering { measured: last, .. } = self.kind {
+            let Some(state) = self.steering_state(bodies) else {
+                return;
+            };
+            // ChLinkMotorRotationAngle::Update recomputes P from the new pose
+            // and command before fetching reactions. Keep the generalized
+            // effort used by the solver intact, as for the industrial robot.
+            let scalar = |fresh, poses: &[Body]| {
+                self.residual_scalar(self.angular_target(poses, fresh)?, poses)
+            };
+            let scale = scalar(true, bodies)
+                .zip(scalar(fresh, previous))
+                .map(|(after, before)| after / before)
+                .filter(|factor| factor.is_finite())
+                .unwrap_or(1.);
+            if let Kind::AngularSteering {
+                measured,
+                output_scale,
+                ..
+            } = &mut self.kind
+            {
+                *measured = crate::robot::motor::unwrap_turns(last, state.displacement);
+                *output_scale = scale;
+            }
+        } else if let Some(angle) = self.rotation_reading(bodies) {
             if let Kind::Rotation { measured, .. } = &mut self.kind {
                 *measured = angle;
             }
+        }
+    }
+
+    pub(crate) fn output_load(&self, reaction: f64) -> f64 {
+        match self.kind {
+            Kind::AngularSteering { output_scale, .. } => reaction * output_scale,
+            _ => reaction,
         }
     }
 
@@ -1226,13 +1274,17 @@ impl Drive {
         let (a, b) = (bodies.get(self.a)?, bodies.get(self.b)?);
         let axis = a.orientation.rotate(self.axis_a);
         let (local_a, local_b) = match self.kind {
-            Kind::AngularSteering { .. } | Kind::Steering { .. } => {
+            Kind::AngularSteering { measured, .. } => {
                 let s = self.steering_state(bodies)?;
                 return Some((
-                    matches!(self.kind, Kind::Steering { .. }),
-                    s.displacement,
+                    false,
+                    crate::robot::motor::unwrap_turns(measured, s.displacement),
                     s.velocity,
                 ));
+            }
+            Kind::Steering { .. } => {
+                let s = self.steering_state(bodies)?;
+                return Some((true, s.displacement, s.velocity));
             }
             Kind::Rotation { .. } => {
                 let angle = self.rotation_reading(bodies)?;

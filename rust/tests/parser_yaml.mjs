@@ -69,9 +69,15 @@ for (const invalid of [null, [], {}, { [model]: parts[model] }, { ...parts, [sol
     { ...parts, [model]: parts[model].replace("width: 16", "width: 0") }]) {
     await assert.rejects(parseMbsYaml(source, scene, invalid), RangeError);
 }
+const nsc = { ...parts, [solver]: parts[solver].replace("SMC", "NSC") };
+const slider = await parseMbsYaml(source, scene, nsc);
+assert.deepEqual(slider.bodies[2].contact.dimensions, [.5, .3, .3]);
+assert.equal(slider.step().time, 1e-4);
 // A refused part is named in the message.
-await assert.rejects(parseMbsYaml(source, scene, { ...parts, [solver]: parts[solver].replace("SMC", "NSC") }),
-    { name: "RangeError", message: "contact 'slider': collision shapes need the SMC contact method" });
+const cylinder = parts[model].replace("type: BOX\n            material: slider_material",
+    "type: CYLINDER\n            radius: 0.25\n            length: 0.3\n            axis: [0, 0, 1]\n            material: slider_material");
+await assert.rejects(parseMbsYaml(source, scene, { ...nsc, [model]: cylinder }),
+    { name: "RangeError", message: "contact 'slider': NSC contact does not support cylinders" });
 await assert.rejects(parseMbsYaml(source, scene, { ...parts, [solver]: parts[solver].replace("Barzilai_Borwein", "MUMPS") }),
     { message: "solver 'MUMPS': the sparse direct solvers of external libraries are not supported" });
 // ChSolverBB reads neither factor.

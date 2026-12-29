@@ -1,6 +1,7 @@
 //! `ChParserMbsYAML` with any number of model instances: one parser and its system per Wasm instance
 //! (`mbs_yaml::instances`). A name goes through the input buffer, numbers through the number buffer. A call that can be
 //! refused returns minus the length of the message, which the input buffer then holds.
+use super::chassis::read_parts;
 use super::geometry::{fields as numbers, DATA, INPUT};
 use super::rig_parser::answer;
 use super::yaml_parser::{give, texts};
@@ -11,7 +12,7 @@ use crate::mbs_yaml::{BuildError, LoadController, Model, MotorController};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-/// Longest text of the three files together, in bytes.
+/// Longest text of the three files and collision assets together, in bytes.
 const MAX_TEXT: usize = 4 << 20;
 /// Longest name or list of names, in bytes.
 const MAX_NAMES: usize = 1 << 16;
@@ -71,34 +72,43 @@ fn optional(instance: i32) -> Option<usize> {
     usize::try_from(instance).ok()
 }
 
-/// `LoadSimData`, `LoadSolverData`, `LoadModelData` and `CreateSystem` of `simulation NUL solver NUL model`; a file with
-/// an empty text is not loaded. Returns 0; a refusal keeps the parser of before.
+/// `LoadSimData`, `LoadSolverData`, `LoadModelData` and `CreateSystem` of `simulation NUL solver NUL model`
+/// followed by optional NUL-separated asset names and contents. Empty YAML files are skipped.
 #[no_mangle]
 pub extern "C" fn mbs_parser_load(compiled_quirks: bool) -> isize {
-    let load = || {
-        let texts = texts::<3>(MAX_TEXT).ok_or("the input is not text or too long")?;
-        let [simulation, solver, model] = texts;
+    let load = INPUT.with_borrow(|input| {
+        if input.len() > MAX_TEXT {
+            return Err("the input is too long".to_owned());
+        }
+        let mut fields = std::str::from_utf8(input)
+            .map_err(|e| e.to_string())?
+            .split('\0');
+        let simulation = fields.next().ok_or("missing simulation field")?;
+        let solver = fields.next().ok_or("missing solver field")?;
+        let model = fields.next().ok_or("missing model field")?;
+        let assets = read_parts(fields).ok_or("bad collision catalog")?;
         let mut d = MbsDescription::default();
         let error = |e: crate::mbs_yaml::YamlError| e.to_string();
         if !simulation.is_empty() {
-            d.read_settings("simulation", &simulation).map_err(error)?;
+            d.read_settings("simulation", simulation).map_err(error)?;
         }
         if !solver.is_empty() {
-            d.read_solver("solver", &solver).map_err(error)?;
+            d.read_solver("solver", solver).map_err(error)?;
         }
         if !model.is_empty() {
             // The names of visual meshes stay names: no file is read.
-            d.read_model("model", &model, "", &|_| true)
+            d.read_model("model", model, ".", &|_| true)
                 .map_err(error)?;
         }
-        let model = Model::new(d, compiled_quirks).map_err(|e| e.to_string())?;
+        let model =
+            Model::new_with_assets(d, compiled_quirks, &assets).map_err(|e| e.to_string())?;
         LOADED.set(Some(Loaded {
             model,
             controllers: Vec::new(),
         }));
         Ok(0)
-    };
-    answer(load())
+    });
+    answer(load)
 }
 
 /// The number buffer: `HasModelData`, `HasSolverData`, `GetNumInstances`, the instances in the system, whether the system
