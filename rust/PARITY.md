@@ -177,6 +177,22 @@ C++ reference tests. The generated inventory is the current count.
 
 ### Follow-up comparisons
 
+- [M113 idler contact sensitivity](https://github.com/danielsimonjr/chrono-rs/issues/621)
+  remains open. The [test-only Rust query](src/geometry/box_cylinder_test.rs)
+  compares the [C++ diagnostic](../src/tests/rust/box-cylinder-face.sh) in both
+  shape orders at 50 poses. Run `bash src/tests/rust/box-cylinder-face.sh BUILD rust/tests/diagnostics`
+  with a shared single-precision Bullet build, then
+  `cargo test --lib m113_idler_face_support_and_edge_fallback`. Add `--stock`
+  to the generator for an unmodified GJK comparison. Of 100 queries, 88
+  project inside a box face and 12 fall back to GJK at an edge.
+  The paired MPI check (`bash src/tests/rust/vehicle-cosim-tracked-steps.sh BUILD OUT --box-cylinder`)
+  requires ELF symbol interposition. It keeps the first step unchanged.
+  At the next step, rotating only idler 89 by 3.67e-13 rad changes the original
+  contact force by 238.88 N. The trial face calculation gives the same depth
+  and force to within 1e-5 N and 26 third-step contacts for both poses,
+  compared with 34 and 33 in the original. The changed contact set affects
+  the subsequent trajectory. This diagnostic leaves production C++, Rust,
+  Wasm and the existing replay tolerances unchanged.
 - The [shared thermal comparison](tests/field_thermal_shared.rs) exercises
   consistent and lumped storage at the same material values and geometry.
   The coupled field applies Newton corrections to both fields. The mesh
