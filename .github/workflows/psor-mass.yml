@@ -109,21 +109,23 @@ jobs:
           bash src/tests/rust/mbs-yaml-integrators.sh "$RUNNER_TEMP/cpp" "$RUNNER_TEMP/actual"
           python3 - "$RUNNER_TEMP/actual" <<'PYTHON'
           import csv, math, pathlib, sys
-          def compare(fixture, count, bounds):
+          def compare(fixture, bounds):
               def read(path):
                   with open(path / fixture) as stream:
                       rows = [[float(x) for x in row] for row in csv.reader(stream)]
-                  assert len(rows) == count, (fixture, len(rows))
                   assert all(len(row) == len(bounds) for row in rows), fixture
                   return rows
               expected = read(pathlib.Path('rust/tests'))
               actual = read(pathlib.Path(sys.argv[1]))
+              # The generator checks the exact row count for each table.
+              # Require the checked-in fixture to cover every generated row.
+              assert actual and len(expected) == len(actual), (fixture, len(expected), len(actual))
               for i, (want, got) in enumerate(zip(expected, actual)):
                   for j, (x, y, eps) in enumerate(zip(want, got, bounds)):
                       assert math.isfinite(y) and abs(x-y) <= eps, (fixture, i, j, x, y, eps)
           # Independent bounds on pose, velocity, gap and multiplier from the native replay.
           body = [2e-12] * 7 + [2e-9] * 6
           bounds = [0] * 9 + body * 2 + [0] + [3e-13] * 6 + [2e-6] * 6
-          compare('mbs-yaml-integrators.csv', 2280, bounds)
-          compare('mbs-yaml-joint-wrenches.csv', 288, [0] * 5 + [2e-6] * 12)
+          compare('mbs-yaml-integrators.csv', bounds)
+          compare('mbs-yaml-joint-wrenches.csv', [0] * 5 + [2e-6] * 12)
           PYTHON
