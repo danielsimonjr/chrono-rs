@@ -212,33 +212,10 @@ void ChVehicleCosimTerrainNodeSCM::Construct() {
     }
 
     // Add all rigid obstacles
-    for (auto& b : m_obstacles) {
-        auto mat = b.m_contact_mat.CreateMaterial(m_system->GetContactMethod());
-        auto trimesh = ChTriangleMeshConnected::CreateFromWavefrontFile(GetChronoDataFile(b.m_mesh_filename), true, true);
-        double mass;
-        ChVector3d barycenter;
-        ChMatrix33<> inertia;
-        trimesh->ComputeMassProperties(true, mass, barycenter, inertia);
-
-        auto body = chrono_types::make_shared<ChBody>();
-        body->SetPos(b.m_init_pos);
-        body->SetRot(b.m_init_rot);
-        body->SetMass(mass * b.m_density);
-        body->SetInertia(inertia * b.m_density);
-        body->SetFixed(false);
-
-        body->EnableCollision(true);
-        auto ct_shape = chrono_types::make_shared<ChCollisionShapeTriangleMesh>(mat, trimesh, false, false, m_radius_p);
-        body->AddCollisionShape(ct_shape);
-        body->GetCollisionModel()->SetFamily(2);
-
-        auto trimesh_shape = chrono_types::make_shared<ChVisualShapeTriangleMesh>();
-        trimesh_shape->SetMesh(trimesh);
-        body->AddVisualShape(trimesh_shape, ChFrame<>());
-
-        // Add corresponding active domains to SCM terrain
-        m_terrain->AddActiveDomain(body, b.m_oobb_center, b.m_oobb_dims);
-
+    for (const auto& b : m_obstacles) {
+        auto mesh = ChTriangleMeshConnected::CreateFromWavefrontFile(GetChronoDataFile(b.m_mesh_filename), true, true);
+        auto [body, mesh_to_body] = CreateObstacleBody(b, mesh, m_system->GetContactMethod(), m_radius_p);
+        m_terrain->AddActiveDomain(body, mesh_to_body.TransformPointLocalToParent(b.m_oobb_center), b.m_oobb_dims);
         m_system->AddBody(body);
     }
 

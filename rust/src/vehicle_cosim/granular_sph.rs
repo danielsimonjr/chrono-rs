@@ -25,7 +25,7 @@
 //! in the faces, as the SCM node does. Obstacles do not touch mesh objects.
 
 use super::chrono_terrain::{
-    patch_size, read_spec, ChronoTerrainType, RigidObstacle, MAX_OBSTACLES,
+    patch_size, read_spec, ChronoTerrainType, ObstacleFrame, RigidObstacle, MAX_OBSTACLES,
 };
 use super::nodes::{heavy_substeps, Terrain, TerrainSetup};
 use super::rigid_terrain::proxy_body;
@@ -41,7 +41,7 @@ use crate::driver::{istream_double, istream_rows};
 use crate::fea::contact::surface::{ContactSurface, SurfaceKind};
 use crate::fea::contact::{ContactNode, NodeKind};
 use crate::fsi::{FsiSystem, NodeState};
-use crate::math::{Frame, Vec3};
+use crate::math::{Frame, Quat, Vec3};
 use crate::physics::{Body, MeshContactMode, Smc, System};
 use crate::sph::boundary::{Method, Problem as Physics};
 use crate::sph::crm::{Rheology, Viscosity};
@@ -86,7 +86,7 @@ struct Running {
     fsi: FsiSystem<Fluid>,
     /// Bodies in the system; their FSI bodies are the obstacles, then the
     /// proxies.
-    obstacles: Vec<usize>,
+    obstacles: Vec<ObstacleFrame>,
     proxies: Vec<usize>,
     /// The mesh objects with the first of their nodes in the node table.
     surfaces: Vec<(usize, Surface)>,
@@ -262,7 +262,7 @@ impl GranularSphTerrain {
         if self.running.is_some() || self.obstacles.len() >= MAX_OBSTACLES {
             return Err(CosimError::Phase("no more terrain obstacles"));
         }
-        obstacle.body(THICKNESS)?;
+        obstacle.body(THICKNESS, self.compiled_quirks)?;
         self.obstacles.push(obstacle);
         Ok(())
     }
@@ -486,20 +486,27 @@ impl GranularSphTerrain {
         let mut coupled = Vec::new();
         let mut obstacles = Vec::with_capacity(self.obstacles.len());
         for (k, o) in self.obstacles.iter().enumerate() {
-            let mut body = o.body(THICKNESS)?;
+            let (mut body, center) = o.body(THICKNESS, self.compiled_quirks)?;
             if self.compiled_quirks {
                 body.mask = 0;
             }
+            // The embedded-particle fill starts at the COM. Sample boundary
+            // markers on the same centered vertices used for collision.
+            let mesh = BodyMesh::new(
+                o.mesh.vertices(),
+                o.mesh.faces(),
+                center,
+                1.,
+                Frame::new(-center, Quat::IDENTITY),
+            );
             let id = sys.add_body(body);
-            let (vertices, faces) = (o.mesh.vertices(), o.mesh.faces());
-            let mesh = BodyMesh::new(vertices, faces, Vec3::ZERO, 1., Frame::IDENTITY);
             problem.add_body_mesh(k, mesh.ok_or_else(bad)?);
             coupled.push(RigidBody {
                 id,
                 shapes: Vec::new(),
                 check_embedded: true,
             });
-            obstacles.push(id);
+            obstacles.push(ObstacleFrame { id, center });
         }
         let by_mesh = setup.interface == Some(InterfaceType::Mesh);
         let (mut proxies, mut surfaces) = (Vec::new(), Vec::new());

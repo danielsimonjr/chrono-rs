@@ -19,10 +19,14 @@
 //
 // =============================================================================
 
-#include <fstream>
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
 
+#include "chrono/assets/ChVisualShapeTriangleMesh.h"
+#include "chrono/collision/ChCollisionShapeTriangleMesh.h"
 #include "chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeChrono.h"
 
 #include "chrono_thirdparty/rapidjson/filereadstream.h"
@@ -136,6 +140,55 @@ ChVehicleCosimTerrainNodeChrono::ChVehicleCosimTerrainNodeChrono(Type type, doub
 
 void ChVehicleCosimTerrainNodeChrono::AddRigidObstacle(const RigidObstacle& obstacle) {
     m_obstacles.push_back(obstacle);
+}
+
+std::pair<std::shared_ptr<ChBody>, ChFramed> ChVehicleCosimTerrainNodeChrono::CreateObstacleBody(
+    const RigidObstacle& obstacle,
+    std::shared_ptr<ChTriangleMeshConnected> mesh,
+    ChContactMethod method,
+    double radius,
+    utils::ChBodyGeometry* fsi_geometry) {
+    if (!mesh)
+        throw std::runtime_error("Cannot load obstacle mesh " + obstacle.m_mesh_filename);
+
+    double volume;
+    ChVector3d centroid;
+    ChMatrix33d inertia;
+    mesh->ComputeMassProperties(true, volume, centroid, inertia);
+
+    // Keep the OBJ axes and move only the body origin to the center of mass.
+    const ChFramed mesh_to_body(-centroid, QUNIT);
+    auto body = chrono_types::make_shared<ChBody>();
+    body->SetPos(obstacle.m_init_pos + obstacle.m_init_rot.Rotate(centroid));
+    body->SetRot(obstacle.m_init_rot);
+    body->SetMass(volume * obstacle.m_density);
+    body->SetInertia(inertia * obstacle.m_density);
+    body->EnableCollision(true);
+
+    // Bullet injects connected triangles with an identity shape frame. Use COM-local vertices
+    // for collision and BCE sampling, preserving the original OBJ coordinates for rendering.
+    auto collision_mesh = mesh;
+    if (centroid != VNULL) {
+        collision_mesh = chrono_types::make_shared<ChTriangleMeshConnected>(*mesh);
+        for (auto& vertex : collision_mesh->GetCoordsVertices())
+            vertex -= centroid;
+    }
+    auto material = obstacle.m_contact_mat.CreateMaterial(method);
+    auto shape = chrono_types::make_shared<ChCollisionShapeTriangleMesh>(material, collision_mesh, false, false, radius);
+    body->AddCollisionShape(shape);
+    body->GetCollisionModel()->SetFamily(2);
+
+    auto visual = chrono_types::make_shared<ChVisualShapeTriangleMesh>();
+    visual->SetMesh(mesh);
+    visual->SetName(std::filesystem::path(obstacle.m_mesh_filename).stem().string());
+    body->AddVisualShape(visual, mesh_to_body);
+
+    if (fsi_geometry) {
+        // Embedded-particle pruning starts at the centroid in this same local frame.
+        fsi_geometry->materials.push_back(obstacle.m_contact_mat);
+        fsi_geometry->coll_meshes.emplace_back(VNULL, QUNIT, collision_mesh, VNULL, 1.0, radius, 0);
+    }
+    return {body, mesh_to_body};
 }
 
 // -----------------------------------------------------------------------------

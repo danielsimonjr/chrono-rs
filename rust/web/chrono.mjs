@@ -40578,6 +40578,8 @@ export async function createCosimTerrain(source, spec, { kind = "RIGID", contact
     const kinds = [];
     return {
         /**
+         * On rigid, SCM, granular OMP and SPH terrain the pose locates the OBJ frame.
+         * The active box is local to that frame. Velocities use world axes and linear velocity is at the COM.
          * AddRigidObstacle: { mesh (the text of an OBJ file, at most 256 KiB for all obstacles), density (kg/m3),
          * position, rotation, box: { center, dimensions } (the active domain on SCM terrain), material: [mu, cr, Y, nu,
          * kn, gn, kt, gt], name (of the mesh in visualizationFile(), at most 256 bytes) }. At most 256 obstacles.

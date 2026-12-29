@@ -658,3 +658,30 @@ fn refused_calls_leave_the_terrain_unchanged() {
     }
     assert!(t.set_patch_files(&sph, &bce, PATH));
 }
+
+#[test]
+fn sph_obstacle_markers_and_embedded_particles_are_independent_of_obj_origin() {
+    let (_, setup) = scene(1);
+    let build = |shift: Vec3| {
+        let mut t = patch(false);
+        let mut o = obstacle();
+        let vertices = o.mesh.vertices().iter().map(|&p| p + shift).collect();
+        o.mesh.replace_vertices(vertices).unwrap();
+        o.position -= o.rotation.rotate(shift);
+        o.box_center += shift;
+        t.add_obstacle(o.clone()).unwrap();
+        t.on_initialize(&setup).unwrap();
+        assert!((t.obstacle(0).unwrap().pos - o.position).norm() < 1e-12);
+        let b = t.system().unwrap().body(0).unwrap();
+        assert!((b.position - obstacle().position).norm() < 1e-12);
+        let fluid = t.fluid().unwrap();
+        assert!(fluid.num_body_markers(0).unwrap() > 0);
+        fluid.state().position.clone()
+    };
+    let centered = build(Vec3::ZERO);
+    let shifted = build(Vec3::X);
+    assert_eq!(centered.len(), shifted.len());
+    for (a, b) in centered.into_iter().zip(shifted) {
+        assert!((a - b).norm() < 1e-12);
+    }
+}

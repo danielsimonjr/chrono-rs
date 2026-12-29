@@ -18,7 +18,7 @@
 #   V,scene,exchange,object,vertex positions...,vertex velocities...       state of a mesh proxy
 #   N,scene,exchange,object,vertex index,force,...                         its loaded vertices by index
 #   C,scene,exchange,GetNumContacts after OnAdvance
-#   O,scene,exchange,obstacle,position,rotation,velocity,angular velocity  after OnAdvance, exchange -1 after Settle
+#   O,scene,exchange,obstacle,OBJ origin,rotation,COM velocity,angular velocity  after OnAdvance, exchange -1 after Settle
 #   W,scene,identifier of the first particle,hex   the file of OutputVisualizationData after the last exchange
 #   L,scene,hex   the file of WriteCheckpoint after the last exchange
 #   B,0,v1,v2,v3,p,coordinates   CalcBarycentricCoords
@@ -111,7 +111,10 @@ void loose(const Case& c, int exchange) {
     for (auto& b : c.node->GetSystem()->GetBodies())
         if (b->GetName() == "obstacle") {
             std::printf("O,%d,%d,%d", c.scene, exchange, j++);
-            print(b->GetPos()), print(b->GetRot()), print(b->GetPosDt()), print(b->GetAngVelParent());
+            // RigidObstacle specifies the OBJ pose. Keep reporting that pose after the
+            // body origin moves to its centroid, and retain the COM velocity columns.
+            auto obj = b->GetFrameRefToAbs() * b->GetVisualModel()->GetShapeFrame(0);
+            print(obj.GetPos()), print(obj.GetRot()), print(b->GetPosDt()), print(b->GetAngVelParent());
             std::printf("\n");
         }
 }

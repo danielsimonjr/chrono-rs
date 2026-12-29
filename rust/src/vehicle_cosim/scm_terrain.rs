@@ -15,7 +15,9 @@
 //! Obstacles touch the proxy bodies with SMC contact; they do not touch the
 //! mesh surfaces. Units are SI.
 
-use super::chrono_terrain::{typed_spec, ChronoTerrainType, RigidObstacle, MAX_OBSTACLES};
+use super::chrono_terrain::{
+    typed_spec, ChronoTerrainType, ObstacleFrame, RigidObstacle, MAX_OBSTACLES,
+};
 use super::nodes::{substeps, Terrain, TerrainSetup};
 use super::rigid_terrain::proxy_body;
 use super::{
@@ -57,7 +59,7 @@ pub struct ScmTerrain {
     checkpoint: Option<Vec<NodeLevel>>,
     system: Option<System>,
     grid: Option<Grid>,
-    obstacle_bodies: Vec<usize>,
+    obstacle_bodies: Vec<ObstacleFrame>,
     proxies: Vec<usize>,
     // The vertex of each entry of a mesh state, for each mesh object.
     surfaces: Vec<Surface>,
@@ -182,7 +184,7 @@ impl ScmTerrain {
         if self.system.is_some() || self.obstacles.len() >= MAX_OBSTACLES {
             return Err(CosimError::Phase("no more terrain obstacles"));
         }
-        obstacle.body(self.proxy_radius)?;
+        obstacle.body(self.proxy_radius, self.compiled_quirks)?;
         self.obstacles.push(obstacle);
         Ok(())
     }
@@ -417,18 +419,18 @@ impl Terrain for ScmTerrain {
         }
         let mut obstacle_bodies = Vec::with_capacity(self.obstacles.len());
         for o in &self.obstacles {
-            let body = o.body(self.proxy_radius)?;
+            let (body, center) = o.body(self.proxy_radius, self.compiled_quirks)?;
             let id = sys.add_body(body);
             grid.add_body(id, None, None).ok_or_else(limits)?;
             let boxed = ActiveDomain {
                 body: id,
-                center: o.box_center,
+                center: o.box_center - center,
                 dimensions: o.box_dimensions,
             };
             if (!mesh || self.compiled_quirks) && !grid.add_active_domain(boxed) {
                 return Err(limits());
             }
-            obstacle_bodies.push(id);
+            obstacle_bodies.push(ObstacleFrame { id, center });
         }
         if setup.locations.is_empty() {
             return Err(CosimError::Invalid("SCM terrain needs a proxy"));

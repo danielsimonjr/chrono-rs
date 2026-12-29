@@ -7,14 +7,21 @@ import { readFileSync } from "node:fs";
 import { createCosimTerrain, createSynLanes } from "../web/chrono.mjs";
 
 const wasm = readFileSync(process.argv[2]);
-const table = readFileSync(new URL("vehicle-cosim-granular-nodes.csv", import.meta.url), "utf8").trim().split("\n");
+
 const DT = 1e-3, MIB = 1 << 20;
 // Declared in vehicle_cosim_granular_nodes.rs.
 const LOAD_TOL = 1e-12, STATE_TOL = 1e-12;
 
-const fields = (kind, scene) => table.filter(l => l.startsWith(`${kind},${scene},`)).map(l => l.split(",").slice(2));
-const rows = (kind, scene) => fields(kind, scene).map(r => r.map(Number));
-const text = (kind, scene, k = 0) => Buffer.from(fields(kind, scene)[k][0], "hex").toString("utf8");
+function fixture(name) {
+    const table = readFileSync(new URL(name, import.meta.url), "utf8").trim().split("\n");
+    const fields = (kind, scene) => table.filter(l => l.startsWith(`${kind},${scene},`)).map(l => l.split(",").slice(2));
+    const rows = (kind, scene) => fields(kind, scene).map(r => r.map(Number));
+    const text = (kind, scene, k = 0) => Buffer.from(fields(kind, scene)[k][0], "hex").toString("utf8");
+    return { rows, text };
+}
+const current = fixture("vehicle-cosim-granular-nodes.csv");
+const legacy = fixture("vehicle-cosim-granular-nodes-legacy.txt");
+const { rows, text } = current;
 const norm = v => Math.sqrt(v.reduce((s, x) => s + x * x, 0));
 const diff = (a, b) => norm(a.map((x, i) => x - b[i]));
 const chunks = (v, n) => Array.from({ length: v.length / n }, (_, k) => v.slice(n * k, n * k + n));
@@ -56,6 +63,7 @@ function sameText(got, want) {
 
 const worst = { load: 0, obstacle: 0, bed: 0 };
 function replay(scene, node, [kind, objects], obstacles, settling, quirks = true) {
+    const { rows, text } = quirks ? legacy : current;
     const measure = (key, e, bound) => {
         assert.ok(e < bound, `scene ${scene}: ${key} ${e}`);
         worst[key] = Math.max(worst[key], e);

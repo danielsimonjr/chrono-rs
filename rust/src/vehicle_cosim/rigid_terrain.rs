@@ -18,7 +18,7 @@
 //! whatever its solver holds after the last iteration. Units are SI.
 
 use super::chrono_terrain::{
-    typed_spec, ChronoTerrainType, RigidObstacle, MAX_OBSTACLES, TAG_OBSTACLES,
+    typed_spec, ChronoTerrainType, ObstacleFrame, RigidObstacle, MAX_OBSTACLES, TAG_OBSTACLES,
 };
 use super::nodes::{substeps, Terrain, TerrainSetup};
 use super::{BodyState, CosimError, InterfaceType, MeshContact, MeshState, TerrainForce, GRAVITY};
@@ -106,7 +106,7 @@ pub struct RigidTerrain {
     pub compiled_quirks: bool,
     obstacles: Vec<RigidObstacle>,
     system: Option<System>,
-    obstacle_bodies: Vec<usize>,
+    obstacle_bodies: Vec<ObstacleFrame>,
     // First proxy of each object, and the end of the last: with the MESH
     // interface an object has one proxy for each vertex.
     first: Vec<usize>,
@@ -281,7 +281,7 @@ impl RigidTerrain {
         if self.system.is_some() || self.obstacles.len() >= MAX_OBSTACLES {
             return Err(CosimError::Phase("no more terrain obstacles"));
         }
-        obstacle.body(self.proxy_radius)?;
+        obstacle.body(self.proxy_radius, self.compiled_quirks)?;
         self.obstacles.push(obstacle);
         Ok(())
     }
@@ -368,7 +368,7 @@ impl RigidTerrain {
             }],
         }];
         for (o, &body) in self.obstacles.iter().zip(&self.obstacle_bodies) {
-            let id = id.checked_add(i32::try_from(body - container).ok()?)?;
+            let id = id.checked_add(i32::try_from(body.id - container).ok()?)?;
             bodies.push(o.asset(id, &RigidObstacle::state(sys, body)?));
         }
         write_visualization_assets(&bodies, &[], |_| true, true, ",")
@@ -629,7 +629,11 @@ impl Terrain for RigidTerrain {
         }
         let mut obstacle_bodies = Vec::with_capacity(self.obstacles.len());
         for o in &self.obstacles {
-            obstacle_bodies.push(sys.add_body(o.body(self.proxy_radius)?));
+            let (body, center) = o.body(self.proxy_radius, self.compiled_quirks)?;
+            obstacle_bodies.push(ObstacleFrame {
+                id: sys.add_body(body),
+                center,
+            });
         }
         self.states = proxies
             .iter()
