@@ -215,7 +215,9 @@ void ChPitmanArmShafts::Construct(std::shared_ptr<ChChassis> chassis,
     // Rigidly attach shaftA to the arm body
     m_shaft_arm = chrono_types::make_shared<ChShaftBodyRotation>();
     m_shaft_arm->SetName(m_name + "_shaftA_to_arm");
-    m_shaft_arm->Initialize(m_shaft_A, m_arm, dirs[REV_AXIS]);
+    // ChShaftBodyRotation takes a body-local axis. The arm starts aligned
+    // with the steering frame, whereas dirs[REV_AXIS] is in world axes.
+    m_shaft_arm->Initialize(m_shaft_A, m_arm, getDirection(REV_AXIS));
     sys->Add(m_shaft_arm);
 
     // Rigidly attach shaftC to the chassis body

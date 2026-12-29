@@ -13,6 +13,7 @@
 # first Synchronize): variant, step, time [s], chassis reference position xyz [m], rotation e0..e3, GetSpeed [m/s],
 # spindle angular speeds FL FR RL RR [rad/s], gear, engine motor speed [rad/s], vehicle mass [kg] (GetMass after
 # the wrapper recomputed the inertia properties), tire mass [kg] of the front left tire.
+# OUT/column-legacy.csv reproduces the pre-#648 shaft axis.
 # OUT/column.csv: HMMWV_Full with fixed chassis, no ground contact, 2000 iterations. Columns are the
 # rigid flag, step, motor command (rad), shaft angles (rad) and speeds (rad/s) in C, C1, A1, A order.
 set -euo pipefail
@@ -29,6 +30,7 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include "pitman-column.h"
 #include "chrono/solver/ChIterativeSolver.h"
 #include "chrono_vehicle/ChVehicleDataPath.h"
 #include "chrono_vehicle/wheeled_vehicle/steering/ChPitmanArmShafts.h"
@@ -82,7 +84,7 @@ static void run(int variant) {
     }
 }
 
-static void columns() {
+static void columns(bool legacy) {
     for (bool rigid : {false, true}) {
         hmmwv::HMMWV_Full model;
         model.SetContactMethod(ChContactMethod::NSC);
@@ -94,6 +96,7 @@ static void columns() {
         model.Initialize();
         auto sys = model.GetSystem();
         sys->GetSolver()->AsIterative()->SetMaxIterations(2000);
+        CheckPitmanColumn(*sys, legacy);
         auto& s = *std::static_pointer_cast<ChPitmanArmShafts>(model.GetVehicle().GetSteering(0));
         RigidTerrain terrain(sys);
         terrain.Initialize();
@@ -122,7 +125,7 @@ static void columns() {
 int main(int argc, char** argv) {
     SetVehicleDataPath(std::string(argv[1]) + "/data/vehicle/");
     if (argc > 2) {
-        columns();
+        columns(std::string(argv[2]) == "legacy");
         return 0;
     }
     run<hmmwv::HMMWV_Full>(0);
@@ -136,8 +139,9 @@ sources=()
 for f in "$models"/hmmwv/*.cpp "$models"/hmmwv/*/*.cpp; do
     sources+=("$f")
 done
-"${CXX:-$compiler}" -std=c++17 -O1 -DNDEBUG -DCH_API_COMPILE_MODELS -I"$root/src" \
+"${CXX:-$compiler}" -std=c++17 -O1 -DNDEBUG -DCH_API_COMPILE_MODELS -I"$root/src" -I"$root/src/tests/rust" \
     -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$tmp/main.cpp" "${sources[@]}" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/run"
 "$tmp/run" "$root" | grep -v -e '^Loaded' > "$out/run.csv"
 "$tmp/run" "$root" columns | grep -v -e '^Loaded' > "$out/column.csv"
+"$tmp/run" "$root" legacy | grep -v -e '^Loaded' > "$out/column-legacy.csv"

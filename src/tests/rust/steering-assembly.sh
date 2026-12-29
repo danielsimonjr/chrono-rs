@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: bash steering-assembly.sh BUILD OUT [FAMILY]   (FAMILY: rack pitman rotary shafts rack-stale shafts-stale;
-# default all)
+# shafts-legacy and shafts-legacy-stale reproduce the pre-#648 shaft axis. Default all.)
 # Real chrono_vehicle steering subsystems (ChRackPinion, ChPitmanArm, ChRotaryArm read with ReadSteeringJSON, and
 # HMMWV_PitmanArmShafts, a ChPitmanArmShafts with a rigid and with a compliant column), mounted on a fixed, tilted
 # chassis at a rotated steering frame. Output: OUT/steering-FAMILY.csv. Every row starts with the case index (the position
@@ -38,6 +38,8 @@ FILES[rotary]="MAN/steering/MAN_10t_RotaryArm2.json MAN/steering/MAN_5t_RotaryAr
 # "model:NAME" is a concrete class of chrono_models (the shaft steering has no JSON template in Chrono).
 FILES[shafts]="model:hmmwv-rigid model:hmmwv-compliant"
 FILES[rack-stale]=${FILES[rack]}
+FILES[shafts-legacy]=${FILES[shafts]}
+FILES[shafts-legacy-stale]=${FILES[shafts]}
 FILES[shafts-stale]=${FILES[shafts]}
 [[ $families == all ]] && families="${!FILES[*]}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/steering-assembly.XXXXXXXX")
@@ -49,6 +51,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include <memory>
 #include <string>
 #include <vector>
+#include "pitman-column.h"
 #include "chrono/core/ChRotation.h"
 #include "chrono/physics/ChLinkLock.h"
 #include "chrono/physics/ChLinkMotorRotationAngle.h"
@@ -97,12 +100,16 @@ static void abs_frame(const ChLink& link, ChVector3d& pos, ChVector3d& z) {
 
 int main(int argc, char** argv) {
     std::cout << std::setprecision(17) << std::unitbuf;
-    const ChCoordsys<> pose(ChVector3d(0.7, -0.4, 0.3), QuatFromAngleZ(0.4) * QuatFromAngleY(-0.05) * QuatFromAngleX(0.05));
+    const std::string mode = argv[1];
+    const bool identity = mode.find("identity") != std::string::npos;
+    const bool legacy = mode.find("legacy") == 0;
+    const auto tilt = QuatFromAngleZ(0.4) * QuatFromAngleY(-0.05) * QuatFromAngleX(0.05);
+    const ChCoordsys<> pose(ChVector3d(0.7, -0.4, 0.3), identity ? QUNIT : tilt);
     const ChVector3d mount(0.9, 0.1, -0.05);
-    const ChQuaternion<> mount_rot = QuatFromAngleZ(0.2);
+    const ChQuaternion<> mount_rot = identity ? QUNIT : QuatFromAngleZ(0.2);
     const double loads[4] = {0, 400, -250, 600};
-    // argv[1] is "update" or "stale" (see the families above), argv[2] the chassis, then one file per case.
-    const bool update = std::string(argv[1]) != "stale";
+    // argv[1] is update, identity or stale with an optional legacy- prefix.
+    const bool update = mode.find("stale") == std::string::npos;
     for (int c = 3; c < argc; ++c) {
         std::cerr << "case " << c - 3 << " " << argv[c] << std::endl;
         // Systems are leaked on purpose: destroying an assembly can crash inside the library.
@@ -122,6 +129,8 @@ int main(int argc, char** argv) {
         new std::shared_ptr<ChSteering>(steering);
         new std::shared_ptr<ChChassis>(chassis);
         steering->Initialize(chassis, mount, mount_rot);
+        if (spec.find("model:hmmwv-") == 0)
+            CheckPitmanColumn(sys, legacy);
         sys.Update();
         const int id = c - 3;
         auto shafts = std::dynamic_pointer_cast<ChPitmanArmShafts>(steering);
@@ -172,6 +181,8 @@ int main(int argc, char** argv) {
                 std::vector<double> angles, speeds, violations;
                 ChVector3d arm_w;
                 shafts->GetShaftInformation(sys.GetChTime(), motor, motor_der, angles, speeds, violations, arm_w);
+                if (!legacy && std::abs(speeds.at(3) - arm_w.z()) > 1e-9)
+                    throw std::runtime_error("Pitman shaft and arm speeds disagree");
                 std::cout << ',' << 14 + violations.size() << ',' << motor << ',' << motor_der;
                 for (double a : angles) std::cout << ',' << a;
                 for (double s : speeds) std::cout << ',' << s;
@@ -204,7 +215,7 @@ int main(int argc, char** argv) {
     }
 }
 CPP
-"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" \
+"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$root/src/tests/rust" -I"$root/src/chrono/collision/bullet" -I"$build" \
     -isystem "$eigen" "$tmp/reference.cpp" "$root/src/chrono_vehicle/ChVehicle.cpp" \
     "$root/src/chrono_models/vehicle/hmmwv/steering/HMMWV_PitmanArmShafts.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/reference"
@@ -214,8 +225,16 @@ for family in $families; do
     for f in ${FILES[$family]}; do
         if [[ $f == model:* ]]; then files+=("$f"); else files+=("$data/$f"); fi
     done
+    if [[ $family == shafts ]]; then
+        # With aligned frames, the corrected and pre-#648 axes must give identical runs.
+        for mode in identity legacy-identity; do
+            "$tmp/reference" "$mode" "$data/generic/chassis/Chassis.json" "${files[@]}" > "$tmp/$mode.csv"
+        done
+        cmp "$tmp/identity.csv" "$tmp/legacy-identity.csv"
+    fi
     flag=update
     [[ $family == *-stale ]] && flag=stale
+    [[ $family == shafts-legacy* ]] && flag=legacy-$flag
     "$tmp/reference" "$flag" "$data/generic/chassis/Chassis.json" "${files[@]}" > "$out/steering-$family.csv" \
-        || echo "family $family stopped" >&2
+        || { echo "family $family stopped" >&2; exit 1; }
 done

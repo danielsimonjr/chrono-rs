@@ -30,7 +30,10 @@ families["rack-stale"] = families.rack;
 // The columns without that Update. ChShaftsMotorPosition evaluates its residual afresh; the ChLoadBodyForce on the link
 // applies the load of the previous step, which only the compliant column feels.
 families["shafts-stale"] = families.shafts;
-const tables = { rack: "steering-rack.csv", pitman: "steering-pitman.csv", rotary: "steering-rotary.csv",
+families["shafts-legacy"] = families.shafts;
+families["shafts-legacy-stale"] = families.shafts;
+const tables = { "shafts-legacy": "steering-shafts-legacy.csv", "shafts-legacy-stale": "steering-shafts-legacy-stale.csv",
+    rack: "steering-rack.csv", pitman: "steering-pitman.csv", rotary: "steering-rotary.csv",
     shafts: "steering-shafts.csv", "rack-stale": "steering-rack-stale.csv", "shafts-stale": "steering-shafts-stale.csv" };
 const adders = { rack: "addSteering", pitman: "addPitmanArm", rotary: "addRotaryArm", "rack-stale": "addSteering" };
 
@@ -91,9 +94,8 @@ async function stand(family, file) {
     // The frame of each Rust body differs from the Chrono frame by a constant rotation (principal axes of the inertia).
     const chrono = qmul(orientation, mountRotation);
     const offsets = ids.map(id => qmul(qconj(world.state(id).orientation), chrono));
-    // ChPitmanArmShafts gives ChShaftBodyRotation the hinge axis in world coordinates, but the class reads it in the axes of
-    // the body. The replay uses the axis of Chrono.
-    if (column) system.setShaftDirection(steering.coupling, qrot(offsets[1], qrot(chrono, [0, 0, 1])));
+    // Reproduce the old world-space input only for archived traces.
+    if (family.startsWith("shafts-legacy")) system.setShaftDirection(steering.coupling, qrot(offsets[1], qrot(chrono, [0, 0, 1])));
     return { system, world, steering, ids, offsets, column };
 }
 
@@ -125,6 +127,9 @@ async function replay(family, files) {
     assert.equal(table.at(-1)[0] + 1, files.length);
     for (const [index, file] of files.entries()) {
         const rows = table.filter(r => r[0] === index);
+        if (family === "shafts" || family === "shafts-stale") {
+            for (const row of rows.filter(r => r[1] === 5)) assert.ok(Math.abs(row[42] - row.at(-1)) < 1e-9);
+        }
         const s = await stand(family, file);
         context = file;
         const summary = rows.find(r => r[1] === 0);

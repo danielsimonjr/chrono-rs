@@ -799,6 +799,9 @@ models-powertrain.csv	models-powertrain		powertrain.csv
 models-reduced.csv	models-reduced		reduced.csv
 models-steering.csv	models-steering		steering.csv
 steering-rack-stale.csv	steering-assembly	rack-stale	steering-rack-stale.csv
+steering-shafts.csv	steering-assembly	shafts	steering-shafts.csv
+steering-shafts-legacy.csv	steering-assembly	shafts-legacy	steering-shafts-legacy.csv
+steering-shafts-legacy-stale.csv	steering-assembly	shafts-legacy-stale	steering-shafts-legacy-stale.csv
 steering-shafts-stale.csv	steering-assembly	shafts-stale	steering-shafts-stale.csv
 models-steering-turn.csv	models-steering-turn		turn.csv
 models-tires-deep.csv	models-tires		deep.csv
@@ -809,6 +812,7 @@ models-tires.csv	models-tires		tires.csv
 models-feda-tire-corrected.csv	models-feda-tire		sweep.csv
 models-feda-tire-pressure.csv	models-feda-tire	?	-
 models-feda-tire.csv	models-feda-tire	?	-
+models-wrapper-column-legacy.csv	models-wrapper		column-legacy.csv
 models-wrapper-column.csv	models-wrapper		column.csv
 models-wrapper.csv	models-wrapper		run.csv
 models-truck-wrappers-choices.csv	models-truck-wrappers		choices.csv

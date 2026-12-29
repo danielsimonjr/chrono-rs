@@ -5993,7 +5993,7 @@ with a rigid connection before initialization. In JS use
 `system.addVehicleModel("HMMWV_Full", { steering: "pitmanArmShafts", rigidSteeringColumn: true })`.
 The resulting vehicle exposes `steeringColumn()` with the same shaft, motor
 and linkage handles as `addPitmanColumn`. Its body actuator is null. The
-compiled quirks option reproduces the C++ arm coupling's use of the world
+compiled quirks option reproduces the pre-#648 coupling's use of the world
 hinge axis in the body's coordinates. The default uses the local axis.
 
 For a custom HMMWV chassis, pass a `BodyGeometry` to
@@ -6330,16 +6330,16 @@ The rack, the Pitman arms and the rotary arms follow Chrono to 5e-13 m, 5e-13 ra
 
 A Pitman or rotary steering follows a `ChFunctionSetpoint`: in each step the arm holds the setpoint of the step plus its rate times the step, the rate being the difference over the difference of the summed system times since the previous command (held through steps without a command), the setpoint in radians as ChPitmanArm::Synchronize gives it (maximum angle times the input), and the residual is removed at no more than 0.6 per second (`ChLinkMotorRotationAngle`). A rack follows a constant displacement, so its target is the position at the end of the step, and the correction is clamped by `set_rack_speed_limit(…, Some(0.6))`. Run the generator with `bash ref.sh src/tests/rust/steering-assembly.sh OUT [family]`.
 
-`ColumnSpec::install` (`addPitmanColumn` in the browser) replaces the motor of a Pitman arm by the shafts of ChPitmanArmShafts: a position motor turns shaft C1 against the fixed shaft C, a rigid gear or a torsion spring joins C1 to A1, a reduction gear joins A1 to A, and A turns with the arm. `hmmwv::pitman_arm_shafts` holds the numbers of HMMWV_PitmanArmShafts and mrole_PitmanArmShafts. `PitmanColumn::set_steering` (`setColumnSteering`) sets the input of the next step. The replay follows Chrono to 6e-13 m, 5e-12 rad, 4e-11 m/s and 2e-10 rad/s, and the shafts to 2e-13 rad and 8e-11 rad/s.
+`ColumnSpec::install` (`addPitmanColumn` in the browser) replaces the motor of a Pitman arm by the shafts of ChPitmanArmShafts: a position motor turns shaft C1 against the fixed shaft C, a rigid gear or a torsion spring joins C1 to A1, a reduction gear joins A1 to A, and A turns with the arm. `hmmwv::pitman_arm_shafts` holds the numbers of HMMWV_PitmanArmShafts and mrole_PitmanArmShafts. `PitmanColumn::set_steering` (`setColumnSteering`) sets the input of the next step. Across the eight steering families, the Wasm replay measured maximum errors of 4.92e-13 m in position, 3.77e-12 rad in rotation, 3.32e-10 m/s in velocity and 4.56e-10 rad/s in angular velocity. Maximum shaft errors were 3.46e-13 rad and 1.13e-10 rad/s.
 
 `Solver::Krylov(IterativeLsMethod::Minres)` and `setJointSolver("chrono-minres")` run MINRES. Select GMRES or BiCGSTAB with `Gmres` or `Bicgstab` (JS `"gmres"` or `"bicgstab"`). These methods solve the bilateral Schur complement using the sparse Jacobian and diagonal inverse mass, with a relative tolerance of 1e-12. They require linearized implicit Euler. Steps with unilateral or bounded rows, NSC contacts, coupled shafts or implicit stiffness blocks fail before committing the state. The legacy JS name `"minres"` remains an alias for `"bb"`.
 
 `pitman-solvers.sh` steps the HMMWV Pitman arm once by 10 ms with the input 0.01 and each Chrono solver; [pitman_solvers.rs](tests/pitman_solvers.rs) and [pitman_solvers.mjs](tests/pitman_solvers.mjs) replay ChSolverSparseQR and ChSolverMINRES with `"minres"` to 9.6e-13 m and 9.6e-11 m/s or rad/s (where the projection stops) and ChSolverPSOR with `"chrono-psor"` to 1.2e-16 m and 5.6e-14 m/s. The mounting rotation of the fixture is a unit quaternion: Chrono uses a rotation of another norm as it is and Rust normalizes it, which moves the step by 5e-9 m and 2.6e-6 m/s for every solver. ChSolverAPGD stalls at its first iterate in Chrono, with the same step at 50 and 1000 iterations; the Rust APGD runs on rows of another scale and sign and is not matched.
 
-Two rules of the C++ class limit its use:
+C++, Rust and Wasm use the arm-local shaft axis. The `shafts-legacy` and
+`shafts-legacy-stale` replays retain the pre-#648 world-axis behavior.
 
-- Chrono gives the coupling of shaft A the arm axis in world coordinates, but ChShaftBodyRotation reads it in the axes of the arm. The arm then turns too far when the chassis has a roll or a pitch angle. Rust uses the axes of the arm. The replay sets the axis of Chrono to compare the two.
-- Shaft C is fixed in the world, so the column holds the absolute angle of the arm. A chassis that turns about the arm axis leaves the arm behind. Rust has the same rule. Use `PitmanSpec::install` on a vehicle that turns.
+Shaft C is fixed in the world, so the column holds the absolute angle of the arm. A chassis that turns about the arm axis leaves the arm behind. Rust has the same rule. Use `PitmanSpec::install` on a vehicle that turns.
 
 ### Subsystem reports
 

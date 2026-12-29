@@ -874,7 +874,7 @@ impl VehicleModel {
             .ok_or(ModelError::Invalid)?;
         if let crate::wheeled::Steering::Column(column) = car.car.steering {
             if self.compiled_quirks {
-                // ChPitmanArmShafts passes the world hinge axis as a body-local direction.
+                // Replay the pre-#648 world hinge axis as a body-local direction.
                 let arm = w.body(column.arm).ok_or(ModelError::Invalid)?;
                 let axis = arm.orientation.rotate(Vec3::Z);
                 if !l.set_shaft_direction(column.coupling, axis, &w, &t) {

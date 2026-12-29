@@ -194,8 +194,6 @@ for (const compiledQuirks of [false, true]) {
 
 // SetRigidSteeringColumn on HMMWV_Full. Compare all four shaft states with
 // GetShaftInformation after the same six Synchronize/Advance calls as Rust.
-const columns = (await readFile(new URL("models-wrapper-column.csv", import.meta.url), "utf8"))
-    .trim().split("\n").map(line => line.split(",").map(Number));
 {
     const coupled = await createShaftCoupledSystem(module, [0, 0, -9.81]);
     const options = { tire: "tmeasy", rigidSteeringColumn: true };
@@ -204,29 +202,34 @@ const columns = (await readFile(new URL("models-wrapper-column.csv", import.meta
     assert.equal(vehicle.steeringColumn(), null);
     assert.ok(Number.isInteger(vehicle.actuator));
 }
-for (const rigid of [false, true]) {
-    const coupled = await createShaftCoupledSystem(module, [0, 0, -9.81]);
-    coupled.world.setJointSolver("chrono-bb");
-    coupled.world.setCompiledQuirks({ revoluteSphericalJacobian: true });
-    coupled.world.setBbContactSettings({ maxIterations: 2000 });
-    coupled.world.setMaxPenetrationRecoverySpeed(0.6);
-    const vehicle = coupled.addVehicleModel("HMMWV_Full", { chassisFixed: true, tire: "tmeasy",
-        steering: "pitmanArmShafts", compiledQuirks: true, position: [0, 0, 1],
-        ...(rigid ? { rigidSteeringColumn: true } : {}) });
-    assert.equal(vehicle.actuator, null);
-    const p = vehicle.steeringColumn();
-    assert.equal(p.shafts.length, 4);
-    const rows = columns.filter(r => r[0] === Number(rigid));
-    assert.equal(rows.length, 6);
-    for (const row of rows) {
-        vehicle.synchronize({ steering: row[1] * 1e-4 });
-        vehicle.advance(1e-3);
-        const command = coupled.train.drivenMotorState(p.motor).command[0];
-        assert.ok(Math.abs(command - row[2]) < 1e-14);
-        p.shafts.forEach((id, i) => {
-            const s = coupled.train.state(id);
-            assert.ok(Math.abs(s.angle - row[3 + i]) < 5e-8, `angle ${rigid} ${row[1]} ${i}`);
-            assert.ok(Math.abs(s.speed - row[7 + i]) < 5e-5, `speed ${rigid} ${row[1]} ${i}`);
-        });
+async function replayColumns(legacy, file) {
+    const columns = (await readFile(new URL(file, import.meta.url), "utf8")).trim().split("\n").map(line => line.split(",").map(Number));
+    for (const rigid of [false, true]) {
+        const coupled = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+        coupled.world.setJointSolver("chrono-bb");
+        coupled.world.setCompiledQuirks({ revoluteSphericalJacobian: true });
+        coupled.world.setBbContactSettings({ maxIterations: 2000 });
+        coupled.world.setMaxPenetrationRecoverySpeed(0.6);
+        const vehicle = coupled.addVehicleModel("HMMWV_Full", { chassisFixed: true, tire: "tmeasy",
+            steering: "pitmanArmShafts", compiledQuirks: legacy, position: [0, 0, 1],
+            ...(rigid ? { rigidSteeringColumn: true } : {}) });
+        assert.equal(vehicle.actuator, null);
+        const p = vehicle.steeringColumn();
+        assert.equal(p.shafts.length, 4);
+        const rows = columns.filter(r => r[0] === Number(rigid));
+        assert.equal(rows.length, 6);
+        for (const row of rows) {
+            vehicle.synchronize({ steering: row[1] * 1e-4 });
+            vehicle.advance(1e-3);
+            const command = coupled.train.drivenMotorState(p.motor).command[0];
+            assert.ok(Math.abs(command - row[2]) < 1e-14);
+            p.shafts.forEach((id, i) => {
+                const s = coupled.train.state(id);
+                assert.ok(Math.abs(s.angle - row[3 + i]) < 5e-8, `angle ${rigid} ${row[1]} ${i}`);
+                assert.ok(Math.abs(s.speed - row[7 + i]) < 5e-5, `speed ${rigid} ${row[1]} ${i}`);
+            });
+        }
     }
 }
+await replayColumns(false, "models-wrapper-column.csv");
+await replayColumns(true, "models-wrapper-column-legacy.csv");
