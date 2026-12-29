@@ -491,6 +491,16 @@ impl Simulation {
 
     /// Advance the entire system. Failed steps leave time and reactions unchanged.
     pub fn step(&mut self, dt: f64) -> Option<()> {
+        self.step_impl::<false>(dt)
+    }
+
+    /// Replay historical projected Jacobi motor archives with the pre-#596
+    /// reaction accumulation rule. Other solvers retain normal behavior.
+    pub fn step_legacy_pjacobi(&mut self, dt: f64) -> Option<()> {
+        self.step_impl::<true>(dt)
+    }
+
+    fn step_impl<const LEGACY_PJACOBI: bool>(&mut self, dt: f64) -> Option<()> {
         let t = self.time();
         let end = t + dt;
         if !end.is_finite() || end <= t {
@@ -525,7 +535,7 @@ impl Simulation {
             // GetMotorTorque reports the command at the outgoing clock,
             // while the velocity update uses the incoming load.
             Self::update_torques(&mut trial, &self.functions, end)?;
-            Anchor::step_all(
+            Anchor::step_all::<LEGACY_PJACOBI>(
                 &mut trial,
                 &mut bodies,
                 self.system.gravity,

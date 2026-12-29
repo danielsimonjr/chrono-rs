@@ -33773,6 +33773,11 @@ async function systemArchive(source, text, checkpoint) {
             check(Number.isFinite(dt) && dt > 0);
             return snapshot(wasm.chrono_archive_step(dt));
         },
+        // Explicit replay of pre-#596 projected Jacobi reaction histories.
+        stepLegacyPJacobi(dt) {
+            check(Number.isFinite(dt) && dt > 0);
+            return snapshot(wasm.chrono_archive_step_legacy_pjacobi(dt));
+        },
     };
 }
 

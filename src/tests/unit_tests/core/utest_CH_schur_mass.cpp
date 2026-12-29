@@ -162,6 +162,35 @@ TEST(SchurMass, IncrementSkipsDisabledLeadingRow) {
     }
 }
 
+TEST(SchurMass, JacobiWarmStartPreservesMomentum) {
+    ChVariablesGeneric a(1), b(1);
+    a.GetMass()(0) = b.GetMass()(0) = a.GetInvMass()(0) = b.GetInvMass()(0) = 1;
+    a.Force()(0) = 1;
+    b.Force()(0) = 0;
+    ChConstraintTwoGeneric row(&a, &b);
+    row.Get_Cq_a()(0) = 1;
+    row.Get_Cq_b()(0) = -1;
+    ChSystemDescriptor sys;
+    sys.BeginInsertion();
+    sys.InsertVariables(&a);
+    sys.InsertVariables(&b);
+    sys.InsertConstraint(&row);
+    sys.EndInsertion();
+    ChSolverPJacobi solver;
+    solver.SetMaxIterations(3);
+    solver.SetOmega(1.);
+    solver.SetTolerance(1e-10);
+    row.SetLagrangeMultiplier(.25);
+    for (bool warm : {false, true, true}) {
+        solver.EnableWarmStart(warm);
+        EXPECT_DOUBLE_EQ(solver.Solve(sys), 0.);
+        EXPECT_EQ(solver.GetIterations(), warm ? 1 : 2);
+        EXPECT_DOUBLE_EQ(row.GetLagrangeMultiplier(), -.5);
+        EXPECT_DOUBLE_EQ(a.State()(0), .5);
+        EXPECT_DOUBLE_EQ(b.State()(0), .5);
+    }
+}
+
 TEST(SchurMass, JacobiReadsBothRowsBeforeIncrementing) {
     Coupled c(false);
     ChSolverPJacobi solver;
@@ -171,10 +200,9 @@ TEST(SchurMass, JacobiReadsBothRowsBeforeIncrementing) {
         for (bool warm : {false, true}) {
             c.prepare(factor);
             solver.EnableWarmStart(warm);
-            // PJacobi uses the initial multipliers in the compliance term only.
             Eigen::Vector2d old = warm ? c.multipliers() : Eigen::Vector2d::Zero();
-            Eigen::Vector2d delta = .4 * (c.rhs - c.cfm.cwiseProduct(old)).cwiseQuotient(c.schur.diagonal());
-            Eigen::Vector2d expected = c.free + c.inv * c.jacobian.transpose() * delta / factor;
+            Eigen::Vector2d delta = .4 * (c.rhs - c.schur * old).cwiseQuotient(c.schur.diagonal());
+            Eigen::Vector2d expected = c.free + c.inv * c.jacobian.transpose() * (old + delta) / factor;
             solver.Solve(c.sys);
             EXPECT_LT((c.state() - expected).norm(), 1e-13);
             EXPECT_LT((c.multipliers() - old - delta).norm(), 1e-13);

@@ -162,10 +162,10 @@ assert len(rows) == 18
 peak = 0.
 for row in rows:
     budget, omega, sharp, warm, tol, *actual = map(float, row)
-    # Chrono retains seeded multipliers but initializes the primal state
-    # from mass-inverted forces only. It applies only the multiplier deltas.
-    q = [-2., .5, 1.]
+    # Initial velocity includes the entire impulse of the warm seed.
     lam = [-.25, .125, .5] if warm else [0.] * 3
+    x,y,z = lam
+    q = [-2.+x+y, .5+.5*(-x+z), 1.-.25*(y+z)]
     for n in range(1, int(budget)+1):
         residual = [q[0]-q[1]+.25+.125*lam[0], q[0]-q[2]+2.5+.25*lam[1],
                     q[1]-q[2]-.75+.125*lam[2]]
@@ -190,8 +190,8 @@ assert len(rows) == 32
 peak = 0.
 for row in rows:
     budget, omega, sharp, warm, tol, bias0, bias1, seed, *actual = map(float, row)
-    q = [0.] * 3
-    lam = [0., seed]
+    lam = [0., seed if warm else 0.]
+    q = [lam[1], 0., -.25*lam[1]]
     for n in range(1, int(budget)+1):
         residual = [q[0]-q[1]+bias0+.125*lam[0], q[0]-q[2]+bias1+.25*lam[1]]
         violation = 0.

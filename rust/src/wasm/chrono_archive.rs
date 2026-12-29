@@ -407,7 +407,7 @@ impl Loaded {
 
 // Reserve the entire state before advancing time. Body rows are XYZ, WXYZ,
 // world linear velocity, world angular velocity. Motor torques follow.
-fn state(loaded: &mut Loaded, dt: Option<f64>, data: &mut Vec<f64>) -> Option<usize> {
+fn state(loaded: &mut Loaded, dt: Option<(f64, bool)>, data: &mut Vec<f64>) -> Option<usize> {
     let n = loaded.archive.body_ids().len();
     let m = loaded.archive.motor_count();
     let size = 1usize.checked_add(n.checked_mul(13)?)?.checked_add(m)?;
@@ -417,8 +417,12 @@ fn state(loaded: &mut Loaded, dt: Option<f64>, data: &mut Vec<f64>) -> Option<us
     if sim.bodies().len() != n {
         return None;
     }
-    if let Some(dt) = dt {
-        sim.step(dt)?;
+    if let Some((dt, legacy_pjacobi)) = dt {
+        if legacy_pjacobi {
+            sim.step_legacy_pjacobi(dt)?;
+        } else {
+            sim.step(dt)?;
+        }
     }
     data.push(sim.time());
     for body in sim.bodies() {
@@ -436,7 +440,7 @@ fn state(loaded: &mut Loaded, dt: Option<f64>, data: &mut Vec<f64>) -> Option<us
     Some(size)
 }
 
-fn run(dt: Option<f64>) -> usize {
+fn run(dt: Option<(f64, bool)>) -> usize {
     LOADED
         .with_borrow_mut(|slot| DATA.with_borrow_mut(|data| state(slot.as_mut()?, dt, data)))
         .unwrap_or(0)
@@ -450,7 +454,16 @@ pub extern "C" fn chrono_archive_state() -> usize {
 #[no_mangle]
 pub extern "C" fn chrono_archive_step(dt: f64) -> usize {
     if dt.is_finite() && dt > 0. {
-        run(Some(dt))
+        run(Some((dt, false)))
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn chrono_archive_step_legacy_pjacobi(dt: f64) -> usize {
+    if dt.is_finite() && dt > 0. {
+        run(Some((dt, true)))
     } else {
         0
     }
