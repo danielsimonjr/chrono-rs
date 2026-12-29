@@ -227,9 +227,10 @@ C++ reference tests. The generated inventory is the current count.
   contact methods. The [binding replay](tests/mbs-yaml-binding.csv) covers
   NSC cylinders in two-body models, reversed declarations and one-iteration
   solver runs. The [multi-body replay](tests/mbs-yaml-proxies.csv) covers
-  NSC proxy registration across the first two libstdc++ rehashes. Populate
-  still rejects some implicit combinations including HHT speed motors,
-  polynomial torque motors and bushings (#582).
+  NSC proxy registration across the first two libstdc++ rehashes. One
+  remaining gap is the revolute speed motor with HHT and SPARSE_LU.
+  The C++ parser accepts this model. Both ports reject it during
+  population (see [#582](https://github.com/danielsimonjr/chrono-rs/issues/582)).
 - [The tire exchange workflow](https://github.com/danielsimonjr/chrono-rs/pull/441)
   checks the empty joint block in component files and sends five Wasm
   checkpoints through a separate C++ build. All five cases passed at
