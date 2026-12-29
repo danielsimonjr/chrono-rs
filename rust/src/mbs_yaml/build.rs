@@ -704,11 +704,12 @@ impl Builder<'_> {
         if geometry
             .create_collision_shapes(&mut model, Frame::IDENTITY, 0, method)
             .is_none()
-            || !body.set_collision_model(&model)
+            || !body.set_collision_model_with_materials(&model)
         {
-            return refuse(Part::Contact, name, "invalid shapes or mixed materials");
+            return refuse(Part::Contact, name, "invalid contact shapes");
         }
-        // The collision model rejects a list with differing materials.
+        // Detected contacts use the material of the selected child. Keep the first
+        // material on the body for contacts without a shape identifier.
         let material = g
             .coll_spheres
             .first()

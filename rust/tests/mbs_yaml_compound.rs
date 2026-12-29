@@ -13,9 +13,12 @@ fn build(case: usize) -> Model {
     let mut groups = PROBES.split("# probe\n");
     let mut model = format!("{BLOCK}{}", groups.next().unwrap());
     for (index, shape) in groups.enumerate() {
-        if case == 3 || case == index {
+        if case >= 3 || case == index {
             model.push_str(shape);
         }
+    }
+    if case == 4 {
+        model = model.replacen("material: steel", "material: rubber", 1);
     }
     let files = BTreeMap::from([("model.yaml", model.as_str()), ("solver.yaml", SOLVER)]);
     Model::parse(SCENE, &files).unwrap()
@@ -24,7 +27,7 @@ fn build(case: usize) -> Model {
 #[test]
 fn compound_contacts_follow_the_compiled_parser() {
     let mut rows = REFERENCE.lines();
-    for case in 0..4 {
+    for case in 0..5 {
         let mut model = build(case);
         assert_eq!(model.system().smc().unwrap().effective_radius, Some(0.2));
         let bodies = model.system().bodies();
@@ -32,7 +35,7 @@ fn compound_contacts_follow_the_compiled_parser() {
         assert_eq!(bodies[0].collision_shape_count(), 3);
         assert_eq!(
             bodies[1].collision_shape_count(),
-            if case == 3 { 3 } else { 1 }
+            if case >= 3 { 3 } else { 1 }
         );
         for step in 0..=100 {
             if step != 0 {

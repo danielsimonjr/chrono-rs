@@ -55,7 +55,7 @@ impl VehicleModel {
         body.material.friction = Some(friction.sliding_friction.into());
         body.material.restitution = Some(friction.restitution.into());
         body.collide = true;
-        body.set_vehicle_collision_model(&model)
+        body.set_collision_model_with_materials(&model)
             .then_some(())
             .ok_or(ModelError::Invalid)
     }

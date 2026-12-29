@@ -13,6 +13,9 @@ model:
             coefficient_of_friction: 0.5
           - name: rubber
             coefficient_of_friction: 0.9
+            physical_properties:
+              Young_modulus: 10000000
+              Poisson_ratio: 0.3
         shapes:
           - type: box
             material: steel
