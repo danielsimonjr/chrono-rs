@@ -31,7 +31,9 @@ namespace citybus {
 // Static variables
 // -----------------------------------------------------------------------------
 const double CityBus_Chassis::m_body_mass = 13000;
-const ChVector3d CityBus_Chassis::m_body_inertiaXX(13.5e3, 13.5e3, 115.1e3);
+// Estimate pitch from the original roll and yaw and a uniform 2.519406 m body width.
+// Iyy = Ixx + Izz - mass * width^2 / 6, rounded to the nearest 100 kg m^2.
+const ChVector3d CityBus_Chassis::m_body_inertiaXX(13.5e3, 114.8e3, 115.1e3);
 const ChVector3d CityBus_Chassis::m_body_inertiaXY(0, 0, 0);
 const ChVector3d CityBus_Chassis::m_body_COM_loc(-4, 0, 0.86);
 const ChCoordsys<> CityBus_Chassis::m_driverCsys(ChVector3d(0.0, 0.5, 1.2), ChQuaternion<>(1, 0, 0, 0));
