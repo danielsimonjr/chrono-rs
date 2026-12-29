@@ -262,7 +262,7 @@ sed -i 's/SinglePin_BDS/BandANCF/' "$tmp/scenes/m113.yaml"
 # The C++ ANCF assembly asserts SMC. With collisions disabled a Release NSC run gave byte-identical rows.
 sed -i -e 's/contact_method: NSC/contact_method: SMC/' -e 's/1e-3/1e-5/' "$tmp/scenes/lu_nsc.yaml"
 shoe=vehicle/M113/track_shoe/M113_TrackShoeBandANCF.json
-for resolution in 11 21 12 22; do
+for resolution in 11 21 12 22 31 41; do
     sed -e 's/"Number Elements Length": 3/"Number Elements Length": '"${resolution:0:1}"'/' \
         -e 's/"Number Elements Width": 4/"Number Elements Width": '"${resolution:1:1}"'/' "$root/data/$shoe" > "$shoe"
     OMP_NUM_THREADS=1 "$tmp/car" "$tmp/scenes" "$out" "$resolution"
