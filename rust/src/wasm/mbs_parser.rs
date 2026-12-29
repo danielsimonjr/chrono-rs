@@ -102,7 +102,8 @@ pub extern "C" fn mbs_parser_load(compiled_quirks: bool) -> isize {
 }
 
 /// The number buffer: `HasModelData`, `HasSolverData`, `GetNumInstances`, the instances in the system, whether the system
-/// is a ChSystemNSC, the gravity (m/s²), the time and the step size (s), the index of the first body of each instance.
+/// is a ChSystemNSC, the gravity (m/s²), the time and the step size (s), whether the stepper uses implicit
+/// corrections, then the index of the first body of each instance.
 #[no_mangle]
 pub extern "C" fn mbs_parser_info() -> isize {
     call(|l| {
@@ -120,7 +121,11 @@ pub extern "C" fn mbs_parser_info() -> isize {
             flag(m.system().smc().is_none()),
         ];
         out.extend(xyz(m.system().gravity));
-        out.extend([m.system().time(), m.timestep()]);
+        out.extend([
+            m.system().time(),
+            m.timestep(),
+            flag(m.system().implicit_stepper().is_some()),
+        ]);
         out.extend(first);
         let size = out.len();
         DATA.set(out);

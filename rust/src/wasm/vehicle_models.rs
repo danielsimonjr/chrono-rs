@@ -1483,3 +1483,74 @@ pub extern "C" fn vehicle_model_deformable(surface: i32, size: f64, family: i32)
         Some(())
     })
 }
+
+/// HMMWV coupled ANCF4 test on a stationary box, with default driver commands.
+/// DATA per step and wheel: contact count, ground force, hub position and velocity,
+/// then each tire node's position and velocity.
+#[no_mangle]
+pub extern "C" fn vehicle_model_lumped_steps(
+    circ: usize,
+    bead: usize,
+    side: usize,
+    tread: usize,
+    size: f64,
+    family: u32,
+    cx: f64,
+    cy: f64,
+    cz: f64,
+    lx: f64,
+    ly: f64,
+    lz: f64,
+    dt: f64,
+    steps: usize,
+) -> usize {
+    use crate::{math::Vec3, tire_fea::links::ContactSettings, wheel::Side};
+    if !(1..=64).contains(&steps) || !(dt.is_finite() && dt > 0.) {
+        return 0;
+    }
+    let installed = INPUT.with_borrow(|bytes| {
+        let (mut model, files) = read_model_files(std::str::from_utf8(bytes).ok()?)?;
+        model
+            .set_tire_contact_surface_type(ContactSettings {
+                size,
+                family: family.try_into().ok()?,
+                ..Default::default()
+            })
+            .then_some(())?;
+        model
+            .initialize_lumped_tires(
+                &|file| files.get(file).map(|t| (*t).to_owned()),
+                [circ, bead, side, tread],
+                (Vec3::new(cx, cy, cz), Vec3::new(lx, ly, lz)),
+            )
+            .ok()
+    });
+    let Some((mut m, tires)) = installed else {
+        return 0;
+    };
+    contact_output(steps * 4 * (10 + 6 * tires[0].ground_node), |out| {
+        for _ in 0..steps {
+            m.synchronize(&Default::default())?;
+            m.advance(dt)?;
+            for (i, t) in tires.iter().enumerate() {
+                let mesh = m.world.mesh(t.mesh)?;
+                let hub = m.vehicle.spindle(
+                    &m.world,
+                    i / 2,
+                    if i % 2 == 0 { Side::Left } else { Side::Right },
+                )?;
+                out.push(mesh.contacts().len() as f64);
+                out.extend(mesh.contact_force(t.ground_node)?.0);
+                for v in [hub.frame.position, hub.velocity] {
+                    out.extend([v.x, v.y, v.z]);
+                }
+                for n in 0..t.ground_node {
+                    let (p, v) = mesh.node(n)?;
+                    out.extend_from_slice(&p[..3]);
+                    out.extend_from_slice(&v[..3]);
+                }
+            }
+        }
+        Some(())
+    })
+}

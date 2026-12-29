@@ -97,8 +97,39 @@ The first hosted run on Ubuntu with GCC 15.2 and Eigen 3.4.0 reproduced the same
 A local control compiling the cable element for `-march=x86-64-v3` reproduced the same
 0.007143 first-row difference as `-march=native`. Disabling Chrono SIMD leaves the
 compiler target and Eigen packet evaluation up to the toolchain.
-CI now sets `-march=x86-64` explicitly for the core and the generator. Both targets still
-have to meet the original regression bounds on the generated rows.
+## Axial interpolation across CPU targets
+
+The first failing value can be reproduced by changing only the translation unit that builds
+the ANCF cable. The moving cable starts with the same nodal values and body velocity in
+both cases. With GCC 14.2 and Eigen, compiling that file for x86-64-v3 makes the first
+velocity difference 7.1432033e-6. Rebuilding it with `-mno-fma` restores agreement at the
+first step. The comparison holds the generator, solver, time step and other elements fixed.
+
+The [axial force](../src/chrono/fea/ChElementCableANCF.cpp#L507) now accumulates the
+four terms of the shape derivative in node order for each coordinate. This follows
+[the Rust interpolator](src/beam/ancf.rs). It removes the dependence on Eigen's packet
+evaluation for this product. The constitutive law, damping, shape derivatives and
+finite-difference increment stay unchanged.
+
+The following maxima come from replaying a fresh C++ table for each target on both
+native Rust and release WebAssembly. Each run checks 5,660 values over 60 restarts.
+Only the cable element was recompiled for the local comparison, with Eigen alignment
+fixed at 16 bytes and `-O0`. The values in parentheses are the steps of the maxima.
+
+| Cable element | Scene | Position | Velocity | Acceleration | Node force (N) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| x86-64 | Moving cable | 4.768e-11 (4) | 4.768e-8 (4) | 4.768e-5 (4) | 3.165e-7 (13) |
+| x86-64-v3 | Moving cable | 4.332e-11 (20) | 4.332e-8 (20) | 4.332e-5 (20) | 5.063e-7 (2) |
+| Both | Euler beam | 3.331e-16 (4) | 2.630e-13 (18) | 2.630e-10 (18) | unmeasured |
+| x86-64 | Hanging cable | 1.251e-10 (3) | 1.251e-7 (3) | 1.251e-4 (3) | 1.519e-6 (17) |
+| x86-64-v3 | Hanging cable | 9.658e-11 (3) | 9.658e-8 (3) | 9.658e-5 (3) | 2.865e-6 (17) |
+
+The existing restart bounds still apply. Longer trajectories can differ after this change.
+The archived rows remain available as a separate check. A baseline `-O2` control also
+passed. A mixed build linking just an optimized v3 element into a baseline core crashed
+during generation with both the old and new source. That experiment provides no usable
+optimized v3 reference. CI builds the entire core and the generator together for each of
+the two CPU targets at `-O0` and compares both ports with each generated reference.
 
 ## Reproduce
 

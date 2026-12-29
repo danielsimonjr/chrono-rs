@@ -1,10 +1,11 @@
 //! ChParserMbsYAML::SetIntegrator on a lock and a torque-driven revolute joint (#554).
 use chrono_rs::{
     constrained_hht::JacobianUpdate,
-    mbs_yaml::{BuildError, Model, Part},
+    math::Vec3,
+    mbs_yaml::{BuildError, LoadController, Model, MotorController, Part},
     timestepper::TimestepperKind,
 };
-use std::collections::BTreeMap;
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 const MODELS: &str = include_str!("mbs-yaml-kinds-models.yaml");
 const ARCHIVE: &str = include_str!("mbs-yaml-integrators-archive.csv");
@@ -19,12 +20,63 @@ const METHODS: [&str; 6] = [
     "HHT",
     "EULER_IMPLICIT",
 ];
-const CASES: [&str; 4] = [
+const CASES: [&str; 10] = [
     "joint_lock",
     "motor_rotation_force_constant",
     "motor_rotation_force_sine",
     "motor_linear_force_sine",
+    "motor_rotation_force_controller",
+    "motor_linear_force_controller",
+    "controller_force_true",
+    "controller_force_false",
+    "controller_torque_true",
+    "controller_torque_false",
 ];
+
+#[derive(Default)]
+struct Drive {
+    start: f64,
+    elapsed: f64,
+    calls: usize,
+    saved: (f64, f64, usize),
+    invalid: bool,
+}
+
+impl MotorController for Drive {
+    fn synchronize(&mut self, time: f64) {
+        self.saved = (self.start, self.elapsed, self.calls);
+        self.start = time;
+    }
+    fn advance(&mut self, step: f64) {
+        self.elapsed += step;
+        self.calls += 1;
+    }
+    fn actuation(&self) -> f64 {
+        if self.invalid {
+            return f64::NAN;
+        }
+        (if self.start < 0.002 { 0.25 } else { -0.3 }) + 30. * self.elapsed
+    }
+    fn rollback(&mut self) {
+        (self.start, self.elapsed, self.calls) = self.saved;
+    }
+}
+
+impl LoadController for Drive {
+    fn synchronize(&mut self, time: f64) {
+        MotorController::synchronize(self, time);
+    }
+    fn advance(&mut self, step: f64) {
+        MotorController::advance(self, step);
+    }
+    fn load(&self) -> Vec3 {
+        let x = self.actuation();
+        Vec3::new(x, -2. * x, 3. * x)
+    }
+    fn rollback(&mut self) {
+        MotorController::rollback(self);
+    }
+}
 
 fn settings(s: usize, m: usize, r: usize) -> String {
     let (method, step, limit, modified, solver) = (
@@ -39,12 +91,20 @@ fn settings(s: usize, m: usize, r: usize) -> String {
     format!("chrono-version: 11.0\ncontact_method: NSC\nintegrator:\n  type: {method}\n  time_step: {step}\n  max_iterations: {limit}\n  rel_tolerance: 1e-6\n  abs_tolerance_states: 1e-9\n  abs_tolerance_multipliers: 1e-7\n  use_stepsize_control: {modified}\n  use_modified_newton: {modified}\nsolver:\n  type: {solver}\n  max_iterations: {sweeps}{warm}\n")
 }
 
-fn build(solver: &str, case: &str, compiled: bool) -> Result<Model, BuildError> {
-    let (head, _) = MODELS.split_once("\n# case ").unwrap();
+fn section(case: &str) -> &'static str {
     let marker = format!("\n# case {case}\n");
     let tail = MODELS.split_once(&marker).unwrap().1;
-    let body = tail.split("# case ").next().unwrap();
-    let model = format!("{head}\n{body}");
+    tail.split("# case ").next().unwrap()
+}
+
+fn build(solver: &str, case: &str, compiled: bool) -> Result<Model, BuildError> {
+    let (head, _) = MODELS.split_once("\n# case ").unwrap();
+    let lock = if case.starts_with("controller_") {
+        section("joint_lock")
+    } else {
+        ""
+    };
+    let model = format!("{head}\n{lock}{}", section(case));
     let files = BTreeMap::from([("model", model.as_str()), ("solver", solver)]);
     Model::parse_with(SCENE, &files, compiled)
 }
@@ -106,7 +166,7 @@ fn replay(reference: &str, legacy: bool) {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), if legacy { 208 } else { 600 });
+    assert_eq!(rows.len(), if legacy { 208 } else { 1500 });
     let mut worst = [0f64; 4];
     let mut failures = 0;
     let mut index = 0;
@@ -125,6 +185,14 @@ fn replay(reference: &str, legacy: bool) {
                         model.set_legacy_psor_mass_factor(true);
                     }
                     check_integrator(&model, m);
+                    let drive = Rc::new(RefCell::new(Drive::default()));
+                    if c >= 6 {
+                        model.attach_load_controller(drive.clone(), "c", 0).unwrap();
+                    } else if c >= 4 {
+                        model
+                            .attach_motor_controller(drive.clone(), "m", 0)
+                            .unwrap();
+                    }
                     for step in 1..=(4 << r) {
                         let row = &rows[index];
                         index += 1;
@@ -140,11 +208,45 @@ fn replay(reference: &str, legacy: bool) {
                             assert_eq!(failure.name, *method);
                             assert_eq!(before, model.system().state_gather().unwrap());
                             assert_eq!(reactions, model.system().state_gather_reactions().unwrap());
+                            if c >= 4 {
+                                let d = drive.borrow();
+                                assert_eq!((d.calls, d.elapsed), (0, 0.));
+                                if c < 6 {
+                                    assert_eq!(
+                                        model.command(model.motor("m").unwrap(), 0.),
+                                        Some(0.)
+                                    );
+                                }
+                            }
                             failures += 1;
                             break;
                         }
                         assert_eq!(row[4], step as f64);
+                        // Reject a bad command just before the reversal, then retry
+                        // against the original C++ row with the same controller.
+                        if c >= 4 && m > 0 && model.system().time() == 0.002 {
+                            let command =
+                                |model: &Model| model.motor("m").and_then(|m| model.command(m, 0.));
+                            let before = command(&model);
+                            drive.borrow_mut().invalid = true;
+                            model.try_step().unwrap_err();
+                            drive.borrow_mut().invalid = false;
+                            assert_eq!(model.system().time(), 0.002);
+                            assert_eq!(drive.borrow().elapsed, 0.002);
+                            assert_eq!(command(&model), before);
+                        }
+                        let start = model.system().time();
                         model.try_step().unwrap();
+                        if c >= 4 {
+                            let d = drive.borrow();
+                            assert_eq!((d.calls, d.start, d.elapsed), (step, start, row[5]));
+                            if c < 6 {
+                                assert_eq!(
+                                    model.command(model.motor("m").unwrap(), start),
+                                    Some(d.actuation())
+                                );
+                            }
+                        }
                         let system = model.system();
                         assert_eq!(system.time(), row[5]);
                         if let Some(it) = system.implicit_stepper() {
@@ -194,9 +296,35 @@ fn replay(reference: &str, legacy: bool) {
     }
     assert_eq!(
         (index, failures),
-        (rows.len(), if legacy { 16 } else { 24 })
+        (rows.len(), if legacy { 16 } else { 60 })
     );
     println!("pose, velocity, gap, multiplier errors {worst:?}");
+}
+
+// Infer the second applied global force from the summed momentum of
+// the locked bodies. Internal reactions cancel. HHT uses gamma = 0.7
+// and alpha = -0.2, blending the new and previous residuals in compiled mode.
+#[test]
+fn controller_force_timing_is_observable() {
+    for (m, current, compiled) in [
+        (0, 0.31, 0.28),
+        (1, 0.31, 0.31),
+        (2, 0.31, 0.28),
+        (3, 0.301, 0.2968),
+    ] {
+        for (mode, expected) in [(false, current), (true, compiled)] {
+            let mut model = build(&settings(0, m, 0), "controller_force_false", mode).unwrap();
+            let mut momentum = |x| {
+                model.set_load("c", Vec3::new(x, 0., 0.)).unwrap();
+                model.try_step().unwrap();
+                let bodies = model.system().bodies();
+                2. * bodies[1].velocity.x + 0.5 * bodies[2].velocity.x
+            };
+            let first = momentum(0.28);
+            let force = (momentum(0.31) - first) / 0.001 - 2.5 * 0.5;
+            assert!((force - expected).abs() < 1e-10, "{m} {mode}: {force}");
+        }
+    }
 }
 
 #[test]
@@ -267,6 +395,8 @@ fn reject_invalid_settings_and_unsupported_models_by_method() {
     for case in [
         "bushing_lock",
         "motor_rotation_speed_revolute",
+        "motor_rotation_speed_controller",
+        "motor_linear_position_controller",
         "motor_rotation_force_polynomial",
     ] {
         let err = build(&settings(0, 3, 0), case, false).unwrap_err();

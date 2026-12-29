@@ -504,7 +504,13 @@ void ChElementCableANCF::ComputeInternalForces_Impl(const ChVector3d& pA,
                 Sd(2, 3 * i + 2) = Nd(i);
             }
 
-            Nd_d = Nd * (*d);
+            // Accumulate the four Hermite terms in node order. The finite-difference
+            // tangent amplifies roundoff from target-specific packet reductions.
+            for (int j = 0; j < 3; ++j) {
+                Nd_d(j) = Nd(0) * (*d)(0, j);
+                for (int i = 1; i < 4; ++i)
+                    Nd_d(j) += Nd(i) * (*d)(i, j);
+            }
             strainD = Nd_d * Sd;
 
             // strain = (Nd*(d*d')*Nd'-1)*0.5;

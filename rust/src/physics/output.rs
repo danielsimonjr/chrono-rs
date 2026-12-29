@@ -1,5 +1,5 @@
 //! ChSystem::WriteOutput (ChSystem.cpp). The database receives one set, without channels or mesh nodes.
-use super::{Item, System};
+use super::{items::Identity, Item, System};
 use crate::{
     chrono_io::{output::*, output_database::OutputDatabase},
     joints::{Joint, Rotation},
@@ -9,8 +9,8 @@ use crate::{
 };
 
 impl System {
-    /// Snapshot live components in assembly order. Bodies, shafts and registered links carry their object IDs.
-    /// Unregistered links and loads have one-based IDs in their respective lists. Joint gaps use the solver's row convention
+    /// Snapshot live components in assembly order. Links, shaft couples and bushings take an object ID
+    /// and default name on first use. The hierarchy and subsequent frames reuse them. Joint gaps use the solver's row convention
     /// (see [super::ConstraintRow]); reactions use marker axes when stored, the inward X axes of a rod,
     /// and otherwise world axes at the anchors. System steps retain shaft accelerations.
     /// RotationSpeed and Drive::rotation report the measured multi-turn angle.
@@ -18,7 +18,6 @@ impl System {
     pub fn output_components(&self) -> Option<Components> {
         let mut out = Components::default();
         let bodies = self.bodies();
-        let id = |i: usize| i32::try_from(i + 1).ok();
         out.bodies.extend(
             bodies
                 .iter()
@@ -60,9 +59,10 @@ impl System {
                     | Link::Clutch { a, b, .. } => ([a, b], [r, -r]),
                 };
                 let (first, second) = (self.shaft(a)?, self.shaft(b)?);
+                let (id, name) = self.items.output_identity(Identity::Couple(i));
                 out.couples.push(CoupleState {
-                    id: id(i)?,
-                    name: String::new(),
+                    id,
+                    name,
                     shaft1: self.shaft_info(a)?.name().into_owned(),
                     shaft2: self.shaft_info(b)?.name().into_owned(),
                     pos: first.angle - second.angle,
@@ -81,18 +81,16 @@ impl System {
             }
         }
         for item in self.links() {
-            let link_id = |i| {
-                self.registered_link_id(item)
-                    .map(|uid| uid as i32)
-                    .or_else(|| id(i))
-            };
-            let name = self.item_name(item).unwrap_or_default().into_owned();
+            if matches!(item, Item::MeshLink(_)) {
+                continue;
+            }
+            let (id, name) = self.items.output_identity(Identity::Item(item));
             match item {
                 Item::Spring(i) => {
                     let spring = self.spring(i)?;
                     let state = self.spring_state(i)?;
                     out.tsdas.push(TsdaState {
-                        id: link_id(i)?,
+                        id,
                         name,
                         point1: self.body(spring.a)?.point_to_world(spring.local_a),
                         point2: self.body(spring.b)?.point_to_world(spring.local_b),
@@ -104,7 +102,7 @@ impl System {
                 Item::Torsion(i) => {
                     let [torque, angle, velocity] = self.torsion(i)?.state(bodies)?;
                     out.rsdas.push(RsdaState {
-                        id: link_id(i)?,
+                        id,
                         name,
                         angle,
                         velocity,
@@ -136,7 +134,7 @@ impl System {
                             &mut out.rot_motors
                         };
                         list.push(MotorState {
-                            id: link_id(i)?,
+                            id,
                             name,
                             pos,
                             vel,
@@ -190,7 +188,7 @@ impl System {
                     let [force2, torque2] = part(1);
                     out.joints.push(JointState {
                         source: Some(Box::new(*joint)),
-                        id: link_id(i)?,
+                        id,
                         name,
                         force1,
                         torque1,
@@ -204,9 +202,10 @@ impl System {
         }
         for (i, bushing) in self.bushings.iter().enumerate() {
             let w = bushing.response(bodies)?.wrench;
+            let (id, name) = self.items.output_identity(Identity::Bushing(i));
             out.bushings.push(BushingState {
-                id: id(i)?,
-                name: String::new(),
+                id,
+                name,
                 force: Vec3::new(w[0], w[1], w[2]),
                 torque: Vec3::new(w[3], w[4], w[5]),
             });
