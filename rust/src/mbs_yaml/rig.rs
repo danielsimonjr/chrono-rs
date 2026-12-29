@@ -8,8 +8,8 @@ use super::build::{refuse, sample_function, BuildError, Model, Part};
 use super::parser::ParserYaml;
 use super::utils::FunctionSpec;
 use super::vehicle::{
-    Figure, PlotOutput, RigFunction, RigMode, SteeringInput, TerrainType, TireCollision,
-    WheelRigDescription,
+    ActiveDomain, Figure, PlotOutput, RigFunction, RigMode, SteeringInput, TerrainType,
+    TireCollision, WheelRigDescription,
 };
 use crate::chrono_io::output::Channel;
 use crate::chrono_postprocess::gnuplot::{GnuPlot, GnuPlotRun, Terminal};
@@ -230,14 +230,20 @@ impl WheelRigParser {
     /// `CreateRig`: build the test rig in a copy of the system of the file and initialize it. `read` gives the text of a
     /// file by the name that the description holds, and of the mesh of a rigid tire by the name in the tire file. A
     /// new call replaces the rig. Refused, with the parser unchanged: a custom assembly without a factory, a handling
-    /// tire on a terrain that is not rigid, a file or a number that is not valid, an oversized granular patch or CRM
-    /// terrain.
+    /// tire on a terrain that is not rigid, a file or a number that is not valid, an oversized granular or CRM patch, or a CRM
+    /// rig without a rigid mesh tire.
     pub fn create_rig(
         &mut self,
         read: &dyn Fn(&str) -> Option<String>,
     ) -> Result<&WheelRigModel, BuildError> {
         let assembly = self.assembly(read)?;
         let d = &self.description;
+        let mode = match d.test.mode {
+            RigMode::Suspend => WheelRigMode::Suspend,
+            RigMode::Drop => WheelRigMode::Drop,
+            RigMode::Test => WheelRigMode::Test,
+        };
+        let world = self.base.system().clone();
         let soil = match d.terrain {
             TerrainType::Rigid => WheelRigSoil::Rigid(TerrainParamsRigid {
                 mu: d.rigid.friction,
@@ -261,14 +267,39 @@ impl WheelRigParser {
                 cohesion: d.granular.cohesion,
                 young: d.granular.young_modulus,
             }),
-            TerrainType::Crm => return refuse(Part::Input, "", "CRM terrain is not supported"),
+            TerrainType::Crm => {
+                let model = self.settings().and_then(|rig| {
+                    let mut model = WheelRigModel::new_crm(
+                        world,
+                        rig,
+                        &assembly,
+                        d.crm.as_deref()?,
+                        mode,
+                        d.test.drop_speed,
+                    )?;
+                    let corner = match d.active_domain {
+                        ActiveDomain::None => return Some(model),
+                        ActiveDomain::Box => d.active_domain_size * 0.5,
+                        ActiveDomain::Auto => {
+                            let WheelRigTire::Rigid(tire, _) = &assembly.tire else {
+                                return None;
+                            };
+                            crate::math::Vec3::new(tire.radius, tire.width / 2., tire.radius) * 2.5
+                        }
+                    };
+                    model
+                        .set_wheel_active_domain(crate::geometry::Aabb {
+                            min: -corner,
+                            max: corner,
+                        })
+                        .then_some(model)
+                });
+                let Some(model) = model else {
+                    return refuse(Part::Input, &d.name, "cannot build CRM rig (requires a rigid mesh tire and a supported SPH patch)");
+                };
+                return Ok(self.rig.insert(model));
+            }
         };
-        let mode = match d.test.mode {
-            RigMode::Suspend => WheelRigMode::Suspend,
-            RigMode::Drop => WheelRigMode::Drop,
-            RigMode::Test => WheelRigMode::Test,
-        };
-        let world = self.base.system().clone();
         let model = self.settings().and_then(|rig| {
             WheelRigModel::new(world, rig, &assembly, soil, mode, d.test.drop_speed)
         });

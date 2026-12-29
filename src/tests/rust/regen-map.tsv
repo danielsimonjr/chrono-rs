@@ -765,6 +765,7 @@ modal-cms-links.csv	modal-cms-system	--links	modal-cms-links.csv
 modal-slew.csv	modal-slew		cpp.csv
 models-drivelines.csv	models-drivelines		drivelines.csv
 models-hmmwv-coupled.csv	models-hmmwv-coupled		models-hmmwv-coupled.csv
+models-hmmwv-surfaces.csv	models-hmmwv-surfaces		models-hmmwv-surfaces.csv
 models-leafsprings-forces.csv	models-leafsprings		leafsprings-forces.csv
 models-leafsprings.csv	models-leafsprings		leafsprings.csv
 models-leafsprings-sae.csv	models-leafsprings		leafsprings-sae.csv
@@ -910,6 +911,7 @@ parser-yaml.csv	parser-yaml	?	-
 parser-output.csv	parser-output		parser-output.csv
 mbs-yaml-build.csv	mbs-yaml-build	?	mbs-yaml-build.csv
 mbs-yaml-instances.csv	mbs-yaml-instances		mbs-yaml-instances.csv
+wheel-rig-crm.csv	wheel-rig-crm		wheel-rig-crm.csv
 wheel-rig-yaml.csv	wheel-rig-yaml		wheel-rig-yaml.csv
 vehicle-yaml-band.csv	vehicle-yaml		vehicle-yaml-band.csv
 vehicle-yaml.csv	vehicle-yaml		vehicle-yaml.csv
@@ -1276,6 +1278,7 @@ track-rig-double-two.csv	track-rig-double-two		cpp.csv
 track-rig-marder.csv	track-rig-marder		cpp.csv
 track-rig-band.csv	track-rig-band		cpp.csv
 track-band-sprocket.csv	track-band-sprocket		cpp.csv
+track-band-sprocket-legacy.csv	track-band-sprocket	--legacy	cpp.csv
 track-visual.csv	track-visual		cpp.csv
 track-rig-moving.csv	track-rig-moving		cpp.csv
 track-rig-rollers.csv	track-rig-rollers		cpp.csv

@@ -2,11 +2,10 @@
 //! (SprocketBandContactCB in ChSprocketBand.cpp). Lengths are in metres and angles in radians. The
 //! callback works in the XZ plane of the gear: its contacts lie at Y = 0 of the gear frame.
 //!
-//! The callback measures the height of the tooth tip as the tooth height plus half the *tread*
-//! thickness (ChSprocketBand.cpp:261). The tooth arcs, the profile points and the guide pin of
-//! ChTrackShoeBand all start at half the *web* thickness, so the compiled tip segment does not
-//! join the tooth arcs (1.6 mm on the M113). [BandContacts::contacts] uses the web thickness;
-//! [BandContacts::compiled_quirks] selects the compiled height.
+//! The tooth tip joins the flanks at half the web thickness plus the tooth height.
+//! Before #719, the C++ callback measured from half the tread thickness instead,
+//! shortening the M113 tooth by 1.612 mm. [BandContacts::compiled_quirks] replays
+//! the historical height, including missed shallow contacts.
 use super::{arc_angle, circle_center, BandShoe, Point, ToothArc};
 use crate::{
     driveline::track::{SprocketProfile, TrackSprocket},
@@ -41,7 +40,7 @@ pub struct BandHit {
 /// The profiles of a gear and of the belt teeth, as the callback caches them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BandContacts {
-    /// Use the compiled height of the tooth tip.
+    /// Use the historical pad-based height of the tooth tip.
     pub compiled_quirks: bool,
     /// Angle between two gear teeth.
     pitch_angle: f64,
