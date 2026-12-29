@@ -908,6 +908,9 @@ parser-urdf-step.csv	parser-urdf-step		parser-urdf-step.csv
 parser-yaml.csv	parser-yaml	?	-
 parser-output.csv	parser-output		parser-output.csv
 mbs-yaml-build.csv	mbs-yaml-build	?	mbs-yaml-build.csv
+mbs-yaml-binding.csv	mbs-yaml-compound		mbs-yaml-binding.csv
+mbs-yaml-compound.csv	mbs-yaml-compound		mbs-yaml-compound.csv
+mbs-yaml-obj.csv	mbs-yaml-compound		mbs-yaml-obj.csv
 mbs-yaml-instances.csv	mbs-yaml-instances		mbs-yaml-instances.csv
 wheel-rig-yaml.csv	wheel-rig-yaml		wheel-rig-yaml.csv
 vehicle-yaml.csv	vehicle-yaml		vehicle-yaml.csv

@@ -63,6 +63,10 @@ pub(crate) struct ShapeList {
     path: bool,
     /// Tells apart the lists that contact histories belong to.
     id: u64,
+    /// When first registered together, bind this model before the named
+    /// preceding list. List identities survive clones and exclude unrelated
+    /// models after a replacement.
+    pub(crate) bind_before: Option<u64>,
 }
 
 fn narrowed(margin: f32, limit: f64) -> f32 {
@@ -94,6 +98,7 @@ impl ShapeList {
             report: initial,
             path: false,
             id: 0,
+            bind_before: None,
         };
         // The envelope that a path drops would change the other shapes.
         let paths = instances
