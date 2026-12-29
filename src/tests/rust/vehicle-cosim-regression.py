@@ -32,6 +32,21 @@ for src, dtype, width, repetitions in [(0, 0, 1, 1), (0, 2, 381, 1), (0, 2, 1651
         assert max(abs(a - b) for a, b in zip(sent[0], initial, strict=True)) <= 1e-12
 print("M113 initialization and first exchange agree with the checked-in MPI transcript")
 
+# The two ranks have 14 calls apiece. Compare each packet header exactly,
+# including the source, tag, element type and number of values.
+band = "vehicle-cosim-tracked-band.csv"
+got = list(rows(out / band))
+want = list(rows(fixtures / band))
+assert len(got) == 28
+for observed, expected in zip(got, want, strict=True):
+    assert observed[:8] == expected[:8], observed[:8]
+    # Allgather records the local contribution before the collective result.
+    assert len(observed) == 8 + int(expected[7]) + (expected[3] == "2")
+    for a, b in zip(observed[8:], expected[8:], strict=True):
+        assert abs(float(a) - float(b)) <= 1e-12, (observed[:8], a, b)
+print("M113 band-bushing pad, mass and first exchange agree on both ranks")
+
+
 def history(path):
     # A contact container can enumerate several points for the same body pair.
     # Compare the entire multiset for each step, keeping all other rows in order.

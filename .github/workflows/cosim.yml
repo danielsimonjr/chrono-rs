@@ -5,6 +5,7 @@ on:
       - '.github/workflows/cosim.yml'
       - 'src/chrono/collision/bullet/ChCollisionSystemBullet.*'
       - 'src/chrono_vehicle/ChVehicle.*'
+      - 'src/chrono_vehicle/tracked_vehicle/track_shoe/ChTrackShoeBand.*'
       - 'src/chrono_vehicle/cosim/ChVehicleCosimBaseNode.*'
       - 'src/chrono_vehicle/cosim/ChVehicleCosimTerrainNode.*'
       - 'src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNode*.cpp'
@@ -20,6 +21,7 @@ on:
       - 'rust/web/chrono.mjs'
       - 'rust/src/wasm/vehicle_cosim_tracked.rs'
       - 'rust/tests/vehicle_cosim_tracked*'
+      - 'rust/tests/vehicle-cosim-tracked-band.csv'
   workflow_dispatch:
 
 permissions:
