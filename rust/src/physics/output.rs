@@ -163,7 +163,7 @@ impl System {
                     };
                     let local_reactions = match (joint, &reaction) {
                         (Joint::Marker(link), Some(r)) => {
-                            link.trajectory_reactions(bodies, &r.multipliers)
+                            link.output_reactions(bodies, &r.multipliers)
                         }
                         (Joint::MotionImposed(link), Some(r)) => Some(link.output_reactions(
                             bodies,
