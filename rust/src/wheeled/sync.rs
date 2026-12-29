@@ -952,16 +952,20 @@ impl WheeledVehicle {
         couplings: &mut Couplings,
         step: f64,
     ) -> Result<(), Error> {
-        match (&self.power, self.last_update) {
-            (Some(p), Some(torques)) if self.powertrain_lag => {
-                p.advance(world, train, couplings, step, torques)?
-            }
+        match (
+            &self.power,
+            &self.mixed,
+            self.last_update.filter(|_| self.powertrain_lag),
+        ) {
+            (Some(p), _, Some(torques)) => p.advance(world, train, couplings, step, torques)?,
+            (_, Some(p), Some(torques)) => p.advance(world, train, couplings, step, torques)?,
             _ => couplings.step(world, train, step)?,
         }
-        if let Some(mixed) = &mut self.mixed {
-            mixed.after_step(train);
-        }
-        self.last_update = self.power.as_ref().and_then(|p| p.element_torques(train));
+        self.last_update = if let Some(mixed) = &mut self.mixed {
+            mixed.after_step(train)
+        } else {
+            self.power.as_ref().and_then(|p| p.element_torques(train))
+        };
         if self.load_lag {
             self.held = Some(self.commanded.clone());
         }

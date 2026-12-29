@@ -209,6 +209,22 @@ for (const [e, t, ...classes] of rows(12, "P")) {
         check("powertrain", ENGINES[e], [system.train.shaftMotion(first).torque],
             [ENGINES[e] === "simple" ? 165 : 208.41666666666666]);
     }
+    if ((ENGINES[e] === "shafts") === p.classes[1].endsWith("SimpleMap")) {
+        const bench = await createShaftCoupledSystem(module, [0, 0, 0]);
+        const rolling = bench.addSyncedWheeledVehicle(manifest, parts, { engine: p.engine, transmission: p.transmission });
+        bench.world.setFixed(rolling.chassis, true);
+        rolling.setPowertrainLag(true);
+        const samples = rows(12, "L").filter(([engine, transmission]) => engine === e && transmission === t);
+        assert.equal(samples.length, 6);
+        for (const [i, [, , step, ...expected]] of samples.entries()) {
+            assert.equal(Number(step), i + 1);
+            bench.train.setShaftMotion(rolling.driveshaft, { speed: 12 });
+            rolling.synchronize({ throttle: 0.5 });
+            rolling.advance(0.001);
+            const motor = bench.train.shaftMotion(first);
+            check("rolling", p.classes.join("/"), [motor.torque, motor.speed, rolling.state().outputTorque], expected.map(Number));
+        }
+    }
     powered++;
 }
 assert.equal(powered, 12);

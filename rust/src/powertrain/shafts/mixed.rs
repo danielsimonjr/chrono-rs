@@ -1,11 +1,13 @@
 //! A powertrain with only one component represented by shafts. At synchronization
 //! each component receives the other component's *previous* output.
 use super::{
+    assembly::Lagged,
     json::{ShaftEngine, ShaftTransmission},
-    Couplings, Link, Train, Vec3,
+    Couplings, Link, ShaftTorques, System, Train, Vec3,
 };
 use crate::{
     powertrain::{DriveMode, EngineModel, TransmissionModel},
+    shaft::Error,
     vehicle_core::GearBox,
 };
 
@@ -26,6 +28,7 @@ pub(crate) enum Mixed {
         motor: usize,
         drive: usize,
         clutch: Option<usize>,
+        converter: Option<usize>,
         speed: f64,
         torque: f64,
     },
@@ -56,7 +59,7 @@ impl Mixed {
         } else {
             let engine = EngineModel::from_json(engine)?;
             let component = ShaftTransmission::parse(transmission)?;
-            let (transmission, [motor, drive, _, _], _, clutch) =
+            let (transmission, [motor, drive, _, _], converter, clutch) =
                 component.append(train, links, body, axis);
             Some(Self::ShaftTransmission {
                 engine,
@@ -64,6 +67,7 @@ impl Mixed {
                 motor,
                 drive,
                 clutch,
+                converter,
                 speed: 0.,
                 torque: 0.,
             })
@@ -71,17 +75,55 @@ impl Mixed {
     }
     // ChEngineShafts reads the last thermal-engine reactions. Synchronizing
     // twice without a physics update must not recalculate them at the new throttle.
-    pub(crate) fn after_step(&mut self, train: &Train) {
-        if let Self::ShaftEngine {
-            engine, reaction, ..
-        } = self
-        {
-            *reaction = train
-                .engines
-                .get(*engine)
-                .and_then(|e| e.evaluate(&train.shafts))
-                .map(|e| e.torque);
+    pub(crate) fn after_step(&mut self, train: &Train) -> Option<ShaftTorques> {
+        match self {
+            Self::ShaftEngine {
+                engine, reaction, ..
+            } => {
+                *reaction = train
+                    .engines
+                    .get(*engine)
+                    .and_then(|e| e.evaluate(&train.shafts))
+                    .map(|e| e.torque);
+                Some(ShaftTorques {
+                    engine: (*reaction)?,
+                    converter: [0.; 3],
+                })
+            }
+            Self::ShaftTransmission { converter, .. } => Some(ShaftTorques {
+                engine: 0.,
+                converter: train
+                    .converters
+                    .get((*converter)?)?
+                    .evaluate(&train.shafts)?
+                    .torques,
+            }),
         }
+    }
+
+    pub(crate) fn advance(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        couplings: &mut Couplings,
+        dt: f64,
+        torques: ShaftTorques,
+    ) -> Result<(), Error> {
+        let elements = match self {
+            Self::ShaftEngine { engine, .. } => Lagged {
+                engine: Some(*engine),
+                converter: None,
+                clutch: None,
+            },
+            Self::ShaftTransmission {
+                converter, clutch, ..
+            } => Lagged {
+                engine: None,
+                converter: *converter,
+                clutch: *clutch,
+            },
+        };
+        elements.advance(world, train, couplings, dt, torques)
     }
 
     pub(crate) fn synchronize(
@@ -119,6 +161,7 @@ impl Mixed {
                 speed,
                 torque,
                 transmission,
+                ..
             } => {
                 let m = train.shafts.get_mut(*motor)?;
                 m.torque = *torque;

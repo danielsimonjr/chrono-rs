@@ -214,75 +214,12 @@ impl ShaftPowertrainAssembly {
             .ok_or(Error::InvalidEngine(self.engine))?;
         self.gearbox(train)
             .ok_or(Error::InvalidTransmission(self.transmission))?;
-        if !torques.engine.is_finite() || !torques.converter.iter().all(|t| t.is_finite()) {
-            return Err(Error::InvalidEngine(self.engine));
+        Lagged {
+            engine: Some(self.engine),
+            converter: self.converter,
+            clutch: self.clutch,
         }
-        let mut trial = train.clone();
-        {
-            let engine = &mut trial.engines[self.engine];
-            engine.throttle = 0.;
-            engine.torque = vec![[0., 0.]];
-            engine.losses = vec![[0., 0.]];
-        }
-        let mut loads = vec![
-            (self.engine_motor, torques.engine),
-            (self.engine_block, -torques.engine),
-        ];
-        if let Some(id) = self.converter {
-            let converter = trial
-                .converters
-                .get_mut(id)
-                .ok_or(Error::InvalidConverter(id))?;
-            // A capacity factor of f64::MAX turns the squared pump torque
-            // into zero, so only the given torques act.
-            converter.capacity = vec![[0., f64::MAX]];
-            for (&shaft, &t) in [self.motor, self.input, self.block]
-                .iter()
-                .zip(&torques.converter)
-            {
-                loads.push((shaft, t));
-            }
-        }
-        for &(shaft, t) in &loads {
-            trial
-                .shafts
-                .get_mut(shaft)
-                .ok_or(Error::InvalidShaft(shaft))?
-                .torque += t;
-        }
-        let slipping = |t: &Train| {
-            self.clutch
-                .and_then(|id| t.linear_clutch_state(id))
-                .is_some_and(|c| c.slipping)
-        };
-        let before = slipping(train);
-        let mut links = couplings.clone();
-        let mut bodies = world.clone();
-        links.step(&mut bodies, &mut trial, dt)?;
-        if slipping(&trial) != before {
-            // A change of the stick/slip decision of a linear-solver clutch
-            // makes ChShaftsClutch call ChSystem::ForceUpdate: the step then
-            // starts with an Update, and the element torques of the state
-            // after Synchronize act.
-            let (mut fresh, mut links_fresh, mut bodies_fresh) =
-                (train.clone(), couplings.clone(), world.clone());
-            links_fresh.step(&mut bodies_fresh, &mut fresh, dt)?;
-            *world = bodies_fresh;
-            *couplings = links_fresh;
-            *train = fresh;
-            return Ok(());
-        }
-        trial.engines[self.engine] = train.engines[self.engine].clone();
-        if let Some(id) = self.converter {
-            trial.converters[id] = train.converters[id].clone();
-        }
-        for &(shaft, _) in &loads {
-            trial.shafts[shaft].torque = train.shafts[shaft].torque;
-        }
-        *world = bodies;
-        *couplings = links;
-        *train = trial;
-        Ok(())
+        .advance(world, train, couplings, dt, torques)
     }
 
     /// Current gear: −1 reverse, 0 neutral, 1 and up forward.
@@ -463,5 +400,97 @@ impl super::json::ShaftTransmission {
             converter,
             clutch,
         )
+    }
+}
+
+// A mixed assembly has only one of these two torque-producing elements.
+pub(super) struct Lagged {
+    pub engine: Option<usize>,
+    pub converter: Option<usize>,
+    pub clutch: Option<usize>,
+}
+
+impl Lagged {
+    pub(super) fn advance(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        couplings: &mut Couplings,
+        dt: f64,
+        torques: ShaftTorques,
+    ) -> Result<(), Error> {
+        if let Some(id) = self.engine {
+            if !torques.engine.is_finite() || !torques.converter.iter().all(|t| t.is_finite()) {
+                return Err(Error::InvalidEngine(id));
+            }
+        } else if let Some(id) = self.converter {
+            if !torques.converter.iter().all(|t| t.is_finite()) {
+                return Err(Error::InvalidConverter(id));
+            }
+        }
+        let mut trial = train.clone();
+        let mut loads = Vec::new();
+        if let Some(id) = self.engine {
+            let engine = trial.engines.get_mut(id).ok_or(Error::InvalidEngine(id))?;
+            let [motor, block] = engine.shafts;
+            engine.throttle = 0.;
+            engine.torque = vec![[0., 0.]];
+            engine.losses = vec![[0., 0.]];
+            loads.extend([(motor, torques.engine), (block, -torques.engine)]);
+        }
+        if let Some(id) = self.converter {
+            let converter = trial
+                .converters
+                .get_mut(id)
+                .ok_or(Error::InvalidConverter(id))?;
+            // A capacity factor of f64::MAX turns the squared pump torque
+            // into zero, so only the given torques act.
+            converter.capacity = vec![[0., f64::MAX]];
+            for (&shaft, &t) in converter.shafts.iter().zip(&torques.converter) {
+                loads.push((shaft, t));
+            }
+        }
+        for &(shaft, t) in &loads {
+            trial
+                .shafts
+                .get_mut(shaft)
+                .ok_or(Error::InvalidShaft(shaft))?
+                .torque += t;
+        }
+        let slipping = |t: &Train| {
+            self.clutch
+                .and_then(|id| t.linear_clutch_state(id))
+                .is_some_and(|c| c.slipping)
+        };
+        let before = slipping(train);
+        let mut links = couplings.clone();
+        let mut bodies = world.clone();
+        links.step(&mut bodies, &mut trial, dt)?;
+        if slipping(&trial) != before {
+            // A change of the stick/slip decision of a linear-solver clutch
+            // makes ChShaftsClutch call ChSystem::ForceUpdate: the step then
+            // starts with an Update, and the element torques of the state
+            // after Synchronize act.
+            let (mut fresh, mut links_fresh, mut bodies_fresh) =
+                (train.clone(), couplings.clone(), world.clone());
+            links_fresh.step(&mut bodies_fresh, &mut fresh, dt)?;
+            *world = bodies_fresh;
+            *couplings = links_fresh;
+            *train = fresh;
+            return Ok(());
+        }
+        if let Some(id) = self.engine {
+            trial.engines[id] = train.engines[id].clone();
+        }
+        if let Some(id) = self.converter {
+            trial.converters[id] = train.converters[id].clone();
+        }
+        for &(shaft, _) in &loads {
+            trial.shafts[shaft].torque = train.shafts[shaft].torque;
+        }
+        *world = bodies;
+        *couplings = links;
+        *train = trial;
+        Ok(())
     }
 }
