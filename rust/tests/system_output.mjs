@@ -66,3 +66,31 @@ assert.deepEqual(Array.from(s.finishOutput().slice(0, 4)), [137, 72, 68, 70]);
         }
     }
 }
+
+// A System records acceleration for its shafts and their gear without
+// requiring separate motion controls. Read the restored frame before stepping.
+{
+    const world = await createSystem(await readFile(process.argv[2]));
+    const input = world.addShaft({ torque: 5 }), output = world.addShaft();
+    world.addShaftGear(input, output, 2);
+    const csv = await readFile(new URL("system-output-shafts.csv", import.meta.url), "utf8");
+    const rows = csv.trimEnd().split("\n");
+    assert.equal(rows.length, 9);
+    for (const [i, row] of rows.entries()) {
+        if (i === 4) world.setSystemShaft(input, { torque: -10 });
+        if (i > 0) world.step(0.125);
+        if (i === 3) world.restore(world.checkpoint());
+        world.openOutput({ format: "ascii" });
+        assert.equal(world.writeOutput(i), true);
+        const text = world.finishOutput();
+        const shafts = [...text.matchAll(/  POS\/VEL\/ACC: (\S+) (\S+) (\S+)\s+LOAD: +(\S+)/g)];
+        const gear = /REL POS\/VEL\/ACC: (\S+) (\S+) (\S+)\s+REACTION 1\/2: +(\S+) (\S+)/.exec(text);
+        assert.equal(shafts.length, 2);
+        assert.ok(gear);
+        const values = [i, ...[...shafts, gear].flatMap(match => match.slice(1).map(Number))];
+        const expected = row.split(",").map(Number);
+        assert.equal(expected.length, values.length);
+        for (const [k, value] of values.entries())
+            assert.ok(Math.abs(value - expected[k]) < 1e-12, `step ${i} field ${k}: ${value} vs ${expected[k]}`);
+    }
+}

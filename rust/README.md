@@ -1999,11 +1999,16 @@ The [C++ reference](tests/system-output-motor.csv) covers 140 steps of
 Checkpoints use joint tag 17 for a nonzero measured angle. Older tags 15
 and 16 remain readable and have no recorded turn history.
 
+Each System step records shaft acceleration before any speed clamping.
+The [geared shaft reference](tests/system-output-shafts.csv) compares both
+shaft states, their relative acceleration and gear reactions, including
+the restored frame and a load reversal. Standalone trains still use
+optional motion tracking.
+
 This adapter has partial coverage. Compact links and loads use one-based
 indices. Joint gaps follow the solver row convention. Rod forces follow
 the inward X axes and stored pairs of joint markers supply the reaction
-axes. Joints without a stored marker pair use world axes. Shaft acceleration
-is zero without tracked motion. A compact `Joint::Drive` reports its stored relative
+axes. Joints without a stored marker pair use world axes. A compact `Joint::Drive` reports its stored relative
 coordinate, which can omit a motor offset or completed turns. See
 `tests/system_output.rs` and `tests/system_output.mjs`.
 

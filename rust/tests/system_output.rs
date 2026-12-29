@@ -155,3 +155,69 @@ fn rotation_speed_output_tracks_measured_turns_across_restart() {
     assert!(ascii.contains("  ANG/VEL: 9.95 20\n"));
     assert!(ascii.contains("  ANG/VEL: -8.45 -20\n"));
 }
+
+#[test]
+fn shaft_output_tracks_acceleration_across_restart_and_load_reversal() {
+    let mut s = System::default();
+    let a = s
+        .add_shaft(Shaft {
+            torque: 5.,
+            ..Default::default()
+        })
+        .unwrap();
+    let b = s.add_shaft(Shaft::default()).unwrap();
+    s.add_shaft_link(Link::Gear { a, b, ratio: 2. }).unwrap();
+    let trace = include_str!("system-output-shafts.csv");
+    assert_eq!(trace.lines().count(), 9);
+    let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
+    for (i, row) in trace.lines().enumerate() {
+        if i == 4 {
+            assert!(s.set_shaft(
+                a,
+                Shaft {
+                    torque: -10.,
+                    ..*s.shaft(a).unwrap()
+                }
+            ));
+        }
+        if i > 0 {
+            s.step(0.125).unwrap();
+        }
+        if i == 3 {
+            s = System::from_checkpoint(&s.checkpoint().unwrap()).unwrap();
+        }
+        let frame = s.output_components().unwrap();
+        let [x, y] = &frame.shafts[..] else {
+            panic!("expected two shafts")
+        };
+        let g = &frame.couples[0];
+        let actual = [
+            i as f64,
+            x.pos,
+            x.vel,
+            x.acc,
+            x.load,
+            y.pos,
+            y.vel,
+            y.acc,
+            y.load,
+            g.pos,
+            g.vel,
+            g.acc,
+            g.reaction1,
+            g.reaction2,
+        ];
+        let expected: Vec<f64> = row.split(',').map(|v| v.parse().unwrap()).collect();
+        assert_eq!(expected.len(), actual.len());
+        for (value, reference) in actual.into_iter().zip(expected) {
+            assert!(
+                (value - reference).abs() < 1e-12,
+                "step {i}: {value} vs {reference}"
+            );
+        }
+        s.write_output(i as i32, &mut db).unwrap();
+    }
+    let ascii = String::from_utf8(db.finish().unwrap()).unwrap();
+    assert_eq!(ascii.matches("  REL POS/VEL/ACC: ").count(), 9);
+    assert!(ascii.contains("  REL POS/VEL/ACC: -0.109375 -0.125 2\n"));
+}
