@@ -72,8 +72,13 @@ impl Drive {
                 }
                 Some(())
             }
-            Kind::Linear { local_b } => {
-                w.u8(1)?;
+            Kind::Linear { local_a, local_b } => {
+                if local_a == Vec3::ZERO {
+                    w.u8(1)?;
+                } else {
+                    w.u8(30)?;
+                    w.vec3(local_a)?;
+                }
                 w.vec3(local_b)
             }
             Kind::TrackedLinear {
@@ -243,7 +248,11 @@ impl Drive {
                     measured: r.f64()?,
                 }
             }
-            1 => Kind::Linear { local_b: r.vec3()? },
+            // Legacy drives measured from the support's center.
+            tag @ (1 | 30) => Kind::Linear {
+                local_a: if tag == 30 { r.vec3()? } else { Vec3::ZERO },
+                local_b: r.vec3()?,
+            },
             9 if limit.is_none() => {
                 let local_a = r.vec3()?;
                 let local_b = r.vec3()?;

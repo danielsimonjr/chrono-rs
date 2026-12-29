@@ -39,6 +39,7 @@ enum Kind {
         tie: Option<f64>,
     },
     Linear {
+        local_a: Vec3,
         local_b: Vec3,
     },
     TrackedLinear {
@@ -224,7 +225,7 @@ impl Drive {
         if !local_a.is_finite() || !local_b.is_finite() {
             return None;
         }
-        drive.kind = Kind::Linear { local_b };
+        drive.kind = Kind::Linear { local_a, local_b };
         Some(drive)
     }
 
@@ -1126,7 +1127,7 @@ impl Drive {
             | Kind::PositionLinear { .. }
             | Kind::Steering { .. } => {
                 let local_b = match self.kind {
-                    Kind::Linear { local_b }
+                    Kind::Linear { local_b, .. }
                     | Kind::TrackedLinear { local_b, .. }
                     | Kind::PositionLinear { local_b, .. } => local_b,
                     _ => Vec3::ZERO,
@@ -1241,13 +1242,13 @@ impl Drive {
                     axis.dot(b.angular_velocity - a.angular_velocity),
                 ));
             }
-            Kind::TrackedLinear {
+            Kind::Linear { local_a, local_b }
+            | Kind::TrackedLinear {
                 local_a, local_b, ..
             }
             | Kind::PositionLinear {
                 local_a, local_b, ..
             } => (local_a, local_b),
-            Kind::Linear { local_b } => (Vec3::ZERO, local_b),
             _ => return None,
         };
         let point = b.point_to_world(local_b);

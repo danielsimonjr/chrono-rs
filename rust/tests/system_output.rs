@@ -254,3 +254,55 @@ fn shaft_output_tracks_acceleration_across_restart_and_load_reversal() {
     assert_eq!(ascii.matches("  REL POS/VEL/ACC: ").count(), 9);
     assert!(ascii.contains("  REL POS/VEL/ACC: -0.109375 -0.125 2\n"));
 }
+
+#[test]
+fn linear_output_measures_displacement_between_off_center_anchors() {
+    use chrono_rs::{drive::Drive, joints::Solver, physics::Nsc, solver::ChronoPsor};
+    let mut s = System::new(Vec3::ZERO);
+    assert!(s.set_nsc(Some(Nsc::default())));
+    s.joint_solver = Solver::ChronoPsor;
+    assert!(s.set_chrono_psor_settings(ChronoPsor {
+        max_iterations: 30,
+        tolerance: 0.,
+        ..Default::default()
+    }));
+    let mut base = Body::new(1., Vec3::ZERO).unwrap();
+    base.fixed = true;
+    let a = s.add_body(base);
+    let b = s.add_body(Body::new(1., Vec3::Z * 2.).unwrap());
+    let drive = Drive::linear(a, b, Vec3::Z * 1.5, Vec3::Z, 2., None, s.bodies()).unwrap();
+    s.joints.push(Joint::Drive(drive));
+    let trace = include_str!("system-output-linear.csv");
+    assert_eq!(trace.lines().count(), 9);
+    let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
+    for (i, row) in trace.lines().enumerate() {
+        if i == 4 {
+            let Joint::Drive(drive) = &mut s.joints[0] else {
+                unreachable!()
+            };
+            assert!(drive.set_speed(-1.));
+        }
+        if i > 0 {
+            s.step(0.125).unwrap();
+        }
+        if i == 3 {
+            s = System::from_checkpoint(&s.checkpoint().unwrap()).unwrap();
+        }
+        let expected: Vec<f64> = row.split(',').map(|v| v.parse().unwrap()).collect();
+        let frame = s.output_components().unwrap();
+        let motor = &frame.lin_motors[0];
+        assert_eq!(expected.len(), 4);
+        for (value, reference) in [i as f64, motor.pos, motor.vel, motor.load]
+            .into_iter()
+            .zip(expected)
+        {
+            assert!(
+                (value - reference).abs() < 1e-12,
+                "step {i}: {value} vs {reference}"
+            );
+        }
+        s.write_output(i as i32, &mut db).unwrap();
+    }
+    let ascii = String::from_utf8(db.finish().unwrap()).unwrap();
+    assert!(ascii.contains("  POS/VEL: 0.625 -1\n"));
+}

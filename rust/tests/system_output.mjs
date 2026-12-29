@@ -99,3 +99,31 @@ for (const compact of [false, true]) {
             assert.ok(Math.abs(value - expected[k]) < 1e-12, `step ${i} field ${k}: ${value} vs ${expected[k]}`);
     }
 }
+
+// The anchors coincide 1.5 m from the base. Their separation starts at zero.
+{
+    const world = await createSystem(await readFile(process.argv[2]), [0, 0, 0]);
+    world.setNsc();
+    world.setJointSolver("chrono-psor");
+    world.setChronoPsorSettings({ maxIterations: 30, tolerance: 0 });
+    const base = world.addBody({ fixed: true }), slider = world.addBody({ position: [0, 0, 2] });
+    const motor = world.addLinearMotor(base, slider, [0, 0, 1.5], [0, 0, 1], 2);
+    const csv = await readFile(new URL("system-output-linear.csv", import.meta.url), "utf8");
+    const rows = csv.trimEnd().split("\n");
+    assert.equal(rows.length, 9);
+    for (const [i, row] of rows.entries()) {
+        if (i === 4) world.setMotorSpeed(motor, -1);
+        if (i > 0) world.step(0.125);
+        if (i === 3) world.restore(world.checkpoint());
+        world.openOutput({ format: "ascii" });
+        assert.equal(world.writeOutput(i), true);
+        const values = /POS\/VEL: (\S+) (\S+)\s+FORCE: +(\S+)/.exec(world.finishOutput());
+        assert.ok(values);
+        const expected = row.split(",").map(Number);
+        assert.equal(expected.length, 4);
+        assert.equal(expected[0], i);
+        for (let k = 1; k <= 3; ++k)
+            assert.ok(Math.abs(Number(values[k]) - expected[k]) < 1e-12,
+                `step ${i} field ${k}: ${values[k]} vs ${expected[k]}`);
+    }
+}
