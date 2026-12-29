@@ -283,7 +283,7 @@ impl BuiltMotor {
                             frequency,
                             phase,
                             shift,
-                        } => MotorFunction::Sine {
+                        } if implicit => MotorFunction::Sine {
                             amplitude,
                             frequency_hz: frequency,
                             phase,
@@ -1875,7 +1875,18 @@ impl Model {
                 solver.warm_start,
                 solver.kind == SolverType::SparseLu,
             )
-            .ok()
+            .ok()?;
+        // Linearized Euler solves at the start with sample_function's
+        // portable sine. Even one ulp can change the BB iterate. Resample
+        // at the accepted time so output sees the sine, not the old tangent.
+        for motor in &self.motors {
+            if motor.kind == MotorKind::LinearPosition
+                && matches!(motor.function, FunctionSpec::Sine { .. })
+            {
+                motor.drive(system, self.compiled_quirks)?;
+            }
+        }
+        Some(())
     }
 }
 
