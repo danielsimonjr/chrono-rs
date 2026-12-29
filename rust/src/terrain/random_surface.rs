@@ -168,16 +168,14 @@ pub struct RandomSurface {
     right: Vec<f64>,
     /// Node heights, `nx` rows of seven lateral knots.
     q: Vec<[f64; 7]>,
-    /// Bilinear coefficients `a0 + a1 x + a2 y + a3 x y` per cell.
-    coef: Vec<[[f64; 4]; 6]>,
 }
 
 impl RandomSurface {
     /// `RandomSurfaceTerrain(system, length, width, height, friction)`.
     /// The lane needs `length ≥ 1` m (at least one 0.1 m cell after the
     /// floor) and a positive width, both at most [MAX_LENGTH]: the synthesis
-    /// costs about 100 L² cosine terms and 2 kB per 0.1 m node, so a 1000 m
-    /// lane takes 2·10⁸ terms and 20 MB. Friction is stored as `float`.
+    /// costs about 100 L² cosine terms per track, so a 1000 m
+    /// lane takes 2·10⁸ terms. Friction is stored as `float`.
     pub fn new(length: f64, width: f64, height: f64, friction: f32) -> Option<Self> {
         if !(length.is_finite() && width.is_finite() && height.is_finite() && friction.is_finite())
             || length < 1.0
@@ -213,7 +211,6 @@ impl RandomSurface {
             left: Vec::new(),
             right: Vec::new(),
             q: Vec::new(),
-            coef: Vec::new(),
         })
     }
 
@@ -259,7 +256,6 @@ impl RandomSurface {
             next.rms = 0.0;
             next.iri = None;
         }
-        next.polynomials();
         next.bounded().then(|| *self = next)
     }
 
@@ -305,7 +301,6 @@ impl RandomSurface {
             return None;
         }
         next.apply_amplitudes();
-        next.polynomials();
         next.bounded().then(|| *self = next)
     }
 
@@ -382,25 +377,6 @@ impl RandomSurface {
         };
     }
 
-    /// `CalculatePolynomialCoefficients`, solved in closed form.
-    fn polynomials(&mut self) {
-        self.coef = (0..self.nx - 1)
-            .map(|i| {
-                let (x1, x2) = (DX * i as f64, DX * (i + 1) as f64);
-                std::array::from_fn(|j| {
-                    let (y1, y2) = (self.y[j], self.y[j + 1]);
-                    let (q11, q12) = (self.q[i][j], self.q[i][j + 1]);
-                    let (q21, q22) = (self.q[i + 1][j], self.q[i + 1][j + 1]);
-                    let a3 = (q11 - q12 - q21 + q22) / ((x2 - x1) * (y2 - y1));
-                    let a1 = (q21 - q11) / (x2 - x1) - a3 * y1;
-                    let a2 = (q12 - q11) / (y2 - y1) - a3 * x1;
-                    let a0 = q11 - a1 * x1 - a2 * y1 - a3 * x1 * y1;
-                    [a0, a1, a2, a3]
-                })
-            })
-            .collect();
-    }
-
     /// True when the spectrum is within [MAX_LINES] lines and [MAX_TERMS]
     /// cosine terms over the X nodes.
     fn affordable(&self) -> bool {
@@ -412,21 +388,18 @@ impl RandomSurface {
     /// or the IRI exponential; the C++ class then returns infinite or NaN
     /// heights.
     fn bounded(&self) -> bool {
-        let x = self.xmax;
-        let y = self.y[6];
         self.rms.is_finite()
             && self.iri.is_none_or(f64::is_finite)
-            && self.coef.iter().flatten().all(|[a0, a1, a2, a3]| {
-                // Twice the largest height in the cell, so that the normal
-                // chords stay finite as well.
-                let bound = self.height.abs() + a0.abs() + a1.abs() * x + a2.abs() * y;
-                (2.0 * (bound + a3.abs() * x * y)).is_finite()
+            // Bilinear interpolation stays within the corner heights.
+            // Bound twice their magnitude to cover chord differences.
+            && self.q.iter().flatten().all(|z| {
+                (2.0 * (self.height.abs() + z.abs())).is_finite()
             })
     }
 
     /// `GetHeight` at a horizontal location.
     pub fn height(&self, x: f64, y: f64) -> Option<f64> {
-        if self.coef.is_empty() || !x.is_finite() || !y.is_finite() {
+        if self.q.is_empty() || !x.is_finite() || !y.is_finite() {
             return None;
         }
         if x < 0.0 || x > self.xmax || y < self.y[0] || y > self.y[6] {
@@ -438,8 +411,16 @@ impl RandomSurface {
             self.nx - 2
         };
         let iy = (0..6).find(|&i| y >= self.y[i] && y <= self.y[i + 1])?;
-        let [a0, a1, a2, a3] = self.coef[ix][iy];
-        Some(self.height + a0 + a1 * x + a2 * y + a3 * x * y)
+        // Evaluate the bilinear cell in local coordinates. In the global
+        // polynomial the x*y term can cancel several large terms near the
+        // end of the lane, creating a false slope across a flat track.
+        let x0 = DX * ix as f64;
+        let u = (x - x0) / (DX * (ix + 1) as f64 - x0);
+        let v = (y - self.y[iy]) / (self.y[iy + 1] - self.y[iy]);
+        let lateral = |row: &[f64; 7]| row[iy] + v * (row[iy + 1] - row[iy]);
+        let a = lateral(&self.q[ix]);
+        let b = lateral(&self.q[ix + 1]);
+        Some(self.height + (a + u * (b - a)))
     }
 
     /// `GetNormal`: cross product of 5 cm forward and leftward chords.
@@ -495,7 +476,7 @@ impl RandomSurface {
     }
 
     pub(super) fn is_generated(&self) -> bool {
-        !self.coef.is_empty()
+        !self.q.is_empty()
     }
 
     // The width of the start lane and the height of the plane.
@@ -508,7 +489,7 @@ impl RandomSurface {
     /// mesh coincides with [RandomSurface::height]; with compiled quirks they
     /// do not (RandomSurfaceTerrain.cpp:475).
     pub fn mesh(&self) -> Option<RandomSurfaceMesh> {
-        if self.coef.is_empty() {
+        if self.q.is_empty() {
             return None;
         }
         let mut vertices = Vec::with_capacity(self.nx * 7);
@@ -542,7 +523,7 @@ impl RandomSurface {
     /// Compiled quirks give the C++ curves (RandomSurfaceTerrain.cpp:441-443):
     /// knot 1 as the left curve, no end node and no offset.
     pub fn curves(&self) -> Option<Vec<(Vec3, Vec3)>> {
-        if self.coef.is_empty() {
+        if self.q.is_empty() {
             return None;
         }
         let (count, left, right, offset) = if self.quirks {
@@ -597,7 +578,7 @@ mod tests {
 
     #[test]
     fn rejects_lanes_too_long_to_synthesise() {
-        // About 100 L² cosine terms and 2 kB per node: 1000 m is the limit.
+        // About 100 L² cosine terms per track: 1000 m is the limit.
         assert!(RandomSurface::new(MAX_LENGTH, 4.0, 0.0, 0.8).is_some());
         assert!(RandomSurface::new(MAX_LENGTH + 1.0, 4.0, 0.0, 0.8).is_none());
         assert!(RandomSurface::new(1e6, 4.0, 0.0, 0.8).is_none());

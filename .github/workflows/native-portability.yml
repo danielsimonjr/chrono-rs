@@ -21,6 +21,8 @@ on:
       - 'rust/tests/tire_fea*.rs'
       - 'rust/tests/vehicle_cosim_granular_rig.rs'
       - 'rust/tests/parser_mbs_yaml.rs'
+      - 'rust/src/terrain/random_surface.rs'
+      - 'rust/tests/terrain_random_surface.rs'
       - 'rust/tests/blender_maps.rs'
       - 'rust/tests/output_hdf5.rs'
       - 'rust/src/chrono_io/output*.rs'

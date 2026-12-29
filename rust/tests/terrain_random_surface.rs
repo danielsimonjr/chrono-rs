@@ -8,10 +8,10 @@ use chrono_rs::math::Vec3;
 use chrono_rs::terrain::{RandomSurface, RandomSurfacePreset};
 
 /// Heights are millimetres to decimetres over lanes up to 300 m. Both sides
-/// solve the same bilinear cells, the C++ by full-pivot LU and Rust in closed
-/// form, so heights differ by a few 1e-13 m on the class H lane (0.13 m RMS).
+/// solve the same bilinear cells, the C++ by full-pivot LU and Rust by local
+/// interpolation, so heights differ by a few 1e-13 m on the class H lane (0.13 m RMS).
 /// Normals divide those differences by the 5 cm chords: the largest error,
-/// 6.1e-12, is a mesh normal of that lane.
+/// 8.1e-12, is a mesh normal of that lane.
 const TOL: f64 = 1e-11;
 
 fn rows() -> Vec<Vec<f64>> {
@@ -148,6 +148,15 @@ fn replays_the_compiled_random_surface_terrain() {
         t.set_compiled_quirks(true);
         let mesh = t.mesh().unwrap();
         let curves = t.curves().unwrap();
+        // Knots 1 and 4 start constant-height strips. Their 5 cm lateral
+        // chords are level even where a shoulder meets the track (#364).
+        let (rows_of_normals, remainder) = mesh.normals.as_chunks::<7>();
+        assert!(remainder.is_empty());
+        for row in rows_of_normals {
+            for j in [1, 4] {
+                assert_eq!(row[j].y, 0.0, "case {c}, knot {j}");
+            }
+        }
         for r in rows.iter().filter(|r| r[0] == c as f64) {
             let what = format!("case {c} kind {} index {}", r[1], r[2]);
             let actual: Vec<f64> = match r[1] as u8 {
