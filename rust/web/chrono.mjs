@@ -44650,7 +44650,7 @@ export async function parseMbsYaml(source, scene, catalog, options = {}) {
             const [x, y, z] = vector(load);
             check(i >= 0 && wasm.mbs_yaml_set_load(i, x, y, z));
         },
-        // Apply a controller load one step late, as the compiled ChParserMbsYAML does
+        // Keep the previous controller load until the first state update, as C++ does
         // (the build-time choices follow options.compiledQuirks).
         setCompiledQuirks(on) {
             check(typeof on === "boolean" && wasm.mbs_yaml_set_compiled_quirks(on));
@@ -44718,12 +44718,12 @@ export async function createMbsYamlParser(source, files = {}, options = {}) {
     const numbers = count => count > 0 ? Array.from(geometryResult(wasm, count)) : [];
     writeBytes(wasm, new TextEncoder().encode(texts.join("\0")));
     answer(wasm.mbs_parser_load(quirks));
-    const info = () => {
-        const [hasModel, hasSolver, count, present, nsc, gx, gy, gz, time, timeStep, ...firstBodies] =
+    const readInfo = () => {
+        const [hasModel, hasSolver, count, present, nsc, gx, gy, gz, time, timeStep, implicit, ...firstBodies] =
             numbers(wasm.mbs_parser_info());
         check(firstBodies.length === present);
         return { hasModelData: !!hasModel, hasSolverData: !!hasSolver, numInstances: count,
-            contactMethod: nsc ? "NSC" : "SMC", gravity: [gx, gy, gz], time, timeStep, firstBodies };
+            contactMethod: nsc ? "NSC" : "SMC", gravity: [gx, gy, gz], time, timeStep, implicit: !!implicit, firstBodies };
     };
     const at = instance => {
         check(instance === null || Number.isInteger(instance) && instance >= 0 && instance < 2 ** 31);
@@ -44772,7 +44772,10 @@ export async function createMbsYamlParser(source, files = {}, options = {}) {
     return Object.assign(parser, {
         ...yamlParserMethods(wasm),
         // HasModelData, HasSolverData, GetNumInstances and the system of CreateSystem.
-        info,
+        info() {
+            const { implicit, ...result } = readInfo();
+            return result;
+        },
         // Populate at { position (m), rotation } with a prefix for the names; returns the instance.
         populate({ position = [0, 0, 0], rotation = [1, 0, 0, 0] } = {}, prefix = "") {
             check(position?.length === 3 && rotation?.length === 4);
@@ -44812,14 +44815,28 @@ export async function createMbsYamlParser(source, files = {}, options = {}) {
         applyMotorControllerActuations: actuations => apply(true, actuations),
         // DoStepDynamics; returns the new state. A failed step throws and leaves the system as it was.
         step() {
-            const { time, timeStep } = info();
-            for (const { controller, slot, motor } of controllers) {
-                controller.synchronize?.(time);
-                controller.advance?.(timeStep);
-                const [x, y, z] = motor ? [controller.getActuation(), 0, 0] : vector(controller.getLoad());
-                check(Number.isFinite(x) && wasm.mbs_parser_set_controller(slot, x, y, z));
+            const { time, timeStep, implicit } = readInfo();
+            // Stateful controllers can save their state in synchronize()
+            // and implement rollback() to undo a rejected implicit step.
+            const advanced = [];
+            try {
+                for (const { controller, slot, motor } of controllers) {
+                    if (implicit) advanced.push(controller);
+                    controller.synchronize?.(time);
+                    controller.advance?.(timeStep);
+                    const [x, y, z] = motor ? [controller.getActuation(), 0, 0] : vector(controller.getLoad());
+                    check(Number.isFinite(x) && wasm.mbs_parser_set_controller(slot, x, y, z));
+                }
+                check(wasm.mbs_parser_step());
+            } catch (error) {
+                const errors = [error];
+                for (const controller of advanced.reverse()) {
+                    try { controller.rollback?.(); }
+                    catch (failure) { errors.push(failure); }
+                }
+                if (errors.length > 1) throw new AggregateError(errors, "MBS step and controller rollback failed");
+                throw error;
             }
-            check(wasm.mbs_parser_step());
             return state();
         },
         // { time, bodies: [{ position, rotation, velocity, angularVelocity } or null] }, world axes.
@@ -46358,8 +46375,32 @@ export async function createVehicleModels(source) {
             return JSON.parse(pathString(wasm, n));
         },
         tir(file) { return get(2, file); },
+        // SetMeshResolution and a coupled, zero-input HMMWV run on a fixed SMC box.
+        // Ground force is the tire's contribution in world axes. Distances in m, times in s.
+        lumpedTireSteps(name, { resolution, ground, dt, steps = 1, tireContactSurface = {}, ...options }) {
+            const { type = "nodeCloud", size = 0.01, family = 13 } = tireContactSurface;
+            check(type === "nodeCloud" && Number.isFinite(size) && size > 0
+                && Number.isInteger(family) && family >= 0 && family <= 15);
+            check(Array.isArray(resolution) && resolution.length === 4
+                && resolution.every(x => Number.isInteger(x) && x > 0 && x <= 1024));
+            check(ground && [ground.center, ground.lengths].every(v =>
+                Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)));
+            check(ground.lengths.every(x => x > 0));
+            check(Number.isFinite(dt) && dt > 0 && Number.isInteger(steps) && steps >= 1 && steps <= 64);
+            writeText(wasm, wrapperText(name, options));
+            const n = wasm.vehicle_model_lumped_steps(...resolution, size, family, ...ground.center, ...ground.lengths, dt, steps);
+            check(n > 0);
+            const data = geometryResult(wasm, n);
+            let at = 0;
+            const take = () => Array.from(data.subarray(at, at += 3));
+            const state = () => ({ position: take(), velocity: take() });
+            const nodes = (n / (4 * steps) - 10) / 6;
+            return Array.from({ length: steps }, () => Array.from({ length: 4 }, () => ({
+                contacts: data[at++], groundForce: take(), hub: state(), nodes: Array.from({ length: nodes }, state),
+            })));
+        },
         // HMMWV::Initialize through the creation of four deformable tires on the initial spindle frames.
-        // The result is an initial mesh snapshot. No coupled vehicle advance is provided for these tires.
+        // Returns initial mesh snapshots. Use lumpedTireSteps for coupled ANCF4 steps at explicit resolution.
         initializeDeformableTires(name, { tireContactSurface, ...options } = {}) {
             let type = -1, size = 0.01, family = 13;
             if (tireContactSurface !== undefined) {

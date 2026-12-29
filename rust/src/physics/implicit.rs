@@ -6,6 +6,7 @@ use super::{applied::Applied, ConstraintRow, Error, System};
 use crate::{
     joints::{Joint, Solver},
     loads::LinkLoad,
+    math::Vec3,
     solver::Constraint,
 };
 use crate::{
@@ -220,6 +221,9 @@ pub(super) struct RigidWorld<'a> {
     // ChLinkLock's mask only receives the Jacobian on LoadConstraintJacobians.
     mask: Vec<ConstraintRow>,
     solves: usize,
+    // ChLoadBodyForce and ChLoadBodyTorque retain the previous update's
+    // generalized force until the first state scatter of a compiled YAML step.
+    pending_loads: Vec<(usize, Vec3)>,
 }
 
 impl RigidWorld<'_> {
@@ -233,6 +237,7 @@ impl RigidWorld<'_> {
             scope,
             system,
             solves: 0,
+            pending_loads: Vec::new(),
         })
     }
 
@@ -266,6 +271,9 @@ impl Integrable for RigidWorld<'_> {
         }
     }
     fn state_scatter(&mut self, x: &[f64], v: &[f64], time: f64, _full: bool) {
+        for (id, vector) in self.pending_loads.drain(..) {
+            self.system.loads[id].vector = vector;
+        }
         let result = self.system.state_scatter(x, v, time);
         self.record(result);
     }
@@ -473,7 +481,7 @@ impl System {
     /// more than [MAX_STEP_SOLVES] correction solves fails with [Error::InvalidStep]. A failed step leaves the state,
     /// the stepper and the queued loads unchanged.
     pub(super) fn advance_implicit(&mut self, dt: f64) -> Result<(), Error> {
-        self.advance_implicit_in(dt, Scope::Rods)
+        self.advance_implicit_in(dt, Scope::Rods, Vec::new())
     }
 
     /// The YAML parser checks the supported bilateral links and non-stiff motors before publishing the model.
@@ -482,17 +490,27 @@ impl System {
         dt: f64,
         compiled: bool,
         warm_start: bool,
+        pending_loads: Vec<(usize, Vec3)>,
     ) -> Result<(), Error> {
+        if pending_loads.iter().any(|(id, _)| *id >= self.loads.len()) {
+            return Err(Error::InvalidBody);
+        }
         self.advance_implicit_in(
             dt,
             Scope::Yaml {
                 compiled,
                 warm_start,
             },
+            pending_loads,
         )
     }
 
-    fn advance_implicit_in(&mut self, dt: f64, scope: Scope) -> Result<(), Error> {
+    fn advance_implicit_in(
+        &mut self,
+        dt: f64,
+        scope: Scope,
+        pending_loads: Vec<(usize, Vec3)>,
+    ) -> Result<(), Error> {
         let mut stepper = self.implicit.ok_or(Error::InvalidEnvironment)?;
         let end = self.time + dt;
         if self.sleeping_in_use() || !self.custom_contacts().is_empty() {
@@ -522,7 +540,8 @@ impl System {
         let previous = self.bodies.clone();
         let reactions = self.distance_reactions.clone();
         let applied = Applied::start(&previous, self.gravity, self.nsc.is_none());
-        let world = RigidWorld::new(self, scope)?;
+        let mut world = RigidWorld::new(self, scope)?;
+        world.pending_loads = pending_loads;
         // The settings were checked when they were set: the stepper accepts them.
         let mut timestepper =
             Timestepper::new(stepper.kind, world).map_err(|_| Error::InvalidStep)?;

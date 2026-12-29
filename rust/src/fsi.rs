@@ -7,8 +7,10 @@
 //! outside: the caller hands their states to [FsiSystem::set_nodes] and takes the fluid forces of
 //! [FsiSystem::node_forces].
 use crate::{
-    fea::contact::surface::ContactSurface, functions::ScalarFunction,
-    mbs_yaml::fsi::NodeDirections, timer::Timer,
+    fea::contact::surface::ContactSurface,
+    functions::ScalarFunction,
+    mbs_yaml::{build::BuiltMotor, fsi::NodeDirections},
+    timer::Timer,
 };
 use crate::{
     math::Vec3,
@@ -395,6 +397,8 @@ pub struct FsiSystem<F: FluidPhase = run::System> {
     nodes: Vec<NodeState>,
     /// The position and angle motors of `system` that follow a function of time.
     motors: Vec<FunctionMotor>,
+    /// Prescribed actuations of the associated YAML model, sampled on the MBD clock.
+    pub(crate) yaml_motors: Rc<[BuiltMotor]>,
     scheme: CouplingScheme,
     step_cfd: f64,
     step_mbd: f64,
@@ -427,6 +431,7 @@ impl<F: FluidPhase + PartialEq> PartialEq for FsiSystem<F> {
             && self.interface == o.interface
             && self.nodes == o.nodes
             && self.motors == o.motors
+            && self.yaml_motors == o.yaml_motors
             && self.scheme == o.scheme
             && self.step_cfd == o.step_cfd
             && self.step_mbd == o.step_mbd
@@ -496,6 +501,7 @@ impl<F: FluidPhase> FsiSystem<F> {
             interface,
             nodes: Vec::new(),
             motors: Vec::new(),
+            yaml_motors: Rc::default(),
             scheme: CouplingScheme::Concurrent,
             step_cfd,
             step_mbd: step_cfd,
@@ -1060,7 +1066,11 @@ impl<F: FluidPhase> StagedStep<F> {
         }
         let motors = &work.motors;
         let command = |system: &mut System| {
-            let done = motors.iter().all(|m| m.command(system));
+            let done = motors.iter().all(|m| m.command(system))
+                && work
+                    .yaml_motors
+                    .iter()
+                    .all(|m| m.drive(system, work.compiled_quirks).is_some());
             done.then_some(()).ok_or(Error::InvalidInput)
         };
         if let (Stage::Mbs, Some(advance)) = (stage, &work.mbd) {
