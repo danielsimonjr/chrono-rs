@@ -31,12 +31,20 @@ pub use representation::{
 
 /// Convert directly through the rotation matrix, as in AngleSetFromAngleSet.
 pub fn convert_angles(from: AngleSequence, angles: Vec3, to: AngleSequence) -> Option<Vec3> {
-    extract(to, angle_matrix(from, angles)?)
+    extract(to, angle_matrix(from, angles, f64::sin_cos)?)
 }
 
 /// Convert an angle set to a scalar-first quaternion.
 pub fn quat_from_angles(sequence: AngleSequence, angles: Vec3) -> Option<Quat> {
-    Some(quaternion(angle_matrix(sequence, angles)?))
+    quat_from_angles_with(sequence, angles, f64::sin_cos)
+}
+
+pub(crate) fn quat_from_angles_with(
+    sequence: AngleSequence,
+    angles: Vec3,
+    sin_cos: fn(f64) -> (f64, f64),
+) -> Option<Quat> {
+    Some(quaternion(angle_matrix(sequence, angles, sin_cos)?))
 }
 
 /// Extract Chrono's principal angles from a unit quaternion.
@@ -71,13 +79,17 @@ fn rodrigues(q: Quat) -> Option<Vec3> {
 
 type Matrix = [[f64; 3]; 3];
 
-fn angle_matrix(sequence: AngleSequence, angles: Vec3) -> Option<Matrix> {
+fn angle_matrix(
+    sequence: AngleSequence,
+    angles: Vec3,
+    sin_cos: fn(f64) -> (f64, f64),
+) -> Option<Matrix> {
     if !angles.is_finite() {
         return None;
     }
-    let (sx, cx) = angles.x.sin_cos();
-    let (sy, cy) = angles.y.sin_cos();
-    let (sz, cz) = angles.z.sin_cos();
+    let (sx, cx) = sin_cos(angles.x);
+    let (sy, cy) = sin_cos(angles.y);
+    let (sz, cz) = sin_cos(angles.z);
     Some(match sequence {
         AngleSequence::EulerZxz => [
             [cz * cx - cy * sx * sz, -sz * cx - cy * sx * cz, sy * sx],
@@ -279,7 +291,7 @@ impl Matrix33 {
 
     /// Direct Euler or Cardan rotation in the requested sequence.
     pub fn from_angles(sequence: AngleSequence, angles: Vec3) -> Option<Self> {
-        Some(Self(angle_matrix(sequence, angles)?))
+        Some(Self(angle_matrix(sequence, angles, f64::sin_cos)?))
     }
 
     pub fn from_rodrigues(params: Vec3) -> Option<Self> {

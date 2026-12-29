@@ -183,6 +183,59 @@ fn replays_the_cpp_setpoint_motors_between_commands() {
     );
 }
 
+/// The C++ angle motor reports the moving frame relative to the truss.
+/// The drive in these scenes uses the opposite convention. Unlike the
+/// body pose check above, the number of turns must come from the system.
+#[test]
+fn setpoint_output_keeps_turns_and_projects_the_last_reaction() {
+    let commands = rows();
+    let mut trace = include_str!("system-output-setpoint.csv").lines();
+    let mut worst = [0.0_f64; 3];
+    for scene in 0..4 {
+        let mut w = world(scene);
+        for v in commands.iter().filter(|v| v[0] as usize == scene) {
+            let step = v[1] as usize;
+            let scheduled = if scene == 3 { every_step(step) } else { v[3] };
+            for setpoint in calls(scene, step, scheduled) {
+                command(&mut w, scene, setpoint);
+            }
+            w.step(DT).unwrap();
+            let expected: Vec<f64> = trace
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|x| x.parse().unwrap())
+                .collect();
+            assert_eq!(expected.len(), 5);
+            assert_eq!(expected[..2], v[..2]);
+            let reading = |system: &System| {
+                let frame = system.output_components().unwrap();
+                let (motors, sign) = if scene == 1 {
+                    (frame.lin_motors, 1.)
+                } else {
+                    (frame.rot_motors, -1.)
+                };
+                assert_eq!(motors.len(), 1);
+                let m = &motors[0];
+                [m.pos, m.vel, m.load].map(|x| sign * x)
+            };
+            let actual = reading(&w);
+            w = System::from_checkpoint(&w.checkpoint().unwrap()).unwrap();
+            assert_eq!(reading(&w), actual);
+            for (i, (x, y)) in actual.iter().zip(&expected[2..]).enumerate() {
+                let error = (x - y).abs();
+                worst[i] = worst[i].max(error);
+                assert!(
+                    error < 1e-9 + TOLERANCE * y.abs(),
+                    "{scene} step {step}, field {i}: {x} vs {y}"
+                );
+            }
+        }
+    }
+    assert_eq!(trace.next(), None);
+    println!("setpoint output: 240 frames, maximum absolute errors {worst:?}");
+}
+
 /// The closed form of ChFunctionSetpoint::SetSetpoint at the summed system time x: a call at x = 0 keeps the rate
 /// (last_x starts at 0); a call after four steps takes the rate over x - last_x, the difference of the sums; a second
 /// call at the same time keeps that rate and becomes the base of the next one. A step too short to move the summed time

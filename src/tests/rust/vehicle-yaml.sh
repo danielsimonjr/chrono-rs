@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash vehicle-yaml.sh BUILD OUT (shared Chrono_core, Chrono_vehicle and Chrono_parsers with YAML)
+# Usage: bash vehicle-yaml.sh BUILD OUT (shared Chrono_core, Chrono_vehicle and Chrono_parsers with YAML and FEA)
 # CreateVehicle, GetVehicle, GetTerrain, HasModelData and PrintOutputFileInfo of the real ChParserVehicleYAML. The YAML files
 # are the sections of rust/tests/vehicle-yaml-scenes.txt; a JSON file has a name relative to data/. The vehicle is stepped
 # as in demo_YAML_vehicle.cpp: Synchronize(time, inputs, terrain), without the terrain if there is none, then Advance and
@@ -24,6 +24,8 @@
 #   4, case, point xyz, GetHeight, GetNormal xyz, GetCoefficientFriction after the last step (a mesh patch
 #      answers from the first step on)
 #   5, case, whether chassis, each axle or track assembly, each steering and the driveline give output, as counts
+# vehicle-yaml-band.csv uses rows 1 and 2 of case 3 with the BandANCF vehicle, 1x1 webs, zero driver inputs and
+# two 10 microsecond steps with SMC. Every fourth body is sampled before stepping and after each step.
 # vehicle-yaml.txt: "=== N" and the text of PrintOutputFileInfo after SetOutputDir("OUT").
 set -euo pipefail
 build=$(realpath "${1:?Provide the shared Chrono build directory}")
@@ -46,6 +48,7 @@ cat > "$tmp/car.cpp" <<'CPP'
 #include "chrono_vehicle/tracked_vehicle/track_assembly/ChTrackAssemblySegmented.h"
 #include "chrono_vehicle/tracked_vehicle/vehicle/TrackedVehicle.h"
 #include "chrono_vehicle/wheeled_vehicle/vehicle/WheeledVehicle.h"
+#include "chrono/fea/ChMesh.h"
 #include "chrono/assets/ChVisualShapeModelFile.h"
 #include "chrono/assets/ChVisualShapeTriangleMesh.h"
 using namespace chrono;
@@ -199,6 +202,32 @@ int main(int argc, char** argv) {
     std::string scenes = argv[1], out = argv[2];
     SetChronoDataPath("");
     SetVehicleDataPath("vehicle/");
+    if (argc == 4) {
+        numbers = std::fopen((out + "/vehicle-yaml-band.csv").c_str(), "w");
+        ChParserVehicleYAML parser(scenes + "/3.yaml", false);
+        auto sys = parser.CreateSystem();
+        parser.CreateVehicle(*sys);
+        auto vehicle = std::dynamic_pointer_cast<ChTrackedVehicle>(parser.GetVehicle());
+        vehicle->EnableCollision(0);
+        if (sys->GetBodies().size() != 238 || sys->GetMeshes().size() != 2)
+            return 1;
+        size_t shoes = 105;
+        for (auto& mesh : sys->GetMeshes()) {
+            if (mesh->GetNumNodes() != 4 * shoes || mesh->GetNumElements() != shoes)
+                return 1;
+            ++shoes;
+        }
+        for (int step = 0; step <= 2; ++step) {
+            record(3, step, 2, *vehicle);
+            if (step < 2) {
+                vehicle->Synchronize(sys->GetChTime(), DriverInputs{});
+                vehicle->Advance(parser.GetTimestep());
+                sys->DoStepDynamics(parser.GetTimestep());
+            }
+        }
+        std::fclose(numbers);
+        return 0;
+    }
     numbers = std::fopen((out + "/vehicle-yaml.csv").c_str(), "w");
     texts.open(out + "/vehicle-yaml.txt");
     std::cout.setstate(std::ios_base::failbit);
@@ -217,3 +246,15 @@ awk -v dir="$tmp/scenes" '/^=== /{file = dir "/" $2; next} {print > file}' "$roo
     -lChrono_core -lyaml-cpp -o "$tmp/car"
 cd "$root/data"
 "$tmp/car" "$tmp/scenes" "$out"
+
+# Keep the shipped geometry intact. Change only the shell resolution in a temporary data directory.
+mkdir -p "$tmp/data/vehicle"
+cp -R "$root/data/vehicle/M113" "$tmp/data/vehicle/"
+ln -s "$root/data/colormaps" "$tmp/data/colormaps"
+cd "$tmp/data"
+sed -i 's/SinglePin_BDS/BandANCF/' "$tmp/scenes/m113.yaml"
+# The C++ ANCF assembly asserts SMC. With collisions disabled a Release NSC run gave byte-identical rows.
+sed -i -e 's/contact_method: NSC/contact_method: SMC/' -e 's/1e-3/1e-5/' "$tmp/scenes/lu_nsc.yaml"
+sed -i -e 's/"Number Elements Length": 3/"Number Elements Length": 1/' \
+       -e 's/"Number Elements Width": 4/"Number Elements Width": 1/' vehicle/M113/track_shoe/M113_TrackShoeBandANCF.json
+OMP_NUM_THREADS=1 "$tmp/car" "$tmp/scenes" "$out" band

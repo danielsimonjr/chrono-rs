@@ -35,8 +35,8 @@ async function plainImage(name) {
 
 // The files that the model file names, and those that these name relative to data/vehicle.
 const MODELS = ["polaris", "hmmwv", "marder", "m113", "axles", "polaris", "hmmwv", "hills"];
-async function filesOf(k) {
-    const files = {}, open = [["", scenes[`${MODELS[k]}.yaml`]]];
+async function filesOf(k, model = scenes[`${MODELS[k]}.yaml`]) {
+    const files = {}, open = [["", model]];
     while (open.length) {
         const [prefix, body] = open.pop();
         for (const name of body.split('"').filter((_, i) => i % 2)) {
@@ -93,10 +93,17 @@ for (let k = 0; k < 8; k++) {
         ground = Math.max(ground, Math.abs(s.height - height), distance(s.normal, [nx, ny, nz]), Math.abs(s.friction - friction));
     }
     assert.ok(ground <= TERRAIN, `terrain ${ground}`);
-    const heads = rows(1, k), parts = rows(2, k), worst = Array(5).fill(0), seen = [0, 0];
+    const worst = compare(p, rows(1, k), rows(2, k), STEPS[k], n => driver(k, n), k === 2 || k === 3 ? head[8] : 0);
+    worst.forEach((w, g) => assert.ok(w <= TOLERANCES[k][g], `case ${k} error ${g}: ${w} above ${TOLERANCES[k][g]}`));
+    report.push(worst.map(w => w.toExponential(1)).join(" "));
+    memory = Math.max(memory, p.memoryBytes());
+}
+
+function compare(p, heads, parts, steps, inputs, bodies) {
+    const worst = Array(5).fill(0), seen = [0, 0];
     const raise = (g, error) => worst[g] = Math.max(worst[g], error);
-    for (let n = 0; n <= STEPS[k]; n++) {
-        if (n > 0) p.advance(driver(k, n - 1));
+    for (let n = 0; n <= steps; n++) {
+        if (n > 0) p.advance(inputs(n - 1));
         if (!heads.some(r => r[2] === n) && !parts.some(r => r[2] === n)) continue;
         const v = p.vehicle();
         for (const r of heads.filter(r => r[2] === n)) {
@@ -108,7 +115,7 @@ for (let k = 0; k < 8; k++) {
             for (const [a, b] of [[v.outputTorque, r[12]], [v.motorSpeed, r[13]], [v.motorshaftSpeed, r[14]], [v.driveshaftSpeed, r[16]]])
                 raise(4, Math.abs(a - b) / Math.max(1, Math.abs(b)));
         }
-        if (k === 2 || k === 3) assert.equal(v.parts.length, head[8]);
+        if (bodies) assert.equal(v.parts.length, bodies);
         for (const r of parts.filter(r => r[2] === n)) {
             seen[1]++;
             const m = v.parts[r[3]];
@@ -119,9 +126,32 @@ for (let k = 0; k < 8; k++) {
         }
     }
     assert.deepEqual(seen, [heads.length, parts.length]);
-    worst.forEach((w, g) => assert.ok(w <= TOLERANCES[k][g], `case ${k} error ${g}: ${w} above ${TOLERANCES[k][g]}`));
-    report.push(worst.map(w => w.toExponential(1)).join(" "));
-    memory = Math.max(memory, p.memoryBytes());
+    return worst;
+}
+
+// Case 3 with the complete ANCF band vehicle, one four-node element per web.
+{
+    const model = scenes["m113.yaml"].replace("SinglePin_BDS", "BandANCF");
+    const files = await filesOf(3, model);
+    // C++ requires SMC in debug builds. The collision-disabled Release NSC run
+    // matched all 183 SMC rows byte for byte, so the replay keeps NSC.
+    const extra = { "m113.yaml": model, "lu_nsc.yaml": scenes["lu_nsc.yaml"].replace("1e-3", "1e-5") };
+    const full = await open(3, files, extra);
+    assert.throws(() => full.createVehicle(), /1x1 ANCF4/);
+    assert.equal(full.info().hasVehicle, false);
+    const shoe = "M113/track_shoe/M113_TrackShoeBandANCF.json";
+    files[shoe] = files[shoe].replace('"Number Elements Length": 3', '"Number Elements Length": 1')
+        .replace('"Number Elements Width": 4', '"Number Elements Width": 1');
+    const p = await open(3, files, extra);
+    p.createVehicle();
+    assert.equal(p.info().timestep, 1e-5);
+    const band = (await text("vehicle-yaml-band.csv")).trim().split("\n").map(l => l.split(",").map(Number));
+    const heads = band.filter(r => r[0] === 1), parts = band.filter(r => r[0] === 2);
+    assert.deepEqual([heads.length, parts.length], [3, 180]);
+    const bounds = JSON.parse(/const BAND_BOUNDS[^=]*= (\[[^;]+\]);/.exec(native)[1]);
+    const worst = compare(p, heads, parts, 2, () => ({}), 238);
+    worst.forEach((w, i) => assert.ok(w <= bounds[i], `ANCF error ${i}: ${w} above ${bounds[i]}`));
+    console.log("ANCF band", worst);
 }
 
 // The inputs of a step act in that step, and one step late in the compiled classes.

@@ -21,6 +21,7 @@
 // =============================================================================
 
 #include <cmath>
+#include <cstddef>
 
 #include "chrono_vehicle/tracked_vehicle/track_assembly/ChTrackAssemblyBandANCF.h"
 
@@ -249,7 +250,11 @@ void ChTrackAssemblyBandANCF::Initialize(std::shared_ptr<ChChassis> chassis,
     ChTrackAssembly::Initialize(chassis, location, create_shoes);
 
     auto element_type = m_shoes[0]->GetElementType();
-    int element_dof = (element_type == ChTrackShoeBandANCF::ElementType::ANCF_4 ? 24 : 72);
+    // Count stored coordinates before constraints. Adjacent shells share nodes.
+    std::size_t num_states = 0;
+    for (const auto& node : m_track_mesh->GetNodes())
+        num_states += node->GetNumCoordsPosLevel();
+
     cout << "ANCF band track. ";
     cout << m_track_mesh->GetNumElements() << " elements ";
     cout << "(" << (element_type == ChTrackShoeBandANCF::ElementType::ANCF_4 ? "ANCF_4" : "ANCF_8") << "). ";
@@ -263,7 +268,7 @@ void ChTrackAssemblyBandANCF::Initialize(std::shared_ptr<ChChassis> chassis,
         }
     }
 
-    cout << "   num. states:      " << m_track_mesh->GetNumElements() * element_dof << endl;
+    cout << "   num. states:      " << num_states << endl;
     cout << "   num. constraints: " << num_constraints << endl;
 }
 
