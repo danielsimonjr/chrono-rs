@@ -37,13 +37,14 @@ impl Pair {
     }
 }
 
-/// Sine and cosine of an angle in radians. Through two full turns in
+/// Sine and cosine of an angle in radians. Through ten full turns in
 /// either direction this uses a fixed evaluation order for replay inputs.
 /// Larger angles use the platform sine and cosine.
 pub fn turn_sin_cos(angle: f64) -> (f64, f64) {
     use std::f64::consts::{FRAC_2_PI, FRAC_PI_2};
-    // A shell angle plus one turn of lug offset needs at most eight quarter turns.
-    if !angle.is_finite() || angle.abs() > 2. * TAU {
+    // The OP4 stiffness generator reaches 0.3 * 14 * 14 radians. Ten turns
+    // keep the quadrant index bounded by 40 and cover every matrix entry.
+    if !angle.is_finite() || angle.abs() > 10. * TAU {
         return angle.sin_cos();
     }
     if angle == 0. {
@@ -52,10 +53,10 @@ pub fn turn_sin_cos(angle: f64) -> (f64, f64) {
     let quadrant = (angle * FRAC_2_PI).round();
     // Subtract π/2 in three pieces. The small residual decides the rounding
     // when a seam lies one representable angle beyond a full turn.
-    let x = Pair((-quadrant).mul_add(FRAC_PI_2, angle), 0.).add(Pair(
-        -quadrant * 6.123_233_995_736_766e-17,
-        quadrant * 1.497_384_904_859_169_8e-33,
-    ));
+    // Retain the product error in the correction. At 29 quarter turns the
+    // remaining angle is only 6.2e-19 rad, much smaller than the correction.
+    let low = Pair(6.123_233_995_736_766e-17, -1.497_384_904_859_169_8e-33);
+    let x = Pair((-quadrant).mul_add(FRAC_PI_2, angle), 0.).add(Pair(-quadrant, 0.).mul(low));
     let (sine, cosine) = series(x);
     match (quadrant as i32).rem_euclid(4) {
         0 => (sine.0, cosine.0),
@@ -385,6 +386,35 @@ mod tests {
         ] {
             let (sin, cos) = turn_sin_cos(angle);
             assert!((sin * sin + cos * cos - 1.).abs() <= 2. * f64::EPSILON);
+        }
+    }
+
+    #[test]
+    fn imposed_motion_and_op4_angles() {
+        // Cardan ZYX at the forward sample in link_mate case 11. The two
+        // stiffness entries at (9, 12) and (12, 9) share the second angle.
+        for (angle, sin, cos) in [
+            (
+                0.3 + 0.7 * (0.39 + 1e-4),
+                0x3fe1_59d1_7698_8e34,
+                0x3fea_e33f_b59d_5043,
+            ),
+            (0.3 * 9. * 12., 0x3fea_a5f7_385a_9526, 0x3fe1_b760_9bae_8b13),
+            (
+                0.3 * 14. * 14.,
+                0x3fe8_df1d_4256_1ceb,
+                0xbfe4_227c_4220_64a4,
+            ),
+            (
+                29. * (PI / 2.),
+                0x3ff0_0000_0000_0000,
+                0xbc26_d61b_58c9_9c43,
+            ),
+            (10. * TAU, 0xbce6_0faf_bfd9_7309, 0x3ff0_0000_0000_0000),
+        ] {
+            let (s, c) = turn_sin_cos(angle);
+            assert_eq!((s.to_bits(), c.to_bits()), (sin, cos));
+            assert_eq!(turn_sin_cos(-angle), (-s, c));
         }
     }
 

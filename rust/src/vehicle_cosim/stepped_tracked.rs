@@ -207,6 +207,13 @@ impl SteppedTrackedVehicle {
         let (mut drive, materials) = self
             .source
             .install(pose, &mut world, &mut train, &mut links)?;
+        // The tracked node uses SparseLU for bushing loads. Match its linear
+        // clutch convention and solve the constraints with the same bodies.
+        if world.bushing(0).is_some() {
+            drive
+                .set_direct_solver(&mut world, &mut train)
+                .then_some(())?;
+        }
         let installed = &drive.installed;
         let side = |i: usize| {
             (

@@ -581,7 +581,8 @@ impl BodyGeometry {
 
     /// `CalculateAABB`: the bounding box of the collision shapes in the body
     /// frame; the inverted box without shapes. A cone has the box of its
-    /// cylinder, and the sweep radius of a mesh does not count.
+    /// cylinder. Each mesh includes its outward sweep radius, except when
+    /// `compiled_quirks` requests the pre-#693 vertex bounds.
     ///
     /// C++ drops the absolute value of the rotation of a box
     /// (`A.cwiseAbs();` in `ChBodyGeometry::CalculateAABB`), so a rotated
@@ -634,7 +635,12 @@ impl BodyGeometry {
             include(v, v);
         }
         for m in &self.coll_meshes {
-            let b = m.mesh.mesh.bounds();
+            let raw = m.mesh.mesh.bounds();
+            let b = if compiled_quirks {
+                raw
+            } else {
+                raw.with_mesh_sweep(m.radius)
+            };
             include(b.min, b.max);
         }
         out

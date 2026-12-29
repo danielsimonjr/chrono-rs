@@ -550,24 +550,59 @@ fn double_pin_json_matches_compiled_connector_and_guide_contacts() {
     assert!(
         SteppedTrackedVehicle::from_files(&vehicle, &engine, &transmission, two, false).is_err()
     );
-    for (quirks, table) in [
+    let compliant = |name: &str| {
+        two(name).map(|text|
+        text.replace(r#""Number Shoes":"#, r#""Bushing Data": {"Stiffness Linear": 7e7, "Damping Linear": 3500, "Stiffness Rotational": 1e5, "Damping Rotational": 50}, "Number Shoes":"#)
+    )
+    };
+    let one_side = |name: &str| {
+        if name.ends_with("_Right.json") {
+            two(name)
+        } else {
+            compliant(name)
+        }
+    };
+    assert!(
+        SteppedTrackedVehicle::from_files(&vehicle, &engine, &transmission, one_side, false)
+            .is_err()
+    );
+    for (separate, quirks, table) in [
         (
+            false,
             true,
             include_str!("vehicle-cosim-tracked-double-pin-legacy.csv"),
         ),
-        (false, include_str!("vehicle-cosim-tracked-double-pin.csv")),
+        (
+            false,
+            false,
+            include_str!("vehicle-cosim-tracked-double-pin.csv"),
+        ),
+        (
+            true,
+            false,
+            include_str!("vehicle-cosim-tracked-two-connectors.csv"),
+        ),
     ] {
         let all = parse_rows(table);
         let expected: Vec<_> = of(&all, 'C', 1).collect();
-        let on_gear = |a| matches!(a, 1 | 140);
+        let on_gear = |a| a == 1 || a == if separate { 203 } else { 140 };
         let wheels = expected
             .iter()
             .map(|r| hit(r))
             .filter(|h| !on_gear(h.a))
             .collect::<Vec<_>>();
-        let mut node = TrackedVehicleNode::new(make(&vehicle, quirks).unwrap());
+        let drive = if separate {
+            SteppedTrackedVehicle::from_files(&vehicle, &engine, &transmission, compliant, quirks)
+        } else {
+            make(&vehicle, quirks)
+        };
+        let mut node = TrackedVehicleNode::new(drive.unwrap());
         node.init_loc = Vec3::new(5., 0., 0.59);
         assert_eq!(node.initialize_mbs([20., 5.], 0.05, &[]).unwrap(), SHOES);
+        assert_eq!(
+            state(&all, 0).bodies.len(),
+            if separate { 408 } else { 281 }
+        );
         let start = differences(&node.vehicle.state().unwrap(), &state(&all, 0));
         assert!(start.iter().all(|&e| e <= 1e-15), "{start:?}");
         assert_eq!(node.vehicle.shoe_mass(), 22.02);
@@ -600,7 +635,7 @@ fn double_pin_json_matches_compiled_connector_and_guide_contacts() {
                 }
             }
         }
-        println!("double pin: {caps} caps, {guides} guides, force {force:e}, point {point:e}, normal {normal:e}, state {e:?}");
+        println!("double pin, separate={separate}: {caps} caps, {guides} guides, force {force:e}, point {point:e}, normal {normal:e}, state {e:?}");
         assert_eq!((caps, guides), (if quirks { 32 } else { 40 }, 14));
         assert!(reports.is_empty());
         assert!(e.iter().zip(STATE).all(|(e, limit)| *e <= limit));

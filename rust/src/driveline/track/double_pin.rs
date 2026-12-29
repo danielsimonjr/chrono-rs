@@ -287,6 +287,19 @@ impl DoublePinSprocket {
         bodies: &DoublePinBodies,
         lateral: bool,
     ) -> Option<Vec<DoublePinHit>> {
+        self.connector_contacts(shoe, gear, bodies, lateral)
+            .map(|(hits, _)| hits)
+    }
+
+    /// The index of the first right-connector hit keeps the two body IDs
+    /// separate even if only one side touches. The guide belongs to the shoe.
+    pub(super) fn connector_contacts(
+        &self,
+        shoe: &DoublePinShoe,
+        gear: Frame,
+        bodies: &DoublePinBodies,
+        lateral: bool,
+    ) -> Option<(Vec<DoublePinHit>, usize)> {
         let unit = |f: Frame| {
             f.position.is_finite()
                 && f.rotation.is_finite()
@@ -314,9 +327,9 @@ impl DoublePinSprocket {
             };
             [offset(1.), offset(-1.)]
         };
-        for shape in shapes {
-            self.connector(shoe, gear, shape, &mut hits).ok()?;
-        }
+        self.connector(shoe, gear, shapes[0], &mut hits).ok()?;
+        let first_right = hits.len();
+        self.connector(shoe, gear, shapes[1], &mut hits).ok()?;
         if lateral {
             let world = bodies.shoe.transform_point(shoe.guide_pin);
             let loc = gear.inverse_transform_point(world);
@@ -347,7 +360,9 @@ impl DoublePinSprocket {
                 .all(|v| v.is_finite())
                 && c.depth.is_finite()
         };
-        hits.iter().all(|h| finite(&h.contact)).then_some(hits)
+        hits.iter()
+            .all(|h| finite(&h.contact))
+            .then_some((hits, first_right))
     }
 
     /// CheckConnectorSprocket for one contact shape frame in world axes.

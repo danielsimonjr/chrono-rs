@@ -23,14 +23,14 @@ fn guide_material() -> ContactMaterialData {
 }
 
 /// Let the steps of `world` detect the contacts of the shoes of two tracks with the teeth of their sprockets, as
-/// `ChSprocket::Initialize` does for single-pin and one-connector double-pin tracks, its lateral contact of the guide pin included. A
+/// `ChSprocket::Initialize` does for single-pin and double-pin tracks, its lateral contact of the guide pin included. A
 /// contact of a tooth takes the materials of the sprocket and of the shoe cylinders, one of a guide pin those without
 /// friction of the callback.
 ///
 /// The contacts come from [System::register_custom_collision_callback], so [System::custom_contacts] stays free, and their
 /// materials from [System::register_add_contact_callback].
 ///
-/// None, with `world` unchanged, for a two-connector or band track, a track without shoes, bodies that are not in the world,
+/// None, with `world` unchanged, for a band track, a track without shoes, bodies that are not in the world,
 /// a system without a contact law, and a system that already has an add-contact callback.
 pub fn connect_sprockets(
     world: &mut System,
@@ -41,7 +41,7 @@ pub fn connect_sprockets(
 
 enum Teeth {
     Single(SinglePinContacts),
-    Double(DoublePinSprocket, DoublePinShoe, Vec<usize>, bool),
+    Double(DoublePinSprocket, DoublePinShoe, Vec<[usize; 2]>, bool),
 }
 
 pub(crate) fn connect_sprockets_with_quirks(
@@ -65,7 +65,7 @@ pub(crate) fn connect_sprockets_with_quirks(
             TrackShoe::SinglePin(shoe) => {
                 Teeth::Single(SinglePinContacts::new(&parts.sprocket, shoe)?)
             }
-            TrackShoe::DoublePin(shoe) if shoe.shoe.topology == DoublePinTopology::OneConnector => {
+            TrackShoe::DoublePin(shoe) => {
                 let sprocket = parts.sprocket.double_pin()?;
                 if !sprocket.valid() || !shoe.shoe.valid() || track.connectors.len() != shoes.len()
                 {
@@ -75,10 +75,14 @@ pub(crate) fn connect_sprockets_with_quirks(
                     .connectors
                     .iter()
                     .map(|ids| {
-                        let [id] = ids.as_slice() else {
-                            return None;
+                        let pair = match (shoe.shoe.topology, ids.as_slice()) {
+                            (DoublePinTopology::OneConnector, &[id]) => [id, id],
+                            (DoublePinTopology::TwoConnectors, &[l, r]) if l != r => [l, r],
+                            _ => return None,
                         };
-                        world.body(*id).map(|_| *id)
+                        pair.iter()
+                            .all(|&id| world.body(id).is_some())
+                            .then_some(pair)
                     })
                     .collect::<Option<_>>()?;
                 Teeth::Double(sprocket, shoe.shoe, connectors, compiled_quirks)
@@ -170,17 +174,18 @@ fn sprocket_hits(world: &System, contacts: &Teeth, gear: usize, shoes: &[usize])
                     }
                 }
                 Teeth::Double(sprocket, spec, connectors, quirks) => {
-                    let connector = *connectors.get(i)?;
-                    let body = frame(connector)?;
+                    let [left, right] = *connectors.get(i)?;
                     let bodies = DoublePinBodies {
                         shoe,
-                        connector_left: body,
-                        connector_right: body,
+                        connector_left: frame(left)?,
+                        connector_right: frame(right)?,
                     };
-                    // Both caps belong to the one connector. Guide pin reactions load the shoe itself.
-                    for h in sprocket.contacts(spec, at, &bodies, true)? {
+                    let (contacts, first_right) =
+                        sprocket.connector_contacts(spec, at, &bodies, true)?;
+                    for (j, h) in contacts.into_iter().enumerate() {
                         // The archived callback uses its arc centre as the right arc's start point.
                         if !*quirks || h.feature != DoublePinFeature::ArcRight {
+                            let connector = if j < first_right { left } else { right };
                             add(h.guide(), connector, h.contact);
                         }
                     }

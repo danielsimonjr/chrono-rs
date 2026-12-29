@@ -211,13 +211,15 @@ fn band_tracks_start_at_rest_when_only_the_chassis_has_speed() {
         Vec3::new(1.5, -0.7, 0.9),
         Quat::from_axis_angle(Vec3::Z, 0.4) * Quat::from_axis_angle(Vec3::X, 0.05),
     );
+    let grids = [(1, 1), (2, 1), (1, 2)];
     let mut count = 0;
     for line in include_str!("track-vehicle-band-speed.csv").lines() {
         let row: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
-        let length = 1 + count / 2;
-        assert_eq!(row.len(), 18);
+        let (length, width) = grids[count / 2];
+        assert_eq!(row.len(), 19);
         assert_eq!(row[0], length as f64);
-        assert_eq!(row[1], [3.25, -1.75][count % 2]);
+        assert_eq!(row[1], width as f64);
+        assert_eq!(row[2], [3.25, -1.75][count % 2]);
         let read = |path: &str| {
             let text = data(path)?;
             Some(
@@ -225,7 +227,10 @@ fn band_tracks_start_at_rest_when_only_the_chassis_has_speed() {
                     "Number Elements Length\": 3",
                     &format!("Number Elements Length\": {length}"),
                 )
-                .replace("Number Elements Width\": 4", "Number Elements Width\": 1"),
+                .replace(
+                    "Number Elements Width\": 4",
+                    &format!("Number Elements Width\": {width}"),
+                ),
             )
         };
         let mut world = System::new(Vec3::ZERO);
@@ -237,7 +242,7 @@ fn band_tracks_start_at_rest_when_only_the_chassis_has_speed() {
             &file("BandANCF"),
             read,
             pose,
-            row[1],
+            row[2],
             (&mut world, &mut train, &mut links),
         )
         .unwrap();
@@ -265,8 +270,8 @@ fn band_tracks_start_at_rest_when_only_the_chassis_has_speed() {
                 rate,
             ]);
         }
-        assert_eq!(values.len(), row.len() - 2);
-        for (i, (value, expected)) in values.iter().zip(&row[2..]).enumerate() {
+        assert_eq!(values.len(), row.len() - 3);
+        for (i, (value, expected)) in values.iter().zip(&row[3..]).enumerate() {
             assert!(
                 (value - expected).abs() <= TOLERANCE,
                 "case {count} column {i}: {value} vs {expected}"
@@ -274,5 +279,5 @@ fn band_tracks_start_at_rest_when_only_the_chassis_has_speed() {
         }
         count += 1;
     }
-    assert_eq!(count, 4);
+    assert_eq!(count, 2 * grids.len());
 }

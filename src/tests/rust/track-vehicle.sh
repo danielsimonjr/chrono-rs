@@ -10,9 +10,9 @@
 #   then per side (left, right): shoe count, sprocket gear position xyz, idler wheel position xyz.
 # speed.csv: file index, initial forward speed, chassis COM position and velocity,
 # then left and right shoe count and the first shoe velocity (rigid track files only).
-# band-speed.csv: elements along a web, signed speed, chassis COM position and velocity,
+# band-speed.csv: elements along and across a web, signed speed, chassis COM position and velocity,
 # then per side: shoe count, maximum shoe speed, nodes, elements, maximum absolute node
-# velocity coordinate (position and slope rates). One four-node shell across every web.
+# velocity coordinate (position and slope rates).
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -144,9 +144,11 @@ trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp/vehicle"
 cp -R "$repo/data/vehicle/M113" "$tmp/vehicle/"
 shoe=M113/track_shoe/M113_TrackShoeBandANCF.json
-for length in 1 2; do
+for grid in 1-1 2-1 1-2; do
+    length=${grid%-*}
+    width=${grid#*-}
     sed -e "s/Number Elements Length\": 3/Number Elements Length\": $length/" \
-        -e 's/Number Elements Width": 4/Number Elements Width": 1/' "$repo/data/vehicle/$shoe" > "$tmp/vehicle/$shoe"
-    "$out/vehicle" "$tmp/$length.csv" "$tmp" band "$length" >> "$out/log.txt"
+        -e "s/Number Elements Width\": 4/Number Elements Width\": $width/" "$repo/data/vehicle/$shoe" > "$tmp/vehicle/$shoe"
+    "$out/vehicle" "$tmp/$grid.csv" "$tmp" band "$length,$width" >> "$out/log.txt"
 done
-cat "$tmp/1.csv" "$tmp/2.csv" > "$out/band-speed.csv"
+cat "$tmp/1-1.csv" "$tmp/2-1.csv" "$tmp/1-2.csv" > "$out/band-speed.csv"
