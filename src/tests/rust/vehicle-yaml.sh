@@ -25,7 +25,7 @@
 #      answers from the first step on)
 #   5, case, whether chassis, each axle or track assembly, each steering and the driveline give output, as counts
 # vehicle-yaml-band.csv uses rows 1 and 2 of case 3 with the BandANCF vehicle, 1x1 webs, zero driver inputs and
-# two 10 microsecond steps. Every fourth body is sampled before stepping and after each step.
+# two 10 microsecond steps with SMC. Every fourth body is sampled before stepping and after each step.
 # vehicle-yaml.txt: "=== N" and the text of PrintOutputFileInfo after SetOutputDir("OUT").
 set -euo pipefail
 build=$(realpath "${1:?Provide the shared Chrono build directory}")
@@ -253,7 +253,8 @@ cp -R "$root/data/vehicle/M113" "$tmp/data/vehicle/"
 ln -s "$root/data/colormaps" "$tmp/data/colormaps"
 cd "$tmp/data"
 sed -i 's/SinglePin_BDS/BandANCF/' "$tmp/scenes/m113.yaml"
-sed -i 's/1e-3/1e-5/' "$tmp/scenes/lu_nsc.yaml"
+# The C++ ANCF assembly asserts SMC. With collisions disabled a Release NSC run gave byte-identical rows.
+sed -i -e 's/contact_method: NSC/contact_method: SMC/' -e 's/1e-3/1e-5/' "$tmp/scenes/lu_nsc.yaml"
 sed -i -e 's/"Number Elements Length": 3/"Number Elements Length": 1/' \
        -e 's/"Number Elements Width": 4/"Number Elements Width": 1/' vehicle/M113/track_shoe/M113_TrackShoeBandANCF.json
 OMP_NUM_THREADS=1 "$tmp/car" "$tmp/scenes" "$out" band

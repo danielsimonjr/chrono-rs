@@ -7178,6 +7178,9 @@ below -pi to its opposite, and the Rust method wraps it by 2 pi as the comment
 of Chrono says. The ANCF band shoe uses the separate `AncfBelt` mesh. The
 [vehicle replay](tests/vehicle-yaml-band.csv) joins the web edges to the treads
 with position and slope constraints. It disables wheel and sprocket contact.
+The C++ generator selects SMC as required by the ANCF assembly assertion.
+With collisions disabled the Release NSC reference produced the same 183
+rows byte for byte. The Rust and Wasm replays use NSC.
 
 In JavaScript call `world.trackBandShoe(json)`, `world.trackBandProfile(json)`
 and `world.trackBendingTorque(stiffness, damping, preload, angle, rate)`. The

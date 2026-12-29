@@ -625,6 +625,8 @@ fn both_ancf_tracks_and_the_vehicle_share_one_step() {
     let model = scenes["m113.yaml"].replace("SinglePin_BDS", "BandANCF");
     let mut files = model_files(model.clone());
     scenes.insert("m113.yaml", model);
+    // C++ requires SMC in debug builds. The collision-disabled Release NSC run
+    // matched all 183 SMC rows byte for byte, so the replay keeps NSC.
     scenes.insert("lu_nsc.yaml", scenes["lu_nsc.yaml"].replace("1e-3", "1e-5"));
     let get = |name: &str| scenes.get(name).or_else(|| files.get(name)).cloned();
     let d = VehicleDescription::load(&scenes["3.yaml"], &get, "", &|name| {

@@ -133,6 +133,8 @@ function compare(p, heads, parts, steps, inputs, bodies) {
 {
     const model = scenes["m113.yaml"].replace("SinglePin_BDS", "BandANCF");
     const files = await filesOf(3, model);
+    // C++ requires SMC in debug builds. The collision-disabled Release NSC run
+    // matched all 183 SMC rows byte for byte, so the replay keeps NSC.
     const extra = { "m113.yaml": model, "lu_nsc.yaml": scenes["lu_nsc.yaml"].replace("1e-3", "1e-5") };
     const full = await open(3, files, extra);
     assert.throws(() => full.createVehicle(), /1x1 ANCF4/);
