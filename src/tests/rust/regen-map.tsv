@@ -1280,6 +1280,7 @@ track-rig-moving.csv	track-rig-moving		cpp.csv
 track-rig-rollers.csv	track-rig-rollers		cpp.csv
 track-rig-rotational.csv	track-rig-rotational		cpp.csv
 track-rig-throttle.csv	track-rig-throttle		cpp.csv
+track-vehicle-band-speed.csv	track-vehicle		band-speed.csv
 track-vehicle-speed.csv	track-vehicle		speed.csv
 track-vehicle.csv	track-vehicle		cpp.csv
 track-wheels.csv	track-drive	?	-

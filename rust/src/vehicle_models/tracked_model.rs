@@ -919,7 +919,7 @@ impl InstalledTracked {
     /// `Initialize` of the tracked vehicle of `vehicle`, whose classes are
     /// `parts`: the bodies and joints in the system, the two axle shafts and
     /// their couplings, which all stay unchanged when the call fails.
-    /// ANCF belts require NSC, a direct solve, zero initial speed and one or two
+    /// ANCF belts require NSC, a direct solve and one or two
     /// four-node shells along the web, one across. These meshes have no collision surface.
     pub fn install(
         parts: TrackedParts,
@@ -936,14 +936,13 @@ impl InstalledTracked {
             };
             let web = shoe.ancf().ok_or(TrackedModelError::Invalid)?;
             if !placement.create_track
-                || placement.speed != 0.
                 || systems.0.nsc().is_none()
                 || systems.0.joint_solver != Solver::Psor
                 || web.element != AncfElementType::Ancf4
                 || !matches!(web.elements, [1..=2, 1])
             {
                 return Err(TrackedModelError::Unsupported(
-                    "ANCF band tracks require 1x1 or 2x1 ANCF4 webs, zero initial speed, NSC and a direct solver",
+                    "ANCF band tracks require 1x1 or 2x1 ANCF4 webs, NSC and a direct solver",
                 ));
             }
         }

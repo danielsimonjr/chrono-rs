@@ -101,3 +101,38 @@ coarse.world.setNsc(null);
 assert.throws(() => coarse.addTrackedVehicle(ancf, flexible), RangeError);
 coarse.world.setNsc();
 assert.equal(coarse.addTrackedVehicle(ancf, flexible).chassis, 0);
+
+// TrackedVehicle::Initialize assigns the speed to the chassis. All treads
+// and the translational and slope rates of the two meshes start at rest.
+const bandSpeeds = (await readFile(new URL("track-vehicle-band-speed.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(bandSpeeds.length, 4);
+for (const [index, r] of bandSpeeds.entries()) {
+    const length = 1 + Math.floor(index / 2);
+    assert.equal(r[0], length);
+    assert.equal(r[1], [3.25, -1.75][index % 2]);
+    const files = await catalog(ancf);
+    files[shoe] = files[shoe].replace('"Number Elements Length": 3', '"Number Elements Length": ' + length)
+        .replace('"Number Elements Width": 4', '"Number Elements Width": 1');
+    const coupled = await createShaftCoupledSystem(module, [0, 0, 0]);
+    coupled.world.setJointSolver("psor");
+    coupled.world.setNsc();
+    const vehicle = coupled.addTrackedVehicle(ancf, files, {
+        position: rows[4].slice(4, 7), rotation: rows[4].slice(7, 11), speed: r[1],
+    });
+    const body = coupled.world.state(vehicle.chassis);
+    const values = [...body.position, ...body.velocity];
+    const meshes = coupled.world.meshIds();
+    assert.equal(meshes.length, 2);
+    for (const [side, shoes] of vehicle.shoes.entries()) {
+        const tread = Math.max(...shoes.map(id => Math.hypot(...coupled.world.state(id).velocity)));
+        const mesh = coupled.world.mesh(meshes[side]);
+        const { nodes, elements } = mesh.counts();
+        const rates = mesh.state().v;
+        assert.equal(rates.length, 6 * nodes);
+        values.push(shoes.length, tread, nodes, elements, Math.max(...rates.map(Math.abs)));
+    }
+    assert.equal(r.length, 18);
+    assert.equal(values.length, r.length - 2);
+    values.forEach((v, k) => assert.ok(Math.abs(v - r[k + 2]) <= 1e-12, `band ${index} value ${k}: ${v} vs ${r[k + 2]}`));
+}
