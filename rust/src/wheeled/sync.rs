@@ -3,7 +3,8 @@
 //! shaft engine and transmission files ([ShaftPowertrainAssembly]), or of
 //! ChEngineSimple or ChEngineSimpleMap with ChAutomaticTransmissionSimpleMap
 //! or ChAutomaticTransmissionSimpleCVT ([ConfiguredPowertrain],
-//! [WheeledVehicle::initialize_simple_powertrain]).
+//! [WheeledVehicle::initialize_simple_powertrain]), or mixed components installed by
+//! [crate::vehicle_models::cars::CarSpec::install_powered].
 //!
 //! Synchronize follows the C++ order: it reads the powertrain output torque
 //! and the driveline speed of the last step, passes the speed to the
@@ -93,6 +94,7 @@ pub struct WheeledVehicle {
     /// The powertrain of the simple engine and transmission classes, if one
     /// was installed in place of a shaft powertrain.
     simple: Option<ConfiguredPowertrain>,
+    pub(crate) mixed: Option<crate::powertrain::Mixed>,
     /// Bodies that the vehicle added to the system.
     bodies: Range<usize>,
     /// `DisconnectDriveline` was called.
@@ -495,6 +497,7 @@ impl WheeledVehicle {
             further,
             power,
             simple: None,
+            mixed: None,
             bodies: first..world.bodies().len(),
             disconnected: false,
             turning_radius,
@@ -543,14 +546,20 @@ impl WheeledVehicle {
     ) -> Option<()> {
         let inputs = driver.inputs();
         let speed = self.driveshaft_speed(train)?;
-        let torque = match (&self.power, &self.simple) {
-            (Some(p), _) => p.output_torque(train)?,
-            (None, Some(p)) => p.queries().driveshaft_torque,
-            (None, None) => 0.,
-        };
+        let torque = self.powertrain_output_torque(train)?;
         let mut shafts = train.clone();
         if let Some(p) = &self.power {
             p.synchronize(&mut shafts, inputs.throttle, inputs.clutch, None, speed)?;
+        }
+        let mut mixed = self.mixed.clone();
+        if let Some(p) = &mut mixed {
+            p.synchronize(
+                &mut shafts,
+                inputs.throttle,
+                inputs.clutch,
+                speed,
+                self.drive_mode,
+            )?;
         }
         let mut simple = self.simple.clone();
         if let Some(p) = &mut simple {
@@ -592,6 +601,7 @@ impl WheeledVehicle {
         *world = scene;
         *train = shafts;
         self.simple = simple;
+        self.mixed = mixed;
         self.fitted.line = line;
         self.commanded = commanded;
         if afresh {
@@ -661,11 +671,30 @@ impl WheeledVehicle {
     /// the drive mode of the vehicle applies at once. None, with the vehicle
     /// unchanged, when a powertrain is installed already.
     pub fn initialize_simple_powertrain(&mut self, mut power: ConfiguredPowertrain) -> Option<()> {
-        if self.power.is_some() || self.simple.is_some() {
+        if self.power.is_some() || self.simple.is_some() || self.mixed.is_some() {
             return None;
         }
         power.set_drive_mode(self.drive_mode);
         self.simple = Some(power);
+        Some(())
+    }
+
+    pub(crate) fn initialize_mixed(
+        &mut self,
+        engine: &str,
+        transmission: &str,
+        train: &mut Train,
+        links: &mut Couplings,
+    ) -> Option<()> {
+        let body = &self.car.chassis;
+        self.mixed = Some(crate::powertrain::Mixed::install(
+            engine,
+            transmission,
+            train,
+            links,
+            body.body,
+            body.reference.rotation.rotate(Vec3::X),
+        )?);
         Some(())
     }
 
@@ -700,7 +729,7 @@ impl WheeledVehicle {
         match (&self.power, &self.simple) {
             (Some(p), _) => p.output_torque(train),
             (None, Some(p)) => Some(p.queries().driveshaft_torque),
-            (None, None) => Some(0.),
+            (None, None) => self.mixed.as_ref().map_or(Some(0.), |m| m.output(train)),
         }
     }
 
@@ -929,6 +958,9 @@ impl WheeledVehicle {
             }
             _ => couplings.step(world, train, step)?,
         }
+        if let Some(mixed) = &mut self.mixed {
+            mixed.after_step(train);
+        }
         self.last_update = self.power.as_ref().and_then(|p| p.element_torques(train));
         if self.load_lag {
             self.held = Some(self.commanded.clone());
@@ -1125,6 +1157,11 @@ impl WheeledVehicle {
             self.drive_mode = mode;
             return Some(());
         }
+        if let Some(mixed) = &mut self.mixed {
+            mixed.select(train, mode)?;
+            self.drive_mode = mode;
+            return Some(());
+        }
         let power = self.power.as_ref()?;
         power.converter?;
         if self.drive_mode != mode {
@@ -1316,8 +1353,14 @@ impl WheeledVehicle {
     /// of the last update. A checkpoint of the coupled scene together with these
     /// bytes restores a vehicle that continues bit for bit
     /// ([Self::restore_state]). The C++ vehicle checkpoint
-    /// (`ChVehicle::WriteCheckpoint`) holds component states only.
+    /// (`ChVehicle::WriteCheckpoint`) holds component states only. Mixed powertrains
+    /// return None because their exchange state is outside the checkpoint format.
     pub fn save_state(&self) -> Option<Vec<u8>> {
+        // The existing checkpoint schema has no mixed-component exchange state.
+        if self.mixed.is_some() {
+            return None;
+        }
+
         let mut w = Writer::new(STATE_TAG);
         w.u8(match self.drive_mode {
             DriveMode::Forward => 0,
@@ -1401,6 +1444,11 @@ impl WheeledVehicle {
     /// that are not disabled as the disconnect flag says, or loads that are
     /// not the force and torque loads of the chassis.
     pub fn restore_state(&mut self, bytes: &[u8], world: &System, train: &Train) -> Option<()> {
+        // The existing checkpoint schema has no mixed-component exchange state.
+        if self.mixed.is_some() {
+            return None;
+        }
+
         let mut r = Reader::new(bytes, STATE_TAG)?;
         let drive_mode = match r.u8()? {
             0 => DriveMode::Forward,
@@ -1558,7 +1606,7 @@ impl WheeledVehicle {
         match (&self.power, &self.simple) {
             (Some(p), _) => p.gear(train),
             (None, Some(p)) => Some(p.gear()),
-            (None, None) => None,
+            (None, None) => self.mixed.as_ref()?.gear(train),
         }
     }
 }

@@ -12,6 +12,7 @@ pub use engine::{EngineMap, EngineModel};
 pub use queries::{ConverterQueries, EngineTemplate, PowertrainQueries, TransmissionTemplate};
 #[cfg(target_arch = "wasm32")]
 pub(crate) use shafts::shaft_controls;
+pub(crate) use shafts::Mixed;
 pub use shafts::{ShaftPowertrain, ShaftPowertrainAssembly, ShaftPowertrainSpec, ShaftTorques};
 
 #[derive(Debug, Clone, Copy, PartialEq)]

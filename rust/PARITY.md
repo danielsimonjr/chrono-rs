@@ -18,9 +18,9 @@ measure inventory status and cannot be converted to a completion percentage.
 ### Measured parity
 
 <!-- progress:start -->
-**Declaration coverage is 99.96%** (28,115 of 28,127 applicable entries).
+**Declaration coverage is 99.96%** (28,116 of 28,127 applicable entries).
 Rust covers **99.98%** of its applicable items and JavaScript covers **99.98%**.
-The audit has 12 open and 5,611 inapplicable entries.
+The audit has 11 open and 5,611 inapplicable entries.
 [Rust references](audits/README.md#rust-references) include 2 module-only and 0 mixed entries. Each declaration counts once.
 <!-- progress:end -->
 
@@ -258,10 +258,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 12 | 5611 | 28115 | 99.96% |
-| Rust items | 6 | 5616 | 28116 | 99.98% |
-| JavaScript items | 6 | 5647 | 28085 | 99.98% |
-| Tests | 12 | 5643 | 28083 | 99.96% |
+| Entries | 11 | 5611 | 28116 | 99.96% |
+| Rust items | 5 | 5616 | 28117 | 99.98% |
+| JavaScript items | 5 | 5647 | 28086 | 99.98% |
+| Tests | 11 | 5643 | 28084 | 99.96% |
 
 The 1607 audits have 33738 entries.
 Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1. Embedded library folder audits: 1.
@@ -861,7 +861,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [models-feda-suspension](tests/models-feda-suspension.csv) | 580 × 4/6/8/10/12/18 | FEDA_DoubleWishboneFront and Rear (`feda-suspension.tsv`, `feda::suspension_json`) for five pairs of ride height (clamped) and damper mode, with the rows of models-generic-suspension: the coil and air spring AirCoilSpringBistopForce with its stops and the two passive shocks. The force of a closed air spring is NaN in C++ and infinite in the port | [Rust](tests/models_feda_suspension.rs) · [Wasm](tests/models_feda_suspension.mjs) | [Generator](../src/tests/rust/models-feda-suspension.sh) |
 | [models-feda-shock](tests/models-feda-shock.csv) | 25 × 4 | Mode 1 on both FEDA axles. Prescribed velocity, delayed velocity, delayed force and reaction after each 0.5 ms step. The probe compiles FEDA_ShockODE, FEDA_ShockForce and the ChFunctionInterp methods with test doubles for the link and vector accessors. | [Rust](tests/models_feda_suspension.rs) · [Wasm](tests/models_feda_suspension.mjs) | [Generator](../src/tests/rust/models-feda-shock.sh) |
 | [models-feda-strut](tests/models-feda-strut.csv) | 600 × 7 | A mass on the spring and the shock of each variant of models-feda-suspension, in EULER_IMPLICIT_LINEARIZED steps of 1 ms: into the bump stop, from past the rebound stop and a fast light mass, with height, speed and both forces every ten steps. Each sample starts from the compiled sample before it (largest error 1.5e-14); a free run of 200 steps is a smoke test (7.3e-13, the rounding of the steps added up) | [Rust](tests/models_feda_suspension.rs) · [Wasm](tests/models_feda_suspension.mjs) | [Generator](../src/tests/rust/models-feda-suspension.sh) |
-| [models-two-axle](tests/models-two-axle.csv) | 990 × 4/5/6/7/8/9/10/12/13/14/17/18 | Historical `47d2a9b0d1` behavior of FEDA_Vehicle for three and Generic_Vehicle for nine choices of their constructor arguments (`two-axle.tsv`, `vehicle_models::feda`, `generic` and `cars`): part classes, limits, every body and shaft after Initialize at 3 m/s with `compiled_quirks` (C++ moves the chassis body only, the port every part by default), spindle speeds and brake torque, and for a rolled chassis the spring, shock and constraint values of DebugLog; the hardpoints of the FEDA; the tires of 11 types and the parts of 12 powertrain pairs of Generic_Vehicle. The universal joints of Generic_MultiLink are the compiled ones, on a quaternion that is not a unit one; the default has unit axes at a right angle and differs by up to 2.3e-4 | [Rust](tests/models_two_axle.rs) · [Wasm](tests/models_two_axle.mjs) | [Generator](../src/tests/rust/models-two-axle.sh) |
+| [models-two-axle](tests/models-two-axle.csv) | 990 × 4/5/6/7/8/9/10/12/13/14/17/18 | Historical `47d2a9b0d1` behavior of FEDA_Vehicle for three and Generic_Vehicle for nine choices of their constructor arguments (`two-axle.tsv`, `vehicle_models::feda`, `generic` and `cars`): part classes, limits, every body and shaft after Initialize at 3 m/s with `compiled_quirks` (C++ moves the chassis body only, the port every part by default), spindle speeds and brake torque, and for a rolled chassis the spring, shock and constraint values of DebugLog; the hardpoints of the FEDA; the tires of 11 types and the installed shaft counts and inertias of all 12 Generic_Vehicle powertrain pairs. The seven mixed selections also check speed and torque exchange over two synchronization calls without a physics step. The universal joints of Generic_MultiLink are the compiled ones, on a quaternion that is not a unit one; the default has unit axes at a right angle and differs by up to 2.3e-4 | [Rust](tests/models_two_axle.rs) · [Wasm](tests/models_two_axle.mjs) | [Generator](../src/tests/rust/models-two-axle.sh) |
 | [models-tire-visual](tests/models-tire-visual.csv) | 104 × 4/29 | The records of tire-visual for the five Generic tires on Generic_Wheel and the three FEDA tires on FEDA_Wheel, from their descriptions (`tire-visual.tsv`) | [Rust](tests/models_tire_visual.rs) · [Wasm](tests/models_tire_visual.mjs) | [Generator](../src/tests/rust/models-tire-visual.sh) |
 | [models-tire-plots](tests/models-tire-plots.csv) | 434 × 2/3 | Path and text of the files that GenerateCharacteristicPlots of the TMeasy and TMsimple tires of both vehicles writes, for a wheel at rest | [Rust](tests/models_tire_visual.rs) · [Wasm](tests/models_tire_visual.mjs) | [Generator](../src/tests/rust/models-tire-visual.sh) |
 | [models-rim-shape](tests/models-rim-shape.csv) | 12 × 3/12 | The collision cylinder that Generic_Wheel::Construct adds to the spindle (radius, height, frame) for both sides and three offsets, and none for FEDA_Wheel | [Rust](tests/models_tire_visual.rs) · [Wasm](tests/models_tire_visual.mjs) | [Generator](../src/tests/rust/models-tire-visual.sh) |

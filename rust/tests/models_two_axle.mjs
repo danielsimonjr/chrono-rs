@@ -187,14 +187,31 @@ for (const [e, t, ...classes] of rows(12, "P")) {
     const { manifest, parts } = models.twoAxle(...choice(3));
     const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
     const add = () => system.addSyncedWheeledVehicle(manifest, parts, { engine: p.engine, transmission: p.transmission });
-    // An engine on shafts goes with a transmission on shafts, and a simple engine with the maps.
-    if ((ENGINES[e] === "shafts") === p.classes[1].endsWith("SimpleMap")) assert.throws(add, RangeError);
-    else {
-        add();
-        powered++;
+    const car = add();
+    assert.ok(car.powertrain);
+    const first = rows(3, "D").length;
+    const inertia = classes.slice(2).map(Number);
+    check("powertrain", p.classes.join("/"), inertia.map((_, i) => system.train.shaftMotion(first + i).inertia), inertia);
+    assert.throws(() => system.train.shaftMotion(first + inertia.length), RangeError);
+    assert.equal(car.state().gear, 1);
+    assert.equal(car.state().outputTorque, 0);
+    system.train.setShaftMotion(car.driveshaft, { speed: 12 });
+    car.synchronize({ throttle: 0.5 });
+    if (ENGINES[e] === "shafts" && p.classes[1].endsWith("SimpleMap")) {
+        assert.equal(system.train.shaftMotion(first).speed, 0);
+        car.synchronize({ throttle: 0.5 });
+        assert.equal(system.train.shaftMotion(first).speed, 12 / 0.1708);
+        assert.equal(car.state().outputTorque, 0);
+    } else if (ENGINES[e] !== "shafts" && !p.classes[1].endsWith("SimpleMap")) {
+        assert.equal(system.train.shaftMotion(first + 1).speed, 12);
+        assert.equal(system.train.shaftMotion(first).torque, 0);
+        car.synchronize({ throttle: 0.5 });
+        check("powertrain", ENGINES[e], [system.train.shaftMotion(first).torque],
+            [ENGINES[e] === "simple" ? 165 : 208.41666666666666]);
     }
+    powered++;
 }
-assert.equal(powered, 5);
+assert.equal(powered, 12);
 
 // Without the quirks every part starts with the velocity of the chassis.
 for (const variant of [0, 3]) {

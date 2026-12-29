@@ -838,16 +838,45 @@ fn powertrains_by_type_match_cpp() {
         let bare = install(&spec(3), [0.; 4]).train.shafts.len();
         let systems = (&mut world, &mut train, &mut links);
         let car = spec(3).install_powered(texts, systems, pose(), 0., [0.; 4]);
-        // An engine on shafts goes with a transmission on shafts, and a simple engine with the maps.
+        let mut car = car.unwrap();
         let maps = classes[1].ends_with("SimpleMap");
-        if (engine == EngineKind::Shafts) == maps {
-            assert!(car.is_none() && train.shafts.is_empty() && world.bodies().is_empty());
-            continue;
-        }
-        let car = car.unwrap();
-        assert_eq!(car.simple_powertrain().is_some(), maps);
+        assert_eq!(
+            car.simple_powertrain().is_some(),
+            maps && engine != EngineKind::Shafts
+        );
+        assert_eq!(car.gear(&train), Some(1));
+        assert_eq!(car.powertrain_output_torque(&train), Some(0.));
         let ours: Vec<f64> = train.shafts[bare..].iter().map(|s| s.inertia).collect();
         check(row[2], &ours, &numbers(&row[4..]), 1., TOLERANCE);
+        let mut driver = chrono_rs::vehicle_core::DriverCommands::default();
+        assert!(driver.set_throttle(0.5));
+        train.shafts[car.car.line.drive].speed = 12.;
+        car.synchronize(&mut world, &mut train, &driver).unwrap();
+        if engine == EngineKind::Shafts && maps {
+            // The engine receives the map's previous motorshaft speed.
+            assert_eq!(train.shafts[bare].speed, 0.);
+            car.synchronize(&mut world, &mut train, &driver).unwrap();
+            assert_eq!(train.shafts[bare].speed, 12. / 0.1708);
+            assert_eq!(car.powertrain_output_torque(&train), Some(0.));
+        } else if engine != EngineKind::Shafts && !maps {
+            assert_eq!(train.shafts[bare + 1].speed, 12.);
+            // Synchronize reads engine torque before applying the current throttle.
+            assert_eq!(train.shafts[bare].torque, 0.);
+            car.synchronize(&mut world, &mut train, &driver).unwrap();
+            // C++ Generic engines at rest, 50% throttle, no intervening physics update.
+            let expected = if engine == EngineKind::Simple {
+                165.
+            } else {
+                208.41666666666666
+            };
+            check(
+                row[2],
+                &[train.shafts[bare].torque],
+                &[expected],
+                1.,
+                TOLERANCE,
+            );
+        }
         installed += 1;
         // The two other kinds of vehicles have no step.
         for variant in [7, 8] {
@@ -858,7 +887,30 @@ fn powertrains_by_type_match_cpp() {
                 .is_none());
         }
     }
-    assert_eq!(installed, 5);
+    assert_eq!(installed, 12);
+    for classes in [
+        [
+            "Generic_EngineShafts",
+            "Generic_AutomaticTransmissionSimpleMap",
+        ],
+        ["Generic_EngineSimple", "Generic_ManualTransmissionShafts"],
+    ] {
+        let texts = classes.map(|name| vehicle_models::json(name).unwrap());
+        for pair in [[texts[0].as_str(), "{}"], ["{}", texts[1].as_str()]] {
+            let mut world = System::new(Vec3::ZERO);
+            let (mut train, mut links) = (Train::default(), Couplings::default());
+            assert!(spec(3)
+                .install_powered(
+                    pair,
+                    (&mut world, &mut train, &mut links),
+                    pose(),
+                    0.,
+                    [0.; 4]
+                )
+                .is_none());
+            assert!(world.bodies().is_empty() && train.shafts.is_empty() && links.links.is_empty());
+        }
+    }
 }
 
 #[test]

@@ -29,7 +29,7 @@
 #    T  tire type, class of the tires that CreateAndInitializeTires fits, then mass and moments of inertia of the front
 #       left spindle.
 #    P  engine type, transmission type, the classes that CreateAndInitializePowertrain builds and the inertia of each
-#       shaft that it adds.
+#       shaft that it adds. Mixed pairs also print the two Synchronize samples used by the tests to stderr.
 # Two choices of FEDA_Vehicle are left out: the damper mode 1 has a shock with internal states, and a chassis collision
 # type adds contact shapes.
 set -euo pipefail
@@ -400,6 +400,20 @@ int main(int, char** argv) {
             for (size_t i = first; i < shafts.size(); i++)
                 csv << ',' << shafts[i]->GetInertia();
             csv << '\n';
+
+            // At 50% throttle and 12 rad/s, check the one-call delay in both
+            // directions without an intervening physics update.
+            if ((e == 0) == (t == 1)) {
+                DriverInputs driver{};
+                driver.m_throttle = 0.5;
+                for (int n = 1; n <= 2; ++n) {
+                    v->GetPowertrainAssembly()->Synchronize(0., driver, 12.);
+                    const auto& motor = shafts.at(first);
+                    std::clog << std::setprecision(17) << "mixed " << e << ' ' << t << ' ' << n << " load "
+                              << motor->GetAppliedLoad() << " speed " << motor->GetPosDt() << " output "
+                              << v->GetTransmission()->GetOutputDriveshaftTorque() << '\n';
+                }
+            }
         }
     if (!table || !csv)
         throw std::runtime_error("failed to write the outputs");
