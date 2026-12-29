@@ -15584,6 +15584,95 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         return { motor, block, input, engine, converter: converter < 0 ? null : converter,
             transmission, clutch: clutch < 0 ? null : clutch, coupling };
     }
+    function trackedVehicleHandles(size) {
+        check(size >= 8);
+        const data = Array.from(geometryResult(wasm, size));
+        counts.bodies = data[0];
+        refreshTrain();
+        const left = data[6];
+        const shoes = data.slice(8);
+        return {
+            chassis: data[1],
+            axles: data.slice(2, 4),
+            // The joints of the simple brakes (ChLinkLockBrake), null for shaft brakes.
+            brakes: data.slice(4, 6).map(id => id < 0 ? null : id),
+            shoes: [shoes.slice(0, left), shoes.slice(left)],
+            // Driver inputs as ChDriver clamps them; NaN is rejected. shoeForces [left, right] holds one
+            // { force (N), point (m), moment (N m) } in world axes per shoe; without it the last ones stay.
+            synchronize({ steering = 0, throttle = 0, braking = 0, clutch = 0 } = {}, shoeForces = null) {
+                let count = -1;
+                if (shoeForces !== null) {
+                    check(Array.isArray(shoeForces) && shoeForces.length === 2);
+                    check(shoeForces[0]?.length === left && shoeForces[1]?.length === shoes.length - left);
+                    const values = shoeForces.flat().flatMap(f =>
+                        [...vector(f?.force), ...vector(f.point), ...vector(f.moment)]);
+                    count = shoes.length;
+                    writeVectors(wasm, wasm.mesh_values, values);
+                }
+                check(wasm.tracked_sync_synchronize(steering, throttle, braking, clutch, count));
+            },
+            advance(step) {
+                check(Number.isFinite(step) && step > 0 && wasm.tracked_sync_advance(step));
+            },
+            // Solve the shared world and shafts as a direct solver (ChSolverSparseLU) does.
+            setDirectSolver() {
+                check(wasm.tracked_sync_direct_solver());
+            },
+            // Apply the loads of synchronize one step later, as a compiled system without contacts does.
+            setLag(lag) {
+                check(typeof lag === "boolean" && wasm.tracked_sync_lag(lag ? 1 : 0));
+            },
+            disconnectDriveline() {
+                check(wasm.tracked_sync_disconnect());
+            },
+            // The locking clutch of a BDS driveline; a simple driveline throws.
+            lockDifferential(lock) {
+                check(typeof lock === "boolean" && wasm.tracked_sync_lock_differential(lock ? 1 : 0));
+            },
+            setDriveMode(mode) {
+                const code = ["forward", "neutral", "reverse"].indexOf(mode);
+                check(code >= 0 && wasm.tracked_sync_drive_mode(code));
+            },
+            // EnableTrackBendingStiffness of the track of side 0 (left) or 1. Only the option trackStiffness gives the
+            // pins bending springs, which are on at first. With compiledQuirks the call does the opposite, as in C++.
+            enableTrackBendingStiffness(side, enable) {
+                check((side === 0 || side === 1) && typeof enable === "boolean");
+                check(wasm.tracked_sync_bending(side, enable ? 1 : 0));
+            },
+            // ReportSuspensionForce per suspension, [left, right]: the torsional spring (N m, rad, rad/s) and the
+            // shock (N, m, m/s, or N m, rad, rad/s of a rotational one; zeros without a shock).
+            suspensionForces() {
+                const size = wasm.tracked_sync_suspensions();
+                check(size > 0);
+                const d = Array.from(geometryResult(wasm, size));
+                const all = Array.from({ length: (size - 1) / 6 }, (_, i) => {
+                    const [springTorque, springDisplacement, springVelocity, shock, shockDisplacement,
+                        shockVelocity] = d.slice(1 + 6 * i, 7 + 6 * i);
+                    return { springTorque, springDisplacement, springVelocity, shock, shockDisplacement,
+                        shockVelocity };
+                });
+                return [all.slice(0, d[0]), all.slice(d[0])];
+            },
+            // The queries of the vehicle, its driveline (GetSprocketTorque, GetSprocketSpeed,
+            // GetOutputDriveshaftSpeed), brakes (GetBrakeTorque, GetBrakeSpeed: null for shaft brakes) and
+            // powertrain, and the inertia properties (GetMass, GetCOMFrame, GetInertia) at the present state.
+            state() {
+                const size = wasm.tracked_sync_state();
+                check(size === 42);
+                const d = Array.from(geometryResult(wasm, size));
+                return {
+                    position: d.slice(0, 3), rotation: d.slice(3, 7), axleSpeeds: d.slice(7, 9),
+                    sprocketTorques: d.slice(9, 11), sprocketSpeeds: d.slice(11, 13),
+                    brakeTorques: d.slice(13, 15), brakeSpeeds: d.slice(15, 17).map(v => v < 0 ? null : v),
+                    driveshaftSpeed: d[17], powertrainTorque: d[18], motorSpeed: d[19], motorshaftTorque: d[20],
+                    motorshaftSpeed: d[21], gear: d[22], driveMode: ["forward", "neutral", "reverse"][d[23]],
+                    disconnected: d[24] === 1, mass: d[25],
+                    com: { position: d.slice(26, 29), rotation: d.slice(29, 33) },
+                    inertia: [d.slice(33, 36), d.slice(36, 39), d.slice(39, 42)],
+                };
+            },
+        };
+    }
     // The handle of the vehicle that wheeled_sync_add or vehicle_model_add installed, from their `size` values.
     function syncedVehicle(size) {
         // 13 values, then for more than two axles their number, wheels, brakes and further steering actuators.
@@ -16782,94 +16871,15 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const fields = trackedFields(wasm, name, rest);
             const directions = [...vector(motorBlockDirection), ...vector(axleDirection)];
             writeText(wasm, fields.join("\0"));
-            const size = wasm.tracked_sync_add(...directions);
-            check(size >= 8);
-            const data = Array.from(geometryResult(wasm, size));
-            counts.bodies = data[0];
-            refreshTrain();
-            const left = data[6];
-            const shoes = data.slice(8);
-            return {
-                chassis: data[1],
-                axles: data.slice(2, 4),
-                // The joints of the simple brakes (ChLinkLockBrake), null for shaft brakes.
-                brakes: data.slice(4, 6).map(id => id < 0 ? null : id),
-                shoes: [shoes.slice(0, left), shoes.slice(left)],
-                // Driver inputs as ChDriver clamps them; NaN is rejected. shoeForces [left, right] holds one
-                // { force (N), point (m), moment (N m) } in world axes per shoe; without it the last ones stay.
-                synchronize({ steering = 0, throttle = 0, braking = 0, clutch = 0 } = {}, shoeForces = null) {
-                    let count = -1;
-                    if (shoeForces !== null) {
-                        check(Array.isArray(shoeForces) && shoeForces.length === 2);
-                        check(shoeForces[0]?.length === left && shoeForces[1]?.length === shoes.length - left);
-                        const values = shoeForces.flat().flatMap(f =>
-                            [...vector(f?.force), ...vector(f.point), ...vector(f.moment)]);
-                        count = shoes.length;
-                        writeVectors(wasm, wasm.mesh_values, values);
-                    }
-                    check(wasm.tracked_sync_synchronize(steering, throttle, braking, clutch, count));
-                },
-                advance(step) {
-                    check(Number.isFinite(step) && step > 0 && wasm.tracked_sync_advance(step));
-                },
-                // Solve the shared world and shafts as a direct solver (ChSolverSparseLU) does.
-                setDirectSolver() {
-                    check(wasm.tracked_sync_direct_solver());
-                },
-                // Apply the loads of synchronize one step later, as a compiled system without contacts does.
-                setLag(lag) {
-                    check(typeof lag === "boolean" && wasm.tracked_sync_lag(lag ? 1 : 0));
-                },
-                disconnectDriveline() {
-                    check(wasm.tracked_sync_disconnect());
-                },
-                // The locking clutch of a BDS driveline; a simple driveline throws.
-                lockDifferential(lock) {
-                    check(typeof lock === "boolean" && wasm.tracked_sync_lock_differential(lock ? 1 : 0));
-                },
-                setDriveMode(mode) {
-                    const code = ["forward", "neutral", "reverse"].indexOf(mode);
-                    check(code >= 0 && wasm.tracked_sync_drive_mode(code));
-                },
-                // EnableTrackBendingStiffness of the track of side 0 (left) or 1. Only the option trackStiffness gives the
-                // pins bending springs, which are on at first. With compiledQuirks the call does the opposite, as in C++.
-                enableTrackBendingStiffness(side, enable) {
-                    check((side === 0 || side === 1) && typeof enable === "boolean");
-                    check(wasm.tracked_sync_bending(side, enable ? 1 : 0));
-                },
-                // ReportSuspensionForce per suspension, [left, right]: the torsional spring (N m, rad, rad/s) and the
-                // shock (N, m, m/s, or N m, rad, rad/s of a rotational one; zeros without a shock).
-                suspensionForces() {
-                    const size = wasm.tracked_sync_suspensions();
-                    check(size > 0);
-                    const d = Array.from(geometryResult(wasm, size));
-                    const all = Array.from({ length: (size - 1) / 6 }, (_, i) => {
-                        const [springTorque, springDisplacement, springVelocity, shock, shockDisplacement,
-                            shockVelocity] = d.slice(1 + 6 * i, 7 + 6 * i);
-                        return { springTorque, springDisplacement, springVelocity, shock, shockDisplacement,
-                            shockVelocity };
-                    });
-                    return [all.slice(0, d[0]), all.slice(d[0])];
-                },
-                // The queries of the vehicle, its driveline (GetSprocketTorque, GetSprocketSpeed,
-                // GetOutputDriveshaftSpeed), brakes (GetBrakeTorque, GetBrakeSpeed: null for shaft brakes) and
-                // powertrain, and the inertia properties (GetMass, GetCOMFrame, GetInertia) at the present state.
-                state() {
-                    const size = wasm.tracked_sync_state();
-                    check(size === 42);
-                    const d = Array.from(geometryResult(wasm, size));
-                    return {
-                        position: d.slice(0, 3), rotation: d.slice(3, 7), axleSpeeds: d.slice(7, 9),
-                        sprocketTorques: d.slice(9, 11), sprocketSpeeds: d.slice(11, 13),
-                        brakeTorques: d.slice(13, 15), brakeSpeeds: d.slice(15, 17).map(v => v < 0 ? null : v),
-                        driveshaftSpeed: d[17], powertrainTorque: d[18], motorSpeed: d[19], motorshaftTorque: d[20],
-                        motorshaftSpeed: d[21], gear: d[22], driveMode: ["forward", "neutral", "reverse"][d[23]],
-                        disconnected: d[24] === 1, mass: d[25],
-                        com: { position: d.slice(26, 29), rotation: d.slice(29, 33) },
-                        inertia: [d.slice(33, 36), d.slice(36, 39), d.slice(39, 42)],
-                    };
-                },
-            };
+            return trackedVehicleHandles(wasm.tracked_sync_add(...directions));
+        },
+        // Initialize a TrackedVehicle JSON file and its part catalog, with no powertrain.
+        // The initial forward speed (m/s) applies only to the chassis, as in C++.
+        addTrackedVehicle(json, parts, { position = [0, 0, 0], rotation = [1, 0, 0, 0], speed = 0 } = {}) {
+            check(Number.isFinite(speed));
+            writePartCatalog(wasm, json, parts);
+            writeVectors(wasm, wasm.mesh_values, vector(position), vehicleRotation(rotation), [speed]);
+            return trackedVehicleHandles(wasm.tracked_sync_add_json());
         },
         addMultiAxleVehicle(manifestJson, parts, options = {}) {
             return installVehicle(manifestJson, parts, options, "multi");

@@ -162,6 +162,54 @@ impl TrackedDrive {
         Self::install_parts((parts, vehicle), placement, power, directions, systems)
     }
 
+    /// Initialize a JSON TrackedVehicle without a powertrain, as in the file
+    /// constructor. The vehicle owns neither the system nor its contact method.
+    /// A nonzero speed is applied to the chassis only. ANCF tracks are unsupported.
+    pub fn install_json(
+        json: &str,
+        mut read: impl FnMut(&str) -> Option<String>,
+        position: Frame,
+        speed: f64,
+        systems: (&mut System, &mut Train, &mut Couplings),
+    ) -> Result<Self, TrackedModelError> {
+        let invalid = TrackedModelError::Invalid;
+        let norm = position.rotation.norm();
+        if !speed.is_finite()
+            || !position.position.is_finite()
+            || !norm.is_finite()
+            || (norm - 1.).abs() > 1e-10
+        {
+            return Err(invalid);
+        }
+        let vehicle = crate::driveline::track::TrackedVehicleDescription::from_json(json)
+            .and_then(|description| description.load(&mut read))
+            .ok_or(invalid)?;
+        let materials = if systems.0.smc().is_some() {
+            let mut side = |index: usize| {
+                vehicle.tracks[index]
+                    .description
+                    .contact_materials(&mut read)
+                    .ok_or(invalid)
+            };
+            Some([side(0)?, side(1)?])
+        } else {
+            None
+        };
+        let placement = TrackedPlacement {
+            position,
+            speed,
+            materials,
+            ..Default::default()
+        };
+        Self::install_parts(
+            (TrackedParts::of_files(&vehicle), vehicle),
+            placement,
+            None,
+            [Vec3::X, Vec3::Y],
+            systems,
+        )
+    }
+
     /// [Self::install_along] for the vehicle of the given parts, with their
     /// classes, and the texts of the engine and the transmission file of its
     /// powertrain (`InitializePowertrain`), if it has one.

@@ -2,10 +2,11 @@
 // the native test reads. Tolerance: 1e-12 relative to max(1, |value|).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createSystem } from "../web/chrono.mjs";
+import { createSystem, createShaftCoupledSystem } from "../web/chrono.mjs";
 
-const world = await createSystem(await readFile(
+const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const world = await createSystem(module);
 const data = path => readFile(new URL(`../../data/vehicle/${path}`, import.meta.url), "utf8");
 const FILES = ["SinglePin", "DoublePin", "DoublePin_BDS", "BandBushing", "BandANCF"];
 const rows = (await readFile(new URL("track-vehicle.csv", import.meta.url), "utf8"))
@@ -53,3 +54,39 @@ const v = world.trackedVehicle(single, parts);
 assert.deepEqual(v.offsets, [1.0795, -1.0795]);
 assert.equal(v.driveline.template, "SimpleTrackDriveline");
 console.log("track vehicle rejections: ok");
+
+// Signed initial speed in the actual installed world. The first shoe on
+// each side starts at rest in C++, even when the chassis is moving.
+const speeds = (await readFile(new URL("track-vehicle-speed.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(speeds.length, 4);
+for (const [index, r] of speeds.entries()) {
+    assert.equal(r[0], index);
+    const coupled = await createShaftCoupledSystem(module, [0, 0, 0]);
+    const json = await data(`M113/vehicle/M113_Vehicle_${FILES[index]}.json`);
+    const files = await catalog(json);
+    const options = { position: rows[index].slice(4, 7), rotation: rows[index].slice(7, 11), speed: r[1] };
+    assert.throws(() => coupled.addTrackedVehicle(json, {}, options), RangeError);
+    assert.throws(() => coupled.addTrackedVehicle(json, files, { speed: NaN }), RangeError);
+    assert.throws(() => coupled.addTrackedVehicle(json, files, { rotation: [2, 0, 0, 0] }), RangeError);
+    const vehicle = coupled.addTrackedVehicle(json, files, options);
+    assert.equal(vehicle.chassis, 0);
+    const state = vehicle.state();
+    assert.equal(state.powertrainTorque, 0);
+    state.position.forEach((value, k) => assert.ok(Math.abs(value - options.position[k]) <= 1e-12));
+    const body = coupled.world.state(vehicle.chassis);
+    const values = [...body.position, ...body.velocity];
+    for (const shoes of vehicle.shoes) {
+        values.push(shoes.length, ...coupled.world.state(shoes[0]).velocity);
+    }
+    assert.equal(values.length, r.length - 2);
+    values.forEach((a, k) => assert.ok(Math.abs(a - r[k + 2]) <= 1e-12, `${FILES[index]} value ${k}: ${a} vs ${r[k + 2]}`));
+    assert.throws(() => coupled.addTrackedVehicle(json, files, options), RangeError);
+}
+
+const smooth = await createShaftCoupledSystem(module);
+smooth.world.setSmc();
+const ancf = await data("M113/vehicle/M113_Vehicle_BandANCF.json");
+const flexible = await catalog(ancf);
+assert.throws(() => smooth.addTrackedVehicle(ancf, flexible), RangeError);
+assert.equal(smooth.addTrackedVehicle(single, parts).chassis, 0);
