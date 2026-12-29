@@ -18,9 +18,9 @@ measure inventory status and cannot be converted to a completion percentage.
 ### Measured parity
 
 <!-- progress:start -->
-**Declaration coverage is 99.95%** (28,113 of 28,127 applicable entries).
-Rust covers **99.97%** of its applicable items and JavaScript covers **99.97%**.
-The audit has 14 open and 5,611 inapplicable entries.
+**Declaration coverage is 99.95%** (28,114 of 28,127 applicable entries).
+Rust covers **99.98%** of its applicable items and JavaScript covers **99.98%**.
+The audit has 13 open and 5,611 inapplicable entries.
 [Rust references](audits/README.md#rust-references) include 2 module-only and 0 mixed entries. Each declaration counts once.
 <!-- progress:end -->
 
@@ -171,7 +171,7 @@ C++ reference tests. The generated inventory is the current count.
 | [YAML solver replay](https://github.com/danielsimonjr/chrono-rs/pull/425) | Three native tests cover 2,295 reference rows, including 765 warm-start rows. The six-iteration APGD motor reached 6.37 × 10⁻¹³ position error and 1.91 × 10⁻⁹ velocity error. | Only that warm motor case uses limits of 2 × 10⁻¹² and 6 × 10⁻⁹. Other limits are unchanged. |
 | [DEM](https://github.com/danielsimonjr/chrono-rs/pull/428) | CPU probes matched extracted C++ speed calculations. The Wasm system test passed. | GPU contact and raycast kernels require hardware comparisons. |
 | [System output](https://github.com/danielsimonjr/chrono-rs/pull/431) | Wasm output checks passed. | Compact joint markers and unavailable shaft acceleration still limit output fidelity. |
-| [HMMWV geometry](https://github.com/danielsimonjr/chrono-rs/pull/432) | Both HMMWV wrappers use per-shape materials. Two simultaneous NSC and SMC contacts match friction, restitution and SMC stiffness from the [C++ Bullet probe](../src/tests/rust/hmmwv-chassis-materials.sh) in [native tests](tests/models_wrapper_shapes.rs). The [Wasm test](tests/models_wrapper_shapes.mjs) checks the same values. | Compare complete vehicle trajectories under mixed-material chassis impacts against the C++ wrappers. |
+| [HMMWV geometry](https://github.com/danielsimonjr/chrono-rs/pull/432) | Both HMMWV wrappers use per-shape materials. Two simultaneous NSC and SMC contacts match friction, restitution and SMC stiffness from the [C++ Bullet probe](../src/tests/rust/hmmwv-chassis-materials.sh) in [native tests](tests/models_wrapper_shapes.rs). The [Wasm test](tests/models_wrapper_shapes.mjs) checks the same values. | The [full vehicle impact replay](tests/hmmwv-motion.csv) checks the first millisecond of simultaneous contact and a separated control for each wrapper and contact method. Longer impacts remain untested. |
 | [Joint solvers](https://github.com/danielsimonjr/chrono-rs/pull/436) | Focused Rust and Wasm probes cover bilateral constraints and rejected systems. | The integrated Pitman tests passed using the C++ MINRES reference. Separate GMRES and BiCGSTAB traces are still needed. |
 | [Wheel rig](https://github.com/danielsimonjr/chrono-rs/pull/438) | Isolated tests check local shapes and the two rack placements in [#437](https://github.com/danielsimonjr/chrono-rs/issues/437). | Compare complete suspension and tire visual assets. |
 
@@ -258,10 +258,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 14 | 5611 | 28113 | 99.95% |
-| Rust items | 8 | 5616 | 28114 | 99.97% |
-| JavaScript items | 8 | 5647 | 28083 | 99.97% |
-| Tests | 14 | 5643 | 28081 | 99.95% |
+| Entries | 13 | 5611 | 28114 | 99.95% |
+| Rust items | 7 | 5616 | 28115 | 99.98% |
+| JavaScript items | 7 | 5647 | 28084 | 99.98% |
+| Tests | 13 | 5643 | 28082 | 99.95% |
 
 The 1607 audits have 33738 entries.
 Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1. Embedded library folder audits: 1.
@@ -814,6 +814,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [models-truck-wrappers-choices](tests/models-truck-wrappers-choices.csv) | 89 × 15 | The vehicle, engine, transmission, tire, brake and steering classes, the tire mass and `GetMaxTireSpeed` that the first five wrappers build for each tire, engine, transmission, brake and steering type and each tire inflation mode, and those of the tractor of the Kraz, all equal; the brakes as compiled (`UAZBUS_Vehicle` puts the front brakes on its rear axle); the same in Wasm | [Rust](tests/models_truck_wrappers.rs) · [Wasm](tests/models_truck_wrappers.mjs) | [Generator](../src/tests/rust/models-truck-wrappers.sh) |
 | [models-truck-wrappers-run](tests/models-truck-wrappers-run.csv) | 39 × 21 | `mrole::mrole_Reduced` with TMeasy tires for 0.4 s with throttle, steering and braking, then for 0.16 s from 20 m/s with aerodynamic drag, the front and the central differential locked, and for 0.16 s with a fixed chassis, restarted from every row of [models-truck-wrappers-states](tests/models-truck-wrappers-states.csv) and compared 20 steps later with 4096 solver sweeps on both sides: position 1.2e-13 m, rotation 1.6e-14, speed 3.1e-12 m/s, spindle omegas 5.5e-10 rad/s, output torque 1.9e-7 N·m. The compiled `Initialize` of this wrapper puts tires on the axles 2 and 3 (mrole.cpp:158, 202, 228 and 254) of a vehicle with two (mrole_VehicleReduced.cpp:75) and crashes: the generator with the argument `crash` ends with signal 11. So the generator takes its steps with tires on the two real axles, and removes the contact boxes that `mrole_Chassis` adds for `CollisionType::NONE`. The compiled rack and drag are one step late: the test feeds the steering of the step before, the generator updates the drag load after `Synchronize` | [Rust](tests/models_truck_wrappers.rs) · [Wasm](tests/models_truck_wrappers.mjs) | [Generator](../src/tests/rust/models-truck-wrappers.sh) |
 | [models-truck-wrappers-states](tests/models-truck-wrappers-states.csv) | 42 × 29/30/190/203 | The bodies, shafts, tire bristles and forces, brake torques and shift clock of the runs above, from which the replay restarts | [Rust](tests/models_truck_wrappers.rs) · [Wasm](tests/models_truck_wrappers.mjs) | [Generator](../src/tests/rust/models-truck-wrappers.sh) |
+| [hmmwv-motion](tests/hmmwv-motion.csv) | 80 × 11 | Full and Reduced HMMWV with custom mixed-material chassis spheres, NSC and SMC. Ten 0.1 ms steps per impact and separated control. Compare contact count, chassis reference pose and speed. [Generator](../src/tests/rust/hmmwv-motion.sh) · [Rust](tests/hmmwv_motion.rs) · [Wasm](tests/hmmwv_motion.mjs) |
 | [models-wrapper](tests/models-wrapper.csv) | 304 × 19 | `hmmwv::HMMWV_Full` (variant 0) and `hmmwv::HMMWV_Reduced` (variant 2) with TMeasy tires built by the shared wrapper `vehicle_models::wrapper::VehicleModel` from the model class descriptions, settled, under throttle from 0.2 s and steering from 0.4 s for 1.5 s; variants 1 and 3 are the compiled wrappers with 2000 solver iterations. HMMWV_Full with the compiled Pitman row and update timing reaches peak position errors of 3.83e-5 m in Linux Rust and 9.86e-6 m in WebAssembly. Peak rear-left spindle error rises to 0.488 rad/s in Rust and 0.292 rad/s in WebAssembly. [Paired measurements and controls](tests/wheeled-jacobian.md) document the 150-iteration smoke limits. HMMWV_Reduced: until 0.4 s position 2.2e-7 m, rotation 1.1e-6; after 1.5 s y 7.5e-4 m, z 1.2e-5 m, rotation 1.6e-4, spindle omegas 0.013 rad/s. Gear on every row, mass to 1e-12 relative; the same in Wasm | [Rust](tests/models_wrapper.rs) · [Wasm](tests/models_wrapper.mjs) | [Generator](../src/tests/rust/models-wrapper.sh) |
 | [models-wishbones](tests/models-wishbones.csv) | 9 × 89 | DoubleWishbone classes of the BMW E90 rear, the Generic plain, front and rear, the HMMWV front and rear, the Sedan and the ARTcar front and rear (with products of inertia, in `artcar.tsv`): bodies, hardpoints, axle inertia, angles and spring free length through the DoubleSpec reader; the Wasm test checks the mass and center of the installed axle | [Rust](tests/models_wishbones.rs) · [Wasm](tests/models_wishbones.mjs) | [Generator](../src/tests/rust/models-wishbones.sh) |
 | [models-wishbones-bodies](tests/models-wishbones-bodies.csv) | 74 × 11 | Every body of the same nine classes initialized on a fixed chassis: mass, COM and the inertia tensor in world axes, which carries the products of inertia of the ARTcar arms and uprights; compared body by body after `SuspensionSpec::install` (1.4e-15 of the largest moment) and as the inertia of the whole system in Wasm | [Rust](tests/models_wishbones.rs) · [Wasm](tests/models_wishbones.mjs) | [Generator](../src/tests/rust/models-wishbones.sh) |
