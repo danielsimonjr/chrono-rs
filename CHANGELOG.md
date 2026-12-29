@@ -164,6 +164,13 @@ Change Log
 
 # Unreleased (development branch) 
 
+
+## [Unreleased]
+
+### Changed
+
+- CI jobs that ran on `ubuntu-latest` now run on the runner named by the `CI_RUNNER` repository variable (the EVO-X2 self-hosted runners, label `evo-x2`), falling back to `ubuntu-latest` when the variable is unset. Pull requests from forks always use GitHub-hosted runners. Release and publish workflows are unchanged.
+
 ## [Fixed] Clutches, brakes and freewheels with linear solvers
 
 `ChShaftsClutch`, the clutch or brake between two shafts, and `ChShaftsFreewheel` now work with the linear solvers: the direct solvers (SparseLU, SparseQR, Pardiso MKL and MUMPS) and the Krylov solvers (MINRES, GMRES and BiCGSTAB). Until now, only the VI solvers (PSOR, APGD, BB, ADMM and the other `ChSolverVI` solvers) bounded their torque. A linear solver ignored the torque limits and locked the two shafts, even when the clutch was released (modulation 0) or the freewheel should have run free. In Chrono::Vehicle, this locked the wheels on shaft brakes (`ChBrakeShafts`, `ChTrackBrakeShafts`) and, through their lock clutches, the differentials of shaft drivelines: an HMMWV with these subsystems did not move with Pardiso MKL, and SparseLU failed on its singular system matrix.
