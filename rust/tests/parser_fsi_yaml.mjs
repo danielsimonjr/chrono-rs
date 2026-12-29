@@ -204,7 +204,7 @@ async function wrapperCalls(label, body) {
     const on = name => sph ? name : `ChFsiSystem::${name}`;
     const gravity = below(rows, "fsi.sim.gravity", "gravity");
     const bodies = [...mbs.keys()].filter(p => /^body\.[^.]+\.pos\.x$/.test(p));
-    calls.push(["ChFsiFluidSystem::SetGravitationalAcceleration", gravity]);
+    calls.push([sph ? "SetGravitationalAcceleration" : "ChFsiFluidSystem::SetGravitationalAcceleration", gravity]);
     calls.push([on("AttachMultibodySystem"), { ...gravity, bodies: bodies.length }]);
     for (let i = 0; rows.has(`fsi.bodies[${i}].name`); i++) {
         const name = rows.get(`fsi.bodies[${i}].name`);
@@ -512,6 +512,35 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
         }
         const controlled = await changed("motor.yaml", [[model, "SINE", "CONTROLLER"]]);
         assert.throws(() => controlled.createFsiSystem(), /External motor/);
+    }
+
+    // The free ball in parser-fsi-motors.sh's gravity controls integrates only gravity.
+    for (const [base, nested] of [[-9.81, -5], [-3, -7], [-3, -3]]) {
+        for (const amplitude of [null, 0, 2]) {
+            let simulation = `time_step: 1e-3
+  gravity: [0, 0, ${base}]`;
+            if (amplitude !== null) simulation += `
+  frame_acceleration:
+    direction: [1, 0, 0]
+    function:
+      type: SINE
+      amplitude: ${amplitude}
+      frequency: 0.5
+      phase: 90`;
+            const p = await changed("neither.yaml", [
+                ["neither.yaml", "time_step: 1e-3", simulation],
+                ["sph_quiet.yaml", "0, 0, -5", `0, 0, ${nested}`],
+            ]);
+            const s = p.createFsiSystem();
+            const v = [0.1, 0, -0.2];
+            near(p.multibodySystem().bodies[0].velocity, v);
+            for (let step = 0; step < 2; step++) {
+                s.step(1e-3);
+                v[0] -= 1e-3 * (amplitude ?? 0) * Math.cos(Math.PI * step * 1e-3);
+                v[2] += 1e-3 * base;
+                near(p.multibodySystem().bodies[0].velocity, v);
+            }
+        }
     }
 
     // Scene 6 of fsi-coupling.csv supplies gravity before each C++ step.

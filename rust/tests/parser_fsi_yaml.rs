@@ -338,7 +338,11 @@ fn wrapper_calls(p: &FsiParser) -> Vec<(String, Args)> {
         return calls;
     }
     calls.push(call(
-        "ChFsiFluidSystem::SetGravitationalAcceleration",
+        if sph {
+            "SetGravitationalAcceleration"
+        } else {
+            "ChFsiFluidSystem::SetGravitationalAcceleration"
+        },
         gravity(),
     ));
     let mut attach = gravity();
@@ -1284,6 +1288,56 @@ fn changed(name: &str, edits: &[(&str, &str, &str)]) -> Result<FsiParser, String
     };
     let text = read(name).unwrap();
     FsiParser::load(&text, &read, "scenes", &|_| true, DOCUMENTED).map_err(|e| e.to_string())
+}
+
+// Same no-frame, zero and horizontal controls as the real C++ wrapper in parser-fsi-motors.sh.
+#[test]
+fn sph_frame_retains_wrapper_gravity() {
+    let name = "neither.yaml";
+    for (base, nested) in [(-9.81, -5), (-3., -7), (-3., -3)] {
+        for amplitude in [None, Some(0.), Some(2.)] {
+            let mut simulation = format!("time_step: 1e-3\n  gravity: [0, 0, {base}]");
+            if let Some(a) = amplitude {
+                simulation.push_str(&format!(
+                    "
+  frame_acceleration:
+    direction: [1, 0, 0]
+    function:
+      type: SINE
+      amplitude: {a}
+      frequency: 0.5
+      phase: 90"
+                ));
+            }
+            let mut parser = changed(
+                name,
+                &[
+                    (name, "time_step: 1e-3", &simulation),
+                    ("sph_quiet.yaml", "0, 0, -5", &format!("0, 0, {nested}")),
+                ],
+            )
+            .unwrap();
+            let mut system = parser.create_fsi_system(&sphere).unwrap();
+            for step in 0..=2 {
+                let x = if step == 0 {
+                    0.
+                } else {
+                    system.step(1e-3).unwrap();
+                    let t = f64::from(step - 1) * 1e-3;
+                    -amplitude.unwrap_or_default() * (std::f64::consts::PI * t).cos()
+                };
+                let expected = [x, 0., base];
+                near(
+                    parser.multibody_system(system.get()).unwrap().gravity,
+                    expected,
+                );
+                let FluidRef::Sph(sph) = system.fluid_system() else {
+                    panic!("expected SPH")
+                };
+                near(sph.config().gravity, expected);
+            }
+        }
+    }
 }
 
 // The recorded gravity in scene 6 is from ChFsiSystem with a prescribed
