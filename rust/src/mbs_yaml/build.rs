@@ -256,16 +256,16 @@ impl BuiltMotor {
     pub(crate) fn drive(&self, system: &mut System, compiled_quirks: bool) -> Option<()> {
         let t = system.time();
         let [mut value, rate] = self.sample(t)?;
+        let implicit = system.implicit_stepper().is_some();
         // Analytic forces are evaluated at each trial time. ChFunctionSetpoint
         // holds the controller command for all corrections of the outer step.
-        let law =
-            if system.implicit_stepper().is_some() && self.function != FunctionSpec::Controller {
-                // Start general laws at the current sample. The implicit
-                // view resamples these at each subsequent trial time.
-                modulation(&self.function).unwrap_or(Modulation::Constant(value))
-            } else {
-                Modulation::Constant(value)
-            };
+        let law = if implicit && self.function != FunctionSpec::Controller {
+            // Start general laws at the current sample. The implicit
+            // view resamples these at each subsequent trial time.
+            modulation(&self.function).unwrap_or(Modulation::Constant(value))
+        } else {
+            Modulation::Constant(value)
+        };
         let mut joint = self.joint.map(|i| system.joints.get_mut(i));
         let joint = joint.as_mut().and_then(Option::as_deref_mut);
         let ok = match self.kind {
@@ -277,10 +277,24 @@ impl BuiltMotor {
                         .unwrap_or(value);
                 }
                 if self.linear {
-                    joint?.set_z_position(MotorFunction::Ramp {
-                        intercept: value - rate * t,
-                        slope: rate,
-                    })
+                    let command = match self.function {
+                        FunctionSpec::Sine {
+                            amplitude,
+                            frequency,
+                            phase,
+                            shift,
+                        } if implicit => MotorFunction::Sine {
+                            amplitude,
+                            frequency_hz: frequency,
+                            phase,
+                            shift,
+                        },
+                        _ => MotorFunction::Ramp {
+                            intercept: value - rate * t,
+                            slope: rate,
+                        },
+                    };
+                    joint?.set_z_position(command)
                 } else {
                     joint?.set_rotation_angle(value, rate)
                 }
@@ -571,13 +585,22 @@ impl Builder<'_> {
                 "requires rigid joints without bushings or finite elements",
             );
         }
-        if self
-            .d
-            .motors
-            .iter()
-            .any(|(_, m)| m.actuation != MotorActuation::Force)
-        {
-            return refuse(Part::Integrator, kind.name(), "only force or torque motors");
+        for (_, motor) in &self.d.motors {
+            let supported = match motor.actuation {
+                MotorActuation::Force => true,
+                MotorActuation::Position => {
+                    matches!(motor.function, FunctionSpec::Constant(_))
+                        || (motor.linear && matches!(motor.function, FunctionSpec::Sine { .. }))
+                }
+                MotorActuation::Speed | MotorActuation::None => false,
+            };
+            if !supported {
+                return refuse(
+                    Part::Integrator,
+                    kind.name(),
+                    "unsupported implicit motor drive",
+                );
+            }
         }
         Ok(())
     }
@@ -1832,7 +1855,8 @@ impl Model {
             // The remaining prescribed functions live only for this trial solve.
             let mut motor_functions = Vec::new();
             for motor in &self.motors {
-                if motor.function != FunctionSpec::Controller
+                if motor.load.is_some()
+                    && motor.function != FunctionSpec::Controller
                     && modulation(&motor.function).is_none()
                 {
                     let spec = motor.function.clone();
