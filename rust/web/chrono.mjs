@@ -44650,7 +44650,7 @@ export async function parseMbsYaml(source, scene, catalog, options = {}) {
             const [x, y, z] = vector(load);
             check(i >= 0 && wasm.mbs_yaml_set_load(i, x, y, z));
         },
-        // Apply a controller load one step late, as the compiled ChParserMbsYAML does
+        // Keep the previous controller load until the first state update, as C++ does
         // (the build-time choices follow options.compiledQuirks).
         setCompiledQuirks(on) {
             check(typeof on === "boolean" && wasm.mbs_yaml_set_compiled_quirks(on));
@@ -44816,12 +44816,12 @@ export async function createMbsYamlParser(source, files = {}, options = {}) {
         // DoStepDynamics; returns the new state. A failed step throws and leaves the system as it was.
         step() {
             const { time, timeStep, implicit } = readInfo();
-            // Stateful motor controllers can save their state in synchronize()
+            // Stateful controllers can save their state in synchronize()
             // and implement rollback() to undo a rejected implicit step.
             const advanced = [];
             try {
                 for (const { controller, slot, motor } of controllers) {
-                    if (implicit && motor) advanced.push(controller);
+                    if (implicit) advanced.push(controller);
                     controller.synchronize?.(time);
                     controller.advance?.(timeStep);
                     const [x, y, z] = motor ? [controller.getActuation(), 0, 0] : vector(controller.getLoad());

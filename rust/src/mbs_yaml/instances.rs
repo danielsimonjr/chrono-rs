@@ -52,6 +52,8 @@ pub trait LoadController {
     fn advance(&mut self, _step: f64) {}
     /// The force (N) or torque (N·m), in the axes that the file chose with `local_load`.
     fn load(&self) -> Vec3;
+    /// Restore state saved in synchronize after a rejected implicit step.
+    fn rollback(&mut self) {}
 }
 
 /// `ChMotorController`: an external controller of a motor.
@@ -576,12 +578,13 @@ impl Model {
         time: f64,
         solve: fn(&mut Self) -> Option<()>,
     ) -> Option<()> {
-        let mut advanced = 0;
-        // Implicit steppers admit motor controllers only. Save every instance since
-        // one attached controller can write to all of them in compiled mode.
-        let histories = (self.system().implicit_stepper().is_some()
-            && !self.motor_controllers.0.is_empty())
-        .then(|| self.motors.iter().map(|m| m.history).collect::<Vec<_>>());
+        let mut advanced = [0; 2];
+        let implicit = self.system().implicit_stepper().is_some();
+        let loads = (implicit && !self.load_controllers.0.is_empty())
+            .then(|| self.controllers.iter().map(|c| c.value).collect::<Vec<_>>());
+        // One motor controller can write to all instances in compiled mode.
+        let histories = (implicit && !self.motor_controllers.0.is_empty())
+            .then(|| self.motors.iter().map(|m| m.history).collect::<Vec<_>>());
         let result = self
             .run_controllers(time, &mut advanced)
             .and_then(|()| solve(self));
@@ -590,7 +593,15 @@ impl Model {
                 for (motor, history) in self.motors.iter_mut().zip(saved) {
                     motor.history = history;
                 }
-                for entry in self.motor_controllers.0[..advanced].iter().rev() {
+                for entry in self.motor_controllers.0[..advanced[1]].iter().rev() {
+                    entry.controller.borrow_mut().rollback();
+                }
+            }
+            if let Some(saved) = loads {
+                for (controller, value) in self.controllers.iter_mut().zip(saved) {
+                    controller.value = value;
+                }
+                for entry in self.load_controllers.0[..advanced[0]].iter().rev() {
                     entry.controller.borrow_mut().rollback();
                 }
             }
@@ -598,13 +609,14 @@ impl Model {
         result
     }
 
-    fn run_controllers(&mut self, time: f64, advanced: &mut usize) -> Option<()> {
+    fn run_controllers(&mut self, time: f64, advanced: &mut [usize; 2]) -> Option<()> {
         let step = self.timestep();
         let n = self.description.load_controllers.len();
         for e in &self.load_controllers.0 {
             let mut controller = e.controller.borrow_mut();
             controller.synchronize(time);
             controller.advance(step);
+            advanced[0] += 1;
             let load = controller.load();
             load.is_finite().then_some(())?;
             self.controllers[e.instance * n + e.item].value = load;
@@ -614,7 +626,7 @@ impl Model {
             let mut controller = e.controller.borrow_mut();
             controller.synchronize(time);
             controller.advance(step);
-            *advanced += 1;
+            advanced[1] += 1;
             let actuation = controller.actuation();
             let (first, count) = match self.compiled_quirks {
                 true => (e.item, usize::MAX),

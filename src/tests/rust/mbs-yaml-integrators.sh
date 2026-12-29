@@ -19,7 +19,7 @@ using namespace chrono::parsers;
 
 // #582: sample at the accepted start time and reverse at the 2 ms
 // boundary. Elapsed time includes Advance(dt) before GetActuation().
-struct Drive : ChMotorController {
+struct Drive : ChMotorController, ChLoadController {
     double start = -1, elapsed = 0;
     int calls = 0;
     void Initialize(const ChParserMbsYAML&, int) override {}
@@ -29,6 +29,10 @@ struct Drive : ChMotorController {
         elapsed += dt;
     }
     double GetActuation() const override { return (start < 0.002 ? 0.25 : -0.3) + 30 * elapsed; }
+    ChVector3d GetLoad() const override {
+        double x = GetActuation();
+        return {x, -2 * x, 3 * x};
+    }
 };
 
 int main(int, char** argv) {
@@ -47,7 +51,9 @@ int main(int, char** argv) {
     const std::vector<std::string> methods = {"EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT",
                                                "EULER_IMPLICIT_PROJECTED", "HHT", "HHT", "EULER_IMPLICIT"};
     const std::vector<std::string> cases = {"joint_lock", "motor_rotation_force_constant", "motor_rotation_force_sine", "motor_linear_force_sine",
-                                            "motor_rotation_force_controller", "motor_linear_force_controller"};
+                                            "motor_rotation_force_controller", "motor_linear_force_controller",
+                                            "controller_force_true", "controller_force_false",
+                                            "controller_torque_true", "controller_torque_false"};
     for (size_t s = 0; s < solvers.size(); ++s)
     for (size_t m = 0; m < methods.size(); ++m)
     for (size_t c = 0; c < cases.size(); ++c)
@@ -66,11 +72,16 @@ int main(int, char** argv) {
             "  use_stepsize_control: " + toggle + "\n  use_modified_newton: " + toggle +
             "\nsolver:\n  type: " + solvers[s] + "\n  max_iterations: " +
             (s == 3 ? "5" : s == 2 ? "15" : "100") + (s >= 2 ? "\n  warm_start: true\n" : "\n")));
-        parser.LoadModelData(YAML::Load(head + texts.at(cases[c])));
+        // Controller cases include a lock so a change of frame or timing
+        // also changes the constraints and reactions.
+        auto model = head + (c >= 6 ? texts.at("joint_lock") : "") + texts.at(cases[c]);
+        parser.LoadModelData(YAML::Load(model));
         auto sys = parser.CreateSystem();
         parser.Populate(*sys);
         auto drive = std::make_shared<Drive>();
-        if (c >= 4)
+        if (c >= 6)
+            parser.AttachLoadController(drive, "c", 0);
+        else if (c >= 4)
             parser.AttachMotorController(drive, "m", 0);
         auto it = std::dynamic_pointer_cast<ChTimestepperImplicit>(sys->GetTimestepper());
         for (int step = 1; step <= (r ? 8 : 4); ++step) {
@@ -107,7 +118,7 @@ int main(int, char** argv) {
             auto gaps = sys->GetLinks().at(0)->GetConstraintViolation();
             ChVectorDynamic<> reactions(sys->GetNumConstraints());
             sys->StateGatherReactions(reactions);
-            if (gaps.size() != reactions.size() || gaps.size() != (c ? 5 : 6))
+            if (gaps.size() != reactions.size() || gaps.size() != (c && c < 6 ? 5 : 6))
                 throw std::runtime_error("unexpected constraint layout");
             out << ',' << reactions.size();
             for (int j = 0; j < 6; ++j)
