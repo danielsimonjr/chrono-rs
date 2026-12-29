@@ -541,7 +541,8 @@ fn ulp_spread(id: usize, stepper: usize) -> f64 {
 /// The Van der Pol forcing now uses the portable sine for this entire trace.
 /// Its implicit replay uses TOL on both targets, even though a one-ulp change
 /// to its input still produces a larger error. The pendulum (model 5) retains
-/// the Wasm-specific limits for the finite-difference Jacobian and Ct.
+/// these input perturbation bounds. The identical-input replay uses the same
+/// limits on both targets, including TOL_FD for the implicit pendulum.
 const SPREAD_BOUNDS: [((usize, usize), f64); 7] = [
     ((1, 0), 3e-8),
     ((1, 2), TOL),

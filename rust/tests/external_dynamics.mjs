@@ -1,9 +1,7 @@
 // Wasm replay of external-dynamics.csv (src/tests/rust/external-dynamics.sh): ExternalOde and ExternalDae in the
-// world next to a free body, five steppers, and the hooks of both classes. Tolerances as in external_dynamics.rs:
-// 1e-11 relative to max(1, |value|), and the bounds WASM_FD for the pendulum (5: finite-difference
-// Jacobian and Ct): the sine of the Wasm libm differs from the one of glibc in the last bit, and the forward
-// differences amplify it (twice for model 5 with the explicit steppers, whose bias differences Ct over dt/100). The
-// native test measures the spread of one ulp of the time function for each bound.
+// world next to a free body. Match the native tolerances for all five steppers.
+// The implicit pendulum differences both the Jacobian and Ct, so it retains
+// the native finite-difference noise allowance. See external_dynamics.rs.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
@@ -13,8 +11,7 @@ const module = await WebAssembly.compile(await readFile(
 const csv = await readFile(new URL("external-dynamics.csv", import.meta.url), "utf8");
 const lines = csv.trim().split("\n").map(l => l.split(","));
 const TOL = 1e-11;
-// Model 5 of SPREAD_BOUNDS in external_dynamics.rs: (model, stepper) -> bound, each above the spread of one ulp of the time function.
-const WASM_FD = new Map([["5,0", 3e-6], ["5,1", 1e-4], ["5,2", 1e-4], ["5,3", 1e-4], ["5,4", 1e-4]]);
+const TOL_FD = 1e-7;
 const TYPES = ["EULER_IMPLICIT_LINEARIZED", "EULER_EXPLICIT_II", "RUNGE_KUTTA", "HEUN", "LEAPFROG"];
 
 const vdp = (mu, stiff, analytic) => ({ type: "vanDerPol", mu, forcing: [0.8, 1.3],
@@ -71,8 +68,8 @@ for (const f of lines.filter(f => f[0] === "0")) {
     assert.equal(key, `${id},${stepper}`);
     const want = f.slice(4).map(Number);
     const got = [want[0], ...sample(w)];
-    const fd = WASM_FD.has(key);
-    const e = close(f.join(","), got, want, fd ? WASM_FD.get(key) : TOL);
+    const fd = key === "5,0";
+    const e = close(f.join(","), got, want, fd ? TOL_FD : TOL);
     if (fd) worstFd = Math.max(worstFd, e); else worst = Math.max(worst, e);
     count++;
 }
