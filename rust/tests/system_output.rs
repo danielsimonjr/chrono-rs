@@ -414,3 +414,91 @@ fn replay_mate(moving: bool, legacy: bool, trace: &[&str]) {
     let text = String::from_utf8(db.finish().unwrap()).unwrap();
     assert_eq!(text.matches("'coupler'").count(), trace.len());
 }
+
+#[test]
+fn unnamed_output_identities_survive_hierarchy_and_rename() {
+    use chrono_rs::{
+        loads::Bushing,
+        math::{Frame, Quat},
+    };
+    use std::collections::BTreeSet;
+    let mut s = System::default();
+    let a = s.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    let b = s.add_body(Body::new(1., Vec3::X * 2.).unwrap());
+    s.add_spring(a, b, 2., 0., 0.).unwrap();
+    s.joints.push(Joint::Distance {
+        a,
+        b,
+        length: 2.,
+        mode: Mode::Rod,
+    });
+    let x = s.add_shaft(Shaft::default()).unwrap();
+    let y = s.add_shaft(Shaft::default()).unwrap();
+    s.add_shaft_link(Link::Gear {
+        a: x,
+        b: y,
+        ratio: 2.,
+    })
+    .unwrap();
+    let zero = [[0.; 6]; 6];
+    s.add_bushing(
+        Bushing::new(
+            a,
+            b,
+            Frame::new(Vec3::X, Quat::IDENTITY),
+            zero,
+            zero,
+            s.bodies(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let mut rows = String::new();
+    let mut first = None;
+    for frame in 0..3 {
+        if frame == 1 {
+            let hierarchy = s.show_hierarchy(0);
+            for item in [Item::Joint(0), Item::Spring(0)] {
+                let name = s.item_name(item).unwrap();
+                assert_eq!(s.search_link(&name), Some(item));
+                let id = name.strip_prefix("_obj_").unwrap();
+                assert!(hierarchy.contains(&format!("LINK:       {id} {name} ")));
+            }
+        }
+        if frame == 2 {
+            assert!(s.set_item_name(Item::Joint(0), "rod"));
+            assert!(s.set_item_name(Item::Spring(0), "elastic"));
+        }
+        let c = s.output_components().unwrap();
+        let entries = [
+            (c.bodies[0].id, &c.bodies[0].name),
+            (c.bodies[1].id, &c.bodies[1].name),
+            (c.shafts[0].id, &c.shafts[0].name),
+            (c.shafts[1].id, &c.shafts[1].name),
+            (c.joints[0].id, &c.joints[0].name),
+            (c.tsdas[0].id, &c.tsdas[0].name),
+            (c.couples[0].id, &c.couples[0].name),
+            (c.bushings[0].id, &c.bushings[0].name),
+        ];
+        let ids = entries.map(|e| e.0);
+        assert_eq!(*first.get_or_insert(ids), ids);
+        let unique = ids.into_iter().collect::<BTreeSet<_>>().len();
+        let defaults = entries
+            .into_iter()
+            .filter(|(id, name)| **name == format!("_obj_{id}"))
+            .count();
+        rows.push_str(&format!("{frame},{unique},{defaults}\n"));
+        if frame == 2 {
+            assert_eq!(c.joints[0].name, "rod");
+            assert_eq!(c.tsdas[0].name, "elastic");
+        }
+        let snapshot = s.clone().output_components().unwrap();
+        assert_eq!(snapshot.joints[0].id, c.joints[0].id);
+        assert_eq!(snapshot.bushings[0].id, c.bushings[0].id);
+    }
+    assert_eq!(rows, include_str!("system-output-identities.csv"));
+    assert!(s.remove_spring(0));
+    s.add_spring(a, b, 2., 0., 0.).unwrap();
+    let next = s.output_components().unwrap();
+    assert!(!first.unwrap().contains(&next.tsdas[0].id));
+}
