@@ -13,9 +13,6 @@ use crate::{
     wheeled::{part_inertia, Balancer, BalancerSpec, Steering},
 };
 
-// `offset` of ChRackPinion::Construct in m.
-const MARKER: f64 = 2.;
-
 /// An installed subsystem with the description it came from.
 #[derive(Clone, Copy, Debug)]
 pub enum Subsystem<'a> {
@@ -103,7 +100,7 @@ impl Steering {
 }
 
 // The violations of the named joints, None for a joint outside `world`. `rack`: the drive is the actuator of a ChRackPinion,
-// whose markers lie [MARKER] apart.
+// whose markers are two metres apart at rest.
 fn violations(
     world: &System,
     joints: Vec<(&'static str, usize)>,
@@ -113,14 +110,10 @@ fn violations(
         .into_iter()
         .map(|(name, joint)| {
             let violation = match world.joints.get(joint)? {
-                Joint::Drive(drive) if rack => {
-                    let distance = drive.rack_distance(world.bodies(), -MARKER * Vec3::Y)?;
-                    let target = steering_state(world, joint)?.target;
-                    JointViolation {
-                        position: (distance - MARKER + target).abs(),
-                        rotation: 0.,
-                    }
-                }
+                Joint::Drive(drive) if rack => JointViolation {
+                    position: drive.rack_gap(world.bodies())?.abs(),
+                    rotation: 0.,
+                },
                 Joint::Drive(_) => {
                     let s = steering_state(world, joint)?;
                     JointViolation {

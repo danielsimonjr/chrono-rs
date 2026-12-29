@@ -135,6 +135,7 @@ system-mesh-beam.csv	system-mesh-beam		system-mesh-beam.csv
 system-constraint-rows.csv	system-constraint-rows		system-constraint-rows.csv
 system-copy.csv	system-copy		system-copy.csv
 system-output-motor.csv	system-output-motor		cpp.csv
+system-output-setpoint.csv	motor-setpoint-substeps	--output	cpp.csv
 system-items.csv	system-items		system-items.csv
 scm-rounded-rays.csv	scm-rounded-rays		cpp.csv
 timestepper-user.csv	timestepper-user		timestepper-user.csv
@@ -910,6 +911,7 @@ parser-output.csv	parser-output		parser-output.csv
 mbs-yaml-build.csv	mbs-yaml-build	?	mbs-yaml-build.csv
 mbs-yaml-instances.csv	mbs-yaml-instances		mbs-yaml-instances.csv
 wheel-rig-yaml.csv	wheel-rig-yaml		wheel-rig-yaml.csv
+vehicle-yaml-band.csv	vehicle-yaml		vehicle-yaml-band.csv
 vehicle-yaml.csv	vehicle-yaml		vehicle-yaml.csv
 mbs-yaml-kinds.csv	mbs-yaml-kinds		mbs-yaml-kinds.csv
 mbs-yaml-solvers.csv	mbs-yaml-solvers		mbs-yaml-solvers.csv
@@ -1325,6 +1327,7 @@ vehicle-cosim-tracked-json.csv	vehicle-cosim-tracked-steps	--json	vehicle-cosim-
 vehicle-cosim-tracked-rollers.csv	vehicle-cosim-tracked-steps	--rollers	vehicle-cosim-tracked-rollers.csv
 vehicle-cosim-tracked-double-pin.csv	vehicle-cosim-tracked-steps	--double-pin	vehicle-cosim-tracked-double-pin.csv
 vehicle-cosim-tracked-double-pin-legacy.csv	vehicle-cosim-tracked-steps	--double-pin-legacy	vehicle-cosim-tracked-double-pin-legacy.csv
+vehicle-cosim-tracked-two-connectors.csv	vehicle-cosim-tracked-steps	--two-connectors	vehicle-cosim-tracked-two-connectors.csv
 vehicle-cosim-tracked-steps.csv	vehicle-cosim-tracked-steps		vehicle-cosim-tracked-steps.csv
 vehicle-driver.csv	vehicle-steering	--driver	driver.csv
 vehicle-feedback.csv	vehicle-feedback		cpp.csv

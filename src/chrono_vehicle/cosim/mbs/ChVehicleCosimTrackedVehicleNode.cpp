@@ -61,7 +61,7 @@ class TrackedVehicleDBPDriver : public ChDriver {
 // -----------------------------------------------------------------------------
 
 ChVehicleCosimTrackedVehicleNode::ChVehicleCosimTrackedVehicleNode(const std::string& vehicle_json, const std::string& engine_json, const std::string& transmission_json)
-    : ChVehicleCosimTrackedMBSNode(), m_init_yaw(0) {
+    : ChVehicleCosimTrackedMBSNode(), m_init_yaw(0), m_default_solver(m_system->GetSolver()) {
     m_vehicle = chrono_types::make_shared<TrackedVehicle>(m_system, vehicle_json);
     auto engine = ReadEngineJSON(engine_json);
     auto transmission = ReadTransmissionJSON(transmission_json);
@@ -71,7 +71,7 @@ ChVehicleCosimTrackedVehicleNode::ChVehicleCosimTrackedVehicleNode(const std::st
 }
 
 ChVehicleCosimTrackedVehicleNode::ChVehicleCosimTrackedVehicleNode(std::shared_ptr<ChTrackedVehicle> vehicle, std::shared_ptr<ChPowertrainAssembly> powertrain)
-    : ChVehicleCosimTrackedMBSNode(), m_init_yaw(0) {
+    : ChVehicleCosimTrackedMBSNode(), m_init_yaw(0), m_default_solver(m_system->GetSolver()) {
     if (!vehicle || vehicle->GetSystem())
         throw std::invalid_argument("Co-simulation requires a non-null vehicle constructed with a null system");
     if (!powertrain || !powertrain->GetEngine() || !powertrain->GetTransmission())
@@ -96,6 +96,12 @@ void ChVehicleCosimTrackedVehicleNode::InitializeMBS(const ChVector2d& terrain_s
     ChCoordsys<> init_pos(m_init_loc + ChVector3d(0, 0, terrain_height), QuatFromAngleZ(m_init_yaw));
 
     m_vehicle->Initialize(init_pos);
+
+    // Bushings inject stiffness and damping blocks that the default BB solver
+    // cannot handle. Keep an explicit solver chosen before Initialize.
+    if (m_vehicle->HasBushings() && m_default_solver.lock() == m_system->GetSolver())
+        m_system->SetSolverType(ChSolver::Type::SPARSE_LU);
+
     m_vehicle->SetChassisVisualizationType(VisualizationType::MESH);
     m_vehicle->SetSprocketVisualizationType(VisualizationType::MESH);
     m_vehicle->SetIdlerVisualizationType(VisualizationType::PRIMITIVES);

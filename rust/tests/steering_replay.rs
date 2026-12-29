@@ -345,6 +345,35 @@ fn compare_sample(row: &[f64], stand: &Stand, worst: &mut Worst, loaded: bool) {
     }
 }
 
+// The guide precedes the ChLinkLockLinActuator in assembly order. Read both
+// marker frames, including the zero components and the signed residual.
+fn compare_rack(row: &[f64], sample: &[f64], stand: &Stand, worst: &mut Worst) {
+    assert_eq!(row.len(), 15);
+    assert_eq!(row[..2], [sample[0], sample[2]]);
+    let frame = stand.world.output_components().unwrap();
+    assert!(frame.lin_motors.is_empty() && frame.rot_motors.is_empty());
+    assert_eq!(frame.joints.len(), 2);
+    let rack = &frame.joints[1];
+    assert_eq!(rack.violations.len(), 1);
+    for (k, actual) in [rack.force1, rack.force2, rack.torque1, rack.torque2]
+        .into_iter()
+        .enumerate()
+    {
+        let j = 2 + 3 * k;
+        let error = (actual - Vec3::new(row[j], row[j + 1], row[j + 2])).norm();
+        if k < 2 {
+            worst.check("rack reaction force", error, 2e-6);
+        } else {
+            worst.check("rack reaction torque", error, 1e-10);
+        }
+    }
+    worst.check(
+        "rack signed violation",
+        (rack.violations[0] - row[14]).abs(),
+        1e-12,
+    );
+}
+
 fn compare_samples(
     rows: &[Vec<f64>],
     stand: &mut Stand,
@@ -352,10 +381,23 @@ fn compare_samples(
     family: &str,
     file: &str,
 ) {
+    let output = match family {
+        "rack" => Some(include_str!("steering-rack-output.csv")),
+        "rack-stale" => Some(include_str!("steering-rack-stale-output.csv")),
+        _ => None,
+    };
     let mut samples = rows.iter().filter(|r| r[1] == 5.);
     let first = samples.next().unwrap();
     worst.context = format!("{file} step 0");
     compare_sample(first, stand, worst, false);
+    let mut records = output.map(|csv| {
+        let table = assembly::rows(csv);
+        assert_eq!(table.len(), RACK.len() * 13);
+        table.into_iter().filter(|r| r[0] == first[0])
+    });
+    if let Some(rows) = &mut records {
+        compare_rack(&rows.next().unwrap(), first, stand, worst);
+    }
     let (position, orientation) = pose();
     let _ = position;
     // The load of steering-assembly.sh is a ChLoadBodyForce, whose ChLoad::Update computes the generalized load: without
@@ -385,16 +427,25 @@ fn compare_samples(
             stand
                 .step()
                 .unwrap_or_else(|e| panic!("{file} load {load} step {k}: {e}"));
+            if family == "rack-stale" {
+                stand.world = System::from_checkpoint(&stand.world.checkpoint().unwrap()).unwrap();
+            }
             if [1, 10, 40].contains(&k) {
                 let row = samples.next().unwrap();
                 assert_eq!(row[4], input, "{file}: input of step {}", row[2]);
                 assert_eq!(row[5], load);
                 worst.context = format!("{file} step {} load {load}", row[2]);
                 compare_sample(row, stand, worst, true);
+                if let Some(rows) = &mut records {
+                    compare_rack(&rows.next().unwrap(), row, stand, worst);
+                }
             }
         }
     }
     assert!(samples.next().is_none());
+    if let Some(mut rows) = records {
+        assert!(rows.next().is_none());
+    }
 }
 
 fn replay(family: &str, csv: &str, files: &[&str]) {

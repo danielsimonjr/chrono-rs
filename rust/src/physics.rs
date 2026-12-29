@@ -3494,8 +3494,8 @@ impl System {
         for (index, joint) in self.joints.iter_mut().enumerate() {
             match joint {
                 crate::joints::Joint::Drive(drive) => {
+                    drive.record_rotation(&self.bodies, &self.next, refresh_drives);
                     drive.advance_target(dt);
-                    drive.record_rotation(&self.next);
                 }
                 crate::joints::Joint::RotationSpeed(_) => {
                     joint.advance_rotation_speed(dt, &self.next)

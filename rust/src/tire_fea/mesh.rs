@@ -192,7 +192,9 @@ pub(super) fn build(
         } else {
             (TAU * i as f64) / circumference as f64
         };
-        let (sin, cos) = if spec.lugs.is_some() {
+        // A one-ulp shift at the first 45-degree meridian can reverse the
+        // near-zero spindle cross product in a free Reissner tire's first step.
+        let (sin, cos) = if kind == NodeKind::Frame || spec.lugs.is_some() {
             crate::math::turn_sin_cos(phi)
         } else {
             phi.sin_cos()
@@ -230,7 +232,11 @@ pub(super) fn build(
                 }
                 (Geometry::Toroidal { height, .. }, _) => {
                     let theta = -FRAC_PI_2 + (PI * j as f64) / width as f64;
-                    let (st, ct) = theta.sin_cos();
+                    let (st, ct) = if kind == NodeKind::Frame {
+                        crate::math::turn_sin_cos(theta)
+                    } else {
+                        theta.sin_cos()
+                    };
                     let r = spec.rim_radius + height * ct;
                     let local = Vec3::new(r * cos, height * st, r * sin);
                     let dir = frame.direction(Vec3::new(ct * cos, st, ct * sin));
