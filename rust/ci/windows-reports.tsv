@@ -2,6 +2,8 @@ target	test	revision	reported_difference
 blender_maps	materials_change_across_two_frames	71b49d42d3	assertion failed: script.contains(&format!("'{path}',metallic={},transmission={},roughness={}",
 envelope	witnesses_of_every_pair_lie_on_the_shapes_across_the_envelope	71b49d42d3	pair 599, gap 0.000000000001, Solid { kind: 3, half: Vec3 { x: 0.43078475074039996, y: 0.6272871811962033, z: 0.41473769499433
 external_dynamics	steps_match_the_compiled_items	71b49d42d3	0,1,0,51,0.63749999999999973,1.3956546303532802,-0.063743741542128696,-0.063743741542128696,-0.44346713123764814,-1.0762593750
+fea_ffrf_nastran	rebuilds_the_compiled_inputs	f47827c2c	OP4 stiffness bytes 936 and 1680 (zero-based) both 18 instead of 19
+link_mate	compiled_mates_match_chrono	f47827c2c	case 11 step 3 column 138: -0.48973472981688815 vs -0.4897347298179911
 hydraulic_arm	driven_arm_matches_chrono	71b49d42d3	elbow=false step=2 field=87: -1727.8736471028249 vs -1727.8736471029724
 hydraulic_crane	absolute_marker_placement_matches_all_crane_pressure_samples	71b49d42d3	scatter=false scene=0 step 4 field 5: 0.17596478225363882 vs 0.1759647822536425
 hydraulic_rack	hydraulic_guide_replays_chrono	71b49d42d3	scene=0 step=1 field=6: -756.6169436367871 vs -756.616943636786

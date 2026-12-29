@@ -5,8 +5,8 @@
 pub use crate::rotation_spline::RotationSample;
 use crate::{
     functions::Sample,
-    math::{Quat, Vec3},
-    rotation::{quat_from_angles, AngleSequence},
+    math::{turn_sin_cos, Quat, Vec3},
+    rotation::{quat_from_angles_with, AngleSequence},
 };
 
 /// Three scalar angle functions in Chrono's Euler or Cardan order.
@@ -39,9 +39,12 @@ where
         if !t.is_finite() {
             return None;
         }
-        quat_from_angles(
+        // The forward difference divides neighboring orientations by 1e-4.
+        // A one-bit change to a sine can move a mate constraint rate by 1e-12.
+        quat_from_angles_with(
             self.sequence,
             Vec3::new((self.a)(t), (self.b)(t), (self.c)(t)),
+            turn_sin_cos,
         )
     }
 
