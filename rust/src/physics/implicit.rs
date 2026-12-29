@@ -211,6 +211,23 @@ enum Scope {
     },
 }
 
+/// A speed motor integrates its command in an independent unit-mass variable.
+/// ChLinkMotor{Linear,Rotation}Speed gathers zero position, the target displacement
+/// as velocity (aux_dt) and its rate as acceleration (aux_dtdt).
+pub(crate) struct SpeedDrive {
+    pub(crate) motor: usize,
+    pub(crate) joint: usize,
+    pub(crate) linear: bool,
+    pub(crate) command: Modulation,
+    pub(crate) state: [f64; 2],
+}
+
+#[derive(Default)]
+pub(crate) struct YamlDrives<'a> {
+    pub(crate) functions: Vec<(usize, LoadFunction)>,
+    pub(crate) speeds: &'a mut [SpeedDrive],
+}
+
 /// ChIntegrableIIorder of the rigid world: the bodies with quaternion positions, the rods as bilateral constraints
 /// and the forces of [System::load_residual_f]. The correction matrix `[c_a M, Cqᵀ; Cq, 0]` is factored when the
 /// stepper asks for a set-up and reused otherwise, as a direct solver of ChSystem keeps its factors.
@@ -227,8 +244,7 @@ pub(super) struct RigidWorld<'a> {
     // ChLoadBodyForce and ChLoadBodyTorque retain the previous update's
     // generalized force until the first state scatter of a compiled YAML step.
     pending_loads: Vec<(usize, Vec3)>,
-    // Nonlinear prescribed motor loads, evaluated on every trial-state scatter.
-    motor_functions: Vec<(usize, LoadFunction)>,
+    drives: YamlDrives<'a>,
 }
 
 impl RigidWorld<'_> {
@@ -243,7 +259,7 @@ impl RigidWorld<'_> {
             system,
             solves: 0,
             pending_loads: Vec::new(),
-            motor_functions: Vec::new(),
+            drives: YamlDrives::default(),
         })
     }
 
@@ -257,15 +273,21 @@ impl RigidWorld<'_> {
 
 impl Integrable for RigidWorld<'_> {
     fn num_positions(&self) -> usize {
-        7 * self.system.active_count()
+        7 * self.system.active_count() + self.drives.speeds.len()
     }
     fn num_velocities(&self) -> usize {
-        6 * self.system.active_count()
+        6 * self.system.active_count() + self.drives.speeds.len()
     }
     fn num_constraints(&self) -> usize {
         self.constraints
     }
     fn state_gather(&self, x: &mut [f64], v: &mut [f64]) -> f64 {
+        let (x, aux_x) = x.split_at_mut(7 * self.system.active_count());
+        let (v, aux_v) = v.split_at_mut(6 * self.system.active_count());
+        aux_x.fill(0.);
+        for (slot, drive) in aux_v.iter_mut().zip(self.drives.speeds.iter()) {
+            *slot = drive.state[0];
+        }
         match self.system.state_gather() {
             Ok(state) if state.x.len() == x.len() && state.v.len() == v.len() => {
                 x.copy_from_slice(&state.x);
@@ -280,7 +302,7 @@ impl Integrable for RigidWorld<'_> {
         for (id, vector) in self.pending_loads.drain(..) {
             self.system.loads[id].vector = vector;
         }
-        for (id, function) in &self.motor_functions {
+        for (id, function) in &self.drives.functions {
             let Some(value) = function.value(time) else {
                 self.record(Err::<(), _>(Error::ConstraintFailure));
                 return;
@@ -298,10 +320,38 @@ impl Integrable for RigidWorld<'_> {
                 }
             }
         }
+        let x = &x[..7 * self.system.active_count()];
+        let (v, aux) = v.split_at(6 * self.system.active_count());
+        for (&value, drive) in aux.iter().zip(self.drives.speeds.iter_mut()) {
+            drive.state[0] = value;
+            let Some(speed) = drive.command.value(time) else {
+                self.error.set(Some(Error::ConstraintFailure));
+                return;
+            };
+            // Only the instantaneous value and derivative enter the two
+            // constraint terms. The next scatter supplies a fresh pair.
+            let joint = &mut self.system.joints[drive.joint];
+            let ok = if drive.linear {
+                joint.set_z_position(crate::shaft::MotorFunction::Ramp {
+                    intercept: value - speed * time,
+                    slope: speed,
+                })
+            } else {
+                joint.set_rotation_angle(value, speed)
+            };
+            if !ok {
+                self.error.set(Some(Error::ConstraintFailure));
+                return;
+            }
+        }
         let result = self.system.state_scatter(x, v, time);
         self.record(result);
     }
     fn state_gather_acceleration(&self, a: &mut [f64]) {
+        let (a, aux) = a.split_at_mut(6 * self.system.active_count());
+        for (slot, drive) in aux.iter_mut().zip(self.drives.speeds.iter()) {
+            *slot = drive.state[1];
+        }
         if let Ok(acc) = self.system.state_gather_acceleration() {
             if acc.len() == a.len() {
                 a.copy_from_slice(&acc);
@@ -309,14 +359,30 @@ impl Integrable for RigidWorld<'_> {
         }
     }
     fn state_scatter_acceleration(&mut self, a: &[f64]) {
+        let (a, aux) = a.split_at(6 * self.system.active_count());
+        for (&value, drive) in aux.iter().zip(self.drives.speeds.iter_mut()) {
+            drive.state[1] = value;
+        }
         let result = self.system.state_scatter_acceleration(a);
         self.record(result);
     }
     fn load_residual_f(&self, r: &mut [f64], c: f64) {
+        let (r, aux) = r.split_at_mut(6 * self.system.active_count());
+        for (slot, drive) in aux.iter_mut().zip(self.drives.speeds.iter()) {
+            let command = drive
+                .command
+                .value(self.system.time())
+                .ok_or(Error::ConstraintFailure);
+            *slot += c * self.record(command);
+        }
         self.record(self.system.force_residual(r, c, self.scope != Scope::Rods));
     }
     fn load_residual_mv(&self, r: &mut [f64], w: &[f64], c: f64) {
-        self.record(self.system.load_residual_mv(r, w, c));
+        let n = 6 * self.system.active_count();
+        for (slot, value) in r[n..].iter_mut().zip(&w[n..]) {
+            *slot += c * value;
+        }
+        self.record(self.system.load_residual_mv(&mut r[..n], &w[..n], c));
     }
     fn state_solve_correction(
         &mut self,
@@ -337,6 +403,15 @@ impl Integrable for RigidWorld<'_> {
         if psor && self.system.compiled_quirks.psor_mass_factor {
             c_a = 1.;
         }
+        // The auxiliary variable has no Jacobian columns. Solve the
+        // diagonal block separately, retaining its residual in Newton's tests.
+        let n = 6 * self.system.active_count();
+        let (dv, aux) = dv.split_at_mut(n);
+        let (residual, motor_residual) = system.residual.split_at(n);
+        for (slot, value) in aux.iter_mut().zip(motor_residual) {
+            *slot = value / c_a;
+        }
+        let system = Correction { residual, ..system };
         // ChIterativeSolverVI::SolveRequiresMatrix is true, even for modified Newton.
         let sweep = psor && self.scope != Scope::Rods;
         if system.setup || self.factors.is_none() || sweep {
@@ -418,6 +493,12 @@ impl Integrable for RigidWorld<'_> {
         self.record(result);
     }
     fn state_increment_x(&self, x_new: &mut [f64], x: &[f64], dx: &[f64]) {
+        let (x_new, aux) = x_new.split_at_mut(7 * self.system.active_count());
+        let (x, aux_x) = x.split_at(x_new.len());
+        let (dx, aux_dx) = dx.split_at(6 * self.system.active_count());
+        for ((slot, p), delta) in aux.iter_mut().zip(aux_x).zip(aux_dx) {
+            *slot = p + delta;
+        }
         if let Ok(next) = self.layout.increment(x, dx) {
             if next.len() == x_new.len() {
                 x_new.copy_from_slice(&next);
@@ -433,6 +514,7 @@ impl Integrable for RigidWorld<'_> {
         }
     }
     fn load_residual_cql(&self, r: &mut [f64], l: &[f64], c: f64) {
+        let r = &mut r[..6 * self.system.active_count()];
         let lock_masks = match &self.scope {
             Scope::Yaml { lock_masks, .. } if !self.mask.is_empty() => lock_masks,
             _ => {
@@ -462,6 +544,7 @@ impl Integrable for RigidWorld<'_> {
         self.record(self.system.load_constraint_ct(qc, c));
     }
     fn load_constraint_cqv(&self, qc: &mut [f64], w: &[f64], c: f64) {
+        let w = &w[..6 * self.system.active_count()];
         self.record(self.system.load_constraint_cqv(qc, w, c));
     }
 }
@@ -516,7 +599,7 @@ impl System {
     /// more than [MAX_STEP_SOLVES] correction solves fails with [Error::InvalidStep]. A failed step leaves the state,
     /// the stepper and the queued loads unchanged.
     pub(super) fn advance_implicit(&mut self, dt: f64) -> Result<(), Error> {
-        self.advance_implicit_in(dt, Scope::Rods, Vec::new(), Vec::new())
+        self.advance_implicit_in(dt, Scope::Rods, Vec::new(), YamlDrives::default())
     }
 
     /// The YAML parser checks the supported bilateral links and non-stiff motors before publishing the model.
@@ -526,7 +609,7 @@ impl System {
         lock_masks: Vec<bool>,
         warm_start: bool,
         pending_loads: Vec<(usize, Vec3)>,
-        motor_functions: Vec<(usize, LoadFunction)>,
+        drives: YamlDrives<'_>,
     ) -> Result<(), Error> {
         if pending_loads.iter().any(|(id, _)| *id >= self.loads.len()) {
             return Err(Error::InvalidBody);
@@ -538,7 +621,7 @@ impl System {
                 warm_start,
             },
             pending_loads,
-            motor_functions,
+            drives,
         )?;
         // ChTimestepperEulerImplicitProjected scatters the reactions before
         // stabilizing positions. Its last state_scatter swaps the old pose
@@ -598,7 +681,7 @@ impl System {
         dt: f64,
         scope: Scope,
         pending_loads: Vec<(usize, Vec3)>,
-        motor_functions: Vec<(usize, LoadFunction)>,
+        drives: YamlDrives<'_>,
     ) -> Result<(), Error> {
         let mut stepper = self.implicit.ok_or(Error::InvalidEnvironment)?;
         let end = self.time + dt;
@@ -631,7 +714,7 @@ impl System {
         let applied = Applied::start(&previous, self.gravity, self.nsc.is_none());
         let mut world = RigidWorld::new(self, scope)?;
         world.pending_loads = pending_loads;
-        world.motor_functions = motor_functions;
+        world.drives = drives;
         // The settings were checked when they were set: the stepper accepts them.
         let mut timestepper =
             Timestepper::new(stepper.kind, world).map_err(|_| Error::InvalidStep)?;

@@ -28,6 +28,9 @@ pub(super) fn advance(model: &Model, system: &mut System, dt: f64) -> Result<(),
     model
         .drive(&mut trial)
         .and_then(|()| model.solve(&mut trial, dt))
+        // The adapter owns the system alone and cannot persist auxiliary
+        // states on a separate, shared YAML model across coupling windows.
+        .filter(|speeds| speeds.is_empty())
         .ok_or(Error::Solver)?;
     *system = trial;
     Ok(())
