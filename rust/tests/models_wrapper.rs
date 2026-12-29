@@ -768,11 +768,11 @@ fn hmmwv_lumped_tires_match_cpp() {
     assert_eq!(rows.len(), 64);
     for (resolution, grid) in [[5, 1, 1, 2], [10, 1, 2, 2]]
         .into_iter()
-        .zip(rows.chunks_exact(32))
+        .zip(rows.as_chunks::<32>().0)
     {
         for (name, block) in ["HMMWV_Reduced", "HMMWV_Full"]
             .into_iter()
-            .zip(grid.chunks_exact(16))
+            .zip(grid.as_chunks::<16>().0)
         {
             check_lumped_model(name, resolution, block);
         }
