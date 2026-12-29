@@ -2,10 +2,8 @@
 # Usage: bash track-double-sprocket.sh BUILD OUT
 # Run Chrono's original SprocketDoublePinContactCB and ChSprocketDoublePin::GetProfile
 # with M113 getters, actual rigid bodies and a recording contact container.
-# No force law or time stepping. The callback is compiled twice. Variant 0 changes
-# one token of CheckCircleProfile, which passes the arc centre p3R where the left
-# arc passes its end point p2L, so the right concave arc never reports a contact.
-# Variant 1 is the callback as shipped.
+# No force law or time stepping. Variant 0 uses the current callback.
+# Variant 1 restores the old right-arc endpoint typo for archived comparisons.
 # cpp.csv (no header), contact rows: variant, case, topology (0 one connector,
 # 1 two), lateral flag, gear, shoe, left and right connector poses (xyz+wxyz each),
 # count, then for each contact: guide flag, gap, normal xyz, gear xyz, shoe xyz,
@@ -84,9 +82,9 @@ struct ChTrackAssembly {
 };
 CPP
 sed -n '/^class SprocketDoublePinContactCB :/,/^ChSprocketDoublePin::ChSprocketDoublePin(/{ /^ChSprocketDoublePin::ChSprocketDoublePin(/!p; }' \
-    "$vehicle/sprocket/ChSprocketDoublePin.cpp" > "$tmp/cb-shipped.cpp"
-grep -q 'p3R, m_gear_R, p3R, p4R' "$tmp/cb-shipped.cpp" || { echo "right-arc call not found" >&2; exit 1; }
-sed 's/p3R, m_gear_R, p3R, p4R/p3R, m_gear_R, p2R, p4R/' "$tmp/cb-shipped.cpp" > "$tmp/cb-patched.cpp"
+    "$vehicle/sprocket/ChSprocketDoublePin.cpp" > "$tmp/cb-current.cpp"
+grep -q 'p3R, m_gear_R, p2R, p4R' "$tmp/cb-current.cpp" || { echo "right-arc call not found" >&2; exit 1; }
+sed 's/p3R, m_gear_R, p2R, p4R/p3R, m_gear_R, p3R, p4R/' "$tmp/cb-current.cpp" > "$tmp/cb-legacy.cpp"
 sed -n '/^std::shared_ptr<ChLinePath> ChSprocketDoublePin::GetProfile()/,/^}/p' \
     "$vehicle/sprocket/ChSprocketDoublePin.cpp" > "$tmp/profile.cpp"
 cat > "$tmp/main.cpp" <<'CPP'
@@ -212,6 +210,6 @@ build_variant() {
         -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/$2.cpp" \
         -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/$2"
 }
-build_variant "$tmp/cb-patched.cpp" patched
-build_variant "$tmp/cb-shipped.cpp" shipped
-{ "$tmp/patched" 0; "$tmp/shipped" 1; } > "$out/cpp.csv"
+build_variant "$tmp/cb-current.cpp" current
+build_variant "$tmp/cb-legacy.cpp" legacy
+{ "$tmp/current" 0; "$tmp/legacy" 1; } > "$out/cpp.csv"

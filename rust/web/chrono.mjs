@@ -4024,9 +4024,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             });
         },
         // Raw SprocketDoublePinContactCB candidates in callback order. A is the gear.
-        // The right concave arc is tested between its true end points; Chrono's
-        // compiled callback never reports it (feature "arcRight"). bodies holds the
-        // poses of shoe, connectorLeft and, for two connectors, connectorRight.
+        // Older C++ builds omitted the right concave arc ("arcRight").
+        // bodies holds the poses of shoe, connectorLeft and, for two connectors, connectorRight.
         doublePinSprocketContacts(sprocket, shoe, gear, bodies, lateral = true) {
             check(typeof lateral === "boolean" && bodies && typeof bodies === "object");
             const { shoe: shoeBody, connectorLeft, connectorRight = connectorLeft, ...unknown } = bodies;

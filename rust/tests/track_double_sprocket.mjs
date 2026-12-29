@@ -39,23 +39,23 @@ const totals = Array(6).fill(0);
 let zeroGapGuides = 0, lostRightArcs = 0, cases = 0;
 const pose = (r, j) => ({ position: r.slice(j, j + 3), orientation: r.slice(j + 3, j + 7) });
 for (const r of rows.filter(r => r[0] !== 2)) {
-    const shipped = r[0] === 1;
+    const legacy = r[0] === 1;
     const shoe = { topology: r[2] === 0 ? "oneConnector" : "twoConnectors", width: 0.2781,
         connectorLength: 0.054, connectorRadius: 0.02, guidePin: [0.045, 0, 0.0375] };
     const bodies = { shoe: pose(r, 11), connectorLeft: pose(r, 18), connectorRight: pose(r, 25) };
     const all = world.doublePinSprocketContacts("m113", shoe, pose(r, 4), bodies, r[3] !== 0);
-    const kept = all.filter(h => !shipped || h.feature !== "arcRight");
+    const kept = all.filter(h => !legacy || h.feature !== "arcRight");
     assert.equal(kept.length, r[32], `variant ${r[0]} case ${r[1]}`);
     assert.equal(r.length, 33 + 12 * kept.length);
     kept.forEach((hit, j) => {
         const values = [Number(hit.guide), hit.depth, ...hit.normal, ...hit.pointA, ...hit.pointB, hit.effectiveRadius];
         values.forEach((v, k) => near(v, r[33 + 12 * j + k], `variant ${r[0]} case ${r[1]} hit ${j} field ${k}`));
-        if (!shipped) {
+        if (!legacy) {
             totals[features.indexOf(hit.feature)]++;
             if (hit.guide && hit.depth === 0) zeroGapGuides++;
         }
     });
-    if (shipped) lostRightArcs += all.length - kept.length;
+    if (legacy) lostRightArcs += all.length - kept.length;
     else cases++;
 }
 assert.equal(cases, 530);
