@@ -30,7 +30,7 @@ A missing reason or an invalid name reopens the Rust column.
 
 | Named items only | Modules only | Mixed items and modules | Outside rust/src |
 | ---: | ---: | ---: | ---: |
-| 28115 | 2 | 0 | 3 |
+| 28118 | 2 | 0 | 3 |
 
 | Source | Line | Reference | Rationale |
 | --- | --- | --- | --- |
@@ -69,8 +69,8 @@ A missing reason or an invalid name reopens the Rust column.
 | src/chrono_fmi | 2 | 30 | 0 | 2 | 28 | 100.0% |
 | src/chrono_fmi/fmi2 | 2 | 49 | 0 | 2 | 47 | 100.0% |
 | src/chrono_fmi/fmi3 | 2 | 25 | 0 | 1 | 24 | 100.0% |
-| src/chrono_fsi | 6 | 131 | 0 | 1 | 130 | 100.0% |
-| src/chrono_fsi/sph | 9 | 369 | 0 | 9 | 360 | 100.0% |
+| src/chrono_fsi | 6 | 132 | 0 | 1 | 131 | 100.0% |
+| src/chrono_fsi/sph | 9 | 371 | 0 | 9 | 362 | 100.0% |
 | src/chrono_fsi/sph/math | 5 | 411 | 0 | 297 | 114 | 100.0% |
 | src/chrono_fsi/sph/physics | 21 | 638 | 0 | 122 | 516 | 100.0% |
 | src/chrono_fsi/sph/utils | 6 | 134 | 0 | 64 | 70 | 100.0% |
@@ -223,7 +223,7 @@ A missing reason or an invalid name reopens the Rust column.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 0 | 0 | 53 | 100.0% |
 | src/chrono_vsg/utils | 4 | 85 | 0 | 62 | 23 | 100.0% |
-| **All folders** | 1607 | 33740 | 11 | 5611 | 28118 | 99.96% |
+| **All folders** | 1607 | 33743 | 11 | 5611 | 28121 | 99.96% |
 
 ## Entries by source
 
@@ -773,16 +773,16 @@ A missing reason or an invalid name reopens the Rust column.
 | [ChFsiDefinitions.h](ChFsiDefinitions.h.tsv) | 10 | 0 | 0 | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 100.0% | 100.0% | 100.0% |
 | [ChFsiFluidSystem.h](ChFsiFluidSystem.h.tsv) | 20 | 0 | 0 | 20 | 0 / 0 / 20 | 0 / 0 / 20 | 0 / 0 / 20 | 100.0% | 100.0% | 100.0% |
 | [ChFsiInterface.h](ChFsiInterface.h.tsv) | 41 | 0 | 0 | 41 | 0 / 0 / 41 | 0 / 0 / 41 | 0 / 0 / 41 | 100.0% | 100.0% | 100.0% |
-| [ChFsiSystem.h](ChFsiSystem.h.tsv) | 44 | 0 | 0 | 44 | 0 / 0 / 44 | 0 / 0 / 44 | 0 / 0 / 44 | 100.0% | 100.0% | 100.0% |
+| [ChFsiSystem.h](ChFsiSystem.h.tsv) | 45 | 0 | 0 | 45 | 0 / 0 / 45 | 0 / 0 / 45 | 0 / 0 / 45 | 100.0% | 100.0% | 100.0% |
 | [ChFsiDataTypesSPH.h](ChFsiDataTypesSPH.h.tsv) | 12 | 0 | 0 | 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 100.0% | 100.0% | 100.0% |
 | [ChFsiDefinitionsSPH.h](ChFsiDefinitionsSPH.h.tsv) | 23 | 0 | 0 | 23 | 0 / 0 / 23 | 0 / 0 / 23 | 0 / 0 / 23 | 100.0% | 100.0% | 100.0% |
-| [ChFsiFluidSystemSPH.h](ChFsiFluidSystemSPH.h.tsv) | 152 | 0 | 6 | 146 | 0 / 6 / 146 | 0 / 6 / 146 | 0 / 6 / 146 | 100.0% | 100.0% | 100.0% |
+| [ChFsiFluidSystemSPH.h](ChFsiFluidSystemSPH.h.tsv) | 153 | 0 | 6 | 147 | 0 / 6 / 147 | 0 / 6 / 147 | 0 / 6 / 147 | 100.0% | 100.0% | 100.0% |
 | [ChFsiInterfaceSPH.h](ChFsiInterfaceSPH.h.tsv) | 4 | 0 | 0 | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 100.0% | 100.0% | 100.0% |
 | [ChFsiParamsSPH.h](ChFsiParamsSPH.h.tsv) | 60 | 0 | 0 | 60 | 0 / 0 / 60 | 0 / 0 / 60 | 0 / 0 / 60 | 100.0% | 100.0% | 100.0% |
 | [ChFsiPrintUtilsSPH.h](ChFsiPrintUtilsSPH.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
 | [ChFsiProblemSPH.h](ChFsiProblemSPH.h.tsv) | 91 | 0 | 1 | 90 | 0 / 1 / 90 | 0 / 1 / 90 | 0 / 1 / 90 | 100.0% | 100.0% | 100.0% |
 | [ChFsiSplashsurfSPH.h](ChFsiSplashsurfSPH.h.tsv) | 8 | 0 | 0 | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 100.0% | 100.0% | 100.0% |
-| [ChFsiSystemSPH.h](ChFsiSystemSPH.h.tsv) | 13 | 0 | 2 | 11 | 0 / 2 / 11 | 0 / 2 / 11 | 0 / 2 / 11 | 100.0% | 100.0% | 100.0% |
+| [ChFsiSystemSPH.h](ChFsiSystemSPH.h.tsv) | 14 | 0 | 2 | 12 | 0 / 2 / 12 | 0 / 2 / 12 | 0 / 2 / 12 | 100.0% | 100.0% | 100.0% |
 | [SphCustomMath.cuh](SphCustomMath.cuh.tsv) | 388 | 0 | 297 | 91 | 0 / 297 / 91 | 0 / 297 / 91 | 0 / 297 / 91 | 100.0% | 100.0% | 100.0% |
 | [SphExactLinearSolvers.cuh](SphExactLinearSolvers.cuh.tsv) | 1 | 0 | 0 | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 100.0% | 100.0% | 100.0% |
 | [SphLinearSolver.h](SphLinearSolver.h.tsv) | 15 | 0 | 0 | 15 | 0 / 0 / 15 | 0 / 0 / 15 | 0 / 0 / 15 | 100.0% | 100.0% | 100.0% |
@@ -1836,7 +1836,7 @@ A missing reason or an invalid name reopens the Rust column.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
-| **All reviewed declarations** | 33740 | 11 | 5611 | 28118 | 4 / 5616 / 28120 | 4 / 5647 / 28089 | 11 / 5643 / 28086 | 99.99% | 99.99% | 99.96% |
+| **All reviewed declarations** | 33743 | 11 | 5611 | 28121 | 4 / 5616 / 28123 | 4 / 5647 / 28092 | 11 / 5643 / 28089 | 99.99% | 99.99% | 99.96% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

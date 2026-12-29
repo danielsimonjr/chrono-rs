@@ -313,6 +313,11 @@ fn build(input: &[f64]) -> Option<Vec<f64>> {
                 for _ in 0..index(a[10])? {
                     p.add_body_mesh(bodies.len(), data.mesh()?);
                 }
+                match a[11] {
+                    0. => {}
+                    1. => p.set_body_grid_bce(bodies.len(), true),
+                    _ => return None,
+                }
                 p.name_body(bodies.len(), &format!("body{}", bodies.len()));
                 bodies.push(RigidBody {
                     id: system.add_body(body),
@@ -445,7 +450,7 @@ pub extern "C" fn sph_snap_to_grid(
 /// 3 cylinder, 4 cylindrical container, 5 computational domain, 6 body pruning with its frame and
 /// the start and count of its shapes and markers, 7 wave tank with its profile length, 8 points of
 /// the two files in the byte buffer (name, text, name, text, separated by NUL), 9 FSI body with the
-/// start and count of its shapes, the embedded check and its mesh count, 10 FEA surface with its
+/// start and count of its shapes, embedded check, mesh count and Cartesian BCE flag, 10 FEA surface with its
 /// embedded check), the gray levels, shapes of 11 values, body markers of 3 and the data of the
 /// operations 7, 9 and 10 in their order. The result block holds the SPH and boundary counts, the
 /// numbers of removed counts, of FSI bodies (the wave maker last) and of wave maker values, the

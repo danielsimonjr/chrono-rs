@@ -84,6 +84,12 @@ fn markers(points: &[Vec3], code: f64, props: DefaultProperties) -> (Vec<Marker>
 }
 
 impl CrmTerrain {
+    /// Select the marker layout for a body passed to [Self::system].
+    /// See [Problem::set_body_grid_bce].
+    pub fn set_body_grid_bce(&mut self, body: usize, use_grid: bool) {
+        self.problem.set_body_grid_bce(body, use_grid);
+    }
+
     /// `CRMTerrain(sys, spacing)`, `ConstructMovingPatch(box_size, body, buffer_distance,
     /// shift_distance)` and `Initialize()` with `layers` boundary layers, reference density
     /// `rho0` and viscosity `mu0`.
