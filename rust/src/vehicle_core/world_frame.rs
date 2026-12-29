@@ -42,8 +42,10 @@ impl WorldFrame {
     /// vertical is exactly +Y and the forward direction exactly +X, while
     /// the matrix and quaternion carry the rounding of `cos(π/2)`.
     pub fn y_up() -> Self {
-        let half = std::f64::consts::FRAC_PI_4;
-        let q = Quat::new(half.cos(), half.sin(), 0., 0.);
+        // ChWorldFrame::SetYUP uses QuatFromAngleX(CH_PI_2). Keep the
+        // one-ulp difference between its half-angle sine and cosine even
+        // when the host math library returns equal values (#364).
+        let q = Quat::from_axis_angle(Vec3::X, std::f64::consts::FRAC_PI_2);
         let rotation = Matrix33::from_quaternion(q).unwrap_or(Matrix33::scale(1.));
         Self {
             rotation,
@@ -125,6 +127,8 @@ mod tests {
     fn y_up_maps_iso_up_to_world_y() {
         let w = WorldFrame::y_up();
         assert!(!w.is_iso());
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        assert_eq!(w.quaternion(), Quat::new(h, h.next_down(), 0., 0.));
         let up = w.from_iso(Vec3::Z);
         assert!((up - Vec3::Y).norm() < 1e-15);
         assert!((w.to_iso(Vec3::Y) - Vec3::Z).norm() < 1e-15);
