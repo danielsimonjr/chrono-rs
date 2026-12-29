@@ -328,3 +328,16 @@ fn web_and_tooth_shapes_of_the_band_shoe() {
         .all(|v| (v.y - (0.1 + shoe.tooth_width / 2.)).abs() < 1e-15));
     assert!(faces.iter().flatten().all(|&i| i < vertices.len()));
 }
+
+#[test]
+fn missing_optional_idler_mesh_keeps_both_rims() {
+    let text = data("M113/idler_wheel/M113_DoubleIdlerWheel_Left.json").unwrap();
+    let missing = text.replace("vehicle/M113/meshes/Idler_L.obj", "missing-idler.obj");
+    assert_ne!(text, missing);
+    let wheel = chrono_rs::driveline::track::TrackWheel::from_json(&missing).unwrap();
+    let shapes = wheel.visual_shapes();
+    assert!(matches!(
+        &shapes[..],
+        [VisualShape::Cylinder { .. }, VisualShape::Cylinder { .. }]
+    ));
+}
