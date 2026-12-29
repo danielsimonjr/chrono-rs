@@ -33,9 +33,9 @@ const gap = (a, b) => norm(a.map((x, i) => x - b[i]));
 // The vector part of conj(a) b.
 const turn = ([w, x, y, z], [W, X, Y, Z]) => norm([w * X - x * W - y * Z + z * Y, w * Y - y * W - z * X + x * Z, w * Z - z * W - x * Y + y * X]);
 const onGear = c => GEARS.includes(c.a) || GEARS.includes(c.b);
-const differences = (got, want, count = 154) => {
+const differences = (got, want, count = 154, shafts = 8) => {
     assert.equal(got.bodies.length, count);
-    assert.equal(got.shaftSpeeds.length, 8);
+    assert.equal(got.shaftSpeeds.length, shafts);
     const e = [0, 0, 0, 0, Math.max(...got.shaftSpeeds.map((s, i) => Math.abs(s - want.shaftSpeeds[i])))];
     got.bodies.forEach((a, i) => {
         const b = want.bodies[i];
@@ -148,15 +148,27 @@ assert.equal(vehicle.contacts().length, 4096);
 console.log(`memory ${(vehicle.memoryBytes() / 2 ** 20).toFixed(1)} MiB`);
 assert(vehicle.memoryBytes() < 96 * 2 ** 20);
 
+function takeNearest(reports, want) {
+    const near = reports.filter(c => c.a === want.a && c.b === want.b)
+        .reduce((x, y) => gap(x.point, want.point) < gap(y.point, want.point) ? x : y);
+    reports.splice(reports.indexOf(near), 1);
+    return near;
+}
+
+function vehicleFiles(folder) {
+    const root = new URL("../../data/vehicle/", import.meta.url);
+    const files = {};
+    for (const path of readdirSync(new URL(folder, root), { recursive: true })) {
+        const key = folder + path.replaceAll("\\", "/");
+        if (key.endsWith(".json")) files[key] = readFileSync(new URL(key, root), "utf8");
+    }
+    return files;
+}
+
 // The three-file constructor must read the right idler and both powertrain
 // parts from the files. The class constructor places the idler 5 cm away.
 {
-    const root = new URL("../../data/vehicle/", import.meta.url);
-    const files = {};
-    for (const path of readdirSync(new URL("M113/", root), { recursive: true })) {
-        const key = "M113/" + path.replaceAll("\\", "/");
-        if (key.endsWith(".json")) files[key] = readFileSync(new URL(key, root), "utf8");
-    }
+    const files = vehicleFiles("M113/");
     const options = {
         ...place, files,
         vehicleJSON: files["M113/vehicle/M113_Vehicle_SinglePin.json"],
@@ -204,12 +216,9 @@ assert(vehicle.memoryBytes() < 96 * 2 ** 20);
         const reports = tracked.contacts();
         const e = differences(tracked.state(), state(2, sample), 281);
 
-
         let caps = 0, guides = 0, point = 0, force = 0, normal = 0;
         contacts.forEach((want, i) => {
-            const near = reports.filter(c => c.a === want.a && c.b === want.b)
-                .reduce((x, y) => gap(x.point, want.point) < gap(y.point, want.point) ? x : y);
-            reports.splice(reports.indexOf(near), 1);
+            const near = takeNearest(reports, want);
             point = Math.max(point, gap(near.point, want.point), Math.abs(near.distance - want.distance));
             normal = Math.max(normal, gap(near.normal, want.normal));
             const f = sample("C", 1)[i].slice(14, 17);
@@ -223,5 +232,73 @@ assert(vehicle.memoryBytes() < 96 * 2 ** 20);
         assert.deepEqual([caps, guides, reports.length], [compiledQuirks ? 32 : 40, 14, 0]);
         assert(e.every((d, k) => d <= STATE[k]));
         assert(point <= POINT && force <= FORCE && normal <= 3e-14);
+    }
+}
+
+// The Marder starts above the terrain, with loaded contacts on all six support rollers.
+{
+    const files = vehicleFiles("Marder/");
+    const options = {
+        files, location: [5, 0, 1], terrainHeight: 0.05,
+        vehicleJSON: files["Marder/vehicle/marder_sp_joints_shafts.json"],
+        engineJSON: files["Marder/powertrain/Marder_EngineSimpleMap.json"],
+        transmissionJSON: files["Marder/powertrain/Marder_AutomaticTransmissionSimpleMap.json"],
+    };
+    const rows = indexRows(readTable("vehicle-cosim-tracked-rollers.csv"));
+    assert.equal(rows("F", 0).length, 0);
+    const contacts = rows("C", 0).map(contact);
+    const wheels = contacts.filter(h => h.a !== 1 && h.a !== 96);
+    assert.equal(wheels.length, 80);
+    for (const supplied of [false, true]) {
+        const car = await createSteppedTrackedVehicle(wasm, options);
+        assert(differences(car.state(), state(0, rows), 192, 4).every(e => e <= 1e-15));
+        if (supplied) car.wheelContacts(wheels);
+        car.advance(STEP);
+        const e = differences(car.state(), state(1, rows), 192, 4);
+        assert(e.every((d, k) => d <= STATE[k]), `Marder supplied=${supplied}: ${e}`);
+        const reports = car.contacts();
+        assert.equal(reports.length, 124);
+        const rollers = Array(6).fill(0);
+        contacts.forEach((want, i) => {
+            const near = takeNearest(reports, want);
+            assert(gap(near.point, want.point) <= POINT && gap(near.normal, want.normal) <= POINT);
+            assert(Math.abs(near.distance - want.distance) <= POINT);
+            const f = rows("C", 0)[i].slice(14, 17);
+            assert(gap(near.force, f) <= FORCE * (1 + norm(f)));
+            const roller = [16, 17, 18, 111, 112, 113].indexOf(near.a);
+            if (roller >= 0) {
+                assert(near.distance < 0 && norm(near.force) > 0);
+                rollers[roller]++;
+            }
+        });
+        assert.deepEqual(rollers, [6, 2, 2, 4, 4, 2]);
+        assert.equal(reports.length, 0);
+    }
+
+    // Each brake shaft follows its own sprocket. A simple brake consumes no shaft slot.
+    for (const brakes of [[false, false], [true, false], [false, true], [true, true]]) {
+        const parts = { ...files };
+        brakes.forEach((shaft, side) => {
+            const path = `Marder/track_assembly/assembly_sp_joints_shafts_${side}.json`;
+            if (!shaft) parts[path] = parts[path].replace("brake_shafts.json", "brake_simple.json");
+        });
+        const car = await createSteppedTrackedVehicle(wasm, { ...options, files: parts });
+        car.advance(STEP);
+        const before = car.state();
+        const [left, right] = brakes;
+        const rightIndex = left ? 2 : 1;
+        const speeds = before.shaftSpeeds;
+        assert.equal(speeds.length, 2 + Number(left) + Number(right));
+        assert(Math.abs(speeds[0] - speeds[rightIndex]) <= STATE[4]);
+        if (left) assert.notEqual(speeds[0], speeds[1]);
+        if (right) assert.notEqual(speeds[rightIndex], speeds[rightIndex + 1]);
+        const markers = speeds.map((_, i) => i + 1);
+        car.setState({ ...before, shaftSpeeds: markers });
+        const saved = car.state();
+        assert.deepEqual(saved.shaftSpeeds, markers);
+        for (const shaftSpeeds of [markers.slice(1), [...markers, 0], [NaN, ...markers.slice(1)]]) {
+            assert.throws(() => car.setState({ ...before, shaftSpeeds }), RangeError);
+            assert.deepEqual(car.state(), saved);
+        }
     }
 }

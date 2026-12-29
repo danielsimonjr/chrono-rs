@@ -18,7 +18,7 @@ use crate::physics::{BbContactSettings, Body, ContactReport, Hit, Smc, System};
 use crate::shaft::checkpoint::Train;
 use crate::vehicle_core::DriverCommands;
 use crate::vehicle_models::tracked_model::TrackedModel;
-use crate::vehicle_models::tracked_sync::TrackedDrive;
+use crate::vehicle_models::tracked_sync::{InstalledTrackBrake, TrackedDrive};
 use files::Source;
 use std::sync::Arc;
 
@@ -38,6 +38,8 @@ struct TrackedSystems {
     world: System,
     /// The shafts of the driveline and the powertrain.
     train: Train,
+    /// Train indices in the external ChSystem::GetShafts order.
+    shaft_order: Vec<usize>,
     links: Couplings,
     drive: TrackedDrive,
 }
@@ -116,7 +118,11 @@ impl SteppedTrackedVehicle {
         let s = self.systems.as_ref()?;
         Some(TrackedState {
             bodies: s.world.bodies().iter().map(body_state).collect(),
-            shaft_speeds: s.train.shafts.iter().map(|x| x.speed).collect(),
+            shaft_speeds: s
+                .shaft_order
+                .iter()
+                .map(|&id| s.train.shafts[id].speed)
+                .collect(),
         })
     }
 
@@ -139,8 +145,8 @@ impl SteppedTrackedVehicle {
                 (b.velocity, b.angular_velocity) = (new.lin_vel, new.ang_vel);
             }
         }
-        for (shaft, &speed) in s.train.shafts.iter_mut().zip(&state.shaft_speeds) {
-            shaft.speed = speed;
+        for (&id, &speed) in s.shaft_order.iter().zip(&state.shaft_speeds) {
+            s.train.shafts[id].speed = speed;
         }
         self.unsynchronized = None;
         true
@@ -212,9 +218,17 @@ impl SteppedTrackedVehicle {
         let quirks = matches!(&self.source, Source::Files(f) if f.compiled_quirks);
         connect_sprockets_with_quirks(&mut world, [side(0), side(1)], quirks)?;
         wheels::install(&mut world, installed, &materials)?;
+        // ChTrackAssembly::Initialize installs each sprocket and its brake before the next
+        // assembly. TrackedDrive installs both sprockets first. A left brake shaft therefore
+        // precedes the right sprocket in C++. All subsequent shafts keep their train order.
+        let mut shaft_order: Vec<_> = (0..train.shafts.len()).collect();
+        if let InstalledTrackBrake::Shafts(left) = drive.brakes[0] {
+            shaft_order.swap(drive.axles[1], left.shaft);
+        }
         drive.set_lag(&mut world, true).then_some(TrackedSystems {
             world,
             train,
+            shaft_order,
             links,
             drive,
         })

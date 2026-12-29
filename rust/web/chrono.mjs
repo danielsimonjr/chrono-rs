@@ -40873,6 +40873,8 @@ export async function createCosimTrackedRank(source, trace, rank, vehicleJSON, f
 // default at `distance` along the normal), at most 4096 and none that names a sprocket. Use [] to suppress wheel contacts.
 // state() gives { bodies: [{ position, rotation, velocity, angularVelocity }], shaftSpeeds } (world axes, m, rad/s),
 // setState() takes the same, and contacts() the contacts of the last step with their forces.
+// shaftSpeeds follows ChSystem::GetShafts, each sprocket then its optional brake, left side first.
+// For older port snapshots with a left shaft brake, swap indices 1 and 2 once before setState().
 // Set chassisFixed to hold the chassis at the initial pose under load.
 // Supply vehicleJSON, engineJSON, transmissionJSON and the part files together
 // to construct a vehicle with single-pin or one-connector double-pin tracks.
