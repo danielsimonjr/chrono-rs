@@ -226,6 +226,26 @@ pub(crate) struct SpeedDrive {
 pub(crate) struct YamlDrives<'a> {
     pub(crate) functions: Vec<(usize, LoadFunction)>,
     pub(crate) speeds: &'a mut [SpeedDrive],
+    pub(crate) angles: &'a [(usize, crate::shaft::MotorFunction)],
+}
+
+impl YamlDrives<'_> {
+    /// Prescribed angles use the same constraint rows as speed drives, but no auxiliary state.
+    pub(crate) fn set_angles(
+        angles: &[(usize, crate::shaft::MotorFunction)],
+        system: &mut System,
+        time: f64,
+    ) -> Option<()> {
+        for &(id, command) in angles {
+            let [value, rate] = command.sample(time)?;
+            system
+                .joints
+                .get_mut(id)?
+                .set_rotation_angle(value, rate)
+                .then_some(())?;
+        }
+        Some(())
+    }
 }
 
 /// ChIntegrableIIorder of the rigid world: the bodies with quaternion positions, the rods as bilateral constraints
@@ -301,6 +321,10 @@ impl Integrable for RigidWorld<'_> {
     fn state_scatter(&mut self, x: &[f64], v: &[f64], time: f64, _full: bool) {
         for (id, vector) in self.pending_loads.drain(..) {
             self.system.loads[id].vector = vector;
+        }
+        if YamlDrives::set_angles(self.drives.angles, self.system, time).is_none() {
+            self.error.set(Some(Error::ConstraintFailure));
+            return;
         }
         for (id, function) in &self.drives.functions {
             let Some(value) = function.value(time) else {

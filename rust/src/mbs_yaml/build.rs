@@ -254,6 +254,23 @@ impl BuiltMotor {
         Some([value, rate])
     }
 
+    fn sine_command(&self) -> Option<MotorFunction> {
+        match self.function {
+            FunctionSpec::Sine {
+                amplitude,
+                frequency,
+                phase,
+                shift,
+            } => Some(MotorFunction::Sine {
+                amplitude,
+                frequency_hz: frequency,
+                phase,
+                shift,
+            }),
+            _ => None,
+        }
+    }
+
     /// Apply this command at the start of one multibody step, including an FSI substep.
     pub(crate) fn drive(&self, system: &mut System, compiled_quirks: bool) -> Option<()> {
         let t = system.time();
@@ -279,23 +296,10 @@ impl BuiltMotor {
                         .unwrap_or(value);
                 }
                 if self.linear {
-                    let command = match self.function {
-                        FunctionSpec::Sine {
-                            amplitude,
-                            frequency,
-                            phase,
-                            shift,
-                        } => MotorFunction::Sine {
-                            amplitude,
-                            frequency_hz: frequency,
-                            phase,
-                            shift,
-                        },
-                        _ => MotorFunction::Ramp {
-                            intercept: value - rate * t,
-                            slope: rate,
-                        },
-                    };
+                    let command = self.sine_command().unwrap_or(MotorFunction::Ramp {
+                        intercept: value - rate * t,
+                        slope: rate,
+                    });
                     joint?.set_z_position(command)
                 } else {
                     joint?.set_rotation_angle(value, rate)
@@ -590,11 +594,7 @@ impl Builder<'_> {
         for (_, motor) in &self.d.motors {
             let supported = match motor.actuation {
                 MotorActuation::Force => true,
-                MotorActuation::Position => {
-                    matches!(motor.function, FunctionSpec::Constant(_))
-                        || (motor.linear && matches!(motor.function, FunctionSpec::Sine { .. }))
-                }
-                MotorActuation::Speed => matches!(
+                MotorActuation::Position | MotorActuation::Speed => matches!(
                     motor.function,
                     FunctionSpec::Constant(_) | FunctionSpec::Sine { .. }
                 ),
@@ -1836,6 +1836,14 @@ impl Model {
     /// `ChSystem::DoStepDynamics` of `system` with the solver of the solver file.
     pub(crate) fn solve(&self, system: &mut System, dt: f64) -> Option<Vec<SpeedDrive>> {
         let solver = &self.description.sim.solver;
+        let mut angles = Vec::new();
+        for motor in &self.motors {
+            if motor.kind == MotorKind::RotationAngle {
+                if let Some(command) = motor.sine_command() {
+                    angles.push((motor.joint?, command));
+                }
+            }
+        }
         if system.implicit_stepper().is_some() {
             // The trial starts with the previous body loads in compiled mode.
             // Publish the new commands at the first scatter, once per outer step.
@@ -1889,6 +1897,7 @@ impl Model {
                 }
             }
             let drives = YamlDrives {
+                angles: &angles,
                 functions: motor_functions,
                 speeds: &mut speeds,
             };
@@ -1905,6 +1914,10 @@ impl Model {
                 solver.kind == SolverType::SparseLu,
             )
             .ok()?;
+        // Linearized Euler advances the underlying speed joint along the
+        // start tangent. The prescribed angle at output is the actual law.
+        let time = system.time();
+        YamlDrives::set_angles(&angles, system, time)?;
         Some(Vec::new())
     }
 }

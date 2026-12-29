@@ -18,7 +18,8 @@ const cases = ["joint_lock", "motor_rotation_force_constant", "motor_rotation_fo
     "motor_rotation_force_repeat", "motor_linear_force_repeat",
     "motor_rotation_force_ramp", "motor_linear_force_ramp",
     "motor_linear_position_constant", "motor_rotation_position_constant", "motor_linear_position_sine",
-    "motor_linear_speed_constant", "motor_rotation_speed_constant", "motor_linear_speed_sine", "motor_rotation_speed_sine"];
+    "motor_linear_speed_constant", "motor_rotation_speed_constant", "motor_linear_speed_sine", "motor_rotation_speed_sine",
+    "motor_rotation_position_sine"];
 const methods = ["EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED", "HHT", "HHT", "EULER_IMPLICIT"];
 const settings = (s, m, r) => `chrono-version: 11.0
 contact_method: NSC
@@ -173,7 +174,7 @@ async function replay(rows, legacy) {
                 }
             }
         }
-    assert.deepEqual([index, failures], legacy ? [208, 16] : [4410, 198]);
+    assert.deepEqual([index, failures], legacy ? [208, 16] : [4560, 204]);
     assert.equal(rows.length, index);
     if (!legacy) assert.equal(output, wrenches.length);
 }
@@ -253,6 +254,6 @@ for (const m of [1, 3]) for (const [from, to] of [
 ]) await assert.rejects(load(settings(1, m, 0).replace(from, to), cases[0], false), new RegExp(methods[m]));
 await assert.rejects(load(settings(2, 3, 0), cases[0], false), /HHT/);
 for (const name of ["bushing_lock", "motor_linear_speed_controller", "motor_rotation_speed_controller", "motor_linear_position_controller",
-    "motor_rotation_position_sine", "motor_linear_speed_polynomial", "motor_rotation_speed_data"])
+    "motor_rotation_position_polynomial", "motor_linear_speed_polynomial", "motor_rotation_speed_data"])
     await assert.rejects(load(settings(0, 3, 0), name, false), /HHT/);
 console.log("MBS YAML integrators, pose, velocity, gap, multiplier errors", worst);
