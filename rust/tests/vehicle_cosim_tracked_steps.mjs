@@ -150,10 +150,21 @@ console.log(`memory ${(vehicle.memoryBytes() / 2 ** 20).toFixed(1)} MiB`);
 assert(vehicle.memoryBytes() < 96 * 2 ** 20);
 
 function takeNearest(reports, want) {
+    // A band tooth can touch two flanks at the same point with different normals.
+    const distance = c => gap(c.point, want.point) + gap(c.normal, want.normal);
     const near = reports.filter(c => c.a === want.a && c.b === want.b)
-        .reduce((x, y) => gap(x.point, want.point) < gap(y.point, want.point) ? x : y);
+        .reduce((x, y) => distance(x) < distance(y) ? x : y);
     reports.splice(reports.indexOf(near), 1);
     return near;
+}
+
+function checkDrive(car, rows, step) {
+    const d = car.driveState(), p = d.powertrain;
+    const actual = [d.time, ...d.sprocketTorques, d.driveshaftSpeed, p.driveshaftTorque, p.motorSpeed, p.gear];
+    const expected = rows("D", step)[0].slice(2);
+    const limits = [1e-14, 1e-5, 1e-5, STATE[4], 1e-5, STATE[4], 0];
+    actual.forEach((x, i) => assert(Math.abs(x - expected[i]) <= limits[i],
+        `drive step ${step} field ${i}: ${x} vs ${expected[i]}`));
 }
 
 function vehicleFiles(folder) {
@@ -193,19 +204,11 @@ function vehicleFiles(folder) {
         assert.equal(table.length, shafts === 8 ? 1014 : 1012);
         const rows = indexRows(table);
         assert(differences(car.state(), state(0, rows), 154, shafts).every(e => e <= 1e-15));
-        function checkDrive(step) {
-            const d = car.driveState(), p = d.powertrain;
-            const actual = [d.time, ...d.sprocketTorques, d.driveshaftSpeed, p.driveshaftTorque, p.motorSpeed, p.gear];
-            const expected = rows("D", step)[0].slice(2);
-            const limits = [1e-14, 1e-5, 1e-5, STATE[4], 1e-5, STATE[4], 0];
-            actual.forEach((x, i) => assert(Math.abs(x - expected[i]) <= limits[i],
-                `${file} step ${step} field ${i}: ${x} vs ${expected[i]}`));
-        }
-        checkDrive(0);
+        checkDrive(car, rows, 0);
         for (let step = 0; step < 4; step++) {
             car.setState(state(step, rows));
             replayStep(car, rows("C", step).map(contact), rows, step, true);
-            checkDrive(step + 1);
+            checkDrive(car, rows, step + 1);
             const e = differences(car.state(), state(step + 1, rows), 154, shafts);
             assert(e.every((d, k) => d <= STATE[k]), `${file} step ${step}: ${e}`);
         }
@@ -217,11 +220,45 @@ function vehicleFiles(folder) {
     });
     assert.equal(simple.state().shaftSpeeds.length, 2);
 
+    // The web segments and treads are distinct bodies. Verify each short step
+    // from the recorded C++ state and then the continuous four-step trajectory.
+    const bandTable = readTable("vehicle-cosim-tracked-band-bushing.csv");
+    assert.equal(bandTable.length, 2343);
+    assert(!bandTable.some(row => row[0] === "F"));
+    const bandRows = indexRows(bandTable);
+    for (const reset of [true, false]) {
+        const band = await createSteppedTrackedVehicle(wasm, {
+            ...options, vehicleJSON: files["M113/vehicle/M113_Vehicle_BandBushing.json"],
+        });
+        const initial = differences(band.state(), state(0, bandRows), 449);
+        assert(initial.every(e => e <= 1e-14));
+        checkDrive(band, bandRows, 0);
+        for (let step = 0; step < 4; step++) {
+            if (reset) band.setState(state(step, bandRows));
+            band.advance(2e-6);
+            const e = differences(band.state(), state(step + 1, bandRows), 449);
+            assert(e.every((d, k) => d <= STATE[k]), `band reset ${reset} step ${step}: ${e}`);
+            checkDrive(band, bandRows, step + 1);
+            const reports = band.contacts(), wanted = bandRows("C", step);
+            assert.equal(reports.length, 22);
+            assert.equal(wanted.length, reports.length);
+            if (!reset) continue;
+            for (const row of wanted) {
+                const want = contact(row), got = takeNearest(reports, want);
+                assert(gap(got.point, want.point) <= POINT);
+                assert(Math.abs(got.distance - want.distance) <= POINT);
+                assert(gap(got.normal, want.normal) <= 1e-12);
+                const force = row.slice(14, 17);
+                assert(gap(got.force, force) <= FORCE * (1 + norm(force)));
+            }
+        }
+    }
+
     const double = { ...options, vehicleJSON: files["M113/vehicle/M113_Vehicle_DoublePin.json"] };
     const shoe = "M113/track_shoe/M113_TrackShoeDoublePin.json";
     const two = { ...files, [shoe]: files[shoe].replace("One Connector", "Two Connectors") };
     const mixed = double.vehicleJSON.replace("M113_TrackAssemblyDoublePin_Right", "M113_TrackAssemblySinglePin_Right");
-    for (const bad of [{ files: two }, { vehicleJSON: mixed }, { vehicleJSON: files["M113/vehicle/M113_Vehicle_BandBushing.json"] }])
+    for (const bad of [{ files: two }, { vehicleJSON: mixed }, { vehicleJSON: files["M113/vehicle/M113_Vehicle_BandANCF.json"] }])
         await assert.rejects(createSteppedTrackedVehicle(wasm, { ...double, ...bad }), RangeError);
 
     const compliant = { ...two };

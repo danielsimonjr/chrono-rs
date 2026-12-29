@@ -23,8 +23,10 @@ pub(super) struct VehicleFiles {
 impl SteppedTrackedVehicle {
     /// The three-file constructor of ChVehicleCosimTrackedVehicleNode. The
     /// arguments are the JSON texts. Resolve referenced parts relative to
-    /// the vehicle data directory. Both tracks must use the same pin topology.
+    /// the vehicle data directory. Both tracks must use the same topology.
     /// Double-pin shoes with separate connectors require bushings on both tracks.
+    /// Band tracks require bushing webs. The M113 reference compares four 2 µs
+    /// steps. Larger steps can diverge, including 0.5 ms used by the pin tracks.
     pub fn from_files(
         vehicle_json: &str,
         engine_json: &str,
@@ -36,6 +38,9 @@ impl SteppedTrackedVehicle {
         let parts = vehicle.parts();
         let supported = match [&parts.tracks[0].shoe, &parts.tracks[1].shoe] {
             [TrackShoe::SinglePin(_), TrackShoe::SinglePin(_)] => true,
+            [TrackShoe::Band(left), TrackShoe::Band(right)] => {
+                left.ancf().is_none() && right.ancf().is_none()
+            }
             [TrackShoe::DoublePin(left), TrackShoe::DoublePin(right)] => {
                 left.shoe.topology == right.shoe.topology
                     && parts.tracks.iter().all(|track| {
