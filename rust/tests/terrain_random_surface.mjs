@@ -9,7 +9,7 @@ const csv = await readFile(new URL("terrain-random-surface.csv", import.meta.url
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
 assert.equal(rows.length, 13083);
 // Same declaration and reason as terrain_random_surface.rs: LU against
-// closed-form bilinear cells, amplified by the 5 cm normal chords.
+// local bilinear interpolation, amplified by the 5 cm normal chords.
 const TOL = 1e-11;
 
 const LENGTHS = [300, 120, 75.5, 40, 8.6, 12, 31.25], WIDTHS = [5, 3.3, 0.3, 7.9, 4];
@@ -89,6 +89,10 @@ for (let c = 0; c < 47; c++) {
     const t = await build(c);
     t.setCompiledQuirks(true);  // the table holds the compiled mesh and curves
     const mesh = t.mesh(), curves = t.curves(), s = t.summary();
+    // Forward lateral chords at the start of either flat strip are level (#364).
+    for (let i = 0; i < mesh.normals.length; i += 7) {
+        for (const j of [1, 4]) assert.ok(mesh.normals[i + j][1] === 0, `case ${c}, vertex ${i + j}`);
+    }
     for (const r of rows.filter(r => r[0] === c)) {
         const what = `case ${c} kind ${r[1]} index ${r[2]}`;
         if (r[1] === 0) {
