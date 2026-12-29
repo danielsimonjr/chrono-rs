@@ -142,6 +142,12 @@ awk -F, 'NF != 4 || /nan|inf/ {exit 1} END {if (NR != 725) exit 1}' "$out/parser
 # Cable rows are grouped by pattern (STAR then FULL), center removal, then embedded check.
 cp cable.yaml cable.template
 for pattern in STAR FULL; do
+    # Preserve the original STAR replay. For FULL match the mechanical diameter to
+    # the fluid width (3 particle spacings), as in flexible_cable_shaking_tank.
+    if [[ $pattern == FULL ]]; then
+        sed 's/diameter: 0.02/diameter: 0.15/' cable_mbs_model.yaml > full.yaml
+        mv full.yaml cable_mbs_model.yaml
+    fi
     for remove in false true; do
         sed "s/: STAR/: $pattern/;s/remove_center: false/remove_center: $remove/" cable.template > cable.yaml
         sed 's/check_embedded: false/check_embedded: true/' cable.yaml > cable_checked.yaml

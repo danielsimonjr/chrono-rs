@@ -1723,8 +1723,18 @@ fn cable_exchange() {
         DOCUMENTED,
     )
     .is_err());
-    let load = |yaml: &str| FsiParser::load(yaml, &scene, "scenes", &|_| true, DOCUMENTED).unwrap();
     for pattern in ["STAR", "FULL"] {
+        // Preserve STAR. Match the FULL section to the three-spacing fluid width.
+        let read = |name: &str| {
+            let text = scene(name)?;
+            Some(if pattern == "FULL" && name == "cable_mbs_model.yaml" {
+                text.replace("diameter: 0.02", "diameter: 0.15")
+            } else {
+                text
+            })
+        };
+        let load =
+            |yaml: &str| FsiParser::load(yaml, &read, "scenes", &|_| true, DOCUMENTED).unwrap();
         for remove in [false, true] {
             for checked in [false, true] {
                 if pattern == "FULL" && !remove && checked {
@@ -1756,7 +1766,14 @@ fn cable_exchange() {
         ("node_directions: NONE", "node_directions: AVERAGE"),
         ("name: cable", "name: missing"),
     ] {
-        let mut parser = load(&base.replace(from, to));
+        let mut parser = FsiParser::load(
+            &base.replace(from, to),
+            &scene,
+            "scenes",
+            &|_| true,
+            DOCUMENTED,
+        )
+        .unwrap();
         let error = parser.create_fsi_system(&|_| None).unwrap_err();
         assert!(error.reason.contains("FSI meshes"), "{error}");
     }

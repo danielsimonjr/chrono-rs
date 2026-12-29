@@ -661,8 +661,8 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
     const rows = (await text("parser-fsi-cable.csv")).trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(rows.length, 144);
     let start = 0;
-    async function replay(yaml, checked) {
-        const parser = await createFsiYamlParser(source, yaml, scenes, "scenes");
+    async function replay(yaml, checked, files) {
+        const parser = await createFsiYamlParser(source, yaml, files, "scenes");
         const system = parser.createFsiSystem();
         for (let step = 0; step <= 5; ++step) {
             if (step) system.step();
@@ -686,16 +686,20 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
     const base = scenes["cable.yaml"];
     await assert.rejects(createFsiYamlParser(source, base.replace("STAR", "UNKNOWN"), scenes, "scenes"));
     for (const pattern of ["STAR", "FULL"]) {
+        const files = { ...scenes };
+        if (pattern === "FULL") {
+            files["cable_mbs_model.yaml"] = files["cable_mbs_model.yaml"].replace("diameter: 0.02", "diameter: 0.15");
+        }
         for (const remove of [false, true]) {
             for (const checked of [false, true]) {
                 if (pattern === "FULL" && !remove && checked) {
                     const defaults = base.split("\n").filter(line => !/bce_pattern_1D:|remove_center:|check_embedded:/.test(line));
-                    await replay(defaults.join("\n"), checked);
+                    await replay(defaults.join("\n"), checked, files);
                 }
                 const yaml = base.replace("STAR", pattern)
                     .replace("remove_center: false", `remove_center: ${remove}`)
                     .replace("check_embedded: false", `check_embedded: ${checked}`);
-                await replay(yaml, checked);
+                await replay(yaml, checked, files);
                 start += 18;
             }
         }

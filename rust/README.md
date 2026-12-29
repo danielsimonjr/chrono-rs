@@ -11509,7 +11509,11 @@ at the last exchange with `nodes()` on the JS handle or `fsi.nodes()` and `fsi.n
 (world axes, SI, from the beam start to its end). This binding owns the node table, so `set_nodes`
 and `attach_multibody_system` return false. Existing manually registered surfaces keep their API.
 The paired replay uses a two-element cable anchored at the lower end. It covers both patterns,
-both settings of each flag and the omitted defaults. The stock CFD, CRM and shaking tank files initialize natively. The full CRM file exceeds the Wasm marker limit.
+both settings of each flag and the omitted defaults. The STAR replay retains its original 0.02 m
+diameter. The FULL replay uses a 0.15 m diameter to match its three-spacing fluid width, following
+the [shaking tank](../data/yaml/fsi/flexible_cable_shaking_tank/mbs_model.yaml) sizing convention.
+The mechanical diameter comes from the beam section and is independent of the marker spacing.
+The stock CFD, CRM and shaking tank files initialize natively. The full CRM file exceeds the Wasm marker limit.
 
 The wave_tank replay uses `DIFFUSION` shifting and 0.1 m spacing.
 `node sphere-drop.mjs chrono_rs.wasm` in `rust/web` drops the sphere of sphere_drop, coarsened
