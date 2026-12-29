@@ -525,7 +525,7 @@ impl Problem {
             self.say(format_args!("Add rigid body '{}'\n", name(i)));
         }
         let solids =
-            !bodies.is_empty() || !self.surfaces.is_empty() || self.checked_cable.is_some();
+            !bodies.is_empty() || !self.surfaces.is_empty() || !self.checked_cables.is_empty();
         if solids {
             self.say(format_args!(
                 "Remove SPH particles inside FSI solid volumes\n"
@@ -581,7 +581,7 @@ impl Problem {
             local.push(markers);
         }
         // As in ChFsiProblemSPH::Initialize, the rigid bodies remove their cells first.
-        if let Some(cable) = self.checked_cable.take() {
+        for cable in std::mem::take(&mut self.checked_cables) {
             let n = self.remove_fea_surface(&cable)?;
             self.say(format_args!(
                 "  1D FEA mesh\n    Num. SPH particles removed: {n}\n"

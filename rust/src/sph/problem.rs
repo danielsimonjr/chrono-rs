@@ -274,7 +274,7 @@ pub struct Problem {
     /// FEA surfaces with their embedded check.
     surfaces: Vec<(FeaSurface, bool)>,
     // Used only for ProcessFeaMesh1D. The FSI interface registers its own live markers.
-    pub(crate) checked_cable: Option<Box<FeaSurface>>,
+    pub(crate) checked_cables: Vec<FeaSurface>,
     /// The 1-D and the 2-D surface of each mesh of `add_fea_mesh`, as numbers in `surfaces`.
     fea_meshes: Vec<[Option<usize>; 2]>,
     /// The body markers of the last [Problem::prepare].
@@ -340,7 +340,7 @@ impl Problem {
             meshes: Vec::new(),
             references: Vec::new(),
             surfaces: Vec::new(),
-            checked_cable: None,
+            checked_cables: Vec::new(),
             fea_meshes: Vec::new(),
             body_bce: Vec::new(),
         })

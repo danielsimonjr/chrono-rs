@@ -1769,6 +1769,27 @@ fn cable_exchange() {
             }
         }
     }
+    for mode in ["NONE", "AVERAGE"] {
+        let mut pair = changed(
+            "pair.yaml",
+            &[(
+                "pair.yaml",
+                "node_directions: NONE",
+                &format!("node_directions: {mode}"),
+            )],
+        )
+        .unwrap();
+        replay_cable(&mut pair, false, &mut rows);
+    }
+    for edit in [
+        ("pair.yaml", "name: short", "name: cable"),
+        ("pair.yaml", "fsi_meshes:", "fsi_meshes:\n    - name: cable"),
+        ("pair_model.yaml", "[0.12, 0, 0.06]", "[0, 0, 0.06]"),
+    ] {
+        let mut invalid = changed("pair.yaml", &[edit]).unwrap();
+        let error = invalid.create_fsi_system(&|_| None).unwrap_err();
+        assert!(error.reason.contains("FSI meshes"), "{error}");
+    }
     assert!(rows.next().is_none());
     for (from, to) in [
         ("node_directions: NONE", "node_directions: EXACT"),
@@ -1788,6 +1809,7 @@ fn cable_exchange() {
 }
 
 fn replay_cable(parser: &mut FsiParser, checked: bool, rows: &mut std::str::Lines<'_>) {
+    let pair = parser.description().meshes.len() == 2;
     let CoupledSystem::Sph(mut s) = parser.create_fsi_system(&|_| None).unwrap() else {
         panic!("expected SPH")
     };
@@ -1803,7 +1825,7 @@ fn replay_cable(parser: &mut FsiParser, checked: bool, rows: &mut std::str::Line
             .iter()
             .filter(|r| r[3] > 0.)
             .count();
-        assert_eq!(s.fsi.nodes().len(), 3);
+        assert_eq!(s.fsi.nodes().len(), if pair { 5 } else { 3 });
         for (j, (n, f)) in s.fsi.nodes().iter().zip(s.fsi.node_forces()).enumerate() {
             let row: Vec<f64> = rows
                 .next()
@@ -1814,7 +1836,7 @@ fn replay_cable(parser: &mut FsiParser, checked: bool, rows: &mut std::str::Line
             assert_eq!(
                 row[..5],
                 [
-                    f64::from(checked),
+                    if pair { 2. } else { f64::from(checked) },
                     step as f64,
                     j as f64,
                     count as f64,
@@ -1833,7 +1855,13 @@ fn replay_cable(parser: &mut FsiParser, checked: bool, rows: &mut std::str::Line
                 }
             }
             // Dedicated FSI accumulators leave the user's nodal load untouched.
-            assert_eq!(s.system.mesh(0).unwrap().force(j), Some([0.; 3]));
+            // The short cable is registered first despite being second in the model.
+            let (mesh, local) = match (pair, j) {
+                (false, _) => (0, j),
+                (true, 0..2) => (1, j),
+                (true, _) => (0, j - 2),
+            };
+            assert_eq!(s.system.mesh(mesh).unwrap().force(local), Some([0.; 3]));
         }
     }
     let nodes = s.fsi.nodes().to_vec();
@@ -1842,4 +1870,62 @@ fn replay_cable(parser: &mut FsiParser, checked: bool, rows: &mut std::str::Line
     assert!(s.fsi.step(&mut s.system, 1e9).is_err());
     assert_eq!(s.fsi.nodes(), nodes);
     assert_eq!(s.fsi.node_forces(), loads);
+}
+
+// Independent grid check for #773. The current C++ host prunes according to the
+// last cable's marker settings, so affected orders are not reference replays.
+#[test]
+fn cable_pruning_uses_each_surface_settings() {
+    use std::collections::BTreeSet;
+    // The short STAR cable snaps to (2, 0, z), z=1..5, in units of 0.05 m.
+    let mut expected = BTreeSet::new();
+    for x in -4_i32..=4 {
+        for y in -4_i32..=4 {
+            for z in 0..=8 {
+                if !(1..=5).contains(&z) || (x - 2).abs() + y.abs() > 1 {
+                    expected.insert([x, y, z]);
+                }
+            }
+        }
+    }
+    let pair = scene("pair.yaml").unwrap();
+    let (head, rest) = pair.split_once("  fsi_meshes:").unwrap();
+    let (_, tail) = rest.split_once("simulation:").unwrap();
+    for mode in ["NONE", "AVERAGE"] {
+        let head = head.replace("node_directions: NONE", &format!("node_directions: {mode}"));
+        for (short_center_removed, long_center_removed, pattern, markers) in [
+            (true, false, "STAR", 55),
+            (true, true, "STAR", 48),
+            (false, false, "STAR", 60),
+            (false, true, "STAR", 53),
+            (true, true, "FULL", 76),
+            (false, true, "FULL", 81),
+        ] {
+            let short = format!("\n    - name: short\n      bce_pattern_1D: STAR\n      remove_center: {short_center_removed}\n      check_embedded: true");
+            let long = format!("\n    - name: cable\n      bce_pattern_1D: {pattern}\n      remove_center: {long_center_removed}\n      check_embedded: false");
+            for order in [format!("{short}{long}"), format!("{long}{short}")] {
+                let yaml = format!("{head}  fsi_meshes:{order}\nsimulation:{tail}");
+                let mut parser =
+                    FsiParser::load(&yaml, &scene, "scenes", &|_| true, DOCUMENTED).unwrap();
+                let CoupledSystem::Sph(s) = parser.create_fsi_system(&|_| None).unwrap() else {
+                    panic!("expected SPH")
+                };
+                let fluid = s.fsi.fluid();
+                let state = fluid.state();
+                assert_eq!(fluid.num_fluid(), 704);
+                assert_eq!(
+                    state.rho_pres_mu.iter().filter(|r| r[3] > 0.).count(),
+                    markers
+                );
+                let cells: BTreeSet<_> = state
+                    .position
+                    .iter()
+                    .zip(&state.rho_pres_mu)
+                    .filter(|(_, r)| r[3] == -1.)
+                    .map(|(p, _)| [p.x, p.y, p.z].map(|x| (x / 0.05).round() as i32))
+                    .collect();
+                assert_eq!(cells, expected);
+            }
+        }
+    }
 }

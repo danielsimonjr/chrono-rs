@@ -435,7 +435,7 @@ impl FsiDescription {
     /// `m_sysCFD->SetGravitationalAcceleration`), each body of the multibody model whose name
     /// is an FSI body (`FindBodiesByName`) with its spheres, boxes, cylinders, closed OBJ meshes and
     /// the embedded check, and the coupling of [`crate::sph::problem::Problem::build_fsi`] with
-    /// the fluid step of the SPH file. A single ANCF cable supports FULL or STAR with optional center removal,
+    /// the fluid step of the SPH file. Up to two disjoint ANCF cables support FULL or STAR with optional center removal,
     /// optional embedded checks and NONE or AVERAGE node directions. Refused: a TDPF fluid, other FSI meshes,
     /// and hull shapes of an FSI body. The untransformed mesh origin must lie inside the solid. Set external commands on the returned [`SphFsi`].
     /// Prescribed motors follow their functions at the beginning of every multibody substep.
@@ -451,16 +451,14 @@ impl FsiDescription {
         let FluidModel::Sph(d) = &self.fluid_model else {
             return fluid_refusal(f, "not an SPH fluid");
         };
-        let cable = match self.meshes.as_slice() {
-            [] => None,
-            [mesh] if self.node_directions != NodeDirections::Exact => Some(mesh),
-            _ => {
-                return fluid_refusal(
-                    f,
-                    "FSI meshes require one cable and NONE or AVERAGE node directions",
-                )
-            }
-        };
+        if self.meshes.len() > 2
+            || (!self.meshes.is_empty() && self.node_directions == NodeDirections::Exact)
+        {
+            return fluid_refusal(
+                f,
+                "FSI meshes require at most two cables and NONE or AVERAGE node directions",
+            );
+        }
         if !(self.step.is_finite() && self.step > 0.) {
             return fluid_refusal(f, "the co-simulation step must be positive");
         }
@@ -585,19 +583,30 @@ impl FsiDescription {
                 names.push((name.clone(), id));
             }
         }
-        let binding = if let Some(mesh) = cable {
+        let mut bindings = Vec::new();
+        let mut positions = std::collections::BTreeSet::new();
+        for mesh in &self.meshes {
             use crate::bce::CablePattern;
             use crate::fsi::{FsiMesh1D, FsiSystem};
             use crate::sph::problem::FeaSurface;
 
-            let [(name, id)] = model.meshes.as_slice() else {
-                return fluid_refusal(&mesh.name, "FSI meshes require one ANCF cable");
-            };
-            let Some(surface) =
-                FsiSystem::cable_surface(&system, *id).filter(|_| name == &mesh.name)
-            else {
+            let Some((name, id)) = model.meshes.iter().find(|(name, _)| *name == mesh.name) else {
                 return fluid_refusal(&mesh.name, "FSI meshes require a matching ANCF cable");
             };
+            let Some(surface) = FsiSystem::cable_surface(&system, *id) else {
+                return fluid_refusal(name, "FSI meshes require a matching ANCF cable");
+            };
+            if model.meshes.len() != self.meshes.len()
+                || bindings.iter().any(|(_, used, _, _)| used == id)
+            {
+                return fluid_refusal(name, "FSI meshes require distinct ANCF cables");
+            }
+            for node in surface.nodes() {
+                let bits = |x: f64| if x == 0. { 0 } else { x.to_bits() };
+                if !positions.insert([node.pos.x, node.pos.y, node.pos.z].map(bits)) {
+                    return fluid_refusal(name, "FSI meshes with overlapping cable nodes");
+                }
+            }
             let pattern = match mesh.bce_pattern_1d.as_str() {
                 "FULL" => CablePattern::Full,
                 "STAR" => CablePattern::Star,
@@ -606,23 +615,21 @@ impl FsiDescription {
             // ProcessFeaMesh1D includes the central markers for pruning, even if
             // the live FSI surface omits them.
             if mesh.check_embedded {
-                problem.checked_cable = Some(Box::new(FeaSurface::from_segments(
+                problem.checked_cables.push(FeaSurface::from_segments(
                     &FsiMesh1D::segments(&surface),
                     pattern,
                     self.node_directions == NodeDirections::Average,
-                )));
+                ));
             }
-            Some((mesh, *id, surface, pattern))
-        } else {
-            None
-        };
+            bindings.push((mesh, *id, surface, pattern));
+        }
         let mut s = problem
             .build_fsi(&mut system, &rigid, &props, config, d.time_step)
             .map_err(problem_error)?;
-        if let Some((mesh, id, surface, pattern)) = binding {
+        for (mesh, id, surface, pattern) in bindings {
             // Match UseNodeDirections before AddFeaMesh so both the initial marker
             // layout and subsequent exchanges use the same segment interpolation.
-            if self.node_directions == NodeDirections::Average {
+            if self.node_directions == NodeDirections::Average && s.fsi.nodes().is_empty() {
                 s.fsi
                     .use_node_directions(&system, self.node_directions)
                     .map_err(|_| BuildError {

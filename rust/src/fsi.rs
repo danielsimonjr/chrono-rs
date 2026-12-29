@@ -3,7 +3,7 @@
 //! [FsiSystem] is `ChFsiSystemSPH` (`src/chrono_fsi/ChFsiSystem.cpp`,
 //! `src/chrono_fsi/sph/ChFsiSystemSPH.cpp`): the explicit SPH step of [crate::sph::run] and the
 //! bodies of a [physics::System] advance in turn and exchange solid states and fluid loads once per
-//! coupling step through an [Interface] (`ChFsiInterface`). The YAML ANCF cable advances with the bodies.
+//! coupling step through an [Interface] (`ChFsiInterface`). YAML ANCF cables advance with the bodies.
 //! Other FEA meshes advance outside the coupling: the caller hands their states to [FsiSystem::set_nodes] and takes the fluid forces of
 //! [FsiSystem::node_forces].
 use crate::{
@@ -370,11 +370,12 @@ pub struct Timers {
     pub fsi: f64,
 }
 
-/// One ANCF cable, with the same contiguous node indices in the contact surface
-/// and the MBS mesh. Keep FSI loads separate from user loads and other accumulators.
+/// One ANCF cable with its own range in the FSI node table and local MBS indices.
+/// Keep FSI loads separate from user loads and other accumulators.
 #[derive(Clone, PartialEq)]
 struct Cable {
     mesh: usize,
+    nodes: std::ops::Range<usize>,
     slots: Rc<[Option<usize>]>,
 }
 
@@ -412,12 +413,19 @@ impl FsiSystem {
         id: usize,
         surface: &ContactSurface,
     ) -> Option<()> {
-        if !self.nodes.is_empty() {
-            return None;
-        }
+        let first = self.nodes.len();
         let slots = system.mesh_mut(id)?.add_accumulators().ok()?.into();
-        self.add_fea_mesh_1d(system, surface).ok()??;
-        self.yaml_cable = Some(Cable { mesh: id, slots });
+        let mesh = FsiMesh1D::segments(surface);
+        self.fluid.add_segments(&mesh)?;
+        self.interface.append_cable(mesh, first);
+        self.nodes
+            .extend(surface.nodes().iter().map(NodeState::from));
+        self.yaml_cables.push(Cable {
+            mesh: id,
+            nodes: first..self.nodes.len(),
+            slots,
+        });
+        load_states(&self.interface, &self.nodes, &mut self.fluid, system).ok()?;
         Some(())
     }
 }
@@ -456,7 +464,7 @@ pub struct FsiSystem<F: FluidPhase = run::System> {
     pub(crate) yaml_motors: Rc<[BuiltMotor]>,
     /// Held force and torque commands of the associated YAML model.
     pub(crate) yaml_loads: Rc<[BuiltController]>,
-    yaml_cable: Option<Cable>,
+    yaml_cables: Vec<Cable>,
     scheme: CouplingScheme,
     step_cfd: f64,
     step_mbd: f64,
@@ -491,7 +499,7 @@ impl<F: FluidPhase + PartialEq> PartialEq for FsiSystem<F> {
             && self.motors == o.motors
             && self.yaml_motors == o.yaml_motors
             && self.yaml_loads == o.yaml_loads
-            && self.yaml_cable == o.yaml_cable
+            && self.yaml_cables == o.yaml_cables
             && self.scheme == o.scheme
             && self.step_cfd == o.step_cfd
             && self.step_mbd == o.step_mbd
@@ -563,7 +571,7 @@ impl<F: FluidPhase> FsiSystem<F> {
             motors: Vec::new(),
             yaml_motors: Rc::default(),
             yaml_loads: Rc::default(),
-            yaml_cable: None,
+            yaml_cables: Vec::new(),
             scheme: CouplingScheme::Concurrent,
             step_cfd,
             step_mbd: step_cfd,
@@ -653,7 +661,7 @@ impl<F: FluidPhase> FsiSystem<F> {
     pub fn attach_multibody_system(&mut self, system: &mut System, bodies: &[usize]) -> bool {
         let repeated = (1..bodies.len()).any(|i| bodies[..i].contains(&bodies[i]));
         let fluid = self.fluid.clone();
-        let Ok(new) = (if repeated || self.yaml_cable.is_some() {
+        let Ok(new) = (if repeated || !self.yaml_cables.is_empty() {
             Err(Error::InvalidInput)
         } else {
             Self::new(fluid, system, bodies, self.step_cfd)
@@ -821,7 +829,7 @@ impl<F: FluidPhase> FsiSystem<F> {
         system: &mut System,
         forces: &SolidForces,
     ) -> Result<(), Error> {
-        if self.yaml_cable.is_none() {
+        if self.yaml_cables.is_empty() {
             return self.interface.load_solid_forces(system, forces);
         }
         let (mut staged, mut trial) = (self.clone(), system.clone());
@@ -832,11 +840,23 @@ impl<F: FluidPhase> FsiSystem<F> {
 
     fn apply_forces(&mut self, system: &mut System, forces: &SolidForces) -> Result<(), Error> {
         self.interface.load_solid_forces(system, forces)?;
-        if let Some(cable) = &self.yaml_cable {
+        if self.yaml_cables.is_empty() {
+            return Ok(());
+        }
+        let loads = self
+            .interface
+            .node_forces(self.nodes.len())
+            .ok_or(Error::InvalidInput)?;
+        for cable in &self.yaml_cables {
             let mesh = system.mesh_mut(cable.mesh).ok_or(Error::InvalidInput)?;
             mesh.empty_accumulators(&cable.slots)
                 .map_err(|_| Error::InvalidInput)?;
-            for (i, (slot, f)) in cable.slots.iter().zip(self.node_forces()).enumerate() {
+            for (i, (slot, f)) in cable
+                .slots
+                .iter()
+                .zip(&loads[cable.nodes.clone()])
+                .enumerate()
+            {
                 mesh.accumulate(
                     i,
                     slot.ok_or(Error::InvalidInput)?,
@@ -943,7 +963,7 @@ impl<F: FluidPhase> FsiSystem<F> {
     /// False, unchanged, for another number of nodes, a nonfinite state or a YAML cable
     /// whose nodes are advanced automatically in the multibody phase.
     pub fn set_nodes(&mut self, nodes: &[NodeState]) -> bool {
-        let ok = self.yaml_cable.is_none()
+        let ok = self.yaml_cables.is_empty()
             && nodes.len() == self.nodes.len()
             && nodes.iter().all(NodeState::is_finite);
         if ok {
@@ -1033,13 +1053,13 @@ impl<F: FluidPhase> FsiSystem<F> {
 
     // ExchangeSolidStates and OnExchangeSolidStates.
     fn exchange_states(&mut self, system: &System) -> Result<(), Error> {
-        if let Some(cable) = &self.yaml_cable {
+        for cable in &self.yaml_cables {
             let mesh = system.mesh(cable.mesh).ok_or(Error::InvalidInput)?;
-            if mesh.node_count() != self.nodes.len() {
+            if mesh.node_count() != cable.nodes.len() {
                 return Err(Error::InvalidInput);
             }
             let xyz = |v: &[f64]| Vec3::new(v[0], v[1], v[2]);
-            for (i, node) in self.nodes.iter_mut().enumerate() {
+            for (i, node) in self.nodes[cable.nodes.clone()].iter_mut().enumerate() {
                 let (p, v) = mesh.node(i).ok_or(Error::InvalidInput)?;
                 node.pos = xyz(p);
                 node.vel = xyz(v);

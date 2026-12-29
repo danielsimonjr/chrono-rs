@@ -659,9 +659,9 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
 // Host ChParserFsiYAML cable, same absolute SI limits as cable_exchange.
 {
     const rows = (await text("parser-fsi-cable.csv")).trim().split("\n").map(line => line.split(",").map(Number));
-    assert.equal(rows.length, 180);
+    assert.equal(rows.length, 240);
     let start = 0;
-    async function replay(yaml, checked, files) {
+    async function replay(yaml, checked, files, pair = false) {
         const parser = await createFsiYamlParser(source, yaml, files, "scenes");
         const system = parser.createFsiSystem();
         for (let step = 0; step <= 5; ++step) {
@@ -669,10 +669,10 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
             const { markers, fluid } = system.state();
             const count = markers.filter(m => m.code > 0).length;
             const nodes = system.nodes();
-            assert.equal(nodes.length, 3);
+            assert.equal(nodes.length, pair ? 5 : 3);
             nodes.forEach(({ position, velocity, force }, j) => {
-                const row = rows[start + 3 * step + j];
-                assert.deepEqual(row.slice(0, 5), [Number(checked), step, j, count, fluid]);
+                const row = rows[start + nodes.length * step + j];
+                assert.deepEqual(row.slice(0, 5), [pair ? 2 : Number(checked), step, j, count, fluid]);
                 [position, velocity, force].forEach((v, k) => v.forEach((got, i) => {
                     const expected = row[5 + 3 * k + i];
                     assert.ok(Math.abs(got - expected) < [1e-12, 1e-9, 1e-7][k], `step ${step} node ${j}: ${got} vs ${expected}`);
@@ -711,6 +711,20 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
             }
         }
     }
+    for (const mode of ["NONE", "AVERAGE"]) {
+        const yaml = scenes["pair.yaml"].replace("node_directions: NONE", `node_directions: ${mode}`);
+        await replay(yaml, false, scenes, true);
+        start += 30;
+    }
+    for (const [name, from, to] of [
+        ["pair.yaml", "name: short", "name: cable"],
+        ["pair.yaml", "fsi_meshes:", "fsi_meshes:\n    - name: cable"],
+        ["pair_model.yaml", "[0.12, 0, 0.06]", "[0, 0, 0.06]"],
+    ]) {
+        const files = { ...scenes, [name]: scenes[name].replace(from, to) };
+        const invalid = await createFsiYamlParser(source, files["pair.yaml"], files, "scenes");
+        assert.throws(() => invalid.createFsiSystem(), /FSI meshes/);
+    }
     assert.equal(start, rows.length);
     for (const [from, to] of [
         ["node_directions: NONE", "node_directions: EXACT"],
@@ -719,5 +733,38 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
         const yaml = base.replace(from, to);
         const broken = await createFsiYamlParser(source, yaml, scenes, "scenes");
         assert.throws(() => broken.createFsiSystem(), /FSI meshes/);
+    }
+}
+
+// Independent per-surface check for #773, outside the C++ comparison rows.
+{
+    const expected = new Set();
+    for (let x = -4; x <= 4; ++x) for (let y = -4; y <= 4; ++y) for (let z = 0; z <= 8; ++z) {
+        if (z < 1 || z > 5 || Math.abs(x - 2) + Math.abs(y) > 1) expected.add([x, y, z].join());
+    }
+    for (const [omitShort, omitLong, pattern, count] of [
+        [true, false, "STAR", 55], [true, true, "STAR", 48], [false, false, "STAR", 60],
+        [false, true, "STAR", 53], [true, true, "FULL", 76], [false, true, "FULL", 81],
+    ]) {
+        const short = `    - name: short
+      bce_pattern_1D: STAR
+      remove_center: ${omitShort}
+      check_embedded: true`;
+        const long = `    - name: cable
+      bce_pattern_1D: ${pattern}
+      remove_center: ${omitLong}
+      check_embedded: false`;
+        for (const mode of ["NONE", "AVERAGE"]) {
+            const scene = scenes["pair.yaml"].replace("node_directions: NONE", `node_directions: ${mode}`);
+            for (const order of [[short, long], [long, short]]) {
+                const yaml = scene.replace(/  fsi_meshes:[^]*?simulation:/, `  fsi_meshes:\n${order.join("\n")}\nsimulation:`);
+                const parser = await createFsiYamlParser(source, yaml, scenes, "scenes");
+                const { fluid, markers } = parser.createFsiSystem().state();
+                assert.equal(fluid, 704);
+                assert.equal(markers.filter(m => m.code > 0).length, count);
+                const cells = markers.filter(m => m.code === -1).map(m => m.position.map(x => Math.round(x / 0.05)).join());
+                assert.deepEqual(new Set(cells), expected);
+            }
+        }
     }
 }

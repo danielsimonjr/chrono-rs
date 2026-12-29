@@ -10302,7 +10302,7 @@ function sphFsiHandle(wasm, markers) {
         setFrameAcceleration(frame) {
             check(wasm.sph_fsi_frame(...sineFrame(frame)) === 1);
         },
-        // FEA nodes at the last exchange, in mesh order (absolute axes, SI).
+        // FEA nodes at the last exchange, in fsi_meshes order then beam order (absolute axes, SI).
         nodes() {
             const d = geometryResult(wasm, wasm.sph_fsi_nodes());
             return Array.from({ length: d[0] }, (_, i) => {
