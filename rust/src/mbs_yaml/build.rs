@@ -34,10 +34,10 @@ use crate::joints::{
 };
 use crate::loads::{Bushing, LoadFunction, Modulation};
 use crate::math::{Frame, Quat, Vec3};
-use crate::physics::{BbContactSettings, Body, Smc, SpeedDrive, System, YamlDrives};
+use crate::physics::{BbContactSettings, Body, PositionDrive, Smc, SpeedDrive, System, YamlDrives};
 use crate::rotation_spline::{from_rot_vec, rot_vec};
 use crate::setpoint::Setpoint;
-use crate::shaft::MotorFunction;
+use crate::shaft::{MotorFunction, SetpointState};
 use crate::solver::{Apgd, ChronoPsor};
 use crate::timestepper::Type;
 use crate::tsda::{ForceLaw, Response};
@@ -242,6 +242,28 @@ pub struct BuiltMotor {
     previous: Option<f64>,
     // Integrated command and its last scattered derivative for implicit speed drives.
     speed_state: [f64; 2],
+}
+
+// Store a trial sample directly. Reconstructing a ramp from the tangent
+// would evaluate its intercept and slope a second time at the trial time.
+fn position_setpoint(value: f64, rate: f64) -> MotorFunction {
+    MotorFunction::Setpoint(SetpointState {
+        value,
+        rate,
+        ..Default::default()
+    })
+}
+
+impl PositionDrive for BuiltMotor {
+    fn command_at(&self, time: f64) -> Option<MotorFunction> {
+        // Preserve the analytic sine used by the rotation motor. General
+        // functions supply both the current position and its derivative.
+        if let Some(command) = self.sine_command() {
+            return Some(command);
+        }
+        let [value, rate] = self.sample(time)?;
+        Some(position_setpoint(value, rate))
+    }
 }
 
 impl BuiltMotor {
@@ -608,10 +630,7 @@ impl Builder<'_> {
         for (_, motor) in &self.d.motors {
             let supported = match motor.actuation {
                 MotorActuation::Force | MotorActuation::Speed => true,
-                MotorActuation::Position => matches!(
-                    motor.function,
-                    FunctionSpec::Constant(_) | FunctionSpec::Sine { .. }
-                ),
+                MotorActuation::Position => motor.function != FunctionSpec::Controller,
                 MotorActuation::None => false,
             };
             if !supported {
@@ -1879,13 +1898,20 @@ impl Model {
             // The compact modulation handles constants, ramps and sines directly.
             // The remaining prescribed functions live only for this trial solve.
             let mut motor_functions = Vec::new();
-            let mut angles = Vec::new();
+            let mut positions = Vec::new();
             let mut speeds = Vec::new();
             for (id, motor) in self.motors.iter().enumerate() {
-                if motor.kind == MotorKind::RotationAngle {
-                    if let Some(command) = motor.sine_command() {
-                        angles.push((motor.joint?, command));
-                    }
+                // Linear sine laws are already sampled by the imposed motion
+                // joint. Other time-dependent position commands must be
+                // refreshed when the integrator scatters a trial state.
+                if matches!(
+                    motor.kind,
+                    MotorKind::LinearPosition | MotorKind::RotationAngle
+                ) && !matches!(
+                    (&motor.function, motor.linear),
+                    (FunctionSpec::Constant(_), _) | (FunctionSpec::Sine { .. }, true)
+                ) {
+                    positions.push((motor.joint?, motor as &dyn PositionDrive));
                 }
                 if matches!(
                     motor.kind,
@@ -1907,7 +1933,7 @@ impl Model {
                 }
             }
             let drives = YamlDrives {
-                angles: &angles,
+                positions: &positions,
                 functions: motor_functions,
                 speeds: &mut speeds,
             };
@@ -1926,13 +1952,15 @@ impl Model {
             .ok()?;
         // Linearized Euler solves at the start with sample_function's
         // portable sine. Even one ulp can change the BB iterate. Resample
-        // at the accepted time so output sees the sine, not the old tangent.
+        // at the accepted time so the final gap uses the new position.
         for motor in &self.motors {
             if matches!(
                 motor.kind,
                 MotorKind::LinearPosition | MotorKind::RotationAngle
-            ) && matches!(motor.function, FunctionSpec::Sine { .. })
-            {
+            ) && !matches!(
+                motor.function,
+                FunctionSpec::Constant(_) | FunctionSpec::Controller
+            ) {
                 motor.drive(system, self.compiled_quirks)?;
             }
         }

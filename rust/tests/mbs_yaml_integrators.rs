@@ -20,7 +20,7 @@ const METHODS: [&str; 6] = [
     "HHT",
     "EULER_IMPLICIT",
 ];
-const CASES: [&str; 41] = [
+const CASES: [&str; 49] = [
     "joint_lock",
     "motor_rotation_force_constant",
     "motor_rotation_force_sine",
@@ -62,6 +62,14 @@ const CASES: [&str; 41] = [
     "motor_rotation_speed_repeat",
     "motor_linear_speed_ramp",
     "motor_rotation_speed_ramp",
+    "motor_linear_position_polynomial",
+    "motor_rotation_position_polynomial",
+    "motor_linear_position_data",
+    "motor_rotation_position_data",
+    "motor_linear_position_repeat",
+    "motor_rotation_position_repeat",
+    "motor_linear_position_prismatic",
+    "motor_rotation_position_revolute",
 ];
 
 #[derive(Default)]
@@ -201,6 +209,8 @@ fn nonfinite_trial_motor_sample_leaves_state_unchanged() {
         "motor_linear_force_data",
         "motor_linear_speed_data",
         "motor_rotation_speed_data",
+        "motor_linear_position_data",
+        "motor_rotation_position_data",
     ] {
         let data = section(name)
             .replace("[0.0055,", "[0.0005,")
@@ -230,7 +240,7 @@ fn replay(reference: &str, legacy: bool) {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), if legacy { 208 } else { 6060 });
+    assert_eq!(rows.len(), if legacy { 208 } else { 7260 });
     let mut wrenches = include_str!("mbs-yaml-joint-wrenches.csv").lines();
     let mut worst = [0f64; 4];
     let mut failures = 0;
@@ -404,7 +414,7 @@ fn replay(reference: &str, legacy: bool) {
     }
     assert_eq!(
         (index, failures),
-        (rows.len(), if legacy { 16 } else { 264 })
+        (rows.len(), if legacy { 16 } else { 312 })
     );
     if !legacy {
         assert!(wrenches.next().is_none());
@@ -516,7 +526,7 @@ fn reject_invalid_settings_and_unsupported_models_by_method() {
     for case in [
         "bushing_lock",
         "motor_linear_position_controller",
-        "motor_rotation_position_polynomial",
+        "motor_rotation_position_controller",
     ] {
         let err = build(&settings(0, 3, 0), case, false).unwrap_err();
         assert_eq!(err.part, Part::Integrator);

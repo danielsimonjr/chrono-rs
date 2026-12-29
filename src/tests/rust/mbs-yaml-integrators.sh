@@ -82,8 +82,12 @@ int main(int, char** argv) {
                                             "motor_linear_speed_polynomial", "motor_rotation_speed_polynomial",
                                             "motor_linear_speed_data", "motor_rotation_speed_data",
                                             "motor_linear_speed_repeat", "motor_rotation_speed_repeat",
-                                            "motor_linear_speed_ramp", "motor_rotation_speed_ramp"};
-    const std::vector<int> rows = {6, 5, 5, 5, 5, 5, 6, 6, 6, 6, 2, 1, 4, 5, 4, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6};
+                                            "motor_linear_speed_ramp", "motor_rotation_speed_ramp",
+                                            "motor_linear_position_polynomial", "motor_rotation_position_polynomial",
+                                            "motor_linear_position_data", "motor_rotation_position_data",
+                                            "motor_linear_position_repeat", "motor_rotation_position_repeat",
+                                            "motor_linear_position_prismatic", "motor_rotation_position_revolute"};
+    const std::vector<int> rows = {6, 5, 5, 5, 5, 5, 6, 6, 6, 6, 2, 1, 4, 5, 4, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6};
     for (size_t s = 0; s < solvers.size(); ++s)
     for (size_t m = 0; m < methods.size(); ++m)
     for (size_t c = 0; c < cases.size(); ++c)
@@ -200,5 +204,5 @@ int main(int, char** argv) {
 CPP
 mbs_yaml_build
 ./reference "$out/mbs-yaml-integrators.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-joint-wrenches.csv"
-awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 6060) exit 1 }' "$out/mbs-yaml-integrators.csv"
+awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 7260) exit 1 }' "$out/mbs-yaml-integrators.csv"
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 288) exit 1 }' "$out/mbs-yaml-joint-wrenches.csv"

@@ -222,11 +222,17 @@ pub(crate) struct SpeedDrive {
     pub(crate) state: [f64; 2],
 }
 
+/// A prescribed position and rate at a trial time. The solver borrows the
+/// YAML function for the duration of one step.
+pub(crate) trait PositionDrive {
+    fn command_at(&self, time: f64) -> Option<crate::shaft::MotorFunction>;
+}
+
 #[derive(Default)]
 pub(crate) struct YamlDrives<'a> {
     pub(crate) functions: Vec<(usize, LoadFunction)>,
     pub(crate) speeds: &'a mut [SpeedDrive],
-    pub(crate) angles: &'a [(usize, crate::shaft::MotorFunction)],
+    pub(crate) positions: &'a [(usize, &'a dyn PositionDrive)],
 }
 
 /// ChIntegrableIIorder of the rigid world: the bodies with quaternion positions, the rods as bilateral constraints
@@ -303,14 +309,24 @@ impl Integrable for RigidWorld<'_> {
         for (id, vector) in self.pending_loads.drain(..) {
             self.system.loads[id].vector = vector;
         }
-        // A prescribed angle uses the same constraint rows as a speed drive
-        // but samples both the angle and rate without an auxiliary coordinate.
-        for &(id, command) in self.drives.angles {
+        // The velocity solve of projected Euler can see the previous target
+        // and the new rate. At scatter, publish both current values for the
+        // position correction. A setpoint stays fixed across trial times.
+        for &(id, drive) in self.drives.positions {
+            let Some(command) = drive.command_at(time) else {
+                self.error.set(Some(Error::ConstraintFailure));
+                return;
+            };
             let Some([value, rate]) = command.sample(time) else {
                 self.error.set(Some(Error::ConstraintFailure));
                 return;
             };
-            if !self.system.joints[id].set_rotation_angle(value, rate) {
+            let joint = &mut self.system.joints[id];
+            let ok = match joint {
+                Joint::MotionImposed(_) => joint.set_z_position(command),
+                _ => joint.set_rotation_angle(value, rate),
+            };
+            if !ok {
                 self.error.set(Some(Error::ConstraintFailure));
                 return;
             }
