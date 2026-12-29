@@ -1275,7 +1275,7 @@ fn fluid_files_write_no_data() {
 /// The description of a scene with replaced texts: (file, from, to).
 fn changed(name: &str, edits: &[(&str, &str, &str)]) -> Result<FsiParser, String> {
     let read = |file: &str| {
-        if matches!(file, "cube.obj" | "scenes/cube.obj") {
+        if file == "scenes/./cube.obj" {
             return Some(include_str!("parser-fsi-hull.obj").to_owned());
         }
         let mut text = scene(file)?;

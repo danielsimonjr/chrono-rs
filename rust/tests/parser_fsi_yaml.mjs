@@ -428,7 +428,7 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
 {
     const cube = await text("parser-fsi-hull.obj");
     const changed = (name, edits) => {
-        const all = { ...scenes, "cube.obj": cube, "scenes/cube.obj": cube };
+        const all = { ...scenes, "scenes/./cube.obj": cube };
         for (const [file, from, to] of edits) {
             assert.ok(all[file].includes(from));
             all[file] = all[file].replace(from, to);
