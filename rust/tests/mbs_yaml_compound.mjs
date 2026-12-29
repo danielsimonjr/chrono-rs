@@ -132,10 +132,14 @@ for (let i = 0; i < 18; ++i) {
         assert.deepEqual(pair.findBodiesByName("block"), [0, 13]);
         pair.step();
         const spin = proxies[i * 101 + 1].split(",").slice(-3).map(Number);
-        for (const id of [0, 13]) {
-            const body = pair.state().bodies[id];
-            body.angularVelocity.forEach((v, j) => assert.ok(Math.abs(v - spin[j]) <= 1e-12));
-        }
+        const state = pair.state();
+        state.bodies[0].angularVelocity.forEach((v, j) => assert.ok(Math.abs(v - spin[j]) <= 1e-12));
+        // Translating both witnesses changes Bullet's single-precision rounding.
+        // Compare the shifted instance with a single model at the same position.
+        const alone = await createMbsYamlParser(source, { simulation: scene, solver: settings, model: text });
+        alone.populate({ position: [0, 4, 0] });
+        alone.step();
+        assert.deepEqual(state.bodies[13], alone.state().bodies[0]);
     }
 }
 console.log(`mbs_yaml_proxies: ${proxies.length} samples`);
