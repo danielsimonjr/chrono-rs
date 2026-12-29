@@ -6,13 +6,13 @@
 //! A model with FEA beams runs on [Motion], which takes ANCF cables and the
 //! bodies on their ends; its `meshes` can be coupled (`LoadMeshesYAML`), its
 //! bodies cannot. Not ported: points of STL files. The settings that [Model]
-//! or [Motion] refuse (integrators other than Euler implicit linearized,
-//! solvers without a port) are refused.
+//! or [Motion] refuse are rejected here too. Speed motors in the adapter
+//! require linearized Euler.
 use super::{read_points, Adapter, AddedMassFrame, Error, Mbs, Participant};
 use crate::math::Vec3;
 use crate::mbs_yaml::build::{sample_function, Model};
 use crate::mbs_yaml::cable::Motion;
-use crate::mbs_yaml::description::MbsDescription;
+use crate::mbs_yaml::description::{MbsDescription, MotorActuation};
 use crate::mbs_yaml::syntax::{tree, At, Context};
 use crate::mbs_yaml::utils::{read_vec3, FunctionSpec};
 use crate::physics::System;
@@ -28,9 +28,6 @@ pub(super) fn advance(model: &Model, system: &mut System, dt: f64) -> Result<(),
     model
         .drive(&mut trial)
         .and_then(|()| model.solve(&mut trial, dt))
-        // The adapter owns the system alone and cannot persist auxiliary
-        // states on a separate, shared YAML model across coupling windows.
-        .filter(|speeds| speeds.is_empty())
         .ok_or(Error::Solver)?;
     *system = trial;
     Ok(())
@@ -132,6 +129,15 @@ impl Mbs {
         )
         .map_err(|_| Error::Model)?;
         let d = &model.description;
+        // Coupling retries restore the system but not the separate YAML
+        // model. Keep refusing speed drives that need auxiliary state.
+        if model.system().implicit_stepper().is_some()
+            && d.motors
+                .iter()
+                .any(|(_, m)| m.actuation == MotorActuation::Speed)
+        {
+            return Err(Error::Model);
+        }
 
         let mut adapter = Adapter::new(precice_xml, &model.name)?;
         adapter.set_compiled_quirks(compiled_quirks);
