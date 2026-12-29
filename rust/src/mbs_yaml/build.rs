@@ -30,7 +30,7 @@ use crate::function_operator::Operator;
 use crate::functions::{self, Interpolator};
 use crate::joints::{
     wrapper::{bushing_matrices, WrapperJoint},
-    Joint, Mode, MotorKind, Solver,
+    Joint, Mode, MotorKind, Rotation, Solver,
 };
 use crate::loads::{Bushing, LoadFunction, Modulation};
 use crate::math::{Frame, Quat, Vec3};
@@ -530,23 +530,6 @@ impl Builder<'_> {
                 "requires rigid joints without bushings or finite elements",
             );
         }
-        for (_, joint) in &self.d.joints {
-            match joint.kind {
-                JointType::Lock
-                | JointType::Revolute
-                | JointType::Spherical
-                | JointType::PointLine
-                | JointType::PointPlane
-                | JointType::Cylindrical => {}
-                _ => {
-                    return refuse(
-                        Part::Integrator,
-                        kind.name(),
-                        format!("unsupported {:?} joint", joint.kind),
-                    )
-                }
-            }
-        }
         if self.d.motors.iter().any(|(_, m)| {
             m.actuation != MotorActuation::Force
                 || !matches!(
@@ -843,11 +826,10 @@ impl Builder<'_> {
         for (name, j) in &self.d.joints {
             let (a, b) = self.pair(Part::Joint, name, &j.body1, &j.body2)?;
             let f = self.frame * j.frame;
-            let (p, x, y, z) = (
+            let (p, x, y) = (
                 f.position,
                 f.rotation.rotate(Vec3::X),
                 f.rotation.rotate(Vec3::Y),
-                f.rotation.rotate(Vec3::Z),
             );
             let full = format!("{}{name}", self.prefix);
             if let Some(bd) = &j.bushing {
@@ -878,12 +860,15 @@ impl Builder<'_> {
                 // ChLinkLockSpherical: point rows in the axes of marker 2.
                 JointType::Spherical => Joint::lock_spherical(a, b, p, bodies),
                 JointType::Revolute => Joint::lock_revolute(a, b, f, bodies),
-                JointType::Prismatic => Joint::prismatic(a, b, p, z, bodies),
-                // The rows of ChLinkLockCylindrical in the axes of marker 2; Joint::cylindrical takes those of body 1.
+                // These ChLinkLock masks use the two transverse axes of marker 2
+                // and the imaginary part of the relative quaternion.
+                JointType::Prismatic => {
+                    Joint::mate(a, b, f, f, [true, true, false, true, true, true], bodies)
+                }
                 JointType::Cylindrical => {
                     Joint::mate(a, b, f, f, [true, true, false, true, true, false], bodies)
                 }
-                JointType::Universal => Joint::universal(a, b, p, x, y, bodies),
+                JointType::Universal => Joint::universal_compiled(a, b, p, x, y, bodies),
                 // ChLinkLockPointLine and ChLinkLockPointPlane keep the point of marker 1
                 // (body 1) on the X line or on the XY plane of marker 2 (body 2).
                 JointType::PointLine => {
@@ -1607,6 +1592,22 @@ impl Model {
     pub fn system(&self) -> &System {
         &self.system
     }
+    /// Constraint violations and multipliers in the link order and signs of ChParserMbsYAML.
+    /// A universal joint uses B minus A for the three point rows. Its dot row is unchanged.
+    pub fn constraint_state(&self) -> Result<(Vec<f64>, Vec<f64>), crate::physics::Error> {
+        let rows = self.system.load_constraint_jacobians()?;
+        let mut reactions = self.system.state_gather_reactions()?;
+        let mut gaps = Vec::with_capacity(rows.len());
+        for group in rows.chunk_by(|a, b| a.joint == b.joint) {
+            let joint = &self.system.joints[group[0].joint];
+            for (index, row) in group.iter().enumerate() {
+                let sign = joint.output_row_sign(index);
+                reactions[gaps.len()] *= sign;
+                gaps.push(sign * row.gap);
+            }
+        }
+        Ok((gaps, reactions))
+    }
     /// Step size in seconds.
     pub fn timestep(&self) -> f64 {
         self.timestep
@@ -1817,7 +1818,12 @@ impl Model {
                 for &(_, id) in &self.joints {
                     lock_masks[id] = matches!(
                         system.joints.get(id)?,
-                        Joint::Anchored { .. } | Joint::MotionImposed(_)
+                        Joint::Anchored {
+                            rotation: Rotation::LockFixed { .. }
+                                | Rotation::LockSpherical { .. }
+                                | Rotation::LockRevolute { .. },
+                            ..
+                        } | Joint::MotionImposed(_)
                     );
                 }
             }

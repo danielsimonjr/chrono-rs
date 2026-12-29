@@ -77,7 +77,8 @@ impl System {
         if !self.joints.is_empty() {
             let frames = bodies.iter().map(|b| b.frame()).collect::<Vec<_>>();
             for row in self.joint_rows(&frames, self.time()).ok()? {
-                gaps[row.joint].push(row.gap);
+                let values = &mut gaps[row.joint];
+                values.push(self.joints[row.joint].output_row_sign(values.len()) * row.gap);
             }
         }
         for item in self.links() {
@@ -144,13 +145,19 @@ impl System {
                         });
                         continue;
                     }
+                    // Projected YAML mates have already transported their
+                    // stored marker-2 wrench from the reaction scatter.
+                    let projected =
+                        self.timestepper_type() == crate::timestepper::Type::EulerImplicitProjected;
                     let mate = match (joint, &reaction) {
-                        (Joint::MotionImposed(link), Some(r)) => Some(link.output_reactions(
-                            bodies,
-                            self.time(),
-                            &r.multipliers,
-                            self.compiled_quirks.imposed_reaction_arm,
-                        )?),
+                        (Joint::MotionImposed(link), Some(r)) if !projected => {
+                            Some(link.output_reactions(
+                                bodies,
+                                self.time(),
+                                &r.multipliers,
+                                self.compiled_quirks.imposed_reaction_arm,
+                            )?)
+                        }
                         _ => None,
                     };
                     let loads = reaction
@@ -158,6 +165,7 @@ impl System {
                         .or_else(|| self.prismatic_reactions(i))
                         .or_else(|| self.universal_reactions(i));
                     let markers = match *joint {
+                        Joint::MotionImposed(link) if projected => Some(link.marker_axes(bodies)?),
                         Joint::Anchored {
                             a,
                             b,

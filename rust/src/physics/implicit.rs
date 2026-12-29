@@ -3,7 +3,12 @@
 //! dynamic [Timestepper] advances; the settings and the step size of the stepper stay in the system between steps,
 //! as the timestepper object of a ChSystem does.
 use super::{applied::Applied, ConstraintRow, Error, System};
-use crate::{joints::Solver, loads::LinkLoad, math::Vec3, solver::Constraint};
+use crate::{
+    joints::{AnchorReaction, Joint, Rotation, Solver},
+    loads::LinkLoad,
+    math::Vec3,
+    solver::Constraint,
+};
 use crate::{
     linear::{LinearError, SparseLu},
     timestepper::{
@@ -511,7 +516,58 @@ impl System {
                 warm_start,
             },
             pending_loads,
-        )
+        )?;
+        // ChTimestepperEulerImplicitProjected scatters the reactions before
+        // stabilizing positions. Its last state_scatter swaps the old pose
+        // into next. Consume that pose now, before the scratch buffer is reused.
+        let projected = self.timestepper_type() == Type::EulerImplicitProjected;
+        let scatter = if projected { &self.next } else { &self.bodies };
+        // Generic reaction scatter clears these auxiliary loads. A YAML universal
+        // joint also needs both marker wrenches for ChSystem and parser output.
+        for (id, joint) in self.joints.iter().enumerate() {
+            if matches!(
+                joint,
+                Joint::Anchored {
+                    rotation: Rotation::UniversalMarkers { .. },
+                    ..
+                }
+            ) {
+                let Some(&[x, y, z, dot]) = self.multipliers.get(id).and_then(|m| m.of_step())
+                else {
+                    return Err(Error::ConstraintFailure);
+                };
+                let loads = joint
+                    .universal_marker_loads(scatter, Vec3::new(x, y, z), dot)
+                    .map_err(|_| Error::ConstraintFailure)?;
+                self.universal_reactions.push((id, loads));
+            }
+        }
+        if projected {
+            for (id, loads) in self
+                .link_reactions
+                .iter_mut()
+                .chain(&mut self.universal_reactions)
+            {
+                let joint = &self.joints[*id];
+                if matches!(
+                    joint,
+                    Joint::MotionImposed(_)
+                        | Joint::Anchored {
+                            rotation: Rotation::UniversalMarkers { .. },
+                            ..
+                        }
+                ) {
+                    let ids = joint.bodies();
+                    *loads = AnchorReaction::after_projection(
+                        *loads,
+                        ids.map(|i| &scatter[i]),
+                        ids.map(|i| &self.bodies[i]),
+                    )
+                    .ok_or(Error::ConstraintFailure)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn advance_implicit_in(

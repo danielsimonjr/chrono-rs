@@ -678,6 +678,28 @@ pub struct AnchorReaction {
 }
 
 impl AnchorReaction {
+    /// Projected Euler stores reaction 2 before stabilizing positions.
+    /// Keep that wrench in its marker axes and shift its opposite between
+    /// the final anchors, as ChLink::GetReaction1 does.
+    pub(crate) fn after_projection(
+        loads: [Self; 2],
+        before: [&Body; 2],
+        after: [&Body; 2],
+    ) -> Option<[Self; 2]> {
+        let anchor = |i: usize| {
+            let local = before[i].frame().inverse_transform_point(loads[i].anchor);
+            after[i].point_to_world(local)
+        };
+        let (a, b) = (anchor(0), anchor(1));
+        let turn = after[1].orientation * before[1].orientation.conjugate();
+        let force = turn.rotate(loads[1].force);
+        let torque = turn.rotate(loads[1].torque);
+        Some([
+            Self::new(a, after[0].position, -force, -torque + (a - b).cross(force)).ok()?,
+            Self::new(b, after[1].position, force, torque).ok()?,
+        ])
+    }
+
     fn new(anchor: Vec3, center: Vec3, force: Vec3, torque: Vec3) -> Result<Self, ()> {
         let center_torque = torque + (anchor - center).cross(force);
         if ![anchor, center, force, torque, center_torque]
