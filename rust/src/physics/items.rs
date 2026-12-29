@@ -6,7 +6,12 @@ use super::{
     Body, Hit, LinkKind, System,
 };
 use crate::{fea::step::Mesh, joints::Joint, shaft::Shaft};
-use std::{borrow::Cow, collections::BTreeMap, fmt::Write, sync::Arc};
+use std::{
+    borrow::Cow,
+    collections::BTreeMap,
+    fmt::Write,
+    sync::{Arc, Mutex, MutexGuard},
+};
 
 /// Most items that [System::add_batch] keeps.
 pub const MAX_BATCH: usize = 65_536;
@@ -46,11 +51,21 @@ pub type EndOfStepCallback = Arc<dyn Fn(&mut System) + Send + Sync>;
 /// Gives the contacts to add to a step from the state before it (`ChSystem::CustomCollisionCallback::OnCustomCollision`).
 pub type CustomCollisionCallback = Arc<dyn Fn(&System) -> Vec<Hit> + Send + Sync>;
 
+/// Links and output-only components occupy distinct slots even when
+/// their indices coincide. Their identifiers share the ChObj counter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Identity {
+    Item(Item),
+    Couple(usize),
+    Bushing(usize),
+}
+
 /// What a system keeps for this module. A clone is a snapshot: it keeps the identities and shares the callbacks.
 #[derive(Default)]
 pub(super) struct Registry {
-    /// Identity of the links and of the external items; made when it is first needed.
-    info: BTreeMap<Item, ObjectInfo>,
+    // WriteOutput snapshots through &System. Serialize first use so that
+    // concurrent snapshots and the hierarchy always observe the same IDs.
+    info: Mutex<BTreeMap<Identity, ObjectInfo>>,
     batch: Vec<NewItem>,
     end_of_step: Option<EndOfStepCallback>,
     /// Whether [System::set_end_of_step_callback] ran since the last callback started.
@@ -65,9 +80,9 @@ pub(super) struct Registry {
 
 impl Clone for Registry {
     fn clone(&self) -> Self {
-        let info = self.info.iter().map(|(&i, info)| (i, info.snapshot()));
+        let info = self.identities();
         Self {
-            info: info.collect(),
+            info: Mutex::new(info.iter().map(|(&i, v)| (i, v.snapshot())).collect()),
             batch: self.batch.clone(),
             end_of_step: self.end_of_step.clone(),
             end_of_step_set: self.end_of_step_set,
@@ -91,6 +106,16 @@ impl std::fmt::Debug for Registry {
 }
 
 impl Registry {
+    fn identities(&self) -> MutexGuard<'_, BTreeMap<Identity, ObjectInfo>> {
+        self.info.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(super) fn output_identity(&self, key: Identity) -> (i32, String) {
+        let mut map = self.identities();
+        let info = map.entry(key).or_default();
+        (info.identifier() as i32, info.name().into_owned())
+    }
+
     /// Take the callbacks of the registry of a system that was emptied.
     pub(super) fn keep_callbacks(&mut self, old: Self) {
         self.end_of_step = old.end_of_step;
@@ -100,7 +125,8 @@ impl Registry {
 
     /// Remove the identities of the links between mesh nodes and bodies, whose indices start again.
     pub(super) fn forget_mesh_links(&mut self) {
-        self.info.retain(|i, _| !matches!(i, Item::MeshLink(_)));
+        self.identities()
+            .retain(|i, _| !matches!(i, Identity::Item(Item::MeshLink(_))));
     }
 
     /// Remove the callback of the end of a step.
@@ -260,13 +286,8 @@ impl System {
         }
     }
 
-    /// Links take an identity on first use by set_item_name or show_hierarchy.
-    pub(super) fn registered_link_id(&self, item: Item) -> Option<u32> {
-        self.items.info.get(&item).map(ObjectInfo::identifier)
-    }
-
     /// `ChObj::GetName` of an item. None for an item that the system does not hold, and for a link or an external item that
-    /// has no identity yet: it takes one with [Self::set_item_name] or [Self::show_hierarchy].
+    /// has no identity yet: it takes one with [Self::set_item_name], [Self::show_hierarchy] or, for output links, [Self::output_components].
     pub fn item_name(&self, item: Item) -> Option<Cow<'_, str>> {
         if !self.contains(item) {
             return None;
@@ -275,7 +296,11 @@ impl System {
             Item::Body(i) => self.body(i).map(Body::name),
             Item::Shaft(i) => self.shaft_info(i).map(ObjectInfo::name),
             Item::Mesh(i) => self.mesh_info(i).map(ObjectInfo::name),
-            _ => self.items.info.get(&item).map(ObjectInfo::name),
+            _ => self
+                .items
+                .identities()
+                .get(&Identity::Item(item))
+                .map(|info| Cow::Owned(info.name().into_owned())),
         }
     }
 
@@ -289,14 +314,22 @@ impl System {
             Item::Body(i) => self.body_mut(i).is_some_and(|b| b.set_name(name)),
             Item::Shaft(i) => self.set_shaft_name(i, name),
             Item::Mesh(i) => self.set_mesh_name(i, name),
-            _ => self.items.info.entry(item).or_default().set_name(name),
+            _ => self
+                .items
+                .identities()
+                .entry(Identity::Item(item))
+                .or_default()
+                .set_name(name),
         }
     }
 
     /// The name of an item that the system holds; a link without an identity takes one.
     pub(super) fn item_name_or_new(&mut self, item: Item) -> String {
         if self.item_name(item).is_none() {
-            self.items.info.entry(item).or_default();
+            self.items
+                .identities()
+                .entry(Identity::Item(item))
+                .or_default();
         }
         self.item_name(item)
             .map(Cow::into_owned)
@@ -304,10 +337,9 @@ impl System {
     }
 
     fn named(&self, items: Vec<Item>, name: &str) -> Option<Item> {
+        let info = self.items.identities();
         let same = |i: &Item| {
-            self.items
-                .info
-                .get(i)
+            info.get(&Identity::Item(*i))
                 .is_some_and(|info| info.name() == name)
         };
         items.into_iter().find(same)
@@ -339,9 +371,6 @@ impl System {
     /// ChLinkLock adds to its bodies are frames of the joint here, so they are not listed.
     pub fn show_hierarchy(&mut self, level: usize) -> String {
         let (links, others) = (self.links(), self.other_items());
-        for &item in links.iter().chain(&others) {
-            self.items.info.entry(item).or_default();
-        }
         let tabs = "  ".repeat(level.min(64));
         let mut out = String::new();
         let mut line = |text: std::fmt::Arguments| {
@@ -389,7 +418,12 @@ impl System {
             };
             line(format_args!(
                 "{tabs}  LINK:       {} [{kind}]",
-                label(&self.items.info[&item])
+                label(
+                    self.items
+                        .identities()
+                        .entry(Identity::Item(item))
+                        .or_default()
+                )
             ));
         }
         let meshes = self.mesh_ids();
@@ -411,7 +445,12 @@ impl System {
             };
             line(format_args!(
                 "{tabs}  PHYSICS ITEM: {} [{kind}]",
-                label(&self.items.info[&item])
+                label(
+                    self.items
+                        .identities()
+                        .entry(Identity::Item(item))
+                        .or_default()
+                )
             ));
         }
         line(format_args!(""));

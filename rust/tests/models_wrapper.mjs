@@ -261,3 +261,47 @@ await replayColumns(true, "models-wrapper-column-legacy.csv");
     assert.throws(() => models.initializeDeformableTires("HMMWV_Full", { tire: "ancf" }), RangeError);
     assert.throws(() => models.initializeDeformableTires("FEDA", { tire: "ancf", contactMethod: "smc" }), RangeError);
 }
+
+// ChSolverSparseLU with Euler implicit linearized, see models-hmmwv-coupled.sh.
+{
+    const models = await createVehicleModels(module);
+    const rows = (await readFile(new URL("models-hmmwv-coupled.csv", import.meta.url), "utf8"))
+        .trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(rows.length, 16);
+    const run = (height, changes = {}) => models.lumpedTireSteps("HMMWV_Reduced", {
+        tire: "ancfLumped", contactMethod: "smc", compiledQuirks: true,
+        tireContactSurface: { type: "nodeCloud", size: 0.01, family: 7 },
+        resolution: [5, 1, 1, 2], ground: { center: [-1, 0, height], lengths: [10, 10, 0.2] },
+        dt: 1e-5, steps: 2, ...changes,
+    });
+    for (const changes of [{ resolution: [40, 1, 2, 2] }, { resolution: [5, 0, 1, 2] },
+        { ground: { center: [NaN, 0, 0], lengths: [1, 1, 1] } },
+        { ground: { center: [0, 0, 0], lengths: [1, 0, 1] } },
+        { ground: { center: [0, 0, 0], lengths: [-1, 1, 1] } },
+        { resolution: [2 ** 32 + 5, 1, 1, 2] }, { contactMethod: "nsc" }, { tireContactSurface: { type: "triangleMesh" } }])
+        assert.throws(() => run(0, changes), RangeError);
+    const free = [];
+    for (const [hit, z] of [-0.1, 0.45].entries()) {
+        for (const [step, tires] of run(z).entries()) {
+            const count = tires.reduce((n, t) => n + t.contacts, 0);
+            const force = tires.reduce((f, t) => f + t.groundForce[2], 0);
+            for (const [i, { nodes, hub }] of tires.entries()) {
+                const index = 4 * step + i;
+                const row = rows[hit * 8 + index];
+                assert.equal(row.length, 21);
+                assert.deepEqual(row.slice(0, 5), [hit, step + 1, i, 40, count]);
+                assert.equal(nodes.length, 45);
+                const actual = [force, ...hub.position, ...hub.velocity, ...nodes[0].velocity,
+                    ...nodes[40].position, ...nodes[40].velocity];
+                for (const [j, x] of actual.entries()) {
+                    const bound = j === 0 ? 1e-3 : j <= 3 || (j >= 10 && j <= 12) ? 1e-10 : 1e-7;
+                    assert.ok(Math.abs(x - row[5 + j]) < bound,
+                        `hit=${hit} step=${step} wheel=${i} field=${j}: ${x} vs ${row[5 + j]}`);
+                }
+                const errors = [11, 14].map(col => actual[col - 5] - row[col]);
+                if (!hit) free[index] = errors;
+                else assert.ok(errors.every((e, j) => Math.abs(e - free[index][j]) < 1e-8));
+            }
+        }
+    }
+}

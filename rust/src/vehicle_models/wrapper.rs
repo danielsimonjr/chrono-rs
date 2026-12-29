@@ -23,6 +23,7 @@
 //! [ModelError] and leaves the system unchanged: two rigid tires on one
 //! spindle (the twin wheels of `CityBus`: a body of [System] has one contact
 //! shape), deformable tires and a powertrain of a shaft and a simple part.
+//! [VehicleModel::initialize_lumped_tires] couples explicitly coarsened HMMWV ANCF4 tires.
 //! A [System] does not detect the contacts of the chassis shapes of
 //! `SetChassisCollisionType` ([VehicleModel::chassis_collision_models]): the
 //! caller gives them. The templates of the classes that the options select, not the options, decide
@@ -55,7 +56,7 @@ pub use super::{car_wrappers::ArtcarOptions, trucks::TireOperation, BrakeType};
 
 mod contact;
 mod deformable;
-pub use deformable::MountedTire;
+pub use deformable::{CoupledTire, MountedTire};
 mod visual;
 pub use visual::{VehiclePart, VehicleShape, VehicleShapes, VehicleVisualization};
 
@@ -638,7 +639,8 @@ impl VehicleModel {
     /// before ([WheeledVehicle::set_brake_lag],
     /// [WheeledVehicle::set_powertrain_lag],
     /// [WheeledVehicle::set_steering_lag], [WheeledVehicle::set_load_lag]).
-    /// Off by default.
+    /// Coupled ANCF4 tires replay the compiled Euler damping convention of
+    /// [crate::ancf_core::Mesh::set_compiled_quirks]. Off by default.
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
     }
