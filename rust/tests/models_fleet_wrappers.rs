@@ -268,7 +268,18 @@ fn inputs(t: f64) -> DriverCommands {
         ((t - 0.05) / 0.05).min(1.)
     };
     let steering = if t > 0.155 {
-        0.6 * (std::f64::consts::TAU * 5. * (t - 0.155)).sin()
+        let angle = std::f64::consts::TAU * 5. * (t - 0.155);
+        let sine = angle.sin();
+        0.6 * match chrono_rs::math::ANGLE_PROBE.get() {
+            None => sine,
+            Some(probe) => probe(
+                "driver",
+                angle,
+                t,
+                sine,
+                chrono_rs::math::turn_sin_cos(angle).0,
+            ),
+        }
     } else {
         0.
     };
@@ -593,6 +604,23 @@ fn window(mut m: ModelVehicle, maps: &Maps, r: &Reference, k: usize) -> Errors {
     for _ in 0..ROW_STEPS {
         m.synchronize(&inputs(t)).unwrap();
         m.advance(TIME_STEP).unwrap();
+        if chrono_rs::math::ANGLE_PROBE.get().is_some() {
+            TRACE.with_borrow_mut(|trace| {
+                for &id in &maps.shafts {
+                    trace.push(format!(
+                        "shaft {t:.17} {id} {:.17e}",
+                        m.train.shafts[id].speed
+                    ));
+                }
+                for &(id, _) in &maps.bodies {
+                    let body = &m.world.bodies()[id];
+                    trace.push(format!(
+                        "body {t:.17} {id} {:?} {:?} {:?} {:?}",
+                        body.position, body.orientation, body.velocity, body.angular_velocity
+                    ));
+                }
+            });
+        }
         t += TIME_STEP;
     }
     // GetBrakeTorque over the largest torque of the class, 0 for a wheel without a brake. Every brake of a vehicle has
@@ -980,5 +1008,59 @@ fn the_initial_state_matches_the_compiled_wrapper() {
         );
         assert!(r.tire_mass > 0.);
         assert!(e[2..].iter().all(|x| *x <= 1e-11), "{}", name(variant));
+    }
+}
+
+// Disposable hosted comparison. The normal BMW replay still runs unchanged.
+thread_local! {
+    static TRACE: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    static CONTROL: std::cell::Cell<&'static str> = const { std::cell::Cell::new("baseline") };
+}
+
+fn record_angle(name: &str, y: f64, x: f64, native: f64, portable: f64) -> f64 {
+    let control = CONTROL.get();
+    let family = name.split('-').next().unwrap();
+    let replace = control == "all"
+        || control == family
+        || (control == "inputs" && matches!(family, "driver" | "pose"))
+        || (control == "mechanics" && matches!(family, "joint" | "torsion"));
+    let chosen = if replace { portable } else { native };
+    TRACE.with_borrow_mut(|trace| {
+        trace.push(format!(
+            "{name} {y:.17e} {x:.17e} {chosen:.17e} {native:.17e} {portable:.17e}"
+        ));
+    });
+    chosen
+}
+
+#[test]
+fn bmw_angle_controls() {
+    let Some(dir) = std::env::var_os("CHRONO_PORTABILITY_DIR") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    let r = reference(2);
+    for control in [
+        "baseline",
+        "driver",
+        "pose",
+        "inputs",
+        "torsion",
+        "joint",
+        "mechanics",
+        "all",
+    ] {
+        CONTROL.set(control);
+        chrono_rs::math::ANGLE_PROBE.set(Some(record_angle));
+        let car = scene(2, r.height, None);
+        let maps = Maps::new(&car, &r);
+        let error = window(car, &maps, &r, 3);
+        chrono_rs::math::ANGLE_PROBE.set(None);
+        let mut trace = TRACE.take();
+        trace.push(format!(
+            "errors {error:?} exceeds={}",
+            exceeds(3, 2, &error)
+        ));
+        std::fs::write(dir.join(format!("bmw-{control}.txt")), trace.join("\n")).unwrap();
     }
 }

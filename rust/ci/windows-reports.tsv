@@ -3,6 +3,7 @@ blender_maps	materials_change_across_two_frames	71b49d42d3	assertion failed: scr
 envelope	witnesses_of_every_pair_lie_on_the_shapes_across_the_envelope	71b49d42d3	pair 599, gap 0.000000000001, Solid { kind: 3, half: Vec3 { x: 0.43078475074039996, y: 0.6272871811962033, z: 0.41473769499433
 external_dynamics	steps_match_the_compiled_items	71b49d42d3	0,1,0,51,0.63749999999999973,1.3956546303532802,-0.063743741542128696,-0.063743741542128696,-0.44346713123764814,-1.0762593750
 hydraulic_arm	driven_arm_matches_chrono	71b49d42d3	elbow=false step=2 field=87: -1727.8736471028249 vs -1727.8736471029724
+models_fleet_wrappers	bmw_e90_follows_the_compiled_wrapper	f47827c2c	BMW_E90 window 3: 4.5e-10, 2.3e-9, 1.0e-6, 9.0e-6, 1.7e-6, 5.2e-9
 hydraulic_crane	absolute_marker_placement_matches_all_crane_pressure_samples	71b49d42d3	scatter=false scene=0 step 4 field 5: 0.17596478225363882 vs 0.1759647822536425
 hydraulic_rack	hydraulic_guide_replays_chrono	71b49d42d3	scene=0 step=1 field=6: -756.6169436367871 vs -756.616943636786
 mbs_yaml_build	initial_velocities_of_the_reference_frame	71b49d42d3	Vec3 { x: -3.000000000000001, y: -6.661338147750939e-16, z: 1.0 }

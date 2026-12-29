@@ -289,6 +289,16 @@ impl TMeasyModel {
         } else {
             (tau * u).sin()
         };
+        let wave = match crate::math::ANGLE_PROBE.get() {
+            Some(probe) => probe(
+                "blend",
+                tau * u,
+                0.,
+                wave,
+                crate::math::turn_sin_cos(tau * u).0,
+            ),
+            None => wave,
+        };
         let blend = u - wave / tau;
         let fx = (1. - blend) * slow[0] + blend * fast[0];
         let fy = (1. - blend) * slow[1] + blend * fast[1];
@@ -329,18 +339,32 @@ pub(super) fn reported_slip(vx: f64, omega: f64, previous_radius: f64) -> Option
 // coupled HMMWV solve that changes the BB iteration path before steering.
 // Preserve the existing Linux and Wasm arithmetic for their paired replays.
 fn camber_angle(z: f64, y: f64) -> f64 {
-    if cfg!(windows) {
+    let result = if cfg!(windows) {
         crate::math::camber_atan2(z, y)
     } else {
         z.atan2(y)
+    };
+    match crate::math::ANGLE_PROBE.get() {
+        Some(probe) => probe("camber", z, y, result, crate::math::camber_atan2(z, y)),
+        None => result,
     }
 }
 
 fn rolling_factor(omega: f64) -> f64 {
-    if cfg!(windows) {
+    let result = if cfg!(windows) {
         crate::math::rolling_tanh(omega)
     } else {
         omega.tanh()
+    };
+    match crate::math::ANGLE_PROBE.get() {
+        Some(probe) => probe(
+            "rolling",
+            omega,
+            0.,
+            result,
+            crate::math::rolling_tanh(omega),
+        ),
+        None => result,
     }
 }
 

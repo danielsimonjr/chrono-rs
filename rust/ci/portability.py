@@ -153,6 +153,43 @@ def compare_granular(paths):
     return "\n".join(lines) + "\n"
 
 
+def compare_bmw(paths):
+    lines = ["", "### BMW E90 window 3 diagnostic", ""]
+    for control in ["baseline", "driver", "pose", "inputs", "torsion", "joint", "mechanics", "all"]:
+        files = [path.with_name(f"bmw-{control}.txt") for path in paths]
+        if not all(path.exists() for path in files):
+            lines.append(f"- {control} missing trace")
+            continue
+        a, b = [path.read_text(encoding="utf-8").splitlines() for path in files]
+        lines.extend([f"- {control} Linux {a[-1]}", f"- {control} Windows {b[-1]}"])
+        seen = set()
+        for i, (one, two) in enumerate(zip_longest(a[:-1], b[:-1], fillvalue="missing")):
+            family = one.split()[0]
+            if family in seen:
+                continue
+            # The first four fields describe the two inputs and selected value.
+            # Extra fields record alternatives even if they were not selected.
+            if family in ("body", "shaft"):
+                equal = one == two
+            else:
+                equal = one.split()[:4] == two.split()[:4]
+            if not equal:
+                seen.add(family)
+                lines.extend([f"- {control} row {i} Linux {one}", f"- {control} row {i} Windows {two}"])
+        if control == "baseline":
+            for host, trace in [("Windows", b), ("Linux", a)]:
+                counts = {}
+                for row in trace[:-1]:
+                    cols = row.split()
+                    family = cols[0]
+                    if len(cols) == 6 and cols[4] != cols[5]:
+                        counts[family] = counts.get(family, 0) + 1
+                        if counts[family] <= 4:
+                            lines.append(f"- {host} native vs portable {row}")
+                lines.append(f"- {host} differences {counts}")
+    return "\n".join(lines) + "\n"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_subparsers(dest="action", required=True)
@@ -167,6 +204,7 @@ def main():
     left, right = [json.loads(path.read_text(encoding="utf-8")) for path in args.paths]
     summary, failed = compare(left, right, reports())
     summary += compare_granular(args.paths)
+    summary += compare_bmw(args.paths)
     print(summary)
     if "GITHUB_STEP_SUMMARY" in os.environ:
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:

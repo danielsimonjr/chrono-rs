@@ -3,6 +3,20 @@
 
 use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
+// Disposable diagnostic, thread-local so ordinary parallel tests are unaffected.
+pub type AngleProbe = fn(&str, f64, f64, f64, f64) -> f64;
+thread_local! {
+    pub static ANGLE_PROBE: std::cell::Cell<Option<AngleProbe>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn probe_atan2(site: &str, y: f64, x: f64) -> f64 {
+    let native = y.atan2(x);
+    match ANGLE_PROBE.get() {
+        Some(probe) => probe(site, y, x, native, camber_atan2(y, x)),
+        None => native,
+    }
+}
+
 mod mapped;
 pub use mapped::Mapped;
 mod planar;
@@ -225,7 +239,17 @@ pub(crate) fn half_sin_cos(angle: f64) -> (f64, f64) {
     if angle.abs() == FRAC_PI_2 {
         (FRAC_1_SQRT_2.next_down().copysign(angle), FRAC_1_SQRT_2)
     } else {
-        increment_sin_cos(angle * 0.5)
+        let x = angle * 0.5;
+        let (s, c) = increment_sin_cos(x);
+        if let Some(probe) = ANGLE_PROBE.get().filter(|_| x.abs() > 1. / 64.) {
+            let (ps, pc) = turn_sin_cos(x);
+            (
+                probe("pose-sin", x, 0., s, ps),
+                probe("pose-cos", x, 0., c, pc),
+            )
+        } else {
+            (s, c)
+        }
     }
 }
 

@@ -159,7 +159,7 @@ impl Link {
                 if crate::math::hypot(s, c) < 1e-12 {
                     return None;
                 }
-                s.atan2(c)
+                crate::math::probe_atan2("torsion", s, c)
             }
             AngleConvention::Suspension => {
                 // ChLinkRSDA::CalcAngle uses the sine directly. When a ball joint

@@ -597,7 +597,7 @@ fn angular_rows(
             let cross = x.cross(y);
             let dot = x.dot(y);
             let error = if cross.norm() > 0.0 {
-                cross.normalized() * cross.norm().atan2(dot)
+                cross.normalized() * crate::math::probe_atan2("joint", cross.norm(), dot)
             } else if dot < 0.0 {
                 basis[0] * std::f64::consts::PI
             } else {
@@ -628,7 +628,8 @@ fn angular_rows(
             } else {
                 delta.vector()
             };
-            let error = v.normalized() * (2.0 * v.norm().atan2(delta.w.abs()));
+            let error =
+                v.normalized() * (2.0 * crate::math::probe_atan2("joint", v.norm(), delta.w.abs()));
             for n in [Vec3::X, Vec3::Y, Vec3::Z] {
                 add(n, error);
             }
