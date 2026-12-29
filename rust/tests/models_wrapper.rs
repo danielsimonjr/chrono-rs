@@ -647,8 +647,18 @@ fn hmmwv_deformable_surfaces() {
         .lines()
         .map(|line| line.split(',').map(|n| n.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), 28);
-    for group in rows.as_chunks::<4>().0 {
+    // For each tire and surface the generator runs Full then Reduced.
+    assert_eq!(rows.len(), 3 * 3 * 2 * 4);
+    for (case, group) in rows.as_chunks::<4>().0.iter().enumerate() {
+        let key = [
+            (case % 2) as f64,
+            (case / 6) as f64,
+            (case / 2 % 3) as f64 - 1.,
+        ];
+        for row in group {
+            assert_eq!(row.len(), 14);
+            assert_eq!(row[..3], key);
+        }
         let first = &group[0];
         let name = if first[0] == 0. {
             "HMMWV_Full"
@@ -672,7 +682,7 @@ fn hmmwv_deformable_surfaces() {
                 family: 7
             }));
         }
-        for (size, family) in [(-0.01, 5), (f64::NAN, 13), (0.01, 16)] {
+        for (size, family) in [(-0.01, 5), (f64::NAN, 13), (0.01, 15), (0.01, 16)] {
             assert!(!model.set_tire_contact_surface_type(ContactSettings {
                 size,
                 family,
@@ -708,6 +718,17 @@ fn hmmwv_deformable_surfaces() {
                 );
             }
         }
+    }
+    let mut model = VehicleModel::new("HMMWV_Reduced").unwrap();
+    model.set_tire_type(TireKind::Ancf4Lumped);
+    model.set_contact_method(ContactMethod::Smc);
+    for family in [0, 14] {
+        assert!(model.set_tire_contact_surface_type(ContactSettings {
+            family,
+            ..Default::default()
+        }));
+        let tires = model.initialize_deformable_tires(&|_| None).unwrap();
+        assert!(tires.iter().all(|tire| tire.contact.family == family));
     }
     let mut other = VehicleModel::new("FEDA").unwrap();
     assert!(!other.set_tire_contact_surface_type(Default::default()));

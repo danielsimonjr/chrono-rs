@@ -95,7 +95,6 @@ cat > "$out/rig.cpp" <<'CPP'
 #include "chrono/solver/ChDirectSolverLS.h"
 #include "chrono/solver/ChIterativeSolverVI.h"
 #include "chrono_vehicle/ChVehicleDataPath.h"
-#include "chrono_vehicle/utils/ChVehicleUtilsJSON.h"
 #include "chrono_vehicle/tracked_vehicle/test_rig/ChTrackTestRig.h"
 #include "chrono_vehicle/tracked_vehicle/test_rig/ChTrackTestRigDataDriver.h"
 #include "chrono_vehicle/tracked_vehicle/idler/ChTranslationalIdler.h"
@@ -173,13 +172,7 @@ int main(int argc, char** argv) {
     const bool track = std::atoi(argv[8]) != 0;
     const std::string assembly = argv[7];
     const std::string file = assembly[0] == '/' ? assembly : GetVehicleDataFile(assembly);
-    // The file constructor of the rig reads the two pin templates only and dereferences a null assembly for a
-    // band file (ChTrackTestRig.cpp:98-104), so a band assembly is read first.
-    std::unique_ptr<ChTrackTestRig> owner(
-        file.find("Band") == std::string::npos
-            ? new ChTrackTestRig(file, track, ChContactMethod::NSC)
-            : new ChTrackTestRig(ReadTrackAssemblyJSON(file), track, ChContactMethod::NSC));
-    ChTrackTestRig& rig = *owner;
+    ChTrackTestRig rig(file, track, ChContactMethod::NSC);
     // As demo_VEH_TrackTestRig: Bullet collision detection (a ChSystem has none by default).
     if (std::atoi(argv[16]))
         rig.GetSystem()->SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
