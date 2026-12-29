@@ -425,6 +425,46 @@ fn fsi_mut<R>(f: impl FnOnce(&mut Option<SphFsi>) -> R) -> R {
     FSI.with_borrow_mut(f)
 }
 
+// Controller names are UTF-8 in INPUT. A clock callback may re-enter the module
+// during a staged step. Refuse a command then without cancelling the step.
+fn yaml_command(apply: impl FnOnce(&mut SphFsi, &str) -> Option<()>) -> i32 {
+    if FSI_STEP.with_borrow(Option::is_some) {
+        return 0;
+    }
+    let ok = super::geometry::INPUT.with_borrow(|bytes| {
+        let name = std::str::from_utf8(bytes).ok()?;
+        FSI.with_borrow_mut(|slot| apply(slot.as_mut()?, name))
+    });
+    i32::from(ok.is_some())
+}
+
+/// Apply a motor controller setpoint. Returns 1 on success.
+#[no_mangle]
+pub extern "C" fn sph_fsi_set_actuation(value: f64) -> i32 {
+    yaml_command(|s, name| s.set_actuation(name, value))
+}
+
+/// Apply a force or torque controller vector. Returns 1 on success.
+#[no_mangle]
+pub extern "C" fn sph_fsi_set_load(x: f64, y: f64, z: f64) -> i32 {
+    yaml_command(|s, name| s.set_load(name, Vec3::new(x, y, z)))
+}
+
+/// Select the cached loads, gravity and interface behavior of the compiled C++.
+#[no_mangle]
+pub extern "C" fn sph_fsi_compiled_quirks(on: bool) -> i32 {
+    if FSI_STEP.with_borrow(Option::is_some) {
+        return 0;
+    }
+    FSI.with_borrow_mut(|slot| {
+        let Some(s) = slot else {
+            return 0;
+        };
+        s.fsi.set_compiled_quirks(on);
+        1
+    })
+}
+
 // Replace the coupled system and the terrain of [sph_run_register_vehicle].
 fn replace_fsi(fsi: Option<SphFsi>, terrain: Option<CrmTerrain>) {
     fsi_mut(|slot| *slot = fsi);

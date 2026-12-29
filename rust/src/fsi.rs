@@ -9,7 +9,10 @@
 use crate::{
     fea::contact::surface::ContactSurface,
     functions::ScalarFunction,
-    mbs_yaml::{build::BuiltMotor, fsi::NodeDirections},
+    mbs_yaml::{
+        build::{BuiltController, BuiltMotor},
+        fsi::NodeDirections,
+    },
     timer::Timer,
 };
 use crate::{
@@ -397,8 +400,10 @@ pub struct FsiSystem<F: FluidPhase = run::System> {
     nodes: Vec<NodeState>,
     /// The position and angle motors of `system` that follow a function of time.
     motors: Vec<FunctionMotor>,
-    /// Prescribed actuations of the associated YAML model, sampled on the MBD clock.
+    /// Motor commands of the associated YAML model, sampled on the MBD clock.
     pub(crate) yaml_motors: Rc<[BuiltMotor]>,
+    /// Held force and torque commands of the associated YAML model.
+    pub(crate) yaml_loads: Rc<[BuiltController]>,
     scheme: CouplingScheme,
     step_cfd: f64,
     step_mbd: f64,
@@ -432,6 +437,7 @@ impl<F: FluidPhase + PartialEq> PartialEq for FsiSystem<F> {
             && self.nodes == o.nodes
             && self.motors == o.motors
             && self.yaml_motors == o.yaml_motors
+            && self.yaml_loads == o.yaml_loads
             && self.scheme == o.scheme
             && self.step_cfd == o.step_cfd
             && self.step_mbd == o.step_mbd
@@ -502,6 +508,7 @@ impl<F: FluidPhase> FsiSystem<F> {
             nodes: Vec::new(),
             motors: Vec::new(),
             yaml_motors: Rc::default(),
+            yaml_loads: Rc::default(),
             scheme: CouplingScheme::Concurrent,
             step_cfd,
             step_mbd: step_cfd,
@@ -612,6 +619,8 @@ impl<F: FluidPhase> FsiSystem<F> {
     /// (ChBody.cpp:550), and `ChSystem::SetGravitationalAcceleration` does not refresh it. With
     /// the quirk the built-in sub-steps reproduce that delay; an [MbdAdvance] callback steps the
     /// system itself and is not affected.
+    /// For YAML controllers the option also replays the cached load and position setpoint
+    /// on the first substep after a change, as in the multibody parser.
     /// The option also keeps the defects of the [interface].
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
@@ -1052,13 +1061,29 @@ impl<F: FluidPhase> StagedStep<F> {
             return Ok(None);
         }
         let motors = &work.motors;
-        let command = |system: &mut System| {
+        let mut command = |system: &mut System| {
             let done = motors.iter().all(|m| m.command(system))
                 && work
                     .yaml_motors
                     .iter()
-                    .all(|m| m.drive(system, work.compiled_quirks).is_some());
-            done.then_some(()).ok_or(Error::InvalidInput)
+                    .all(|m| m.drive(system, work.compiled_quirks).is_some())
+                && work
+                    .yaml_loads
+                    .iter()
+                    .all(|c| c.drive(system, work.compiled_quirks).is_some());
+            if !done {
+                return Err(Error::InvalidInput);
+            }
+            // History belongs to the trial. Failed steps discard it with the staged system.
+            if work.compiled_quirks {
+                for motor in Rc::make_mut(&mut work.yaml_motors) {
+                    motor.remember();
+                }
+                for load in Rc::make_mut(&mut work.yaml_loads) {
+                    load.remember();
+                }
+            }
+            Ok(())
         };
         if let (Stage::Mbs, Some(advance)) = (stage, &work.mbd) {
             command(&mut self.system)?;

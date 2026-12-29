@@ -480,23 +480,40 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     }
 
     // Six ChLinkMotor variants on the immersed sphere of parser-fsi-motors.sh.
-    {
-        const rows = (await text("parser-fsi-motors.csv")).trim().split("\n").map(r => r.split(",").map(Number));
-        assert.equal(rows.length, 18);
+    for (const controlled of [false, true]) {
+        const file = controlled ? "parser-fsi-commands.csv" : "parser-fsi-motors.csv";
+        const rows = (await text(file)).trim().split("\n").map(r => r.split(",").map(Number));
+        const [kinds, steps] = controlled ? [8, 5] : [6, 3];
+        assert.equal(rows.length, kinds * steps);
         const model = "motor_model.yaml";
-        for (const [kind, amplitude] of [0.0001, 0.08, 30, 0.001, 1.5, 0.2].entries()) {
-            const p = await changed("motor.yaml", [
+        const motors = scenes[model].slice(scenes[model].indexOf("  motors:"));
+        for (const [kind, amplitude] of [0.0001, 0.08, 30, 0.001, 1.5, 0.2, 30, 0.2].slice(0, kinds).entries()) {
+            const params = kind === 6
+                ? "FORCE\n      body: ball\n      local_load: false\n      point: [0, 0, 0]\n      local_point: true"
+                : "TORQUE\n      body: ball\n      local_load: true";
+            const p = await changed("motor.yaml", kind < 6 ? [
                 [model, "LINEAR", kind < 3 ? "LINEAR" : "ROTATION"],
                 [model, "POSITION", ["POSITION", "SPEED", "FORCE"][kind % 3]],
-                [model, "0.0001", String(amplitude)],
-            ]);
+                controlled ? [model, "SINE", "CONTROLLER"] : [model, "0.0001", String(amplitude)],
+            ] : [[model, motors, `  load_controllers:\n    - name: push\n      type: ${params}\n`]]);
             const s = p.createFsiSystem();
-            for (let step = 0; step < 3; ++step) {
+            s.setCompiledQuirks(controlled);
+            assert.throws(() => s.setActuation("push", 1));
+            assert.throws(() => s.setLoad("drive", [0, 0, 0]));
+            assert.throws(() => s.setActuation("drive", Infinity));
+            assert.throws(() => s.setLoad("push", [0, 0, NaN]));
+            if (!controlled) assert.throws(() => s.setActuation("drive", 1));
+            for (let step = 0; step < steps; ++step) {
+                if (controlled && step !== 3) {
+                    const value = [0, amplitude, -0.5 * amplitude, 0, 0][step];
+                    if (kind < 6) s.setActuation("drive", value);
+                    else s.setLoad("push", [0, 0, value]);
+                }
                 s.step();
                 const { time, stepCfd, stepMbd, bodies: [ball] } = s.state();
                 assert.deepEqual([stepCfd, stepMbd], [1e-4, 1e-4]);
                 const actual = [time, ball.position[2], ball.velocity[2], ball.rotation[3], ball.angularVelocity[2], ball.force[2]];
-                const row = rows[3 * kind + step];
+                const row = rows[steps * kind + step];
                 assert.equal(row.length, 8);
                 assert.deepEqual(row.slice(0, 2), [kind, step + 1]);
                 actual.forEach((x, j) => {
@@ -504,14 +521,21 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
                     assert.ok(Math.abs(x - row[j + 2]) < bound, `kind ${kind} step ${step} col ${j}: ${x} vs ${row[j + 2]}`);
                 });
             }
+            if (kind === 6) {
+                // Immediate force in the default mode contributes an extra 100 µs of impulse.
+                const fresh = p.createFsiSystem();
+                fresh.step();
+                fresh.setLoad("push", [0, 0, amplitude]);
+                fresh.step();
+                const vz = fresh.state().bodies[0].velocity[2];
+                assert.ok(Math.abs(vz - rows[steps * kind + 1][4] - amplitude * 1e-4 / 3.5) < 1e-8);
+            }
             if (kind === 0) {
                 const before = s.state();
                 assert.throws(() => s.step(10));
                 assert.deepEqual(s.state(), before);
             }
         }
-        const controlled = await changed("motor.yaml", [[model, "SINE", "CONTROLLER"]]);
-        assert.throws(() => controlled.createFsiSystem(), /External motor/);
     }
 
     // Scene 6 of fsi-coupling.csv supplies gravity before each C++ step.
