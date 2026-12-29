@@ -1,4 +1,4 @@
-//! Internal single-pin shoe contacts. Terrain loads and analytical sprocket contacts are separate.
+//! Internal shoe contacts. Terrain loads and analytical sprocket contacts are separate.
 use crate::{
     collision::{CollisionShape, ModelDefaults},
     driveline::track::{ShapeKind, TrackMaterials, TrackWheel},
@@ -9,7 +9,7 @@ use crate::{
     vehicle_models::tracked_model::InstalledTracked,
 };
 
-/// Install the collision shapes of ChDoubleTrackWheel, ChSingleTrackWheel and ChTrackShoeSinglePin.
+/// Install the collision shapes of ChDoubleTrackWheel, ChSingleTrackWheel and single-pin or double-pin shoes.
 /// Only wheel-to-shoe pairs participate in this collision pass.
 pub(super) fn install(
     world: &mut System,

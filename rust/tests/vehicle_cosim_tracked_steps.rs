@@ -525,3 +525,95 @@ fn the_three_json_files_install_and_drive_the_compiled_vehicle() {
     node.initialize_mbs([20., 5.], 0., &[]).unwrap();
     assert_eq!(node.vehicle.state().unwrap().shaft_speeds.len(), 2);
 }
+
+#[test]
+fn double_pin_json_matches_compiled_connector_and_guide_contacts() {
+    let read = |name: &str| {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/vehicle/");
+        std::fs::read_to_string(format!("{root}{name}")).ok()
+    };
+    let vehicle = read("M113/vehicle/M113_Vehicle_DoublePin.json").unwrap();
+    let engine = read("M113/powertrain/M113_EngineShafts.json").unwrap();
+    let transmission = read("M113/powertrain/M113_AutomaticTransmissionShafts.json").unwrap();
+    let make = |v: &str, quirks| {
+        SteppedTrackedVehicle::from_files(v, &engine, &transmission, read, quirks)
+    };
+    let band = read("M113/vehicle/M113_Vehicle_BandBushing.json").unwrap();
+    assert!(make(&band, false).is_err());
+    let mixed = vehicle.replace(
+        "M113_TrackAssemblyDoublePin_Right",
+        "M113_TrackAssemblySinglePin_Right",
+    );
+    assert_ne!(mixed, vehicle);
+    assert!(make(&mixed, false).is_err());
+    let two = |name: &str| read(name).map(|s| s.replace("One Connector", "Two Connectors"));
+    assert!(
+        SteppedTrackedVehicle::from_files(&vehicle, &engine, &transmission, two, false).is_err()
+    );
+    for (quirks, table) in [
+        (
+            true,
+            include_str!("vehicle-cosim-tracked-double-pin-legacy.csv"),
+        ),
+        (false, include_str!("vehicle-cosim-tracked-double-pin.csv")),
+    ] {
+        let all = parse_rows(table);
+        let expected: Vec<_> = of(&all, 'C', 1).collect();
+        let on_gear = |a| matches!(a, 1 | 140);
+        let wheels = expected
+            .iter()
+            .map(|r| hit(r))
+            .filter(|h| !on_gear(h.a))
+            .collect::<Vec<_>>();
+        let mut node = TrackedVehicleNode::new(make(&vehicle, quirks).unwrap());
+        node.init_loc = Vec3::new(5., 0., 0.59);
+        assert_eq!(node.initialize_mbs([20., 5.], 0.05, &[]).unwrap(), SHOES);
+        let start = differences(&node.vehicle.state().unwrap(), &state(&all, 0));
+        assert!(start.iter().all(|&e| e <= 1e-15), "{start:?}");
+        assert_eq!(node.vehicle.shoe_mass(), 22.02);
+        assert!(node.vehicle.set_state(&state(&all, 1)));
+        assert!(node.vehicle.set_wheel_contacts(&wheels));
+        node.advance(STEP).unwrap();
+        let e = differences(&node.vehicle.state().unwrap(), &state(&all, 2));
+        let mut reports = node.vehicle.contacts();
+        assert_eq!(wheels.len(), 55);
+
+        let (mut caps, mut guides) = (0, 0);
+        let mut normal = 0_f64;
+        let (mut point, mut force) = (0_f64, 0_f64);
+        for row in &expected {
+            let want = hit(row);
+            let (index, _) = reports
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.hit.a == want.a && r.hit.b == want.b)
+                .min_by(|(_, a), (_, b)| {
+                    let distance = |p: Vec3| (p - want.contact.point_a).norm();
+                    distance(a.hit.contact.point_a).total_cmp(&distance(b.hit.contact.point_a))
+                })
+                .unwrap_or_else(|| panic!("missing {want:?}"));
+            let got = reports.swap_remove(index);
+            let (a, b) = (got.hit.contact, want.contact);
+            point = point
+                .max((a.point_a - b.point_a).norm())
+                .max((a.point_b - b.point_b).norm())
+                .max((a.depth - b.depth).abs());
+            normal = normal.max((a.normal - b.normal).norm());
+            let f = v3(&row[13..]);
+            force = force.max((got.force - f).norm() / (1. + f.norm()));
+            if on_gear(want.a) {
+                if b.normal.y.abs() > 0.9 {
+                    guides += 1;
+                } else {
+                    caps += 1;
+                }
+            }
+        }
+        println!("double pin: {caps} caps, {guides} guides, force {force:e}, point {point:e}, normal {normal:e}, state {e:?}");
+        assert_eq!((caps, guides), (if quirks { 32 } else { 40 }, 14));
+        assert!(reports.is_empty());
+        assert!(e.iter().zip(STATE).all(|(e, limit)| *e <= limit));
+        // Normalization of the cap-to-arc vector amplifies point rounding (1.26e-14 measured).
+        assert!(point <= POINT && force <= FORCE && normal <= 3e-14);
+    }
+}

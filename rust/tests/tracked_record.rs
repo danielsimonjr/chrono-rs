@@ -499,7 +499,7 @@ fn installed_vehicles() {
             );
         }
     }
-    // The joined connector with the moment of ChTrackShoeDoublePin.cpp:127, and that of the port.
+    // The joined connector with the archived moment of ChTrackShoeDoublePin, and that of the port.
     let mut model = TrackedModel::new("M113").unwrap();
     assert!(model.set_track_shoe_type(TrackShoeType::DoublePin));
     let vehicle = model.vehicle_parts().unwrap();

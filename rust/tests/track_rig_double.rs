@@ -293,7 +293,7 @@ fn inertia_properties_match_the_real_rig() {
 }
 
 // The one connector body stands for two bodies of mass m at -w/2 and w/2 along its Y axis. The
-// parallel-axis theorem adds 2 m (w/2)^2 to its moments about X and Z. ChTrackShoeDoublePin.cpp:127
+// parallel-axis theorem adds 2 m (w/2)^2 to its moments about X and Z. The archived ChTrackShoeDoublePin
 // adds it to the moment about Y, which the offset does not change.
 #[test]
 fn the_connector_offset_enters_the_transverse_moments() {
@@ -311,7 +311,7 @@ fn the_connector_offset_enters_the_transverse_moments() {
     assert!((inertia - exact).norm() < 1e-15);
     let (_, compiled) = shoe.connector_body(true);
     assert!((compiled - Vec3::new(j.x, j.y + offset, j.z)).norm() < 1e-15);
-    // The rig uses the exact moments unless it follows the compiled code.
+    // The rig uses the exact moments unless it follows the archived code.
     let rig = build(&parts, false).unwrap();
     let c = rig.assembly.connectors[0][0];
     assert_eq!(rig.world.body(c).unwrap().inertia, inertia);

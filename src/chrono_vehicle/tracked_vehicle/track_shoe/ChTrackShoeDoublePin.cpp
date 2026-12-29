@@ -124,7 +124,11 @@ void ChTrackShoeDoublePin::Construct(std::shared_ptr<ChChassis> chassis,
             // Set mass and inertia corresponding to two separate connector bodies.
             double mass_connector = 2.0 * GetConnectorMass();
             ChVector3d inertia_connector = 2.0 * GetConnectorInertia();
-            inertia_connector.y() += 2.0 * GetConnectorMass() * (0.5 * GetShoeWidth()) * (0.5 * GetShoeWidth());
+            // The connector centres are offset along local Y, so only X and Z gain a parallel-axis term.
+            const double half_width = 0.5 * GetShoeWidth();
+            const double shift = mass_connector * half_width * half_width;
+            inertia_connector.x() += shift;
+            inertia_connector.z() += shift;
 
             m_connector_L = chrono_types::make_shared<ChBody>();
             m_connector_L->SetName(m_name + "_connector");

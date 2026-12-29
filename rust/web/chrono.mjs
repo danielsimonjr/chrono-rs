@@ -40866,7 +40866,8 @@ export async function createCosimTrackedRank(source, trace, rank, vehicleJSON, f
 // setState() takes the same, and contacts() the contacts of the last step with their forces.
 // Set chassisFixed to hold the chassis at the initial pose under load.
 // Supply vehicleJSON, engineJSON, transmissionJSON and the part files together
-// to construct a single-pin vehicle from files instead of the default M113.
+// to construct a vehicle with single-pin or one-connector double-pin tracks.
+// compiledQuirks replays the archived double-pin connector inertia and skipped right arc.
 export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0], yaw = 0, terrainHeight = 0, compiledQuirks = false, chassisFixed = false,
     vehicleJSON, engineJSON, transmissionJSON, files } = {}) {
     check(typeof chassisFixed === "boolean");

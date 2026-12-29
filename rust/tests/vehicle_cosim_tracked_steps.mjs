@@ -33,8 +33,8 @@ const gap = (a, b) => norm(a.map((x, i) => x - b[i]));
 // The vector part of conj(a) b.
 const turn = ([w, x, y, z], [W, X, Y, Z]) => norm([w * X - x * W - y * Z + z * Y, w * Y - y * W - z * X + x * Z, w * Z - z * W - x * Y + y * X]);
 const onGear = c => GEARS.includes(c.a) || GEARS.includes(c.b);
-const differences = (got, want) => {
-    assert.equal(got.bodies.length, 154);
+const differences = (got, want, count = 154) => {
+    assert.equal(got.bodies.length, count);
     assert.equal(got.shaftSpeeds.length, 8);
     const e = [0, 0, 0, 0, Math.max(...got.shaftSpeeds.map((s, i) => Math.abs(s - want.shaftSpeeds[i])))];
     got.bodies.forEach((a, i) => {
@@ -180,4 +180,48 @@ assert(vehicle.memoryBytes() < 96 * 2 ** 20);
         transmissionJSON: files["M113/powertrain/M113_AutomaticTransmissionSimpleMap.json"],
     });
     assert.equal(simple.state().shaftSpeeds.length, 2);
+
+    const double = { ...options, vehicleJSON: files["M113/vehicle/M113_Vehicle_DoublePin.json"] };
+    const shoe = "M113/track_shoe/M113_TrackShoeDoublePin.json";
+    const two = { ...files, [shoe]: files[shoe].replace("One Connector", "Two Connectors") };
+    const mixed = double.vehicleJSON.replace("M113_TrackAssemblyDoublePin_Right", "M113_TrackAssemblySinglePin_Right");
+    for (const bad of [{ files: two }, { vehicleJSON: mixed }, { vehicleJSON: files["M113/vehicle/M113_Vehicle_BandBushing.json"] }])
+        await assert.rejects(createSteppedTrackedVehicle(wasm, { ...double, ...bad }), RangeError);
+
+    const gear = h => h.a === 1 || h.a === 140;
+    for (const compiledQuirks of [true, false]) {
+        const sample = indexRows(readTable(compiledQuirks
+            ? "vehicle-cosim-tracked-double-pin-legacy.csv" : "vehicle-cosim-tracked-double-pin.csv"));
+        const contacts = sample("C", 1).map(contact);
+        const tracked = await createSteppedTrackedVehicle(wasm, { ...double, compiledQuirks });
+        const start = differences(tracked.state(), state(0, sample), 281);
+        assert(start.every(e => e <= 1e-15));
+        tracked.setState(state(1, sample));
+        const wheels = contacts.filter(h => !gear(h));
+        assert.equal(wheels.length, 55);
+        tracked.wheelContacts(wheels);
+        tracked.advance(STEP);
+        const reports = tracked.contacts();
+        const e = differences(tracked.state(), state(2, sample), 281);
+
+
+        let caps = 0, guides = 0, point = 0, force = 0, normal = 0;
+        contacts.forEach((want, i) => {
+            const near = reports.filter(c => c.a === want.a && c.b === want.b)
+                .reduce((x, y) => gap(x.point, want.point) < gap(y.point, want.point) ? x : y);
+            reports.splice(reports.indexOf(near), 1);
+            point = Math.max(point, gap(near.point, want.point), Math.abs(near.distance - want.distance));
+            normal = Math.max(normal, gap(near.normal, want.normal));
+            const f = sample("C", 1)[i].slice(14, 17);
+            force = Math.max(force, gap(near.force, f) / (1 + norm(f)));
+            if (gear(want)) {
+                if (Math.abs(want.normal[1]) > 0.9) guides++;
+                else caps++;
+            }
+        });
+        console.log("double-pin contacts", caps, guides, point, force, normal, e);
+        assert.deepEqual([caps, guides, reports.length], [compiledQuirks ? 32 : 40, 14, 0]);
+        assert(e.every((d, k) => d <= STATE[k]));
+        assert(point <= POINT && force <= FORCE && normal <= 3e-14);
+    }
 }

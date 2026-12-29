@@ -428,7 +428,12 @@ impl TrackedVehicleModel for InitialTrackedVehicle {
     }
 
     fn shoe_mass(&self) -> f64 {
-        self.parts.tracks[0].shoe.mass()
+        // ChTrackShoeDoublePin::InitializeInertiaProperties includes both
+        // connector masses even when they share one rigid body.
+        match &self.parts.tracks[0].shoe {
+            TrackShoe::DoublePin(pin) => pin.mass + 2. * pin.connector_mass,
+            shoe => shoe.mass(),
+        }
     }
 
     fn sprocket_addendum_radius(&self) -> f64 {
