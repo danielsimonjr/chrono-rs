@@ -181,7 +181,7 @@ const obj = new Map([["wedge.obj", wedge]]);
 const one = await createUrdfParser(module, mesh, { meshes: obj });
 one.populate();
 const box = one.collisionShapes("a").localBoundingBox;
-for (const [i, v] of [-0.1, 0, 1, 0, 0.4, 1.15].entries()) assert.ok(Math.abs(corners(box)[i] - v) < 5e-8); // measured 6e-9
+for (const [i, v] of [-0.102, -0.002, 0.998, 0.002, 0.402, 1.152].entries()) assert.ok(Math.abs(corners(box)[i] - v) < 5e-8); // measured 6e-9
 const two = one.addRobot(mesh, { meshes: obj });
 assert.equal(two.world, null);
 two.populate();

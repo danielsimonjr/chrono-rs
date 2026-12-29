@@ -283,6 +283,151 @@ The tables give the largest absolute difference and step in parentheses. Exact c
 | vy | 3.788e-08 (1660) | 3.788e-08 (1660) | 3e-6 | 1.245e-07 (1652) | 1.245e-07 (1652) | 3e-6 |
 | vz | 9.332e-09 (1660) | 9.332e-09 (1660) | 3e-6 | 4.038e-08 (1651) | 4.038e-08 (1651) | 3e-6 |
 
+## Linux, Windows and WebAssembly on the same revision
+
+The [steering workflow](https://github.com/danielsimonjr/chrono-rs/actions/runs/52543721301)
+uses [f47827c2c](https://github.com/danielsimonjr/chrono-rs/tree/f47827c2c1d3440f08e2bba00b9b19547dcb22ec).
+The native jobs run one test thread per host. The WebAssembly job runs the release
+module in Node. The tables give absolute differences with the step of the maximum
+in parentheses. The WebAssembly sync log prints two significant digits. The tests
+check the unrounded values.
+
+The [Linux](https://github.com/danielsimonjr/chrono-rs/actions/runs/52543721301/job/162567872557),
+[Windows](https://github.com/danielsimonjr/chrono-rs/actions/runs/52543721301/job/162567872722)
+and [WebAssembly](https://github.com/danielsimonjr/chrono-rs/actions/runs/52543721301/job/162567871993)
+jobs passed. The [C++ relocation comparison](https://github.com/danielsimonjr/chrono-rs/actions/runs/52543721301/job/162567872477)
+found identical output with and without an explicit refresh before the
+first solve. Each produced 82 summary rows, 83 states, 16 force rows and
+five reaction rows.
+
+Both 16384-sweep controls passed the ordinary limits.
+[Linux](https://github.com/danielsimonjr/chrono-rs/actions/runs/52543721301/job/162567872505)
+and [WebAssembly](https://github.com/danielsimonjr/chrono-rs/actions/runs/52543721301/job/162567872471)
+agree on the steps and all 44 maxima to the four significant digits printed
+by WebAssembly. These cover the steering change and the 20-step restart.
+At step 1660, the restart errors were 4.681e-10 m in y and 6.501e-7 rad/s
+at the front right spindle.
+
+### Synchronization through 2.6 seconds
+
+The [Rust](wheeled_sync.rs) and [JavaScript](wheeled_sync.mjs) replays start
+from the same saved C++ state every 20 steps for 130 windows at 4096 sweeps.
+They compare against the historical trajectory. Only the restart from 1640 to
+1660 uses `STEERING_STEP`. All 129 other windows use `CONVERGED`.
+The [setpoint transition and solver budget](#solver-sensitivity-near-the-steering-commands)
+explain why window 82 needs separate limits. Gear selection and shift timing
+must match exactly. Positions are in m, speed in m/s, spin rates in rad/s and
+torque in N m.
+
+The [Windows report](../ci/windows-reports.tsv) at `71b49d42d3` gives
+2.6800188506021376 and 2.6800187738548678 m for column 2 at step 1660.
+That 7.675e-8 m difference exceeds the ordinary x limit of 3.6e-9 m. It falls
+inside the 1.2e-7 m steering limit, as does the Windows result below. The same
+transition dominates both native hosts. The [matched 4096-sweep restart](#steering-4096-restart-and-steering-4096-jump)
+uses the later C++ trajectory. Its x error at 1660 is 2.68e-9 m on Windows.
+Keeping the two references separate avoids treating the spread between C++
+runs as a platform difference.
+
+| Field | Linux | Windows | Wasm | Ordinary limit | Window 82 limit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| x | 9.189e-08 (1660) | 9.189e-08 (1660) | 6.8e-08 (1660) | 3.6e-09 | 1.2e-07 |
+| y | 1.104e-06 (1660) | 1.104e-06 (1660) | 1e-06 (1660) | 1.8e-09 | 1.3e-06 |
+| z | 7.463e-07 (1660) | 7.463e-07 (1660) | 7.2e-07 (1660) | 5.1e-09 | 8.8e-07 |
+| e0 | 1.501e-08 (1660) | 1.501e-08 (1660) | 1.5e-08 (1660) | 1.1e-10 | 1.8e-08 |
+| e1 | 3.274e-07 (1660) | 3.274e-07 (1660) | 3e-07 (1660) | 3.8e-09 | 3.5e-07 |
+| e2 | 3.504e-07 (1660) | 3.504e-07 (1660) | 3.4e-07 (1660) | 3.7e-09 | 4.7e-07 |
+| e3 | 5.091e-07 (1660) | 5.091e-07 (1660) | 5.1e-07 (1660) | 1.6e-09 | 6.3e-07 |
+| speed | 3.005e-05 (1660) | 3.005e-05 (1660) | 2.7e-05 (1660) | 3.5e-06 | 3.3e-05 |
+| FL | 0.0004783 (1660) | 0.0004783 (1660) | 0.00034 (1660) | 1.22e-05 | 0.0005 |
+| FR | 0.0004866 (1660) | 0.0004866 (1660) | 0.00028 (1660) | 3.3e-05 | 0.00057 |
+| RL | 7.632e-05 (1660) | 7.632e-05 (1660) | 0.00011 (1660) | 4.1e-06 | 0.00011 |
+| RR | 8.113e-05 (1660) | 8.113e-05 (1660) | 6.7e-05 (1660) | 4.1e-06 | 0.0001 |
+| gear | 0 | 0 | 0 | 0 | 0 |
+| engine | 7.652e-05 (1660) | 7.652e-05 (1660) | 6.4e-05 (1660) | 1.16e-07 | 8.8e-05 |
+| motor | 8.086e-05 (1660) | 8.086e-05 (1660) | 6.6e-05 (1660) | 2e-07 | 9.2e-05 |
+| drive | 2.645e-05 (1660) | 2.645e-05 (1660) | 1.3e-05 (2520) | 2.2e-05 | 5.8e-05 |
+| torque | 0.02613 (1660) | 0.02613 (1660) | 0.012 (1660) | 0.0037 | 0.05 |
+
+The [Windows job](https://github.com/danielsimonjr/chrono-rs/actions/runs/52543721301/job/162567872722)
+measured 1.523e-9 m/s in speed and 2.974e-7 rad/s in driveshaft speed for
+the restart at 2.3 s. Removing the brake lag raised the two errors to
+0.004987 m/s and 0.3272 rad/s. The two shaft errors at full throttle starting
+at 0.76 s rose from 9.786e-10 and 1.068e-9 rad/s to 0.002113 and 0.01032
+rad/s without the powertrain lag. Both controls are required by the native
+and WebAssembly suites.
+
+### Relocation on Windows
+
+The [shared limits](support/wheeled-windows.tsv) and the
+[Linux and WebAssembly tables](#peak-absolute-differences) apply to the
+same columns and windows. At 4096 sweeps the largest position error
+on Windows was 1.362e-7 m in z. The largest spindle error was 9.986e-5 rad/s
+at the front right. Both occurred at step 320, well before the move at 800.
+The 150-sweep free run is a smoke test. Its peak speed error at 340 was
+0.08191 m/s against the independently established 0.09 m/s limit.
+
+A separate scratch replay used the release module from matching sources
+and ran just the two 4096-sweep event windows (780–820 and 800–801).
+The ordinary event passed. Reversing the commanded yaw from +1 to −1 rad
+failed the heading assertion in `checkMove` at step −1 before the first
+post-move solve. The height, speed, spindle and chassis-frame velocity
+checks retain their 1e-9 limits.
+
+### 150 sweeps on Windows
+
+| Field | free | restart | jump | event |
+| --- | ---: | ---: | ---: | ---: |
+| x | 0.0004945 (760) | 4.801e-05 (320) | 6.077e-06 (304) | 4.559e-07 (800) |
+| y | 0.0002035 (1500) | 5.572e-05 (320) | 7.718e-06 (304) | 2.844e-07 (820) |
+| z | 0.0005132 (580) | 8.432e-05 (340) | 1.047e-05 (302) | 5.234e-08 (820) |
+| e0 | 6.596e-06 (1500) | 1.2e-07 (880) | 1.221e-09 (302) | 3.492e-08 (820) |
+| e1 | 8.361e-05 (340) | 1.588e-05 (320) | 4.19e-06 (304) | 4.977e-08 (820) |
+| e2 | 6.989e-05 (560) | 3.171e-05 (340) | 2.617e-06 (302) | 2.155e-07 (820) |
+| e3 | 0.000185 (340) | 0.0001294 (320) | 1.249e-05 (304) | 6.015e-08 (820) |
+| speed | 0.08191 (340) | 0.006829 (340) | 0.006079 (304) | 0.0009545 (820) |
+| FL | 1.685 (340) | 0.5463 (320) | 0.08038 (302) | 0.002192 (820) |
+| FR | 1.63 (340) | 0.4866 (320) | 0.08048 (302) | 0.003655 (820) |
+| RL | 0.1982 (360) | 0.02457 (320) | 0.07977 (302) | 0.005978 (820) |
+| RR | 0.1135 (360) | 0.01904 (320) | 0.0798 (302) | 0.006149 (820) |
+| gear | 0 | 0 | 0 | 0 |
+| engine | 0.006597 (1460) | 0.001062 (1420) | 1.421e-14 (301) | 2.114e-06 (820) |
+| motor | 0.006643 (1460) | 0.001142 (1420) | 0 | 2.255e-06 (820) |
+| drive | 0.7912 (360) | 0.07974 (340) | 0.6237 (302) | 0.01141 (820) |
+| torque | 381.1 (360) | 30.5 (340) | 49.34 (302) | 0.817 (820) |
+| mass | 0 | 0 | 0 | 0 |
+| shift | 0 | 0 | 0 | 0 |
+| vx | 0.07263 (340) | 0.005858 (340) | 0.0066 (304) | 0.0005703 (820) |
+| vy | 0.00488 (340) | 0.006695 (340) | 0.004538 (304) | 0.0007339 (820) |
+| vz | 0.02961 (340) | 0.008076 (340) | 0.01018 (302) | 0.0002734 (-1) |
+
+### 4096 sweeps on Windows
+
+| Field | restart | jump | event |
+| --- | ---: | ---: | ---: |
+| x | 4.25e-08 (320) | 9.573e-09 (301) | 1.297e-10 (820) |
+| y | 5.745e-09 (320) | 2.615e-08 (301) | 1.911e-10 (820) |
+| z | 1.362e-07 (320) | 4.719e-09 (302) | 1.24e-11 (801) |
+| e0 | 8.769e-10 (320) | 2.164e-11 (301) | 4.184e-11 (820) |
+| e1 | 1.538e-07 (320) | 1.288e-08 (301) | 1.539e-10 (820) |
+| e2 | 8.849e-08 (320) | 1.02e-08 (301) | 5.226e-11 (820) |
+| e3 | 2.392e-07 (320) | 4.447e-08 (301) | 7.852e-11 (820) |
+| speed | 1.992e-06 (320) | 9.529e-06 (301) | 8.826e-08 (801) |
+| FL | 7.967e-06 (320) | 3.001e-05 (302) | 5.658e-07 (800) |
+| FR | 9.986e-05 (320) | 2.012e-05 (302) | 3.794e-07 (800) |
+| RL | 6.019e-05 (320) | 2.873e-05 (302) | 3.023e-08 (800) |
+| RR | 3.267e-05 (320) | 2.873e-05 (302) | 1.442e-08 (801) |
+| gear | 0 | 0 | 0 |
+| engine | 2.684e-07 (1440) | 1.421e-14 (302) | 7.983e-10 (820) |
+| motor | 2.731e-07 (1440) | 0 | 8.143e-10 (820) |
+| drive | 3.147e-05 (320) | 3.368e-05 (301) | 1.89e-07 (800) |
+| torque | 0.002826 (320) | 0.009653 (301) | 8.789e-05 (800) |
+| mass | 0 | 0 | 0 |
+| shift | 0 | 0 | 0 |
+| vx | 5.737e-07 (320) | 7.037e-06 (302) | 1.136e-08 (820) |
+| vy | 1.559e-06 (320) | 1.57e-05 (301) | 9.231e-08 (801) |
+| vz | 6.089e-06 (320) | 4.36e-06 (302) | 9.717e-09 (801) |
+
+
 ## Reference columns and reproduction
 
 Use the shared Linux build of Chrono_core and Chrono_vehicle, one thread, the same Eigen and target flags in the libraries and generator, and no fast math. The generator reads the compiler and Eigen path from the CMake cache. Pass `GEN_ARCH_FLAGS` if the library needs explicit architecture flags.

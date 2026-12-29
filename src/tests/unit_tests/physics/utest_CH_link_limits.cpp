@@ -14,9 +14,12 @@
 #include <sstream>
 
 #include "gtest/gtest.h"
+#include "chrono/core/ChRotation.h"
+#include "chrono/functions/ChFunctionConst.h"
 #include "chrono/input_output/ChOutputASCII.h"
 #include "chrono/physics/ChLinkDistance.h"
 #include "chrono/physics/ChLinkLockClearance.h"
+#include "chrono/physics/ChLinkLockLinActuator.h"
 #include "chrono/physics/ChLinkLockPulley.h"
 #include "chrono/physics/ChSystemNSC.h"
 #include "chrono/serialization/ChArchiveJSON.h"
@@ -46,6 +49,34 @@ struct Pair {
         sys.Update();
     }
 };
+
+TEST(LinearActuator, InitialDirectionAndStroke) {
+    const auto tilt = QuatFromAngleZ(0.6) * QuatFromAngleY(-0.05) * QuatFromAngleX(0.05);
+    for (const auto& rot : {QUNIT, tilt, QuatFromAngleZ(-CH_PI_2)}) {
+        const auto y = rot.GetAxisY();
+        const auto x = rot.GetAxisX();
+        for (const auto& axis : {y, -y, (y + 1e-14 * x).GetNormalized(), x}) {
+            Pair pair;
+            const ChVector3d p(0.7, -0.4, 0.3);
+            const ChVector3d q = p - 2 * axis;
+            auto link = chrono_types::make_shared<ChLinkLockLinActuator>();
+            link->Initialize(pair.pin, pair.base, false, ChFramed(p, rot), ChFramed(q, rot));
+            link->SetDistanceOffset(2);
+            pair.sys.AddLink(link);
+            for (double stroke : {0., 0.125}) {
+                link->SetActuatorFunction(chrono_types::make_shared<ChFunctionConst>(stroke));
+                pair.sys.Update();
+                const auto& marker = link->GetMarker2()->GetAbsCoordsys();
+                EXPECT_NEAR((marker.pos - q).Length(), 0, 1e-12);
+                const ChMatrix33<> m(marker.rot);
+                EXPECT_NEAR((m.GetAxisX() - axis).Length(), 0, 1e-12);
+                EXPECT_NEAR((m.transpose() * m - ChMatrix33<>::Identity()).norm(), 0, 1e-12);
+                EXPECT_NEAR(m.determinant(), 1, 1e-12);
+                EXPECT_NEAR(link->GetConstraintViolation()(0), -stroke, 1e-12);
+            }
+        }
+    }
+}
 
 TEST(LinkLimits, DistanceCopiesPreserveTheSignedGapBeforeUpdate) {
     using Mode = ChLinkDistance::Mode;
