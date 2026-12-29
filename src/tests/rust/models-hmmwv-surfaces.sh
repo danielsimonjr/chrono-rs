@@ -17,6 +17,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/models-hmmwv-surfaces.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cat > "$tmp/main.cpp" <<'CPP'
 #include <cstdio>
+#include <cstdlib>
 #include "chrono/fea/ChContactSurfaceMesh.h"
 #include "chrono/fea/ChContactSurfaceNodeCloud.h"
 #include "chrono_vehicle/wheeled_vehicle/tire/ChFEATire.h"
@@ -55,14 +56,17 @@ void run(int kind, int surface, bool reduced) {
         std::fprintf(stderr, "kind %d surface %d wheel %d requested %d actual %d collidesWithRequested %d\n",
                      kind, surface, i, tire->m_collision_family, collision->GetFamily(),
                      collision->CollidesWith(tire->m_collision_family));
+        if (collision->GetFamily() != tire->m_collision_family || !collision->CollidesWith(tire->m_collision_family))
+            std::exit(EXIT_FAILURE);
     }
 }
 int main(int, char** argv) {
     SetVehicleDataPath(std::string(argv[1]) + "/data/vehicle/");
-    run<hmmwv::HMMWV_Full>(1, -1, false);
     for (int kind = 0; kind < 3; ++kind) {
-        run<hmmwv::HMMWV_Full>(kind, 0, false);
-        run<hmmwv::HMMWV_Reduced>(kind, 1, true);
+        for (int surface : {-1, 0, 1}) {
+            run<hmmwv::HMMWV_Full>(kind, surface, false);
+            run<hmmwv::HMMWV_Reduced>(kind, surface, true);
+        }
     }
 }
 CPP
@@ -75,3 +79,4 @@ done
     -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$tmp/main.cpp" "${sources[@]}" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/run"
 OMP_NUM_THREADS=1 "$tmp/run" "$root" | grep -E '^[01],' > "$out/models-hmmwv-surfaces.csv"
+test "$(wc -l < "$out/models-hmmwv-surfaces.csv")" = 72
