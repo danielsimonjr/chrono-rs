@@ -52,9 +52,9 @@ for i in 1 2 3 4 5; do
     } > "$i/model.yaml"
     cases+=("$PWD/$i/scene.yaml")
 done
-# Cases 5-9 (PSOR) and 10-14 (BB) use NSC. Exercise each child,
+# Cases 5-9 (PSOR), 10-14 (BB) and 15-19 (APGD) use NSC. Exercise each child,
 # both contacts, then slide on the centered box with steel or rubber.
-for solver in PSOR Barzilai_Borwein; do
+for solver in PSOR Barzilai_Borwein APGD; do
     for i in 1 2 3 4 5; do
         d="${solver}-$i"
         mkdir "$d"
@@ -81,14 +81,14 @@ done
 ./reference "$out/mbs-yaml-compound.csv" "${cases[@]}"
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 }
          $2 == 1 && $3 != ($1 < 5 ? ($1 >= 3 ? 3 : 1) : ($1 % 5 == 2 ? 2 : 1)) { exit 1 }
-         END { if (NR != 1515) exit 1 }' "$out/mbs-yaml-compound.csv"
+         END { if (NR != 2020) exit 1 }' "$out/mbs-yaml-compound.csv"
 
 # Same columns for OBJ contacts. Load a triangle mesh, a convex hull,
 # a transformed mesh with a swept radius and a file with two hull groups.
 cases=()
 for method in SMC NSC; do
-    for solver in Barzilai_Borwein PSOR; do
-        if [[ $method == SMC && $solver == PSOR ]]; then continue; fi
+    for solver in Barzilai_Borwein PSOR APGD; do
+        if [[ $method == SMC && $solver != Barzilai_Borwein ]]; then continue; fi
         for i in 0 1 2 3; do
             d="obj-$method-$solver-$i"
             mkdir -p "$d/shapes"
@@ -113,4 +113,4 @@ for method in SMC NSC; do
 done
 ./reference "$out/mbs-yaml-obj.csv" "${cases[@]}"
 awk -F, 'NF != 17 || /nan|inf/ || ($2 == 1 && $3 < 1) { exit 1 }
-         END { if (NR != 1212) exit 1 }' "$out/mbs-yaml-obj.csv"
+         END { if (NR != 1616) exit 1 }' "$out/mbs-yaml-obj.csv"

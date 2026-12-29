@@ -12,13 +12,14 @@ const block = await read("mbs-build-compound-model.yaml");
 const [head, ...probes] = (await read("mbs-yaml-compound-probes.yaml")).split("# probe\n");
 assert.equal(probes.length, 3);
 const rows = (await read("mbs-yaml-compound.csv")).trim().split("\n");
-assert.equal(rows.length, 1515);
+assert.equal(rows.length, 2020);
 const nscBlock = block.split("          - type: cylinder")[0];
 const nscSolver = solver.replace("SMC", "NSC");
 const load = (model, settings) => parseMbsYaml(source, scene, { "model.yaml": model, "solver.yaml": settings });
 await assert.rejects(load(block, nscSolver), /NSC contact does not support cylinders/);
-for (const name of ["SPARSE_LU", "APGD"])
-    await assert.rejects(load(nscBlock, nscSolver.replace("Barzilai_Borwein", name)), new RegExp(name));
+const apgd = nscSolver.replace("Barzilai_Borwein", "APGD");
+await assert.rejects(load(block, apgd), /NSC contact does not support cylinders/);
+await assert.rejects(load(nscBlock, nscSolver.replace("Barzilai_Borwein", "SPARSE_LU")), /SPARSE_LU/);
 await assert.rejects(load(nscBlock, nscSolver.replace("Euler_implicit_linearized", "HHT")), /HHT/);
 
 function nscBound(probe, step, column) {
@@ -29,7 +30,7 @@ function nscBound(probe, step, column) {
 }
 
 let index = 0;
-for (let i = 0; i < 15; ++i) {
+for (let i = 0; i < 20; ++i) {
     const nsc = i >= 5, probe = i % 5;
     let body = nsc ? nscBlock : block;
     if (nsc && probe >= 3) body = body.replace("mass: 2", "initial_linear_velocity: [2, 0, 0]\n      mass: 2");
@@ -38,7 +39,8 @@ for (let i = 0; i < 15; ++i) {
         ? body + head.replace("friction: 0.5", "friction: 0.9") +
             (probe === 1 ? probes[1] : probe === 2 ? probes[0] + probes[1] : probes[0])
         : body + head + (i >= 3 ? probes.join("") : probes[i]);
-    const settings = nsc ? (i < 10 ? nscSolver.replace("Barzilai_Borwein", "PSOR") : nscSolver) : solver;
+    const settings = !nsc ? solver : i < 10 ? nscSolver.replace("Barzilai_Borwein", "PSOR")
+        : i < 15 ? nscSolver : apgd;
     const sim = await load(model, settings);
     assert.deepEqual(sim.bodies.map(b => b.name), ["block", "probe"]);
     for (let step = 0; step <= 100; ++step) {
