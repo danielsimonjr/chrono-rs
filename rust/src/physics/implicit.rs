@@ -204,8 +204,7 @@ pub const MAX_STEP_SOLVES: usize = 100_000;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scope {
     Rods,
-    Yaml,
-    CompiledYaml,
+    Yaml { compiled: bool, warm_start: bool },
 }
 
 /// ChIntegrableIIorder of the rigid world: the bodies with quaternion positions, the rods as bilateral constraints
@@ -321,7 +320,7 @@ impl Integrable for RigidWorld<'_> {
                 self.error.set(Some(e));
                 LinearError::InvalidInput
             })?;
-            if self.scope == Scope::CompiledYaml {
+            if matches!(self.scope, Scope::Yaml { compiled: true, .. }) {
                 self.mask = rows.clone();
             }
             if sweep {
@@ -337,9 +336,21 @@ impl Integrable for RigidWorld<'_> {
                     .zip(system.constraints)
                     .map(|(row, &bias)| Constraint::bilateral(row.jacobian, bias))
                     .collect();
-                let result = self
-                    .system
-                    .chrono_psor_settings()
+                let mut solver = self.system.chrono_psor_settings();
+                if matches!(
+                    self.scope,
+                    Scope::Yaml {
+                        warm_start: true,
+                        ..
+                    }
+                ) {
+                    // ChSystem::StateSolveCorrection loads the stepper's Dl into the descriptor.
+                    solver.warm_start = true;
+                    for (row, &guess) in constraints.iter_mut().zip(l.iter()) {
+                        row.lambda = guess;
+                    }
+                }
+                let result = solver
                     .solve(&inv, &free, &mut constraints)
                     .map_err(|_| LinearError::NumericalBreakdown)?;
                 dv.copy_from_slice(&result.velocity);
@@ -466,13 +477,17 @@ impl System {
     }
 
     /// The YAML parser checks the supported bilateral links and non-stiff motors before publishing the model.
-    pub(crate) fn advance_yaml_implicit(&mut self, dt: f64, compiled: bool) -> Result<(), Error> {
+    pub(crate) fn advance_yaml_implicit(
+        &mut self,
+        dt: f64,
+        compiled: bool,
+        warm_start: bool,
+    ) -> Result<(), Error> {
         self.advance_implicit_in(
             dt,
-            if compiled {
-                Scope::CompiledYaml
-            } else {
-                Scope::Yaml
+            Scope::Yaml {
+                compiled,
+                warm_start,
             },
         )
     }

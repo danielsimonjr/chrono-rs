@@ -500,11 +500,13 @@ impl Builder<'_> {
             .set_implicit_stepper(stepper.kind, controls)
             .map_err(invalid)?;
         let solver = &self.d.sim.solver;
-        if !matches!(solver.kind, SolverType::SparseLu | SolverType::Psor) || solver.warm_start {
+        if !matches!(solver.kind, SolverType::SparseLu | SolverType::Psor)
+            || (solver.warm_start && (solver.kind != SolverType::Psor || kind == Type::Hht))
+        {
             return refuse(
                 Part::Integrator,
                 kind.name(),
-                "implicit corrections require SPARSE_LU or cold-start PSOR",
+                "implicit corrections require SPARSE_LU or PSOR (warm starts only for Euler)",
             );
         }
         Ok(())
@@ -1726,10 +1728,12 @@ impl Model {
 
     /// `ChSystem::DoStepDynamics` of `system` with the solver of the solver file.
     pub(crate) fn solve(&self, system: &mut System, dt: f64) -> Option<()> {
-        if system.implicit_stepper().is_some() {
-            return system.advance_yaml_implicit(dt, self.compiled_quirks).ok();
-        }
         let solver = &self.description.sim.solver;
+        if system.implicit_stepper().is_some() {
+            return system
+                .advance_yaml_implicit(dt, self.compiled_quirks, solver.warm_start)
+                .ok();
+        }
         system
             .step_yaml(dt, solver.enable_diagonal_preconditioner, solver.warm_start)
             .ok()

@@ -29,7 +29,7 @@ int main(int, char** argv) {
         else
             (name.empty() ? head : texts[name]) += line + "\n";
     }
-    const std::vector<std::string> solvers = {"SPARSE_LU", "PSOR"};
+    const std::vector<std::string> solvers = {"SPARSE_LU", "PSOR", "PSOR", "PSOR"};
     const std::vector<std::string> methods = {"EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT",
                                                "EULER_IMPLICIT_PROJECTED", "HHT", "HHT", "EULER_IMPLICIT"};
     const std::vector<std::string> cases = {"joint_lock", "motor_rotation_force_constant", "motor_rotation_force_sine", "motor_linear_force_sine"};
@@ -37,6 +37,10 @@ int main(int, char** argv) {
     for (size_t m = 0; m < methods.size(); ++m)
     for (size_t c = 0; c < cases.size(); ++c)
     for (int r = 0; r < 2; ++r) {
+        // #582: 15 warm PSOR sweeps converge for both Euler variants.
+        // Five warm sweeps exhaust the Newton budget for implicit Euler.
+        if ((s == 2 && m != 1 && m != 2) || (s == 3 && m != 1))
+            continue;
         ChParserMbsYAML parser;
         parser.LoadSimData(YAML::Load("simulation:\n  end_time: 1\n  gravity: [0.5, -1, -9.81]\n"));
         std::string toggle = m == 4 ? "true" : "false";
@@ -45,7 +49,8 @@ int main(int, char** argv) {
             "\n  time_step: " + (r ? "5e-4" : "1e-3") + "\n  max_iterations: " + (m == 5 ? "1" : "16") +
             "\n  rel_tolerance: 1e-6\n  abs_tolerance_states: 1e-9\n  abs_tolerance_multipliers: 1e-7\n"
             "  use_stepsize_control: " + toggle + "\n  use_modified_newton: " + toggle +
-            "\nsolver:\n  type: " + solvers[s] + "\n  max_iterations: 100\n"));
+            "\nsolver:\n  type: " + solvers[s] + "\n  max_iterations: " +
+            (s == 3 ? "5" : s == 2 ? "15" : "100") + (s >= 2 ? "\n  warm_start: true\n" : "\n")));
         parser.LoadModelData(YAML::Load(head + texts.at(cases[c])));
         auto sys = parser.CreateSystem();
         parser.Populate(*sys);

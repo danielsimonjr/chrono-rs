@@ -24,7 +24,7 @@ integrator:
   use_modified_newton: ${m === 4}
 solver:
   type: ${s ? "PSOR" : "SPARSE_LU"}
-  max_iterations: 100
+  max_iterations: ${[100, 100, 15, 5][s]}${s >= 2 ? "\n  warm_start: true" : ""}
 `;
 function load(solver, name, compiledQuirks = true) {
     const model = head + parts.find(p => p.startsWith(`${name}\n`)).slice(name.length + 1);
@@ -53,8 +53,9 @@ await replay(rows, false);
 await replay((await read("mbs-yaml-integrators-archive.csv")).trim().split("\n").map(line => line.split(",").map(Number)), true);
 async function replay(rows, legacy) {
     let index = 0, failures = 0;
-    for (const s of [0, 1]) for (const [m, method] of methods.entries())
+    for (const s of legacy ? [0, 1] : [0, 1, 2, 3]) for (const [m, method] of methods.entries())
         for (const [c, name] of (legacy ? cases.slice(0, 2) : cases).entries()) for (const r of [0, 1]) {
+            if ((s === 2 && m !== 1 && m !== 2) || (s === 3 && m !== 1)) continue;
             const sim = await load(settings(s, m, r), name);
             if (legacy) sim.setLegacyPsorMassFactor(true);
             checkMethod(sim, m);
@@ -63,7 +64,7 @@ async function replay(rows, legacy) {
                 assert.equal(row.length, 48);
                 assert.deepEqual(row.slice(0, 4), [s, m, c, r]);
                 if (row[4] < 0) {
-                    assert.ok(m === 5 || (legacy && s === 1 && (m === 3 || m === 4)));
+                    assert.ok(s === 3 || m === 5 || (legacy && s === 1 && (m === 3 || m === 4)));
                     assert.equal(row[4], m === 4 ? -1 : -2);
                     const state = sim.state(), constraints = sim.constraintState();
                     assert.throws(() => sim.step(), new RegExp(method));
@@ -91,7 +92,7 @@ async function replay(rows, legacy) {
                 reactions.forEach((x, i) => check(3, x, 42 + i));
             }
         }
-    assert.deepEqual([index, failures], legacy ? [208, 16] : [496, 16]);
+    assert.deepEqual([index, failures], legacy ? [208, 16] : [600, 24]);
     assert.equal(rows.length, index);
 }
 
@@ -103,6 +104,7 @@ for (const m of [1, 2, 3, 4]) {
     assert.ok(Math.abs(linear - expected) > 1e-9);
     assert.ok(Math.abs(await firstY(settings(0, m, 0)) - expected) < bounds[0]);
 }
+assert.ok(Number.isFinite(await firstY(settings(3, 1, 0).replace("warm_start: true", "warm_start: false"))));
 const psor = settings(1, 2, 0);
 assert.ok(Math.abs(await firstY(psor) - await firstY(psor.replace("iterations: 100", "iterations: 1"))) > 1e-9);
 for (const name of cases) {
@@ -113,8 +115,9 @@ for (const name of cases) {
 for (const m of [1, 3]) for (const [from, to] of [
     ["1e-3", "0"], ["states: 1e-9", "states: 0"], ["multipliers: 1e-7", "multipliers: -1"],
     ["rel_tolerance: 1e-6", "rel_tolerance: -1"], ["iterations: 16", "iterations: 0"],
-    ["iterations: 16", "iterations: 100001"], ["PSOR", "APGD"], ["PSOR", "PSOR\n  warm_start: true"],
+    ["iterations: 16", "iterations: 100001"], ["PSOR", "APGD"], ["PSOR", "APGD\n  warm_start: true"],
 ]) await assert.rejects(load(settings(1, m, 0).replace(from, to), cases[0], false), new RegExp(methods[m]));
+await assert.rejects(load(settings(2, 3, 0), cases[0], false), /HHT/);
 for (const name of ["bushing_lock", "motor_rotation_speed_revolute", "motor_rotation_force_polynomial"])
     await assert.rejects(load(settings(0, 3, 0), name, false), /HHT/);
 console.log("MBS YAML integrators, pose, velocity, gap, multiplier errors", worst);
