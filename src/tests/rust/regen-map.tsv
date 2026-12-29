@@ -1276,6 +1276,7 @@ track-rig-double-two.csv	track-rig-double-two		cpp.csv
 track-rig-marder.csv	track-rig-marder		cpp.csv
 track-rig-band.csv	track-rig-band		cpp.csv
 track-band-sprocket.csv	track-band-sprocket		cpp.csv
+track-band-sprocket-legacy.csv	track-band-sprocket	--legacy	cpp.csv
 track-visual.csv	track-visual		cpp.csv
 track-rig-moving.csv	track-rig-moving		cpp.csv
 track-rig-rollers.csv	track-rig-rollers		cpp.csv
