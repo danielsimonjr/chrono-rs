@@ -2016,6 +2016,16 @@ uses a rotor mounted at 0.7 rad and a restart after 9.6 rad of forward travel.
 Drive checkpoint tag 29 preserves the initial orientation and measured angle.
 Legacy tag 0 has no stored mounting offset or turn history.
 
+For angular steering and `addAngleSetpointMotor`, the motor output counts
+turns from the mounting pose of B relative to A. The steering query still
+returns the principal angle. The output torque uses the updated frame
+projection, while `drive_reaction` retains the solved effort on B. The
+[setpoint frames](tests/system-output-setpoint.csv) put the moving body
+first, so the replay reverses the sign for comparison with C++.
+Drive checkpoint tag 31 stores the measured angle and projection factor
+ahead of the steering record. Older records start without turn history
+and use a factor of one until the next step.
+
 For `Drive::linear` and `addLinearMotor`, the displacement uses both
 mounting points. The [linear reference](tests/system-output-linear.csv)
 starts with coincident anchors 1.5 m from the base. Drive checkpoint tag

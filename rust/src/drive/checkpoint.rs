@@ -140,12 +140,20 @@ impl Drive {
                 Some(())
             }
             Kind::AngularSteering {
+                measured,
+                output_scale,
                 neutral,
                 travel,
                 input,
                 setpoint,
                 updated,
             } => {
+                // Tag 31 prefixes the existing steering record with the output history.
+                if measured != 0. || output_scale != 1. {
+                    w.u8(31)?;
+                    w.f64(measured)?;
+                    w.f64(output_scale)?;
+                }
                 // A constant function has tag 12, and tag 28 with the residual of the last Update, whose input it adds. A motor without history and without the residual of the last Update
                 // keeps the original tag 7. Tags 19 and 20 (with the residual of the last Update) store the held angle,
                 // the rate, the clock, the time of the last command and the value of the last Update, in radians; tags 11
@@ -382,7 +390,16 @@ impl Drive {
                     updated,
                 }
             }
-            tag @ (7 | 11 | 12 | 13 | 19 | 20 | 28) if speed == 0. && limit.is_none() => {
+            tag @ (7 | 11 | 12 | 13 | 19 | 20 | 28 | 31) if speed == 0. && limit.is_none() => {
+                let (measured, output_scale, tag) = if tag == 31 {
+                    let (angle, scale, inner) = (r.f64()?, r.f64()?, r.u8()?);
+                    if !matches!(inner, 7 | 12 | 19 | 20 | 28) {
+                        return None;
+                    }
+                    (angle, scale, inner)
+                } else {
+                    (0., 1., tag)
+                };
                 let neutral = r.quat()?;
                 let travel = r.f64()?;
                 let input = r.f64()?;
@@ -447,6 +464,8 @@ impl Drive {
                     return None;
                 }
                 Kind::AngularSteering {
+                    measured,
+                    output_scale,
                     neutral,
                     travel,
                     input,
@@ -933,6 +952,8 @@ mod tests {
         assert_eq!(state.target, -0.35);
         assert!((state.displacement + 0.2).abs() < 1e-12);
         let kind = |neutral, travel, input| Kind::AngularSteering {
+            measured: 0.,
+            output_scale: 1.,
             neutral,
             travel,
             input,
@@ -1012,6 +1033,40 @@ mod tests {
             },
         ] {
             assert_eq!(restore(invalid, &bodies), None);
+        }
+    }
+
+    #[test]
+    fn angle_output_history_is_only_valid_on_steering_records() {
+        let bodies = [
+            Body::new(1., Vec3::ZERO).unwrap(),
+            Body::new(1., Vec3::X).unwrap(),
+        ];
+        for inner in [7, 12, 0, 11, 29, 30, 31] {
+            let mut w = Writer::new(*b"TEST");
+            w.usize(0).unwrap();
+            w.usize(1).unwrap();
+            w.vec3(Vec3::Z).unwrap();
+            w.f64(0.).unwrap();
+            w.bool(false).unwrap();
+            w.u8(31).unwrap();
+            w.f64(4.).unwrap();
+            w.f64(0.75).unwrap();
+            w.u8(inner).unwrap();
+            w.quat(Quat::IDENTITY).unwrap();
+            w.f64(1.).unwrap();
+            w.f64(0.).unwrap();
+            let bytes = w.finish();
+            let mut r = Reader::new(&bytes, *b"TEST").unwrap();
+            let drive = Drive::read(&mut r, &bodies);
+            if matches!(inner, 7 | 12) {
+                let drive = drive.unwrap();
+                assert!(r.done());
+                assert_eq!(drive.output_load(4.), 3.);
+                assert_eq!(restore(drive, &bodies), Some(drive));
+            } else {
+                assert!(drive.is_none(), "unexpected steering tag {inner}");
+            }
         }
     }
 
@@ -1121,6 +1176,8 @@ mod tests {
         ] {
             let invalid = Drive {
                 kind: Kind::AngularSteering {
+                    measured: 0.,
+                    output_scale: 1.,
                     neutral,
                     travel,
                     input,
