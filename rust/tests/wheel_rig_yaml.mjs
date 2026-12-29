@@ -136,8 +136,27 @@ for (const [k, code, message] of [[5, 1, /Unregistered custom wheel assembly/], 
         assert.throws(() => p.writeOutput(frame, time), RangeError);
     assert.throws(() => p.registerWheelAssembly("a", {}), RangeError);
     assert.deepEqual(p.state(), before);
-    const granular = await open(7, { "vehicle/hmmwv/tire/HMMWV_TMeasyTire.json": files["vehicle/hmmwv/tire/HMMWV_RigidMeshTire_Coarse.json"] });
-    assert.throws(() => granular.createRig(), /granular terrain is not supported/);
+    const granular = (length, width, depth, radius, solver = files["solver_smc.yaml"]) => open(7, {
+        "solver_smc.yaml": solver,
+        "rig_wheel.yaml": files["rig_mesh.yaml"],
+        "terrain_granular.yaml": `chrono-version: 11.0
+type: GRANULAR
+patch:
+  length: ${length}
+  width: ${width}
+  depth: ${depth}
+granular:
+  radius: ${radius}
+`,
+    });
+    const large = await granular(3, 1, 0.24, 0.02);
+    assert.throws(() => large.createRig(), /4096 particles/);
+    for (const solver of [files["solver_smc.yaml"], files["solver_nsc.yaml"].replace("SPARSE_QR", "PSOR")]) {
+        const small = await granular(1.6, 0.35, 0.1, 0.05, solver);
+        small.createRig();
+        small.advance(1e-4);
+        assert.equal(small.state().time, 1e-4);
+    }
     const custom = await open(3);
     for (const bad of [() => null, () => ({ wheel }), () => ({ wheel, tire: wheel }), () => ({ wheel, tire, suspension: "{" })]) {
         custom.registerWheelAssembly("json_files", bad);

@@ -147,6 +147,17 @@ pub struct GranularTerrain {
     patch: Option<Patch>,
 }
 
+impl std::fmt::Debug for GranularTerrain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GranularTerrain")
+            .field("ground", &self.ground)
+            .field("material", &self.material)
+            .field("patch", &self.patch)
+            .field("moving", &self.moving)
+            .finish_non_exhaustive()
+    }
+}
+
 // Points of a layer that fit the particle limit: the background grid of the
 // sampler has a cell diagonal equal to the separation.
 fn layer_fits(length: f64, width: f64, separation: f64) -> bool {
