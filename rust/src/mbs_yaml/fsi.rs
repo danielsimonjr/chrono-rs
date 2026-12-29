@@ -436,7 +436,7 @@ impl FsiDescription {
     /// is an FSI body (`FindBodiesByName`) with its spheres, boxes, cylinders, closed OBJ meshes and
     /// the embedded check, and the coupling of [`crate::sph::problem::Problem::build_fsi`] with
     /// the fluid step of the SPH file. A single ANCF cable supports STAR with its center,
-    /// no embedded check and no node directions. Refused: a TDPF fluid, other FSI meshes,
+    /// optional embedded checks and no node directions. Refused: a TDPF fluid, other FSI meshes,
     /// and hull shapes of an FSI body. The untransformed mesh origin must lie inside the solid. Set external commands on the returned [`SphFsi`].
     /// Prescribed motors follow their functions at the beginning of every multibody substep.
     pub fn sph_system(&self) -> Result<SphFsi, BuildError> {
@@ -456,15 +456,14 @@ impl FsiDescription {
             [mesh]
                 if mesh.bce_pattern_1d == "STAR"
                     && !mesh.remove_center
-                    && !mesh.check_embedded
                     && self.node_directions == NodeDirections::None =>
             {
-                Some(&mesh.name)
+                Some(mesh)
             }
             _ => {
                 return fluid_refusal(
                     f,
-                    "FSI meshes require one STAR cable with center, no embedded check and NONE node directions",
+                    "FSI meshes require one STAR cable with center and NONE node directions",
                 );
             }
         };
@@ -592,17 +591,37 @@ impl FsiDescription {
                 names.push((name.clone(), id));
             }
         }
+        let binding = if let Some(mesh) = cable {
+            use crate::fsi::{FsiMesh1D, FsiSystem};
+            use crate::sph::problem::FeaSurface;
+
+            let [(name, id)] = model.meshes.as_slice() else {
+                return fluid_refusal(&mesh.name, "FSI meshes require one ANCF cable");
+            };
+            let Some(surface) =
+                FsiSystem::cable_surface(&system, *id).filter(|_| name == &mesh.name)
+            else {
+                return fluid_refusal(&mesh.name, "FSI meshes require a matching ANCF cable");
+            };
+            if mesh.check_embedded {
+                problem.checked_cable = Some(Box::new(FeaSurface::from_segments(
+                    &FsiMesh1D::segments(&surface),
+                    crate::bce::CablePattern::Star,
+                    false,
+                )));
+            }
+            Some((name, *id, surface))
+        } else {
+            None
+        };
         let mut s = problem
             .build_fsi(&mut system, &rigid, &props, config, d.time_step)
             .map_err(problem_error)?;
-        if let Some(name) = cable {
-            let [(model_name, id)] = model.meshes.as_slice() else {
-                return fluid_refusal(name, "FSI meshes require one ANCF cable");
-            };
-            if name != model_name || s.fsi.bind_cable(&mut system, *id).is_none() {
+        if let Some((name, id, surface)) = binding {
+            if s.fsi.bind_cable(&mut system, id, &surface).is_none() {
                 return fluid_refusal(
                     name,
-                    "FSI meshes require a matching ANCF cable within the SPH marker limits",
+                    "FSI meshes require an ANCF cable within the SPH marker limits",
                 );
             }
         }

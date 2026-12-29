@@ -379,10 +379,10 @@ struct Cable {
 }
 
 impl FsiSystem {
-    pub(crate) fn bind_cable(&mut self, system: &mut System, id: usize) -> Option<()> {
+    pub(crate) fn cable_surface(system: &System, id: usize) -> Option<ContactSurface> {
         use crate::fea::contact::{surface::BeamElement, ContactNode, NodeKind};
-        let mesh = system.mesh_mut(id)?;
-        if mesh.node_count() != mesh.element_count() + 1 || !self.nodes.is_empty() {
+        let mesh = system.mesh(id)?;
+        if mesh.node_count() != mesh.element_count() + 1 {
             return None;
         }
         // Model::meshes builds ANCF_CABLE as a chain in start-to-end order.
@@ -397,17 +397,28 @@ impl FsiSystem {
         let beams: Vec<_> = (0..mesh.element_count())
             .map(|i| BeamElement::Cable([i, i + 1]))
             .collect();
-        let surface = FeaMesh {
+        FeaMesh {
             nodes: &nodes,
             beams: &beams,
             surfaces: &[],
             boundary: &[],
         }
-        .segment_surface()?;
-        let slots = mesh.add_accumulators().ok()?.into();
+        .segment_surface()
+    }
+
+    pub(crate) fn bind_cable(
+        &mut self,
+        system: &mut System,
+        id: usize,
+        surface: &ContactSurface,
+    ) -> Option<()> {
+        if !self.nodes.is_empty() {
+            return None;
+        }
+        let slots = system.mesh_mut(id)?.add_accumulators().ok()?.into();
         self.fluid
             .set_bce_pattern_1d(crate::bce::CablePattern::Star, false);
-        self.add_fea_mesh_1d(system, &surface).ok()??;
+        self.add_fea_mesh_1d(system, surface).ok()??;
         self.yaml_cable = Some(Cable { mesh: id, slots });
         Some(())
     }

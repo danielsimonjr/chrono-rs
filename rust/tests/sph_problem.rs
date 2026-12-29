@@ -869,6 +869,7 @@ fn fsi_wrappers_build_their_coupled_systems() {
         ("fsi_wave_tank.yaml", 9_828),
         ("fsi_flexible_cable_cfd.yaml", 52_081),
         ("fsi_flexible_cable_crm.yaml", 344_511),
+        ("fsi_flexible_cable_shaking_tank.yaml", 46_494),
     ] {
         let (_, result) = outcomes.iter().find(|(name, _)| name == file).unwrap();
         assert_eq!(result, &Ok(count), "{file}");

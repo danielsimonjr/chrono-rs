@@ -7,7 +7,7 @@
 # torque, then external force and torque for the controller replay), step, time,
 # ball Z and Z speed, quaternion Z, angular speed Z and
 # vertical SPH force on the ball. All quantities are in SI units.
-# Cable fields: step, node index, solid marker count, position, velocity, fluid force (XYZ in SI).
+# Cable fields: embedded check, step, node index, solid and fluid counts, position, velocity, fluid force (XYZ in SI).
 # Mesh fixture fields are group (0 fluid, 1 solid), X, Y and Z after pruning.
 set -euo pipefail
 build=$(realpath "${1:?Provide the shared Chrono build directory}")
@@ -30,9 +30,10 @@ cat > "$tmp/main.cpp" <<'CPP'
 
 int main(int argc, char** argv) {
     std::cout.setstate(std::ios_base::failbit);
-    if (std::string(argv[1]) == "cable") {
+    if (std::string(argv[1]) == "cable" || std::string(argv[1]) == "checked") {
         using namespace chrono::fsi::sph;
-        chrono::parsers::ChParserFsiYAML parser("./cable.yaml");
+        bool check = std::string(argv[1]) == "checked";
+        chrono::parsers::ChParserFsiYAML parser(check ? "./cable_checked.yaml" : "./cable.yaml");
         parser.CreateFsiSystem();
         auto sph = std::dynamic_pointer_cast<ChFsiFluidSystemSPH>(parser.GetFluidSystem());
         auto fsi = parser.GetFsiSystem();
@@ -41,10 +42,11 @@ int main(int argc, char** argv) {
             if (step)
                 fsi->DoStepDynamics(parser.GetTimestep());
             auto count = sph->GetPositions(MarkerGroup::SOLID).size();
+            auto fluid = sph->GetPositions(MarkerGroup::FLUID).size();
             for (int j = 0; j < 3; ++j) {
                 auto node = mesh->ind2ptr_map.at(j);
                 auto p = node->GetPos(), v = node->GetPosDt(), f = node->GetAccumulatedForce(mesh->fsi_accumulators[j]);
-                std::printf("%d,%d,%zu,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n", step, j, count,
+                std::printf("%d,%d,%d,%zu,%zu,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n", check, step, j, count, fluid,
                             p.x(), p.y(), p.z(), v.x(), v.y(), v.z(), f.x(), f.y(), f.z());
             }
         }
@@ -137,5 +139,7 @@ awk -F, 'NF != 8 || /nan|inf/ {exit 1} END {if (NR != 40) exit 1}' "$out/parser-
 
 OMP_NUM_THREADS=1 ./actual mesh > "$out/parser-fsi-mesh.csv"
 awk -F, 'NF != 4 || /nan|inf/ {exit 1} END {if (NR != 725) exit 1}' "$out/parser-fsi-mesh.csv"
+sed 's/check_embedded: false/check_embedded: true/' cable.yaml > cable_checked.yaml
 OMP_NUM_THREADS=1 ./actual cable > "$out/parser-fsi-cable.csv"
-awk -F, 'NF != 12 || /nan|inf/ {exit 1} END {if (NR != 18) exit 1}' "$out/parser-fsi-cable.csv"
+OMP_NUM_THREADS=1 ./actual checked >> "$out/parser-fsi-cable.csv"
+awk -F, 'NF != 14 || /nan|inf/ {exit 1} END {if (NR != 36) exit 1}' "$out/parser-fsi-cable.csv"

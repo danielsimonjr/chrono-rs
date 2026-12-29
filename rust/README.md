@@ -11495,14 +11495,16 @@ memory while the previous model is retained for rollback. On a constrained runti
 preflight can return `TooLarge`. Run `node --wasm-max-mem-pages=4096 rust/tests/sph_yaml.mjs <wasm> --low-memory`
 from the repository root to check rollback under a 256 MiB cap.
 
-A wrapper can couple one named `ANCF_CABLE` beam to SPH. Use `STAR` with the center included,
-`check_embedded: false` and `node_directions: NONE`. The multibody step advances the nodes under
+A wrapper can couple one named `ANCF_CABLE` beam to SPH. Use `STAR` with the center included
+and `node_directions: NONE`. With `check_embedded: true` (default), SPH particles at the nearest
+grid cells of the cable markers are removed at initialization, after the rigid bodies have removed
+their own embedded particles. Set it to false to keep these particles. The multibody step advances the nodes under
 fluid forces held in separate accumulators. Read position, velocity, acceleration and fluid force
 at the last exchange with `nodes()` on the JS handle or `fsi.nodes()` and `fsi.node_forces()` in Rust
 (world axes, SI, from the beam start to its end). This binding owns the node table, so `set_nodes`
 and `attach_multibody_system` return false. Existing manually registered surfaces keep their API.
-The paired replay uses a two-element cable with the lower end anchored. The full CFD and CRM files
-initialize natively. The full CRM file exceeds the Wasm marker limit.
+The paired replay uses a two-element cable with the lower end anchored, with both settings of
+`check_embedded`. The stock CFD, CRM and shaking tank files initialize natively. The full CRM file exceeds the Wasm marker limit.
 
 The wave_tank replay uses `DIFFUSION` shifting and 0.1 m spacing.
 `node sphere-drop.mjs chrono_rs.wasm` in `rust/web` drops the sphere of sphere_drop, coarsened
