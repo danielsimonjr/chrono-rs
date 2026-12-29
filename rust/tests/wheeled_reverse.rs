@@ -117,6 +117,15 @@ fn run(compiled: bool) -> Vec<Vec<f64>> {
     let mut rows = Vec::new();
     let (mut t, mut phase) = (0., 0);
     for i in 0..=2000 {
+        if chrono_rs::math::ROLLING_PROBE.get().is_some() {
+            chrono_rs::math::REVERSE_STEP.set(i);
+            for body in world.bodies() {
+                chrono_rs::math::sample_reverse("body", body);
+            }
+            for shaft in &train.shafts {
+                chrono_rs::math::sample_reverse("shaft", shaft);
+            }
+        }
         if i % 20 == 0 {
             let x = car.ref_frame(&world).unwrap().frame.position;
             let mut r = vec![i as f64, x.x, x.y, x.z, car.speed(&world).unwrap()];
@@ -303,7 +312,7 @@ fn rolling_controls() {
         return;
     }
     let dir = std::path::PathBuf::from(std::env::var_os("CHRONO_PORTABILITY_DIR").unwrap());
-    for mode in [7, 0, 5, 1, 2, 3, 4, 6] {
+    for mode in [7] {
         ROLLING_PROBE.set(Some(mode));
         let result = std::panic::catch_unwind(reverse_and_forward_match_the_compiled_vehicle);
         ROLLING_PROBE.set(None);

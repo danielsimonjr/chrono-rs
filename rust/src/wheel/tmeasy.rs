@@ -306,6 +306,14 @@ impl TMeasyModel {
             + lateral * my
             + normal * mz
             + (patch.point - state.position).cross(state.force);
+        crate::math::sample_reverse(
+            "slip",
+            (depth, vx, vy, sx, sy, state.omega, scale, fz, old, next),
+        );
+        crate::math::sample_reverse(
+            "moments",
+            (slow, fast, fx, fy, mx, my, mz, state.force, state.moment),
+        );
         (state.force.is_finite() && state.moment.is_finite()).then_some(TMeasyState {
             bristles: next,
             forward,

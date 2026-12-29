@@ -75,7 +75,7 @@ def math_inventory(out):
 def probe(full):
     return (not full and Path("rust/src").is_dir()
             and os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
-            and os.getenv("GITHUB_REF") == "refs/heads/diagnostic/reverse47")
+            and os.getenv("GITHUB_REF") == "refs/heads/diagnostic/reverse48")
 
 
 def run(out, full):
@@ -181,7 +181,7 @@ def main():
     summary, failed = compare(left, right, witnesses)
     if probe(left["full"]):
         for case in ("reverse", "parking"):
-            for mode in range(8):
+            for mode in (7,):
                 a, b = (p.with_name(f"{case}-{mode}.txt") for p in args.paths)
                 if not a.exists() or not b.exists():
                     summary += f"- {case}-{mode} missing trace\n"
@@ -194,7 +194,7 @@ def main():
                     kind = u.split()[0]
                     if u != v and kind not in seen:
                         seen.add(kind)
-                        summary += f"- {case}-{mode} row {i} Linux {u} Windows {v}\n"
+                        summary += f"- {case}-{mode} row {i} Linux {u[:220]} Windows {v[:220]}\n"
     else:
         summary += compare_granular(args.paths)
     print(summary)

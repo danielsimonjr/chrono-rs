@@ -9,6 +9,18 @@ thread_local! {
     pub static ROLLING_LOG: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
+thread_local! {
+    pub static REVERSE_STEP: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
+}
+
+pub fn sample_reverse(label: &str, data: impl std::fmt::Debug) {
+    use std::fmt::Write;
+    let step = REVERSE_STEP.get();
+    if (515..=538).contains(&step) {
+        ROLLING_LOG.with_borrow_mut(|s| writeln!(s, "{label} {step} {data:?}").unwrap());
+    }
+}
+
 pub fn rolling_record(label: &str, x: f64, y: f64, output: f64) -> f64 {
     use std::fmt::Write;
     if ROLLING_PROBE.get().is_some() {

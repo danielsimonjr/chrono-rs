@@ -129,6 +129,18 @@ impl Converter {
                 (-magnitude, lookup(&self.torque_ratio, ratio) * magnitude)
             };
             torques = [a, b, -b - a];
+            crate::math::sample_reverse(
+                "converter",
+                (
+                    pump,
+                    turbine,
+                    stator,
+                    speed_ratio,
+                    ratio,
+                    magnitude,
+                    torques,
+                ),
+            );
             if !torques.iter().all(|v| v.is_finite()) {
                 return None;
             }

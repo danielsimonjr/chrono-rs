@@ -75,6 +75,11 @@ impl Bb {
         friction: &[f64],
         options: BbOptions,
     ) -> Result<(BbContactSolution, Option<BbHistory>), SolveError> {
+        crate::math::sample_reverse("inverse", inverse_mass);
+        crate::math::sample_reverse("free", free_velocity);
+        for row in constraints.iter() {
+            crate::math::sample_reverse("row", row);
+        }
         self.validate_settings(options)?;
         if friction.len() > constraints.len() / 3 {
             return Err(SolveError::InvalidSettings);
@@ -260,6 +265,7 @@ impl Bb {
                 residual = norm;
                 best.copy_from_slice(&lambda);
             }
+            crate::math::sample_reverse("iteration", (iter, step, delta, norm, residual, alpha));
             let relative = finite(residual / initial)?;
             if let Some(h) = &mut history {
                 h.violation[iter] = relative;
@@ -277,6 +283,7 @@ impl Bb {
         for (c, l) in constraints.iter_mut().zip(best) {
             c.lambda = l;
         }
+        crate::math::sample_reverse("velocity", &velocity);
         let relative_residual = residual / initial;
         Ok((
             BbContactSolution {
