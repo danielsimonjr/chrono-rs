@@ -426,8 +426,9 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
 
 // Wrapper overrides and rejections, as in the native test.
 {
+    const cube = await text("parser-fsi-hull.obj");
     const changed = (name, edits) => {
-        const all = { ...scenes };
+        const all = { ...scenes, "cube.obj": cube, "scenes/cube.obj": cube };
         for (const [file, from, to] of edits) {
             assert.ok(all[file].includes(from));
             all[file] = all[file].replace(from, to);
@@ -540,6 +541,13 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     }
     assert.equal(seen, 20);
 
+    // #742. Reject a compound with an unsupported shape in either order.
+    const hull = "        - type: HULL\n          filename: cube.obj\n";
+    const sphereShape = "        - type: SPHERE\n          location: [0, 0, 0.01]\n          radius: 0.1\n";
+    for (const pair of [hull + sphereShape, sphereShape + hull]) {
+        const p = await changed("both.yaml", [["both.yaml", sphereShape, pair]]);
+        assert.throws(() => p.createFsiSystem(), /hull/);
+    }
     const mass = "      mass: 3.5\n";
     const joint = kind => `  joints:\n    - name: guide\n      type: ${kind}\n      body1: ball\n      body2: floor\n` +
         "      location: [0.05, 0, 0.3]\n      axis: [0, 0, 1]\n  bodies:\n";
