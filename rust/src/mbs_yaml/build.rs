@@ -307,10 +307,13 @@ impl BuiltMotor {
                         .unwrap_or(value);
                 }
                 if self.linear {
-                    let command = self.sine_command().unwrap_or(MotorFunction::Ramp {
-                        intercept: value - rate * t,
-                        slope: rate,
-                    });
+                    let command =
+                        self.sine_command()
+                            .filter(|_| implicit)
+                            .unwrap_or(MotorFunction::Ramp {
+                                intercept: value - rate * t,
+                                slope: rate,
+                            });
                     joint?.set_z_position(command)
                 } else {
                     joint?.set_rotation_angle(value, rate)
@@ -1847,14 +1850,6 @@ impl Model {
     /// `ChSystem::DoStepDynamics` of `system` with the solver of the solver file.
     pub(crate) fn solve(&self, system: &mut System, dt: f64) -> Option<Vec<SpeedDrive>> {
         let solver = &self.description.sim.solver;
-        let mut angles = Vec::new();
-        for motor in &self.motors {
-            if motor.kind == MotorKind::RotationAngle {
-                if let Some(command) = motor.sine_command() {
-                    angles.push((motor.joint?, command));
-                }
-            }
-        }
         if system.implicit_stepper().is_some() {
             // The trial starts with the previous body loads in compiled mode.
             // Publish the new commands at the first scatter, once per outer step.
@@ -1884,8 +1879,14 @@ impl Model {
             // The compact modulation handles constants, ramps and sines directly.
             // The remaining prescribed functions live only for this trial solve.
             let mut motor_functions = Vec::new();
+            let mut angles = Vec::new();
             let mut speeds = Vec::new();
             for (id, motor) in self.motors.iter().enumerate() {
+                if motor.kind == MotorKind::RotationAngle {
+                    if let Some(command) = motor.sine_command() {
+                        angles.push((motor.joint?, command));
+                    }
+                }
                 if matches!(
                     motor.kind,
                     MotorKind::LinearSpeed | MotorKind::RotationSpeed
@@ -1923,10 +1924,18 @@ impl Model {
                 solver.kind == SolverType::SparseLu,
             )
             .ok()?;
-        // Linearized Euler advances the underlying speed joint along the
-        // start tangent. The prescribed angle at output is the actual law.
-        let time = system.time();
-        YamlDrives::set_angles(&angles, system, time)?;
+        // Linearized Euler solves at the start with sample_function's
+        // portable sine. Even one ulp can change the BB iterate. Resample
+        // at the accepted time so output sees the sine, not the old tangent.
+        for motor in &self.motors {
+            if matches!(
+                motor.kind,
+                MotorKind::LinearPosition | MotorKind::RotationAngle
+            ) && matches!(motor.function, FunctionSpec::Sine { .. })
+            {
+                motor.drive(system, self.compiled_quirks)?;
+            }
+        }
         Some(Vec::new())
     }
 }

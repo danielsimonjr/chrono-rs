@@ -229,25 +229,6 @@ pub(crate) struct YamlDrives<'a> {
     pub(crate) angles: &'a [(usize, crate::shaft::MotorFunction)],
 }
 
-impl YamlDrives<'_> {
-    /// Prescribed angles use the same constraint rows as speed drives, but no auxiliary state.
-    pub(crate) fn set_angles(
-        angles: &[(usize, crate::shaft::MotorFunction)],
-        system: &mut System,
-        time: f64,
-    ) -> Option<()> {
-        for &(id, command) in angles {
-            let [value, rate] = command.sample(time)?;
-            system
-                .joints
-                .get_mut(id)?
-                .set_rotation_angle(value, rate)
-                .then_some(())?;
-        }
-        Some(())
-    }
-}
-
 /// ChIntegrableIIorder of the rigid world: the bodies with quaternion positions, the rods as bilateral constraints
 /// and the forces of [System::load_residual_f]. The correction matrix `[c_a M, Cqᵀ; Cq, 0]` is factored when the
 /// stepper asks for a set-up and reused otherwise, as a direct solver of ChSystem keeps its factors.
@@ -322,9 +303,17 @@ impl Integrable for RigidWorld<'_> {
         for (id, vector) in self.pending_loads.drain(..) {
             self.system.loads[id].vector = vector;
         }
-        if YamlDrives::set_angles(self.drives.angles, self.system, time).is_none() {
-            self.error.set(Some(Error::ConstraintFailure));
-            return;
+        // A prescribed angle uses the same constraint rows as a speed drive
+        // but samples both the angle and rate without an auxiliary coordinate.
+        for &(id, command) in self.drives.angles {
+            let Some([value, rate]) = command.sample(time) else {
+                self.error.set(Some(Error::ConstraintFailure));
+                return;
+            };
+            if !self.system.joints[id].set_rotation_angle(value, rate) {
+                self.error.set(Some(Error::ConstraintFailure));
+                return;
+            }
         }
         for (id, function) in &self.drives.functions {
             let Some(value) = function.value(time) else {
