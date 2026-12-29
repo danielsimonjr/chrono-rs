@@ -94,7 +94,7 @@ async function replay(rows, legacy) {
     let index = 0, failures = 0, output = 0;
     for (const s of legacy ? [0, 1] : [0, 1, 2, 3, 4]) for (const [m, method] of methods.entries())
         for (const [c, name] of (legacy ? cases.slice(0, 2) : cases).entries()) for (const r of [0, 1]) {
-            if ((s === 4 && m === 0) || (s === 2 && m !== 1 && m !== 2) || (s === 3 && m !== 1)) continue;
+            if ((s === 2 && m !== 1 && m !== 2) || (s === 3 && m !== 1)) continue;
             // #582. Check the explicit refusal in both modes. The C++
             // generator still captures the complete adaptive trajectory.
             if ((s === 0 || s === 4) && m === 4 && name === "motor_rotation_position_controller") {
@@ -208,7 +208,7 @@ async function replay(rows, legacy) {
                 }
             }
         }
-    assert.deepEqual([index, failures], legacy ? [208, 16] : [9932, 465]);
+    assert.deepEqual([index, failures], legacy ? [208, 16] : [10544, 465]);
     assert.equal(rows.length, index);
     if (!legacy) assert.equal(output, wrenches.length);
 }
@@ -290,17 +290,35 @@ for (const m of [1, 3]) for (const [from, to] of [
 await assert.rejects(load(settings(2, 3, 0), cases[0], false), /HHT/);
 await assert.rejects(load(settings(0, 3, 0), "bushing_lock", false), /HHT/);
 {
-    await assert.rejects(load(settings(4, 0, 0), "joint_lock"), /EULER_IMPLICIT_LINEARIZED.*SPARSE_QR/);
+    await assert.rejects(load(settings(4, 0, 0), "bushing_lock"), /EULER_IMPLICIT_LINEARIZED.*bushings/);
+    const collision = await read("mbs-build-compound-model.yaml");
+    await assert.rejects(parseMbsYaml(source, scene, { model: collision, solver: settings(4, 0, 0) }),
+        /SPARSE_QR.*collision geometry/);
     const lock = section("joint_lock");
     const duplicate = lock.replace("  joints:\n", "").replace("name: j", "name: duplicate");
     const model = head + lock + duplicate;
-    await assert.rejects(parseMbsYaml(source, scene, { model, solver: settings(4, 1, 0) }),
-        /SPARSE_QR.*full-rank/);
-    const solve = async s => {
-        const sim = await load(settings(s, 1, 0), "joint_lock");
-        sim.step();
-        return sim.constraintState().reactions;
-    };
-    assert.notDeepEqual(await solve(0), await solve(4));
+    for (const m of [0, 1]) {
+        await assert.rejects(parseMbsYaml(source, scene, { model, solver: settings(4, m, 0) }),
+            /SPARSE_QR.*full-rank/);
+        const solve = async s => {
+            const sim = await load(settings(s, m, 0), "joint_lock");
+            sim.step();
+            return sim.constraintState().reactions;
+        };
+        assert.notDeepEqual(await solve(0), await solve(4));
+    }
+}
+{
+    const model = head + section("joint_lock").replace("body1: arm", "body1: ground");
+    const sim = await parseMbsYaml(source, scene, { model, solver: settings(4, 0, 0) }, { compiledQuirks: true });
+    const [, arm, tip] = sim.step().bodies;
+    assert.ok(Math.hypot(...tip.velocity) <= bounds[1]);
+    assert.ok(Math.hypot(...tip.angularVelocity) <= bounds[1]);
+    // The three signed reaction components equal the free tip momentum divided by dt.
+    const reaction = sim.constraintState().reactions;
+    [-0.3 + 0.0005, 0.1 - 0.001, 0.2 - 0.00981].forEach((v, i) =>
+        assert.ok(Math.abs(reaction[i] - 0.5 * v / 1e-3) <= bounds[3]));
+    const free = [0.1 + 0.0005, -0.2 - 0.001, 0.05 - 0.00981];
+    assert.ok(Math.hypot(...arm.velocity.map((x, i) => x - free[i])) <= bounds[1]);
 }
 console.log("MBS YAML integrators, pose, velocity, gap, multiplier errors", worst);

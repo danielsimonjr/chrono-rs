@@ -479,6 +479,15 @@ pub enum Solver {
     Krylov(crate::linear::IterativeLsMethod),
 }
 
+/// Direct bilateral solve requested for one YAML linearized step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum DirectBilateral {
+    #[default]
+    None,
+    Schur,
+    SparseQr,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct SolverSettings {
     pub recovery_speed: Option<f64>,
@@ -486,8 +495,7 @@ pub(crate) struct SolverSettings {
     pub time: f64,
     /// Solve [Solver::ChronoBb] without the diagonal preconditioner of ChSolverBB.
     pub bb_unscaled: bool,
-    /// YAML SPARSE_LU with linearized Euler requests a direct bilateral Schur solve.
-    pub direct_bilateral: bool,
+    pub direct_bilateral: DirectBilateral,
     /// Gather the last accepted step's joint multipliers for the YAML solver.
     pub warm_start_joints: bool,
     pub bb_contact: crate::physics::BbContactSettings,
@@ -1322,6 +1330,16 @@ pub(crate) async fn project_phases(
             friction.push(coefficients);
         }
     }
+    if settings.direct_bilateral == DirectBilateral::SparseQr
+        && (shafts.is_some()
+            || stiffness.is_some()
+            || contact_start != constraints.len()
+            || constraints
+                .iter()
+                .any(|row| !row.is_bilateral() || row.compliance != 0.))
+    {
+        return Err(StepFailure::UnsupportedSolver);
+    }
     if matches!(solver, Solver::Krylov(_))
         && (shafts.is_some()
             || stiffness.is_some()
@@ -1377,8 +1395,14 @@ pub(crate) async fn project_phases(
     // A small residual from a projected sweep can accumulate along a clamped
     // position drive. For a rigid bilateral system solve the Schur equations
     // directly, using the same factorization as the stalled-solve correction.
-    // Preserve the existing path for unsupported sizes or factorizations.
-    let direct = if settings.direct_bilateral
+    // Only the Schur path retains a fallback. A QR request uses the full
+    // velocity descriptor and must fail if the system cannot be factored.
+    let direct = if settings.direct_bilateral == DirectBilateral::SparseQr {
+        Some(
+            crate::physics::System::solve_linearized_qr(&inv, &free, rows)
+                .map_err(|_| StepFailure::SingularSystem)?,
+        )
+    } else if settings.direct_bilateral == DirectBilateral::Schur
         && stiffness.is_none()
         && shafts.is_none()
         && !rows.is_empty()

@@ -246,14 +246,14 @@ fn replay(reference: &str, legacy: bool) {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), if legacy { 208 } else { 9932 });
+    assert_eq!(rows.len(), if legacy { 208 } else { 10544 });
     let mut wrenches = include_str!("mbs-yaml-joint-wrenches.csv").lines();
     let mut worst = [0f64; 4];
     let mut failures = 0;
     let mut index = 0;
     for s in 0..if legacy { 2 } else { 5 } {
         for (m, method) in METHODS.iter().enumerate() {
-            if (s == 4 && m == 0) || (s == 2 && !matches!(m, 1 | 2)) || (s == 3 && m != 1) {
+            if (s == 2 && !matches!(m, 1 | 2)) || (s == 3 && m != 1) {
                 continue;
             }
             for (c, case) in CASES[..if legacy { 2 } else { CASES.len() }]
@@ -578,27 +578,61 @@ fn reject_invalid_settings_and_unsupported_models_by_method() {
 #[test]
 fn sparse_qr_requires_independent_rows_and_uses_its_own_factors() {
     let (head, _) = MODELS.split_once("\n# case ").unwrap();
-    let err = build(&settings(4, 0, 0), "joint_lock", true).unwrap_err();
+    let linearized = settings(4, 0, 0);
+    let err = build(&linearized, "bushing_lock", true).unwrap_err();
     assert_eq!(err.part, Part::Integrator);
-    assert_eq!(err.name, METHODS[0]);
-    assert!(err.reason.contains("SPARSE_QR"));
+    assert!(err.reason.contains("bushings"));
+    let collision = include_str!("mbs-build-compound-model.yaml");
+    let files = BTreeMap::from([("model", collision), ("solver", linearized.as_str())]);
+    let err = Model::parse_with(SCENE, &files, true).unwrap_err();
+    assert_eq!(err.part, Part::Solver);
+    assert_eq!(err.name, "SPARSE_QR");
+    assert!(err.reason.contains("collision geometry"));
     let lock = section("joint_lock");
     let duplicate = lock
         .trim_start_matches("  joints:\n")
         .replace("name: j", "name: duplicate");
     let model = format!("{head}\n{lock}{duplicate}");
-    let solver = settings(4, 1, 0);
+    for m in [0, 1] {
+        let solver = settings(4, m, 0);
+        let files = BTreeMap::from([("model", model.as_str()), ("solver", solver.as_str())]);
+        let failure = Model::parse_with(SCENE, &files, true).unwrap_err();
+        assert_eq!(failure.part, Part::Solver);
+        assert_eq!(failure.name, "SPARSE_QR");
+        assert!(failure.reason.contains("full-rank"));
+        let solve = |s| {
+            let mut model = build(&settings(s, m, 0), "joint_lock", true).unwrap();
+            model.try_step().unwrap();
+            model.constraint_state().unwrap().1
+        };
+        // Both trajectories satisfy their C++ bounds. The distinct rounding
+        // of the Givens rotations also detects silently routing QR through LU.
+        assert_ne!(solve(0), solve(4));
+    }
+}
+
+#[test]
+fn sparse_qr_lock_to_ground_removes_the_tip_velocity() {
+    let (head, _) = MODELS.split_once("\n# case ").unwrap();
+    let lock = section("joint_lock").replace("body1: arm", "body1: ground");
+    let model = format!("{head}\n{lock}");
+    let solver = settings(4, 0, 0);
     let files = BTreeMap::from([("model", model.as_str()), ("solver", solver.as_str())]);
-    let failure = Model::parse_with(SCENE, &files, true).unwrap_err();
-    assert_eq!(failure.part, Part::Solver);
-    assert_eq!(failure.name, "SPARSE_QR");
-    assert!(failure.reason.contains("full-rank"));
-    let solve = |s| {
-        let mut model = build(&settings(s, 1, 0), "joint_lock", true).unwrap();
-        model.try_step().unwrap();
-        model.constraint_state().unwrap().1
-    };
-    // Both trajectories satisfy their C++ bounds. The distinct rounding
-    // of the Givens rotations also detects silently routing QR through LU.
-    assert_ne!(solve(0), solve(4));
+    let mut world = Model::parse_with(SCENE, &files, true).unwrap();
+    world.try_step().unwrap();
+    let bodies = world.system().bodies();
+    let tip = &bodies[2];
+    assert!(tip.velocity.norm() <= BOUNDS[1]);
+    assert!(tip.angular_velocity.norm() <= BOUNDS[1]);
+    // With the tip in slot 2 the translational rows report the opposite
+    // of its arresting force. Their impulse is the free tip momentum.
+    let reactions = world.constraint_state().unwrap().1;
+    let free_tip = Vec3::new(-0.3, 0.1, 0.2) + world.system().gravity * 1e-3;
+    let expected = free_tip * (tip.mass() / 1e-3);
+    for (force, want) in reactions.iter().zip([expected.x, expected.y, expected.z]) {
+        assert!((force - want).abs() <= BOUNDS[3]);
+    }
+    // The unconstrained arm has its original velocity plus dt times gravity.
+    let free = Vec3::new(0.1, -0.2, 0.05) + world.system().gravity * 1e-3;
+    assert!((bodies[1].velocity - free).norm() <= BOUNDS[1]);
 }

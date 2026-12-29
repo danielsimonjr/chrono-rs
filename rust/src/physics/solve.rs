@@ -5,7 +5,7 @@ use super::{nonnegative, Error, System};
 use crate::{
     joints::{Joint, Mode},
     linear::{CsrMatrix, SparseLu, SparseQr},
-    solver::lumped_acceleration,
+    solver::{lumped_acceleration, Constraint},
     timestepper::ConstraintPenalty,
 };
 
@@ -20,7 +20,7 @@ impl System {
     /// Reject dependent constraints before the YAML parser commits an
     /// instance. The numerical rank can change later, so each requested
     /// factorization performs the same check at the trial configuration.
-    pub(crate) fn check_implicit_qr(&self) -> Result<(), Error> {
+    pub(crate) fn check_rigid_qr(&self) -> Result<(), Error> {
         let n = self.active_count() * 6;
         let diagonal = self.mass_diagonal(&vec![0.; n], 1.)?;
         let rows = self.load_constraint_jacobians()?;
@@ -122,6 +122,54 @@ impl System {
         rows: &[super::ConstraintRow],
         use_qr: bool,
     ) -> Result<CorrectionFactors, Error> {
+        Self::factor_rigid(
+            diagonal,
+            rows.iter().map(|row| row.jacobian.iter().copied()),
+            use_qr,
+        )
+    }
+
+    /// Solve the linearized velocity equations with the same descriptor as
+    /// the implicit corrections. The right hand side is now [M v_free, -bias]
+    /// and the multiplier is an impulse. Fixed bodies have zero inverse mass
+    /// and contribute no columns, just as in load_constraint_jacobians.
+    pub(crate) fn solve_linearized_qr(
+        inverse: &[f64],
+        free: &[f64],
+        rows: &mut [Constraint],
+    ) -> Result<Vec<f64>, Error> {
+        let mut columns = vec![None; inverse.len()];
+        let mut mass = Vec::new();
+        let mut momentum = Vec::new();
+        for (i, (&inv, &v)) in inverse.iter().zip(free).enumerate() {
+            if inv > 0. {
+                columns[i] = Some(mass.len());
+                mass.push(inv.recip());
+                momentum.push(v / inv);
+            }
+        }
+        let jacobians = rows.iter().map(|row| {
+            row.jacobian()
+                .iter()
+                .filter_map(|&(j, value)| columns[j].map(|column| (column, value)))
+        });
+        let factors = Self::factor_rigid(mass, jacobians, true)?;
+        let bias: Vec<_> = rows.iter().map(|row| row.bias).collect();
+        let (velocity, impulses) = Self::solve_correction(&factors, &momentum, &bias)?;
+        for (row, impulse) in rows.iter_mut().zip(impulses) {
+            row.lambda = impulse;
+        }
+        Ok(columns
+            .into_iter()
+            .map(|column| column.map_or(0., |j| velocity[j]))
+            .collect())
+    }
+
+    fn factor_rigid<R: Iterator<Item = (usize, f64)>>(
+        diagonal: Vec<f64>,
+        rows: impl ExactSizeIterator<Item = R>,
+        use_qr: bool,
+    ) -> Result<CorrectionFactors, Error> {
         let n = diagonal.len();
         let m = rows.len();
         // Bound assembly and sparse fill. More rows than velocities imply
@@ -134,8 +182,8 @@ impl System {
             .enumerate()
             .map(|(i, m)| (i, i, m))
             .collect();
-        for (i, row) in rows.iter().enumerate() {
-            for &(j, value) in &row.jacobian {
+        for (i, row) in rows.enumerate() {
+            for (j, value) in row {
                 entries.extend([(n + i, j, value), (j, n + i, value)]);
             }
         }
