@@ -94,6 +94,40 @@ In each fresh process three producers transfer 60 devices in total through bound
 
 The full run requests 20 controls and 1,000 transfers in separate processes. The JSONL reports retain failed and excluded attempts. A transfer process with no measured overlap is retried within a fixed budget. A signal counts as a failed process even if the last report is missing. An unavailable adapter, timeout, missing report or invalid count stops that series and fails the job. For zero crashes in `n` valid independent processes, the one-sided 95% upper bound on the per-process crash probability is `1 - 0.05^(1/n)`. This bound applies to the tested configuration only.
 
+### Measured release behavior on lavapipe
+
+[Run 52216124708](https://github.com/danielsimonjr/chrono-rs/actions/runs/52216124708/job/161471012540)
+tested [8de6e0363](https://github.com/danielsimonjr/chrono-rs/commit/8de6e03639c1ec019166fc08220048cf08a871a6)
+on 28 December 2026. Three producers opened devices under the existing mutex. Three consumers
+released the application handles. The [test](src/device/lifecycle.rs) times opens inside the mutex,
+excluding the wait for it. Each row below counts fresh processes, with 60 devices per process.
+
+| Release policy | Valid processes | Crashes | Exclusions | Devices opened and released | Releases overlapping an open | One-sided 95% upper bound per process |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Also hold the open mutex during release | 20 | 0 | 0 | 1,200 | 0 | 13.91% |
+| Ordinary release | 1,000 | 0 | 0 | 60,000 | 59,000 | 0.2991% |
+
+The [artifact](https://github.com/danielsimonjr/chrono-rs/actions/runs/52216124708/artifacts/18022148165)
+contains `control.jsonl`, `transfer.jsonl`, `summary.json` and `versions.txt` while retained by Actions.
+Every transfer process recorded 59 overlaps. Every control recorded zero. All attempts exited
+successfully, with no missing reports, timeouts or retries. The bounds assume independent processes.
+Treating 60 releases in one process as independent trials would understate uncertainty.
+
+The runner used Ubuntu 26.04.1 x86-64 image `20261214.36.1`, Rust 1.100.0, wgpu 31.0.1,
+ash 0.38.0+1.3.281, libvulkan1 1.4.341.0-1 at `/usr/lib/x86_64-linux-gnu/libvulkan.so.1`
+and Mesa 26.2.4-1ubuntu1~26.04.1 with LLVM 22.1.2. The ICD was
+`/usr/share/vulkan/icd.d/lvp_icd.json`. The workflow used two lavapipe threads with `WGPU_DEBUG` unset.
+
+**Decision for [#367](https://github.com/danielsimonjr/chrono-rs/issues/367).** Keep serialized opens.
+The original crashes occurred with concurrent opens, a different experiment. These release
+measurements give no evidence for adding a destructor lock. Application handles can outlive the
+producer, and retained resources can delay driver teardown. Repeat the test if a release crash is
+observed or the loader changes. Hardware Vulkan devices remain unmeasured.
+
+[Loader report 2018](https://github.com/KhronosGroup/Vulkan-Loader/issues/2018) describes a related
+`vkGetDeviceProcAddr` stack. The reporter withdrew it after checking the source revision.
+The report does not establish a cause or a minimum safe loader version for Chrono.
+
 ## Guaranteed limits
 
 The device always gets the default WebGPU limits, also when the adapter has more. A kernel that runs here thus fits each browser with a core WebGPU adapter.
