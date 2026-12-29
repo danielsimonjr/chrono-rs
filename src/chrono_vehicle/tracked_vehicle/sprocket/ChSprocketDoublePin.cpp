@@ -290,7 +290,7 @@ void SprocketDoublePinContactCB::CheckCircleProfile(std::shared_ptr<ChBody> conn
     CheckCircleArc(connector, mat_connector, loc, m_shoe_R, p3L, m_gear_R, p2L, p4L);
 
     // Check circle against arc centered at p3R.
-    CheckCircleArc(connector, mat_connector, loc, m_shoe_R, p3R, m_gear_R, p3R, p4R);
+    CheckCircleArc(connector, mat_connector, loc, m_shoe_R, p3R, m_gear_R, p2R, p4R);
 
     // Check circle against segment p1L - p2L.
     CheckCircleSegment(connector, mat_connector, loc, m_shoe_R, p1L, p2L);

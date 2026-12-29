@@ -129,7 +129,7 @@ fn m113_gear_outline_has_seven_pieces_per_tooth() {
 }
 
 #[test]
-fn contacts_follow_the_callback_and_the_shipped_right_arc_never_reports() {
+fn contacts_follow_the_callback_and_the_legacy_right_arc_never_reports() {
     let sprocket = DoublePinSprocket::m113().unwrap();
     let mut worst: f64 = 0.;
     let mut features = [0usize; 6];
@@ -142,10 +142,10 @@ fn contacts_follow_the_callback_and_the_shipped_right_arc_never_reports() {
         let hits = sprocket
             .contacts(&c.shoe, c.gear, &c.bodies, c.lateral)
             .unwrap();
-        let shipped = r[0] == 1.;
+        let legacy = r[0] == 1.;
         let kept: Vec<&DoublePinHit> = hits
             .iter()
-            .filter(|h| !shipped || h.feature != DoublePinFeature::ArcRight)
+            .filter(|h| !legacy || h.feature != DoublePinFeature::ArcRight)
             .collect();
         let index = r[1] as usize;
         assert_eq!(kept.len() as f64, r[32], "variant {} case {index}", r[0]);
@@ -161,7 +161,7 @@ fn contacts_follow_the_callback_and_the_shipped_right_arc_never_reports() {
                     < 1e-12
             );
             assert!((contact.normal.norm() - 1.).abs() < 1e-12);
-            if !shipped {
+            if !legacy {
                 features[hit.feature as usize] += 1;
                 if hit.guide() {
                     assert!(c.lateral && contact.depth <= 0.);
@@ -171,7 +171,7 @@ fn contacts_follow_the_callback_and_the_shipped_right_arc_never_reports() {
                 }
             }
         }
-        if shipped {
+        if legacy {
             lost_right_arcs += hits
                 .iter()
                 .filter(|h| h.feature == DoublePinFeature::ArcRight)
@@ -179,7 +179,7 @@ fn contacts_follow_the_callback_and_the_shipped_right_arc_never_reports() {
         } else {
             corrected_hits.push(hits.len());
         }
-        cases[usize::from(shipped)] += 1;
+        cases[usize::from(legacy)] += 1;
     }
     println!(
         "double-pin contacts: {} cases, largest error {worst:.3e}, features {features:?}",
@@ -189,7 +189,7 @@ fn contacts_follow_the_callback_and_the_shipped_right_arc_never_reports() {
     assert_eq!(cases[0], COUNT);
     assert_eq!(features, FEATURES);
     assert_eq!(zero_gap_guides, ZERO_GAP_GUIDES);
-    // Each right-arc contact the corrected callback reports is absent from the shipped one.
+    // Each right-arc contact the corrected callback reports is absent from the legacy one.
     assert_eq!(
         lost_right_arcs,
         features[DoublePinFeature::ArcRight as usize]

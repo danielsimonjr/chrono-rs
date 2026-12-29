@@ -6971,9 +6971,9 @@ connectorLeft, connectorRight }, lateral = true)`. Pass an object with the
 same fields as the Rust types to describe another gear or shoe. Each hit
 names its `feature`.
 
-The compiled C++ never reports the right concave arc, because its call
-passes the arc center as an end point. The Rust query reports that arc
-and tags it `arcRight`. Remove those hits to obtain the compiled behavior.
+The C++, Rust and WebAssembly queries all include right concave arc contacts.
+For archived C++ runs that used the arc center as an endpoint, remove the
+hits tagged `arcRight`.
 A cap center that lies exactly on a flank or seat segment divides by zero in
 Chrono, and the query returns nothing for it.
 

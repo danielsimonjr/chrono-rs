@@ -3,13 +3,10 @@
 //! in metres and angles in radians. The profile lies in the gear XY plane. The
 //! callback works in the gear XZ plane, as Chrono does.
 //!
-//! The right concave arc of Chrono's `CheckCircleProfile` passes the arc
-//! centre `p3R` as its first end point, so the sector test never succeeds and
-//! the right arc never touches a connector. This contradicts the profile that
-//! `GetProfile` builds and the comment of the call. [DoublePinSprocket::contacts]
-//! tests the arc between `p2R` and `p4R`, the mirror of the left arc. Every hit
-//! carries its [DoublePinFeature], so a caller can drop [DoublePinFeature::ArcRight]
-//! to obtain the contacts of the compiled C++.
+//! [DoublePinSprocket::contacts] tests the right concave arc between
+//! `p2R` and `p4R`, the mirror of the left arc. Older C++ callbacks used
+//! the centre `p3R` as an endpoint. Drop [DoublePinFeature::ArcRight] to
+//! reproduce the archived contacts from those builds.
 use crate::{
     geometry::Contact,
     line_path::Piece,
