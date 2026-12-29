@@ -47,10 +47,10 @@ fn replay<const SEQUENTIAL: bool>(csv: &str) {
         projected::compare(&row, 8, &result, &constraints);
         let lambda = constraints.map(|c| c.lambda);
         let applied = |i: usize| (result.velocity[i] - FREE[i]) / INV[i];
-        for i in 0..6 {
+        for (i, &impulse) in lambda.iter().enumerate() {
             near(applied(i), -applied(i + 6));
             if i != 0 {
-                near(applied(i), lambda[i]);
+                near(applied(i), impulse);
             }
         }
         // The normal increment was recorded before the angular projection.
