@@ -3626,8 +3626,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // (shoe: text of a TrackShoeBandBushing file), as the collision callback of ChSprocketBand finds them. gear
         // and tread are { position, rotation (w, x, y, z) }; lateral adds the guide pin. Each contact is { feature
         // ("tip", "arcPositive", "arcNegative" or "guidePin"), pointA (on the gear), pointB, normal (from the gear
-        // to the tread), distance }. The compiled callback places the tooth tip half the tread thickness above
-        // the tread centre in place of half the web thickness; compiledQuirks does so too.
+        // to the tread), distance }. The tooth tip is measured from the web. Set compiledQuirks to use
+        // the historical offset based on tread thickness before #719.
         bandSprocketContacts(sprocket, shoe, gear, tread, { lateral = true, compiledQuirks = false } = {}) {
             check(typeof sprocket === "string" && typeof shoe === "string" && typeof lateral === "boolean"
                 && typeof compiledQuirks === "boolean");
@@ -40899,6 +40899,11 @@ export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0]
     if (chassisFixed) check(wasm.cosim_tracked_vehicle_set_chassis_fixed(true));
     const vector = v => Array.isArray(v) && v.length === 3;
     return {
+        driveState() {
+            const v = Array.from(geometryResult(wasm, wasm.cosim_tracked_vehicle_drive_state()));
+            check(v.length === 16);
+            return { time: v[0], sprocketTorques: v.slice(1, 3), driveshaftSpeed: v[3], powertrain: powertrainQueries(v.slice(4)) };
+        },
         state() {
             const v = Array.from(geometryResult(wasm, wasm.cosim_tracked_vehicle_state()));
             const bodies = Array.from({ length: count }, (_, i) => {
@@ -44919,8 +44924,8 @@ async function yamlScene(source, load, wrapper, files, reference, options) {
 // ChParserWheelRigYAML: the test rig of a WHEEL_RIG file. `wrapper` is the text of that file and `files` maps the name of
 // every other file to its text: the YAML files by the names that the documents hold, the vehicle JSON files by their
 // resolved names, and the mesh of a rigid tire by the name in the tire file. `reference` is the folder of the wrapper.
-// options.compiledQuirks repeats the compiled results where these differ from the documentation. Granular and CRM terrain
-// are read (describeMbsYaml gives their settings) and refused by createRig. No file is written and no program runs.
+// options.compiledQuirks repeats the compiled results where these differ from the documentation. CRM requires a rigid mesh tire.
+// Granular and CRM patches must fit their particle limits. No file is written and no program runs.
 export async function createWheelRigYamlParser(source, wrapper, files = {}, reference = "", options = {}) {
     const { wasm, field, fits, put, answer, numbers } = await yamlScene(source, "rig_parser_load", wrapper, files, reference, options);
     const factories = new Map();
@@ -44963,6 +44968,14 @@ export async function createWheelRigYamlParser(source, wrapper, files = {}, refe
         },
         // The state of the rig, as createWheelRigModel gives it.
         state: () => wheelRigState(numbers(answer(wasm.rig_parser_state()))),
+        // Initial SPH bounds (m), marker counts and current fluid time (s). Null on other terrain.
+        crmPatch() {
+            const n = answer(wasm.rig_parser_crm());
+            if (!n) return null;
+            const d = numbers(n);
+            return { min: d.slice(0, 3), max: d.slice(3, 6), particles: d[6],
+                boundaryMarkers: d[7], tireMarkers: d[8], time: d[9] };
+        },
         // WriteOutput: write the output channels as a frame and record them for the plots. False without a rig.
         // outputFile() gives the database.
         writeOutput(frame, time) {
@@ -46379,7 +46392,7 @@ export async function createVehicleModels(source) {
         lumpedTireSteps(name, { resolution, ground, dt, steps = 1, tireContactSurface = {}, ...options }) {
             const { type = "nodeCloud", size = 0.01, family = 13 } = tireContactSurface;
             check(type === "nodeCloud" && Number.isFinite(size) && size > 0
-                && Number.isInteger(family) && family >= 0 && family <= 15);
+                && Number.isInteger(family) && family >= 0 && family < 15);
             check(Array.isArray(resolution) && resolution.length === 4
                 && resolution.every(x => Number.isInteger(x) && x > 0 && x <= 1024));
             check(ground && [ground.center, ground.lengths].every(v =>
@@ -46407,7 +46420,7 @@ export async function createVehicleModels(source) {
                 type = ["nodeCloud", "triangleMesh"].indexOf(tireContactSurface.type);
                 size = tireContactSurface.size ?? size;
                 family = tireContactSurface.family ?? family;
-                check(type >= 0 && Number.isFinite(size) && size >= 0 && Number.isInteger(family) && family >= 0 && family <= 15);
+                check(type >= 0 && Number.isFinite(size) && size >= 0 && Number.isInteger(family) && family >= 0 && family < 15);
             }
             writeText(wasm, wrapperText(name, options));
             const n = wasm.vehicle_model_deformable(type, size, family);

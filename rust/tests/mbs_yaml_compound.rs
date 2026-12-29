@@ -23,6 +23,8 @@ fn input(case: usize) -> (String, String) {
         solver = solver.replace("SMC", "NSC");
         if case < 10 {
             solver = solver.replace("Barzilai_Borwein", "PSOR");
+        } else if case >= 15 {
+            solver = solver.replace("Barzilai_Borwein", "APGD");
         }
         let (block, _) = BLOCK.split_once("          - type: cylinder").unwrap();
         let mut text = block.to_owned();
@@ -58,14 +60,11 @@ fn build(model: &str, solver: &str) -> Result<Model, chrono_rs::mbs_yaml::BuildE
 }
 
 #[test]
-fn nsc_rejects_unverified_shapes_and_solvers() {
+fn nsc_rejects_unsupported_solvers_and_integrators() {
     let (block, solver) = input(5);
-    assert_eq!(build(BLOCK, &solver).unwrap_err().part, Part::Contact);
-    for name in ["SPARSE_LU", "APGD"] {
-        let err = build(&block, &solver.replace("PSOR", name)).unwrap_err();
-        assert_eq!(err.part, Part::Solver);
-        assert_eq!(err.name, name);
-    }
+    let err = build(&block, &solver.replace("PSOR", "SPARSE_LU")).unwrap_err();
+    assert_eq!(err.part, Part::Solver);
+    assert_eq!(err.name, "SPARSE_LU");
     let err = build(&block, &solver.replace("Euler_implicit_linearized", "HHT")).unwrap_err();
     assert_eq!(err.part, Part::Integrator);
     assert_eq!(err.name, "HHT");
@@ -74,7 +73,7 @@ fn nsc_rejects_unverified_shapes_and_solvers() {
 #[test]
 fn compound_contacts_follow_the_compiled_parser() {
     let mut rows = REFERENCE.lines();
-    for case in 0..15 {
+    for case in 0..20 {
         let (text, solver) = input(case);
         let mut model = build(&text, &solver).unwrap();
         let nsc = case >= 5;
@@ -82,10 +81,10 @@ fn compound_contacts_follow_the_compiled_parser() {
             assert!(model.system().nsc().is_some());
             assert_eq!(
                 model.system().joint_solver,
-                if case < 10 {
-                    Solver::ChronoPsor
-                } else {
-                    Solver::ChronoBb
+                match case {
+                    5..=9 => Solver::ChronoPsor,
+                    10..=14 => Solver::ChronoBb,
+                    _ => Solver::Apgd,
                 }
             );
         } else {
@@ -98,7 +97,7 @@ fn compound_contacts_follow_the_compiled_parser() {
             bodies[1].collision_shape_count(),
             match case {
                 3 | 4 => 3,
-                7 | 12 => 2,
+                7 | 12 | 17 => 2,
                 _ => 1,
             }
         );
@@ -179,5 +178,150 @@ fn nsc_bound(probe: usize, step: i32, column: usize) -> f64 {
         (_, 1..=7, _) => 1e-10,
         (_, _, 4) => 4e-6,
         _ => 4e-8,
+    }
+}
+
+// Isolate the cylinder, then touch all three shapes. Reverse the two YAML
+// bodies for PSOR. Cases 8-10 stop after one iteration, then cases 11-13 use single shapes.
+fn binding_input(case: usize) -> (String, String) {
+    let solver = match case {
+        2 | 3 | 12 => "Barzilai_Borwein",
+        4 | 5 | 10 | 13 => "APGD",
+        _ => "PSOR",
+    };
+    let mut settings = SOLVER
+        .replace("SMC", "NSC")
+        .replace("Barzilai_Borwein", solver);
+    let groups: Vec<_> = PROBES.split("# probe\n").collect();
+    let mut text = if case >= 11 {
+        let (head, _) = BLOCK.split_once("          - type: box").unwrap();
+        let (_, cylinder) = BLOCK.split_once("          - type: cylinder").unwrap();
+        head.to_owned()
+            + "          - type: cylinder"
+            + &cylinder.replace("location: [-1, 0, 0]", "location: [0, 0, 0]")
+            + &groups[0].replace("location: [0, 0, 0]", "location: [0, 0, -0.297]")
+            + &groups[3].replace("location: [-1, 0, -0.297]", "location: [0, 0, 0]")
+    } else if case >= 8 {
+        settings = settings.replace("max_iterations: 100", "max_iterations: 1");
+        let block = BLOCK.split_once("          - type: cylinder").unwrap().0;
+        let (first, second) = if case == 9 { (2, 1) } else { (1, 2) };
+        block.to_owned()
+            + &groups[0].replace("friction: 0.5", "friction: 0.9")
+            + groups[first]
+            + groups[second]
+    } else if case.is_multiple_of(2) {
+        BLOCK.to_owned() + groups[0] + groups[3]
+    } else {
+        BLOCK.to_owned() + &groups.concat()
+    };
+    if matches!(case, 6 | 7) {
+        let a = text.find("    - name: block").unwrap();
+        let b = text.find("    - name: probe").unwrap();
+        text = format!("{}{}{}", &text[..a], &text[b..], &text[a..b]);
+    }
+    (text, settings)
+}
+
+// A second fixed body also touches the sphere at x=1. The two-key
+// registration rule cannot determine the order of this larger map.
+#[test]
+fn three_body_cylinder_is_still_explicitly_unsupported() {
+    let (mut text, solver) = binding_input(0);
+    let other = text[text.find("    - name: probe").unwrap()..]
+        .replace("name: probe", "name: other")
+        .replace("location: [-1, 0, -0.297]", "location: [1, 0, -0.297]");
+    text.push_str(&other);
+    let error = build(&text, &solver).unwrap_err();
+    assert_eq!(error.part, Part::Contact);
+    assert_eq!(error.name, "block");
+    assert_eq!(
+        error.reason,
+        "NSC cylinder contact requires at most two bodies per model"
+    );
+}
+
+#[test]
+fn compound_binding_preserves_body_ids_and_cpp_contact_order() {
+    let mut rows = include_str!("mbs-yaml-binding.csv").lines();
+    for case in 0..14 {
+        let (text, solver) = binding_input(case);
+        let mut model = build(&text, &solver).unwrap();
+        let block = usize::from(matches!(case, 6 | 7));
+        assert_eq!(model.system().bodies()[block].name(), "block");
+        assert_eq!(model.system().bodies()[1 - block].name(), "probe");
+        for step in 0..=100 {
+            if step > 0 {
+                model.step().unwrap();
+            }
+            let row: Vec<f64> = rows
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|v| v.parse().unwrap())
+                .collect();
+            assert_eq!(row.len(), 17);
+            let world = model.system();
+            assert_eq!(
+                row[..4],
+                [
+                    case as f64,
+                    step as f64,
+                    world.contact_reports().len() as f64,
+                    world.time()
+                ]
+            );
+            let b = &world.bodies()[block];
+            let (p, q, v, w) = (b.position, b.orientation, b.velocity, b.angular_velocity);
+            for (j, value) in [
+                p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let expected = row[j + 4];
+                assert!(
+                    (value - expected).abs() <= 1e-12,
+                    "case {case} step {step} field {j}: {value} vs {expected}"
+                );
+            }
+        }
+    }
+    assert!(rows.next().is_none());
+}
+
+#[test]
+fn fresh_pair_after_depopulation_uses_new_proxies() {
+    let (text, solver) = binding_input(8);
+    let mut model = build(&text, &solver).unwrap();
+    model.step().unwrap();
+    let expected = model.system().bodies()[0].angular_velocity;
+    assert!(model.system().checkpoint().is_none());
+    model.depopulate(0).unwrap();
+    model
+        .populate(chrono_rs::math::Frame::IDENTITY, "again_")
+        .unwrap();
+    assert_eq!(model.find_bodies("block"), [2]);
+    assert_eq!(model.find_bodies("probe"), [3]);
+    model.step().unwrap();
+    assert_eq!(model.system().bodies()[2].angular_velocity, expected);
+}
+
+#[test]
+fn centered_primitive_checkpoints_keep_the_next_contact() {
+    use chrono_rs::physics::System;
+    let block = BLOCK.split_once("          - type: sphere").unwrap().0;
+    let groups: Vec<_> = PROBES.split("# probe\n").collect();
+    let fixed = groups[0].replace("location: [0, 0, 0]", "location: [0, 0, -0.297]");
+    let probe = groups[1].replace("location: [0, 0, -0.297]", "location: [0, 0, 0]");
+    let (_, solver) = binding_input(8);
+    let model = build(&format!("{block}{fixed}{probe}"), &solver).unwrap();
+    let mut system = model.system().clone();
+    for _ in 0..2 {
+        let mut resumed = System::from_checkpoint(&system.checkpoint().unwrap()).unwrap();
+        system.step(model.timestep()).unwrap();
+        resumed.step(model.timestep()).unwrap();
+        assert_eq!(system.contact_reports().len(), 1);
+        assert_eq!(system.contact_reports(), resumed.contact_reports());
+        assert_eq!(system.bodies()[0].velocity, resumed.bodies()[0].velocity);
     }
 }

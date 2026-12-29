@@ -72,7 +72,7 @@ class CH_VEHICLE_API ChTire : public ChPart {
 
     /// Set the contact surface type (default: NODE_CLOUD).
     /// 'dim' represents the radius of a collision sphere (for NODE_CLOUD) or the mesh thickness (for TRIANGLE_MESH).
-    /// Derived classes (concrete tire models) may or may not use this setting.
+    /// FEA tires with contact enabled require a family from 0 through 14 at initialization. Other tires may ignore it.
     void SetContactSurfaceType(ContactSurfaceType type, double dim = 0.01, int collision_family = 13);
 
     /// Set the internal tire pressure [Pa] (default: 0).

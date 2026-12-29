@@ -52,9 +52,9 @@ for i in 1 2 3 4 5; do
     } > "$i/model.yaml"
     cases+=("$PWD/$i/scene.yaml")
 done
-# Cases 5-9 (PSOR) and 10-14 (BB) use NSC. Exercise each child,
+# Cases 5-9 (PSOR), 10-14 (BB) and 15-19 (APGD) use NSC. Exercise each child,
 # both contacts, then slide on the centered box with steel or rubber.
-for solver in PSOR Barzilai_Borwein; do
+for solver in PSOR Barzilai_Borwein APGD; do
     for i in 1 2 3 4 5; do
         d="${solver}-$i"
         mkdir "$d"
@@ -81,14 +81,14 @@ done
 ./reference "$out/mbs-yaml-compound.csv" "${cases[@]}"
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 }
          $2 == 1 && $3 != ($1 < 5 ? ($1 >= 3 ? 3 : 1) : ($1 % 5 == 2 ? 2 : 1)) { exit 1 }
-         END { if (NR != 1515) exit 1 }' "$out/mbs-yaml-compound.csv"
+         END { if (NR != 2020) exit 1 }' "$out/mbs-yaml-compound.csv"
 
 # Same columns for OBJ contacts. Load a triangle mesh, a convex hull,
 # a transformed mesh with a swept radius and a file with two hull groups.
 cases=()
 for method in SMC NSC; do
-    for solver in Barzilai_Borwein PSOR; do
-        if [[ $method == SMC && $solver == PSOR ]]; then continue; fi
+    for solver in Barzilai_Borwein PSOR APGD; do
+        if [[ $method == SMC && $solver != Barzilai_Borwein ]]; then continue; fi
         for i in 0 1 2 3; do
             d="obj-$method-$solver-$i"
             mkdir -p "$d/shapes"
@@ -113,4 +113,69 @@ for method in SMC NSC; do
 done
 ./reference "$out/mbs-yaml-obj.csv" "${cases[@]}"
 awk -F, 'NF != 17 || /nan|inf/ || ($2 == 1 && $3 < 1) { exit 1 }
-         END { if (NR != 1212) exit 1 }' "$out/mbs-yaml-obj.csv"
+         END { if (NR != 1616) exit 1 }' "$out/mbs-yaml-obj.csv"
+
+# Same columns. Keep the transverse cylinder for an isolated contact
+# and for simultaneous contact with all three children under each solver.
+cases=()
+for solver in PSOR Barzilai_Borwein APGD; do
+    for i in 3 4; do
+        d="cylinder-$solver-$i"
+        mkdir "$d"
+        cp "$i"/{scene,model}.yaml "$d/"
+        cp "$solver-$i/solver.yaml" "$d/"
+        cases+=("$PWD/$d/scene.yaml")
+    done
+done
+# Reverse just the body declarations to exercise the other GJK argument order.
+for i in 3 4; do
+    d="reversed-$i"
+    mkdir "$d"
+    cp "PSOR-$i"/{scene,solver}.yaml "$d/"
+    awk '/^    - name: block/ { block = 1 }
+         /^    - name: probe/ { block = 0 }
+         block { body = body $0 "\n"; next }
+         { print }
+         END { printf "%s", body }' "$i/model.yaml" > "$d/model.yaml"
+    cases+=("$PWD/$d/scene.yaml")
+done
+# A single sweep exposes the contact ordering before convergence hides it.
+for solver in PSOR swapped APGD; do
+    d="one-$solver"
+    mkdir "$d"
+    cp PSOR-3/scene.yaml "$d/"
+    sed 's/max_iterations: 100$/max_iterations: 1/' "${solver/swapped/PSOR}-3/solver.yaml" > "$d/solver.yaml"
+    if [[ $solver == swapped ]]; then
+        awk '/^    - name: probe/ { probe = 1 }
+             probe && /- type: sphere/ { ++n }
+             n == 1 { first = first $0 "\n"; next }
+             { print }
+             END { printf "%s", first }' PSOR-3/model.yaml > "$d/model.yaml"
+    else
+        cp PSOR-3/model.yaml "$d/"
+    fi
+    cases+=("$PWD/$d/scene.yaml")
+done
+# One transverse cylinder and one centered sphere. No other child shapes.
+for solver in PSOR Barzilai_Borwein APGD; do
+    d="single-$solver"
+    mkdir "$d"
+    cp "$solver-3"/{scene,solver}.yaml "$d/"
+    awk '/- type: box/ { skip = 1 }
+         /- type: cylinder/ { skip = 0 }
+         /^    - name: probe/ { probe = 1 }
+         !skip {
+            if (probe) {
+                sub(/location: \[0, 0, 0\]/, "location: [0, 0, -0.297]")
+                sub(/location: \[-1, 0, -0.297\]/, "location: [0, 0, 0]")
+            } else {
+                sub(/location: \[-1, 0, 0\]/, "location: [0, 0, 0]")
+            }
+            print
+         }' 3/model.yaml > "$d/model.yaml"
+    cases+=("$PWD/$d/scene.yaml")
+done
+./reference "$out/mbs-yaml-binding.csv" "${cases[@]}"
+awk -F, 'NF != 17 || /nan|inf/ { exit 1 }
+         $2 == 1 && $3 != ($1 >= 11 ? 1 : $1 >= 8 ? 2 : ($1 % 2 ? 3 : 1)) { exit 1 }
+         END { if (NR != 1414) exit 1 }' "$out/mbs-yaml-binding.csv"

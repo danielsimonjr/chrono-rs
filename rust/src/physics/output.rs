@@ -12,6 +12,7 @@ impl System {
     /// Snapshot live components in assembly order. Links, shaft couples and bushings take an object ID
     /// and default name on first use. The hierarchy and subsequent frames reuse them. Joint gaps use the solver's row convention
     /// (see [super::ConstraintRow]); reactions use marker axes when stored, the inward X axes of a rod,
+    /// the moving frames of revolute-spherical and revolute-translational joints,
     /// and otherwise world axes at the anchors. System steps retain shaft accelerations.
     /// RotationSpeed, Drive::rotation and angular steering report the measured multi-turn angle.
     /// Steering torque uses the updated frame projection. Linear drives use the stored relative coordinate.
@@ -164,7 +165,10 @@ impl System {
                     // stored marker-2 wrench from the reaction scatter.
                     let projected =
                         self.timestepper_type() == crate::timestepper::Type::EulerImplicitProjected;
-                    let mate = match (joint, &reaction) {
+                    let local_reactions = match (joint, &reaction) {
+                        (Joint::Marker(link), Some(r)) => {
+                            link.trajectory_reactions(bodies, &r.multipliers)
+                        }
                         (Joint::MotionImposed(link), Some(r)) if !projected => {
                             Some(link.output_reactions(
                                 bodies,
@@ -195,11 +199,23 @@ impl System {
                         ]),
                         _ => None,
                     };
+                    let connector = match joint {
+                        Joint::RevoluteSpherical { .. } | Joint::RevoluteTranslational { .. } => {
+                            let values = self.multipliers.get(i).and_then(|v| v.of_step());
+                            match values {
+                                Some(l) if !l.is_empty() => {
+                                    Some(joint.connector_reactions(bodies, l)?)
+                                }
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    };
                     let part = |k: usize| {
                         if let Some(forces) = rack {
                             return [forces[k], Vec3::ZERO];
                         }
-                        if let Some(w) = mate {
+                        if let Some(w) = local_reactions.or(connector) {
                             return [w[k].force, w[k].torque];
                         }
                         if let Some(tension) = self.distance_reaction(i) {
