@@ -93,7 +93,24 @@ impl TrailerSpec {
         let mut scene = world.clone();
         let mut train = shafts.clone();
         let mut couplings = links.clone();
-        let attached = self.chassis.attach(&mut scene, front, self.connector)?;
+        let assembly =
+            self.install_on_trial(&mut scene, &mut train, &mut couplings, front, spin)?;
+        *world = scene;
+        *shafts = train;
+        *links = couplings;
+        Some(assembly)
+    }
+
+    /// The caller discards all three trial systems on failure.
+    pub(crate) fn install_on_trial(
+        &self,
+        scene: &mut System,
+        train: &mut Train,
+        couplings: &mut Couplings,
+        front: &Chassis,
+        spin: [f64; 2],
+    ) -> Option<TrailerAssembly> {
+        let attached = self.chassis.attach(scene, front, self.connector)?;
         let rear = attached.chassis;
         // The suspension constructors use chassis-local directions.
         if rear.reference.rotation != Quat::IDENTITY {
@@ -109,10 +126,9 @@ impl TrailerSpec {
             brakes: Vec::new(),
         };
         for spec in &self.axles {
-            let axle =
-                spec.install_suspension(&mut scene, &mut train, &mut couplings, rear, spin, None)?;
+            let axle = spec.install_suspension(scene, train, couplings, rear, spin, None)?;
             let MountedWheels { bar, inner, outer } =
-                spec.install_wheels(&mut scene, rear, &axle, self.tire.as_ref())?;
+                spec.install_wheels(scene, rear, &axle, self.tire.as_ref())?;
             // Dual wheels are not part of the trailer templates.
             if outer.is_some() {
                 return None;
@@ -120,7 +136,7 @@ impl TrailerSpec {
             let mut brakes = [None; 2];
             for (j, hub) in axle.hubs().into_iter().enumerate() {
                 if let Some(b) = &spec.brakes[j] {
-                    brakes[j] = Some(b.install(&mut scene, hub, false)?);
+                    brakes[j] = Some(b.install(scene, hub, false)?);
                 }
             }
             assembly.bars.push(bar);
@@ -128,9 +144,6 @@ impl TrailerSpec {
             assembly.brakes.push(brakes);
             assembly.axles.push(axle);
         }
-        *world = scene;
-        *shafts = train;
-        *links = couplings;
         Some(assembly)
     }
 }
