@@ -10,7 +10,8 @@ const scene = "chrono-version: 11.0\ntype: MBS\nmodel: model\nsolver: solver\n" 
     "simulation:\n  end_time: 1\n  gravity: [0.5, -1, -9.81]\n";
 const [head, ...parts] = (await read("mbs-yaml-kinds-models.yaml")).split(/^# case /m);
 const cases = ["joint_lock", "motor_rotation_force_constant", "motor_rotation_force_sine", "motor_linear_force_sine",
-    "motor_rotation_force_controller", "motor_linear_force_controller"];
+    "motor_rotation_force_controller", "motor_linear_force_controller",
+    "controller_force_true", "controller_force_false", "controller_torque_true", "controller_torque_false"];
 const methods = ["EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED", "HHT", "HHT", "EULER_IMPLICIT"];
 const settings = (s, m, r) => `chrono-version: 11.0
 contact_method: NSC
@@ -27,7 +28,8 @@ solver:
   type: ${s ? "PSOR" : "SPARSE_LU"}
   max_iterations: ${[100, 100, 15, 5][s]}${s >= 2 ? "\n  warm_start: true" : ""}
 `;
-const modelText = name => head + parts.find(p => p.startsWith(`${name}\n`)).slice(name.length + 1);
+const section = name => parts.find(p => p.startsWith(`${name}\n`)).slice(name.length + 1);
+const modelText = name => head + (name.startsWith("controller_") ? section("joint_lock") : "") + section(name);
 function load(solver, name, compiledQuirks = true) {
     const model = modelText(name);
     return parseMbsYaml(source, scene, { model, solver }, { compiledQuirks });
@@ -43,6 +45,7 @@ class Drive {
     }
     advance(dt) { this.elapsed += dt; ++this.calls; }
     getActuation() { return this.invalid ? NaN : (this.start < 0.002 ? 0.25 : -0.3) + 30 * this.elapsed; }
+    getLoad() { const x = this.getActuation(); return [x, -2 * x, 3 * x]; }
     rollback() { [this.start, this.elapsed, this.calls] = this.saved; }
 }
 
@@ -80,14 +83,19 @@ async function replay(rows, legacy) {
                 attached = await createMbsYamlParser(source, { model: modelText(name), solver: settings(s, m, r),
                     simulation: scene.slice(scene.indexOf("simulation:")) }, { compiledQuirks: true });
                 attached.populate();
-                attached.attachMotorController(drive, "m", 0);
+                if (c >= 6) attached.attachLoadController(drive, "c", 0);
+                else attached.attachMotorController(drive, "m", 0);
             }
             for (let step = 1; step <= (4 << r); ++step) {
                 const row = rows[index++];
                 assert.equal(row.length, 48);
                 assert.deepEqual(row.slice(0, 4), [s, m, c, r]);
                 const start = sim.state().time;
-                if (attached) sim.setActuation("m", (start < 0.002 ? 0.25 : -0.3) + 30 * (start + (r ? 5e-4 : 1e-3)));
+                if (attached) {
+                    const x = (start < 0.002 ? 0.25 : -0.3) + 30 * (start + (r ? 5e-4 : 1e-3));
+                    if (c >= 6) sim.setLoad("c", [x, -2 * x, 3 * x]);
+                    else sim.setActuation("m", x);
+                }
                 if (row[4] < 0) {
                     assert.ok(s === 3 || m === 5 || (legacy && s === 1 && (m === 3 || m === 4)));
                     assert.equal(row[4], m === 4 ? -1 : -2);
@@ -138,7 +146,7 @@ async function replay(rows, legacy) {
                 reactions.forEach((x, i) => check(3, x, 42 + i));
             }
         }
-    assert.deepEqual([index, failures], legacy ? [208, 16] : [900, 36]);
+    assert.deepEqual([index, failures], legacy ? [208, 16] : [1500, 60]);
     assert.equal(rows.length, index);
 }
 
@@ -161,6 +169,20 @@ async function replay(rows, legacy) {
     assert.deepEqual(parser.state(), before);
     assert.deepEqual([first.calls, first.elapsed], [0, 0]);
 }
+
+// Sum the momentum of the locked bodies to isolate the second global force.
+for (const [m, current, compiled] of [[0, 0.31, 0.28], [1, 0.31, 0.31], [2, 0.31, 0.28], [3, 0.301, 0.2968]])
+    for (const [mode, expected] of [[false, current], [true, compiled]]) {
+        const sim = await load(settings(0, m, 0), "controller_force_false", mode);
+        const momentum = x => {
+            sim.setLoad("c", [x, 0, 0]);
+            const bodies = sim.step().bodies;
+            return 2 * bodies[1].velocity[0] + 0.5 * bodies[2].velocity[0];
+        };
+        const first = momentum(0.28);
+        const force = (momentum(0.31) - first) / 0.001 - 2.5 * 0.5;
+        assert.ok(Math.abs(force - expected) < 1e-10, [m, mode, force]);
+    }
 
 // A substituted linearized step must fail each nonlinear method's position bound.
 const firstY = async solver => (await load(solver, cases[0])).step().bodies[1].position[1];
