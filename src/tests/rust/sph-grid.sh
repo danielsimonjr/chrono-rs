@@ -25,6 +25,7 @@ echo '#include <climits>'
 echo 'namespace chrono { namespace fsi { namespace sph {'
 echo 'static uint sharedHash[2];  // the dynamic shared memory of findCellStartEndD, one thread per block'
 echo 'static void __syncthreads() {}'
+sed -n '/^struct ActivityScanOp {/,/^};/p' "$sph/SphFluidDynamics.cu"
 for k in fillActiveListD calcHashD findCellStartEndD OriginalToSortedD reorderDataD neighborSearchNum neighborSearchID; do
     sed -n "/^__global__ void $k(/,/^}/p" "$sph/SphCollisionSystem.cu" | sed 's/extern __shared__ uint sharedHash\[\];.*//'
 done
@@ -38,6 +39,33 @@ struct Case { Real3 cmin, cmax; bool px; };
 int main(int, char** argv) {
     csv.open(argv[1]);
     csv << std::setprecision(17);
+    // A serial left fold alone would miss a negative flag on the left of
+    // a partial reduction. Check both groupings and preserve partial sums.
+    const ActivityScanOp scan;
+    for (int a : {-1, 0, 1, 2})
+        for (int b : {-1, 0, 1, 2})
+            for (int c : {-1, 0, 1, 2}) {
+                int expected = std::max(0, a) + std::max(0, b) + std::max(0, c);
+                if (scan(scan(a, b), c) != expected || scan(a, scan(b, c)) != expected) {
+                    std::fprintf(stderr, "activity scan grouping failed for %d %d %d\n", a, b, c);
+                    return 1;
+                }
+            }
+    {
+        const std::vector<int32_t> flags{0, -1, 1, 1};
+        std::vector<uint> prefix(flags.size()), listed(flags.size(), UINT_MAX);
+        std::exclusive_scan(flags.begin(), flags.end(), prefix.begin(), 0, scan);
+        blockDim.x = 1;
+        for (uint i = 0; i < flags.size(); ++i) {
+            blockIdx.x = i;
+            fillActiveListD(prefix.data(), flags.data(), listed.data(), uint(flags.size()));
+        }
+        if (prefix != std::vector<uint>{0, 0, 0, 1} || prefix.back() + (flags.back() == 1) != 2 ||
+            listed != std::vector<uint>{2, 3, UINT_MAX, UINT_MAX}) {
+            std::fprintf(stderr, "mixed marker activity scan failed\n");
+            return 1;
+        }
+    }
     Lcg rnd(4242);
     const Case cases[] = {{mR3(0, 0, 0), mR3(0.3, 0.24, 0.18), false}, {mR3(-0.1, 0, 0), mR3(0.1, 0.12, 0.12), true}};
     int id = 0;
@@ -94,7 +122,7 @@ int main(int, char** argv) {
         for (uint i = 0; i < n; i++) act.push_back(i % 13 == 7 ? 0 : 1);
         // fillActiveListD with the prefix sum of the activity flags
         std::vector<uint> prefix(n), activeList(n, 0);
-        std::exclusive_scan(act.begin(), act.end(), prefix.begin(), 0u);
+        std::exclusive_scan(act.begin(), act.end(), prefix.begin(), 0, scan);
         blockDim.x = 1;
         for (uint i = 0; i < n; i++) { blockIdx.x = i; fillActiveListD(prefix.data(), act.data(), activeList.data(), n); }
         const uint numActive = prefix[n - 1] + (act[n - 1] == 1);

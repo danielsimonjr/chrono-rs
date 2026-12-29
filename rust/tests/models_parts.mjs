@@ -77,6 +77,12 @@ for (const [n, row] of rows.entries()) {
         world.setJointSolver("psor");
         world.addChassis(json);
         const { mass, center, inertia } = world.massProperties();
+        if (classes[variant] === "CityBus_Chassis") {
+            const [xx, yy, zz] = inertia.map((r, i) => r[i]);
+            assert.deepEqual([mass, ...center], [13000, -4, 0, 0.86]);
+            assert.ok(xx + yy >= zz && xx + zz >= yy && yy + zz >= xx);
+            assert.equal(yy, Math.round((xx + zz - mass * 2.519406 ** 2 / 6) / 100) * 100);
+        }
         actual = [mass, ...center, ...inertia.flat(),
             ...d["Driver Position"].Location, ...d["Driver Position"].Orientation, ...d["Rear Connector Location"]];
     } else if (kind === 1) {

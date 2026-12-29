@@ -169,7 +169,11 @@ fn config(r: &[f64]) -> Config {
         // others keep the defaults of ChFsiFluidSystemSPH.
         integrator: if r[4] == 3. {
             Integrator::Implicit(Implicit {
-                abs_tol: if r[1] == 10. { 1e-5 } else { 0. },
+                abs_tol: if matches!(r[1] as u32, 10 | 30) {
+                    1e-5
+                } else {
+                    0.
+                },
                 max_iter: if r[1] == 11. { 2 } else { 1000 },
                 density_projection: r[1] == 19.,
                 shifting_beta: match r[1] as u32 {
@@ -196,7 +200,11 @@ fn config(r: &[f64]) -> Config {
             _ => i32::MAX as u32,
         },
         // Case 12 searches at every fifth step.
-        proximity_search_steps: if r[1] == 12. { 5 } else { 1 },
+        proximity_search_steps: if matches!(r[1] as u32, 12 | 29..=31) {
+            5
+        } else {
+            1
+        },
         // Cases 0, 3 and 4 record the variable time step after each step; case 18 takes it.
         variable_time_step: [0., 3., 4., 18.].contains(&r[1]),
         // Cases 20 to 23 take the Holmes boundary.
@@ -371,9 +379,12 @@ fn build_with(
     };
     // The table is the compiled step: the Cam-Clay RK2 stages read the strain rate as compiled.
     s.set_compiled_quirks(true);
-    if r[1] == 17. {
-        assert!(s.set_active_domain(Vec3::splat(0.2)));
+    if matches!(r[1] as u32, 17 | 29) {
+        assert!(s.set_active_domain(Vec3::splat(if r[1] == 17. { 0.2 } else { 0.12 })));
         assert!(s.set_free_flow_duration(2e-4));
+    }
+    if r[1] == 30. {
+        assert!(s.set_active_domain(Vec3::splat(0.38)));
     }
     (s, r[10] as usize)
 }
@@ -745,6 +756,10 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
             mine.iter()
                 .filter(move |r| r[0] == tag && r[2] == step as f64)
         };
+        for r in at(32.) {
+            assert_eq!(sys.active_counts(), (r[3] as usize, r[4] as usize));
+            checked += 1;
+        }
         // Rows 20: computeTimeStep after the step, the step size of the next one with the
         // variable time step.
         for r in at(20.) {
@@ -1243,8 +1258,8 @@ fn implicit_step_gives_the_strain_rate_of_a_simple_shear() {
 }
 
 /// Refused active domains and steps leave the system unchanged: a negative or non-finite box, an
-/// unknown body, an inverted box, a negative free-flow duration; with an active box, the implicit
-/// step, a proximity search that skips steps and a body marker outside the extended box.
+/// unknown body, an inverted box, a negative free-flow duration, an excluded body marker
+/// and a pressure graph missing at least one marker.
 #[test]
 fn active_domain_rejections_leave_the_system_unchanged() {
     let all = rows();
@@ -1273,12 +1288,9 @@ fn active_domain_rejections_leave_the_system_unchanged() {
     let held = sys.clone();
     assert_eq!(sys.step(1e-4), Err(Error::InvalidInput));
     assert_eq!(sys.state(), held.state());
-    for (integrator, search) in [
-        (Integrator::Implicit(Implicit::default()), 1),
-        (Integrator::Rk2, 5),
-    ] {
+    for search in [1, 5] {
         let mut c = config(head);
-        c.integrator = integrator;
+        c.integrator = Integrator::Implicit(Implicit::default());
         c.proximity_search_steps = search;
         let mut p = Problem::new(Grid::Cartesian, head[5], 4).unwrap();
         p.construct_box(
@@ -1313,6 +1325,34 @@ fn active_domain_rejections_leave_the_system_unchanged() {
         let held = s.clone();
         assert_eq!(s.step(1e-4), Err(Error::InvalidInput));
         assert_eq!(s.state(), held.state());
+    }
+}
+
+/// The host search is scheduled every five steps. Case 29 activates a wheel box
+/// on step 2, case 30 has a full pressure graph with sleeping halo markers,
+/// and case 31 has moving cable and shell boxes.
+#[test]
+fn active_domains_with_implicit_and_cached_search() {
+    let all = rows();
+    replay_case(&all, 29., usize::MAX);
+    replay_case(&all, 30., usize::MAX);
+    fea_case(31.);
+    let of = |tag: f64| all.iter().find(|r| r[0] == tag && r[1] == 30.);
+    let head = of(1.).unwrap();
+    for center in [Vec3::ZERO, Vec3::splat(10.)] {
+        let (mut s, _) = build(head, of(16.), None, None, &[]);
+        s.set_compiled_quirks(false);
+        assert!(s.set_active_domain_body(0, center, center));
+        assert!(s.set_free_flow_duration(head[9]));
+        s.step(head[9]).unwrap();
+        let held = s.clone();
+        assert_eq!(s.step(head[9]), Err(Error::InvalidInput));
+        assert_eq!(s.state(), held.state());
+        assert_eq!(s.active_counts(), held.active_counts());
+        assert_eq!(s.time(), held.time());
+        assert_eq!(s.body_load(0), held.body_load(0));
+        assert!(s.set_active_domain_body(0, Vec3::splat(-1.), Vec3::splat(1.)));
+        s.step(head[9]).unwrap();
     }
 }
 

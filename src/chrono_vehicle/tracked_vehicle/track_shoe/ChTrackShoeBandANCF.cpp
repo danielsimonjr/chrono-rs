@@ -49,13 +49,11 @@ ChTrackShoeBandANCF::ChTrackShoeBandANCF(const std::string& name, ElementType el
     : ChTrackShoeBand(name), m_element_type(element_type), m_constrain_curvature(constrain_curvature) {}
 
 ChTrackShoeBandANCF::~ChTrackShoeBandANCF() {
-    if (!m_connections[0])
-        return;
-
-    auto sys = m_connections[0]->GetSystem();
-    if (sys) {
-        for (auto c : m_connections)
-            sys->Remove(c);
+    for (const auto& connection : m_connections) {
+        if (!connection)
+            continue;
+        if (auto sys = connection->GetSystem())
+            sys->Remove(connection);
     }
 }
 

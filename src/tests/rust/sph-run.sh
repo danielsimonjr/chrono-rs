@@ -17,7 +17,7 @@
 #      (SphFluidDynamics.cu); CalcRigidBceAcceleration_D, UpdateBodyMarkerState_D and UpdateBodyMarkerStateUnsorted_D
 #      (SphBceManager.cu). The kernel launches of the orchestration are transcribed in order, one thread at a time
 #      in index order: UpdateBodyMarkerStateInitial at the start, then per step UpdateActivity (active domains in case
-#      17 only, else every marker is active), ProximitySearch, ResetData, updateBCEAcc, then for RK2 CopySortedMarkers(y, y_tmp), ForceSPH(y) (BC, RHS, shifting), EulerStep(y_tmp, h / 2),
+#      17, 26, 27, 29, 30 and 31), ProximitySearch, ResetData, updateBCEAcc, then for RK2 CopySortedMarkers(y, y_tmp), ForceSPH(y) (BC, RHS, shifting), EulerStep(y_tmp, h / 2),
 #      ForceSPH(y_tmp), EulerStep(y, h), CopySortedToOriginal(NON_SOLID), and with the next body state
 #      OnExchangeSolidStates (UpdateBodyMarkerState, CopySortedToOriginal(SOLID)). The body force is the sum of
 #      markerMass * derivVelRho over the body markers (CalcRigidForces_D, SphBceManager.cu:418), summed in marker order
@@ -113,7 +113,10 @@ eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 #   CfdHolmesBC_D or CrmHolmesBC_D in place of the Adami kernel): the held sphere of case 7, the moving wheel of case 13,
 #   the granular block of case 3 and the moving wheel of case 5 at twice its spacing. Case 28 is the tank of case 7 with
 #   RK2 and SetConsistentDerivativeDiscretization(true, true): CfdCalcRHS_D takes the corrected operators where the
-#   particle has a full neighborhood.
+#   particle has a full neighborhood. Case 29 uses a five-step search interval with delayed activation
+#   around a moving wheel, case 30 solves the complete implicit pressure system with a sleeping halo,
+#   and case 31 replays case 26 with a five-step search interval. Tag 32 records case, step, active and
+#   extended marker counts. A change in membership forces a search before the scheduled step.
 cat > "$tmp/cases.txt" <<'TXT'
 0 0 0 1 0.04 4 1e-4 20 0.4 0.4 0.5 0.25 0.12 0.5 1 1
 1 0 0 1 0.02 4 1e-4 20 0.4 0.4 0.5 0.25 0.12 0.5 0 0
@@ -140,10 +143,13 @@ cat > "$tmp/cases.txt" <<'TXT'
 22 1 0 1 0.02 3 2.5e-4 20 0.2 0.1 0.08 0 0 0.08 0 1
 23 1 0 1 0.02 3 1e-4 20 0.2 0.1 0.08 0 0.04 0.08 0 2
 28 0 0 1 0.04 4 1e-4 20 0.24 0.24 0.3 0.15 0.08 0.3 0 1
+29 0 0 1 0.04 4 1e-4 7 0.24 0.24 0.3 0.15 0.06 0.3 2 2
+30 0 0 3 0.04 4 1e-4 3 0.24 0.24 0.3 0.15 0.08 0.3 2 1
 24 0 0 1 0.04 3 1e-4 10 0.32 0.32 0.32 0.26 0.04 0.32 2 1
 25 0 0 3 0.04 3 1e-4 3 0.32 0.32 0.32 0 0 0.32 2 1
 26 0 0 0 0.04 3 1e-4 10 0.4 0.4 0.5 0 0 0.5 2 4
 27 1 1 0 0.04 3 2.5e-4 10 0.4 0.4 0.3 0 0 0.3 2 4
+31 0 0 0 0.04 3 1e-4 6 0.4 0.4 0.5 0 0 0.5 2 4
 TXT
 # The meshes of cases 24 to 27.
 cat > "$tmp/meshes.h" <<'CPP'
@@ -165,8 +171,8 @@ static const std::vector<MeshDef>& fea_meshes() {
     return m;
 }
 static int fea_pattern(int id, int dim) { return id == 25 ? 1 : 0; }  // STAR and OUTWARD, else FULL and CENTERED
-static bool fea_remove_center(int id, int dim) { return id == 25 ? dim == 1 : id == 26 && dim == 2; }
-static int fea_directions(int id) { return id == 25 ? 2 : id == 26 ? 0 : 1; }
+static bool fea_remove_center(int id, int dim) { return id == 25 ? dim == 1 : (id == 26 || id == 31) && dim == 2; }
+static int fea_directions(int id) { return id == 25 ? 2 : (id == 26 || id == 31) ? 0 : 1; }
 CPP
 
 # 1. The body markers of the sphere (body frame, generator order).
@@ -233,7 +239,7 @@ int main(int, char** argv) {
         ChFsiFluidSystemSPH sys;
         sys.m_paramsH->d0 = d0;
         sys.m_paramsH->num_bce_layers = layers;
-        if (id >= 24 && id < 28) write_meshes(sys, id, fea);
+        if ((id >= 24 && id < 28) || id == 31) write_meshes(sys, id, fea);
         if (radius <= 0) continue;
         // CreateRigidBodyBce: CreatePointsCylinderInterior(radius, length, true) for a cylinder shape.
         const auto points = (detail == 2 || detail == 3) ? sys.CreatePointsCylinderInterior(radius, 0.04, true) : sys.CreatePointsSphereInterior(radius, true);
@@ -404,7 +410,7 @@ int main(int, char** argv) {
 }
 CPP
 } > "$tmp/problem.cpp"
-"${CXX:-$compiler}" -std=c++17 -O1 -g0 -DNDEBUG -I"$tmp" -I"$tmp/shim" -I"$root/src" -I"$build" -I"$eigen" "$tmp/problem.cpp" -o "$tmp/problem" -L"$build/lib" -lChrono_core -Wl,-rpath,"$build/lib"
+"${CXX:-$compiler}" -std=c++17 -O1 -g0 -DNDEBUG -I"$tmp" -I"$tmp/shim" -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -I"$eigen" "$tmp/problem.cpp" -o "$tmp/problem" -L"$build/lib" -lChrono_core -Wl,-rpath,"$build/lib"
 "$tmp/problem" "$tmp/cases.txt" "$tmp/sphere.txt" "$tmp/scene.txt" "$tmp/motion.txt" "$tmp/moves.txt" "$tmp/fea.txt"
 
 # 3. The host driver of the kernels.
@@ -413,6 +419,7 @@ sph_host_prologue
 cat <<'CPP'
 #include <algorithm>
 #include <climits>
+#include <cstring>
 #include <map>
 #include <numeric>
 #include <string>
@@ -631,7 +638,7 @@ int main(int, char** argv) {
         paramsD.h = crm ? 1.2 * k.d0 : k.d0;
         paramsD.ooh = 1 / paramsD.h;
         paramsD.h_multiplier = 2;
-        paramsD.free_flow_duration = k.id == 17 ? 2e-4 : 0;
+        paramsD.free_flow_duration = (k.id == 17 || k.id == 29) ? 2e-4 : 0;
         paramsD.volume0 = k.d0 * k.d0 * k.d0;
         paramsD.epsMinMarkersDis = 0.01;
         paramsD.gravity = mR3(0, 0, crm ? -9.81 : -9.8);
@@ -696,7 +703,7 @@ int main(int, char** argv) {
         paramsD.Alpha = Real(1.2) * Real(0.01);
         paramsD.Apply_BC_U = false;
         paramsD.shifting_beta_implicit = k.id == 19 ? 0.5 : k.id == 25 ? 0 : 1;
-        paramsD.LinearSolver_Abs_Tol = k.id == 10 ? 1e-5 : 0;
+        paramsD.LinearSolver_Abs_Tol = (k.id == 10 || k.id == 30) ? 1e-5 : 0;
         paramsD.LinearSolver_Max_Iter = k.id == 11 ? 2 : 1000;
         isph_compiled = k.id == 11 || k.id == 25;
         // Particle mass: the kernel sum of ChFsiFluidSystemSPH::Initialize.
@@ -745,7 +752,7 @@ cat <<'CPP'
         };
         if (nm > 0) {
             int mesh_index[2] = {0, 0};
-            const bool boxes = k.id == 26 || k.id == 27;
+            const bool boxes = k.id == 26 || k.id == 27 || k.id == 31;
             for (const auto& def : fea_meshes()) {
                 const int d = def.dim - 1;
                 const uint first = (uint)ref[d].size();
@@ -757,7 +764,7 @@ cat <<'CPP'
                 ActiveDomain box;
                 box.inverted = !boxes;
                 double flag = 0;
-                if (k.id == 26) {
+                if (k.id == 26 || k.id == 31) {
                     box.inverted = im == d ? false : true;
                     box.a_min = d == 0 ? mR3(-0.06) : mR3(-0.05, -0.06, -0.04);
                     box.a_max = d == 0 ? mR3(0.06) : mR3(0.07, 0.05, 0.08);
@@ -1209,14 +1216,25 @@ cat <<'CPP'
                 r.insert(r.end(), b.begin(), b.end());
                 rowv(15, r);
             }
-            // ProximitySearch: ArrangeData and NeighborSearch of SphCollisionSystem (every marker active), at every
-            // num_proximity_search_steps-th step (5 for case 12, else 1); between searches the sorted arrays and the lists
-            // stay, and UpdateBodyMarkerState refreshes the body markers in the sorted arrays.
-            // UpdateActivity. Case 17 has the active box of SetActiveDomain(0.2, 0.2, 0.2) around the body, expressed in
-            // absolute axes by UpdateActiveDomains (TransformAABB, the extended box grown by 2 h_multiplier h in the
-            // body frame), and the free-flow duration of 2e-4 s; the other cases keep every marker active.
-            if (k.id == 17) {
-                const Real3 half = mR3(0.1), env = mR3(2 * paramsD.h_multiplier * paramsD.h);
+            // A read-only pass through UpdateActivityD determines if the current order is usable.
+            bool refresh = false;
+            auto activity = [&](ActiveDomain* body_box, ActiveDomain* cable, ActiveDomain* shell, bool implicit, bool probe = false) {
+                auto update = [&](uint* decision) {
+                    launch((uint)n, [&] {
+                        UpdateActivityD(orig.pos.data(), orig.vel.data(), nullptr, nullptr, nullptr, true, body_box, cable, shell,
+                                        act.data(), ext.data(), orig.rpm.data(), step * k.dt, decision, implicit);
+                    });
+                };
+                update(prefix.data());
+                auto action = *std::max_element(prefix.begin(), prefix.end());
+                if (probe) return action;
+                if (action == 2) fail("incomplete pressure system");
+                refresh = action == 1;
+                update(nullptr);
+                return action;
+            };
+            if (k.id == 17 || k.id == 29 || k.id == 30) {
+                const Real3 half = mR3(k.id == 17 ? 0.1 : k.id == 29 ? 0.06 : 0.19), env = mR3(2 * paramsD.h_multiplier * paramsD.h);
                 ActiveDomain ad;
                 ad.inverted = false;
                 TransformAABB(false, mR3(0) - half, half, bPos[0], bRot[0], ad.a_min, ad.a_max);
@@ -1224,12 +1242,22 @@ cat <<'CPP'
                 countersD.numFsiBodies = 1;
                 countersD.numFsiNodes1D = 0;
                 countersD.numFsiNodes2D = 0;
-                launch((uint)n, [&] {
-                    UpdateActivityD(orig.pos.data(), orig.vel.data(), nullptr, nullptr, nullptr, true, &ad, nullptr, nullptr, act.data(), ext.data(), orig.rpm.data(),
-                                    step * k.dt);
-                });
+                if (k.id == 30) {
+                    // Neither the truncated nor the all-miss implicit probe may change marker state.
+                    auto held = orig.vel;
+                    auto old_act = act, old_ext = ext;
+                    for (auto center : {bPos[0], mR3(10)}) {
+                        ActiveDomain small{ad};
+                        small.a_min = small.a_max = center;
+                        small.e_min = center - env;
+                        small.e_max = center + env;
+                        if (activity(&small, nullptr, nullptr, true, true) != 2 || act != old_act || ext != old_ext ||
+                            std::memcmp(orig.vel.data(), held.data(), n * sizeof(Real3))) fail("implicit preflight");
+                    }
+                }
+                activity(&ad, nullptr, nullptr, k.id == 30);
             }
-            if (k.id == 26 || k.id == 27) {
+            if (k.id == 26 || k.id == 27 || k.id == 31) {
                 std::vector<ActiveDomain> ad[2] = {node_box[0], node_box[1]};
                 for (int d = 0; d < 2; d++)
                     for (size_t j = 0; j < ad[d].size(); j++)
@@ -1238,16 +1266,15 @@ cat <<'CPP'
                 countersD.numFsiNodes1D = ad[0].size();
                 countersD.numFsiNodes2D = ad[1].size();
                 paramsD.free_flow_duration = 0;
-                launch((uint)n, [&] {
-                    UpdateActivityD(orig.pos.data(), orig.vel.data(), nullptr, nullptr, nullptr, true, nullptr, ad[0].data(), ad[1].data(), act.data(), ext.data(),
-                                    orig.rpm.data(), step * k.dt);
-                });
+                activity(nullptr, ad[0].data(), ad[1].data(), false);
                 for (size_t i = nend; i < n; i++) if (ext[i] != 1) fail("a mesh marker outside the extended boxes");
             }
-            const int prox = k.id == 12 ? 5 : 1;
-            if (step % prox == 0) na_ext = (uint)std::count(ext.begin(), ext.end(), 1);
+            const int prox = k.id == 12 || k.id >= 29 ? 5 : 1;
+            const bool search = step % prox == 0 || refresh;
+            if (search) na_ext = (uint)std::count(ext.begin(), ext.end(), 1);
             const uint na = na_ext;
-            if (step % prox == 0) {
+            if (k.id >= 29) row(32, {double(k.id), double(step), double(std::count(act.begin(), act.end(), 1)), double(na)});
+            if (search) {
                 // CheckActivityArrayResize: the exclusive scan of the extended activity with -1 counted as 0.
                 std::transform_exclusive_scan(ext.begin(), ext.end(), prefix.begin(), 0u, std::plus<uint>(), [](int32_t e) { return e > 0 ? uint(e) : 0u; });
                 launch((uint)n, [&] { fillActiveListD(prefix.data(), ext.data(), activeList.data(), (uint)n); });

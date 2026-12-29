@@ -210,7 +210,7 @@ impl CastingMap {
     }
 
     /// `GetClassnameFromPtrTypeindex(typeindex)`, None where C++ returns an empty name
-    /// (and then keeps it in its map, ChClassFactory.cpp:53).
+    /// (and then keeps it in its map, ChClassFactory.cpp:118).
     pub fn class_name(&self, pointer_type: &str) -> Option<&str> {
         self.types.get(pointer_type).map(String::as_str)
     }
@@ -257,7 +257,7 @@ impl CastingMap {
     /// unchanged. A failed conversion returns ownership in the error.
     /// The caller supplies the object's tag and remains responsible for it.
     /// The error is what C++ returns: the pointer unchanged, without a sign that it is not
-    /// one to the requested class (ChClassFactory.cpp:61).
+    /// one to the requested class (ChClassFactory.cpp:126).
     pub fn convert<T>(&self, from: &str, to: &str, handle: T) -> Result<T, T> {
         if self.path(from, to).is_some() {
             Ok(handle)

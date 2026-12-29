@@ -167,7 +167,27 @@ fn opposite_rows_see_the_same_velocity_and_zero_tolerance_uses_the_budget() {
 }
 
 #[test]
-fn warm_start_applies_only_the_smoothed_change_after_projection() {
+fn warm_start_preserves_momentum_across_repeated_solves() {
+    let mut rows = [Constraint::bilateral(vec![(0, 1.), (1, -1.)], 0.)];
+    rows[0].lambda = 0.25;
+    for warm_start in [false, true, true] {
+        let solver = PJacobi {
+            omega: 1.,
+            max_iterations: 3,
+            tolerance: 1e-10,
+            warm_start,
+            ..PJacobi::default()
+        };
+        let result = solver.solve(&[1., 1.], &[1., 0.], &mut rows).unwrap();
+        assert_eq!(result.velocity, [0.5, 0.5]);
+        assert_eq!(rows[0].lambda, -0.5);
+        assert_eq!(result.iterations, if warm_start { 1 } else { 2 });
+        assert_eq!(result.max_violation, 0.);
+    }
+}
+
+#[test]
+fn warm_start_applies_the_full_smoothed_impulse_after_projection() {
     let solver = PJacobi {
         omega: 1.,
         sharpness: 0.5,
@@ -183,7 +203,7 @@ fn warm_start_applies_only_the_smoothed_change_after_projection() {
         (1, 0., 0.25)
     );
     assert!(result.converged);
-    assert_eq!(result.velocity, [1.75]);
+    assert_eq!(result.velocity, [2.25]);
     assert_eq!(contact[0].lambda, 0.25);
 
     // Keep the supplied seed until the first trial update, even outside the bounds.
@@ -193,15 +213,15 @@ fn warm_start_applies_only_the_smoothed_change_after_projection() {
         ..solver
     };
     let result = once.solve(&[1.], &[-1.], &mut contact).unwrap();
-    assert_eq!(contact[0].lambda, 0.);
-    assert_eq!(result.velocity, [-0.5]);
-    assert_eq!(result.max_delta, 0.5);
+    assert_eq!(contact[0].lambda, 0.25);
+    assert_eq!(result.velocity, [-0.75]);
+    assert_eq!(result.max_delta, 0.75);
 
     let mut bounded = [Constraint::bounded(vec![(0, 1.)], 0., -1., 1.)];
     bounded[0].lambda = 0.75;
     let result = once.solve(&[1.], &[-2.], &mut bounded).unwrap();
     assert_eq!(bounded[0].lambda, 0.875);
-    assert_eq!(result.velocity, [-1.875]);
+    assert_eq!(result.velocity, [-1.125]);
 }
 
 fn rejects<const SEQUENTIAL: bool>(

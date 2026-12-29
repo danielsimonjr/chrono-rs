@@ -138,6 +138,7 @@ class CH_VEHICLE_API ChTrackShoeBandANCF : public ChTrackShoeBand {
     std::vector<std::shared_ptr<ChLinkBase>> m_connections;  ///< constraints for connection to neighbor track shoe
 
     friend class ChTrackAssemblyBandANCF;
+    friend class ChTrackShoeBandANCFTest;
 };
 
 /// Vector of continuous band ANCFshell-based track shoe subsystems.

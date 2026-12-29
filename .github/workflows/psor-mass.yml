@@ -3,6 +3,12 @@ on:
   pull_request:
     paths:
       - '.github/workflows/psor-mass.yml'
+      - 'src/chrono/core/ChClassFactory.*'
+      - 'src/tests/unit_tests/core/utest_CH_factory_lifetime.cpp'
+      - 'src/tests/rust/class-factory.sh'
+      - 'src/tests/rust/core-factory.sh'
+      - 'src/tests/rust/core-rebind.sh'
+      - 'rust/tests/class-factory.csv'
       - 'src/chrono/solver/ChSolverPSOR.*'
       - 'src/chrono/solver/ChSolverPJacobi.*'
       - 'src/chrono/solver/ChSolverAPGD.*'
@@ -47,10 +53,29 @@ jobs:
             -DCH_ENABLE_OPENMP=OFF -DCH_USE_EIGEN_OPENMP=OFF \
             -DEIGEN3_INCLUDE_DIR=/usr/include/eigen3
           cmake --build "$RUNNER_TEMP/cpp" --target Chrono_core --parallel 3
+      - name: Exercise class withdrawal with an initially empty registry
+        run: |
+          g++ -std=c++17 -g -O0 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie \
+            -Isrc -I"$RUNNER_TEMP/cpp" -isystem /usr/include/eigen3 \
+            src/tests/unit_tests/core/utest_CH_factory_lifetime.cpp src/chrono/core/ChClassFactory.cpp \
+            -lgtest_main -lgtest -pthread -o "$RUNNER_TEMP/test-factory"
+          "$RUNNER_TEMP/test-factory"
+      - name: Replay registration and rebinding against the shared core
+        run: |
+          out="$RUNNER_TEMP/factory"
+          bash src/tests/rust/class-factory.sh "$RUNNER_TEMP/cpp" "$out"
+          bash src/tests/rust/core-rebind.sh "$RUNNER_TEMP/cpp" "$out"
+          bash src/tests/rust/core-factory.sh "$RUNNER_TEMP/cpp" "$out"
+          cmp "$out/class-factory.csv" rust/tests/class-factory.csv
+          cmp "$out/core-rebind.csv" rust/tests/core-rebind.csv
+          cmp "$out/core-rebind-defaults.csv" rust/tests/core-rebind-defaults.csv
+          cmp "$out/cpp.csv" rust/tests/core-factory.csv
+          cmp "$out/sample.csv" rust/tests/core-factory-samples.csv
       - name: Check mass, compliance, warm starts, friction and invalid factors
         run: |
           g++ -std=c++17 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -Isrc -I"$RUNNER_TEMP/cpp" \
             -Isrc/chrono/collision/bullet -Isrc/chrono_thirdparty/yaml-cpp/include -isystem /usr/include/eigen3 \
+            src/tests/unit_tests/core/utest_CH_factory_lifetime.cpp \
             src/tests/unit_tests/core/utest_CH_psor_mass.cpp \
             src/tests/unit_tests/core/utest_CH_schur_mass.cpp \
             src/tests/unit_tests/physics/utest_CH_apgd.cpp \
