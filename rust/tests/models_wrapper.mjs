@@ -239,9 +239,12 @@ await replayColumns(true, "models-wrapper-column-legacy.csv");
     const models = await createVehicleModels(module);
     const rows = (await readFile(new URL("models-hmmwv-surfaces.csv", import.meta.url), "utf8"))
         .trim().split("\n").map(line => line.split(",").map(Number));
-    assert.equal(rows.length, 28);
+    // For each tire and surface the generator runs Full then Reduced.
+    assert.equal(rows.length, 3 * 3 * 2 * 4);
     for (let start = 0; start < rows.length; start += 4) {
-        const [reduced, code, surface] = rows[start];
+        const index = start / 4;
+        const key = [index % 2, Math.floor(index / 6), Math.floor(index / 2) % 3 - 1];
+        const [reduced, code, surface] = key;
         const name = reduced ? "HMMWV_Reduced" : "HMMWV_Full";
         const options = { tire: ["ancf", "ancfLumped", "reissner"][code], contactMethod: "smc" };
         if (surface >= 0) options.tireContactSurface = { type: surface ? "triangleMesh" : "nodeCloud", size: 0.006, family: 7 };
@@ -249,6 +252,8 @@ await replayColumns(true, "models-wrapper-column-legacy.csv");
         assert.equal(tires.length, 4);
         for (const [i, tire] of tires.entries()) {
             const row = rows[start + i];
+            assert.equal(row.length, 14);
+            assert.deepEqual(row.slice(0, 3), key);
             assert.deepEqual([i, Number(tire.contact.type === "triangleMesh"), tire.contact.size, tire.contact.family,
                 tire.nodes.length, tire.elements, tire.rim.length, tire.faces.length || tire.nodes.length], row.slice(3, 11));
             assert.ok(tire.nodes[0].position.every((v, j) => Math.abs(v - row[11 + j]) < 1e-12));
