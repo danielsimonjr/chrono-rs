@@ -3626,8 +3626,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // (shoe: text of a TrackShoeBandBushing file), as the collision callback of ChSprocketBand finds them. gear
         // and tread are { position, rotation (w, x, y, z) }; lateral adds the guide pin. Each contact is { feature
         // ("tip", "arcPositive", "arcNegative" or "guidePin"), pointA (on the gear), pointB, normal (from the gear
-        // to the tread), distance }. The compiled callback places the tooth tip half the tread thickness above
-        // the tread centre in place of half the web thickness; compiledQuirks does so too.
+        // to the tread), distance }. The tooth tip is measured from the web. Set compiledQuirks to use
+        // the historical offset based on tread thickness before #719.
         bandSprocketContacts(sprocket, shoe, gear, tread, { lateral = true, compiledQuirks = false } = {}) {
             check(typeof sprocket === "string" && typeof shoe === "string" && typeof lateral === "boolean"
                 && typeof compiledQuirks === "boolean");

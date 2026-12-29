@@ -7318,9 +7318,11 @@ steps the 105 shoes of the M113 with `ChSolverSparseLU` and two bodies that star
 24 N. The file constructor of the compiled rig dereferences a null assembly for a band file
 (ChTrackTestRig.cpp:98-104), so the generator reads the assembly first. `BandContacts` is the collision
 callback of `ChSprocketBand`: the tooth tip on the outer circle, the two flanks and the guide pin, matched on
-600 poses with `src/tests/rust/track-band-sprocket.sh` (4.2e-14). The callback places the tooth tip half the
-tread thickness above the tread centre (ChSprocketBand.cpp:261), where the tooth profile has half the web
-thickness; `BandContacts::compiled_quirks` keeps the compiled height. In JavaScript call
+601 poses with `src/tests/rust/track-band-sprocket.sh`. The profile and callback place the tip one tooth
+height above the upper face of the web. With the stock M113 dimensions, measuring from half the pad
+thickness instead shortens the tooth by 1.612 mm and misses the controlled 1 mm overlap (#719).
+`BandContacts::compiled_quirks` and the JavaScript `compiledQuirks` option preserve that historical
+behavior. Use `--legacy` to reproduce the earlier 600-pose table. In JavaScript call
 `world.bandSprocketContacts(sprocket, shoe, gear, tread, options)`.
 `TrackAssembly::visuals(parts, select)` gives the primitive visualization shapes that `AddVisualizationAssets` of
 each part makes, in the axes of the bodies: gear outlines, wheel rims, arm and carrier rods, shoe primitives,
