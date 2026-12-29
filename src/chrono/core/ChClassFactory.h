@@ -32,6 +32,7 @@
 #include <typeindex>
 #include <unordered_map>
 #include <memory>
+#include <vector>
 
 #include "chrono/core/ChTemplateExpressions.h"
 
@@ -198,25 +199,13 @@ class ChApi ChClassFactory {
     ChClassFactory() {}
     ~ChClassFactory() {}
 
-    /// Register a class into the global class factory.
-    /// Provide an unique name and a ChClassRegistration object.
-    /// If multiple registrations with the same name are attempted, only one is done.
-    static void ClassRegister(const std::string& keyName, ChClassRegistrationBase* mregistration) {
-        ChClassFactory* global_factory = GetGlobalClassFactory();
+    /// The latest registration for a name is active. Rebinding the name to
+    /// another type replaces the previous binding. Scoped duplicates of the
+    /// same type fall back to the previous live registration at destruction.
+    static void ClassRegister(const std::string& keyName, ChClassRegistrationBase* mregistration);
 
-        global_factory->_ClassRegister(keyName, mregistration);
-    }
-
-    /// Unregister a class from the global class factory.
-    /// Provide an unique name.
-    static void ClassUnregister(const std::string& keyName) {
-        ChClassFactory* global_factory = GetGlobalClassFactory();
-
-        global_factory->_ClassUnregister(keyName);
-
-        if (global_factory->_GetNumberOfRegisteredClasses() == 0)
-            DisposeGlobalClassFactory();
-    }
+    /// Withdraw all registrations for a name. Unknown names are ignored.
+    static void ClassUnregister(const std::string& keyName);
 
     /// Tell if a class is registered, from class name. Name is the mnemonic tag given at registration.
     static bool IsClassRegistered(const std::string& keyName) {
@@ -293,18 +282,11 @@ class ChApi ChClassFactory {
     /// between dll boundaries. It is allocated the 1st time it is called, if null.
     static ChClassFactory* GetGlobalClassFactory();
 
-    /// Delete the global class factory
-    static void DisposeGlobalClassFactory();
+    template <class T>
+    friend class ChClassRegistration;
 
-    void _ClassRegister(const std::string& keyName, ChClassRegistrationBase* mregistration) {
-        class_map[keyName] = mregistration;
-        class_map_typeids[mregistration->get_type_index()] = mregistration;
-    }
-
-    void _ClassUnregister(const std::string& keyName) {
-        class_map_typeids.erase(class_map[keyName]->get_type_index());
-        class_map.erase(keyName);
-    }
+    void _ClassRegister(const std::string& keyName, ChClassRegistrationBase* mregistration);
+    void _ClassUnregister(const std::string& keyName, ChClassRegistrationBase* owner = nullptr);
 
     bool _IsClassRegistered(const std::string& keyName) {
         const auto& it = class_map.find(keyName);
@@ -330,8 +312,6 @@ class ChApi ChClassFactory {
         throw(std::runtime_error("ChClassFactory::GetClassTagName() cannot find the class with type_index::name: " +
                                  std::string(mtypeid.name()) + ". Please register it.\n"));
     }
-
-    size_t _GetNumberOfRegisteredClasses() { return class_map.size(); }
 
     void* _create(const std::string& keyName) {
         const auto& it = class_map.find(keyName);
@@ -381,6 +361,8 @@ class ChApi ChClassFactory {
   private:
     std::unordered_map<std::string, ChClassRegistrationBase*> class_map;
     std::unordered_map<std::type_index, ChClassRegistrationBase*> class_map_typeids;
+    // Only duplicate registrations require a stack of shadowed owners.
+    std::unordered_map<std::string, std::vector<ChClassRegistrationBase*>> shadowed;
 };
 
 /// Macro to create a  ChDetect_ArchiveInConstructor
@@ -433,8 +415,7 @@ class ChClassRegistration : public ChClassRegistrationBase {
     /// Destructor (removes this from the global list of
     /// ChClassRegistration<t> objects).
     virtual ~ChClassRegistration() {
-        // register in global class factory
-        ChClassFactory::ClassUnregister(this->m_sTagName);
+        ChClassFactory::GetGlobalClassFactory()->_ClassUnregister(this->m_sTagName, this);
     }
 
     virtual void* create() override { return _create(); }

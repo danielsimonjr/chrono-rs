@@ -38,7 +38,7 @@ assert.deepEqual(names, Object.keys(model.classes).sort());
 assert.equal(factory.getClass("square"), null);
 assert.equal(factory.getClassOfType("N6chrono4BothE"), null);
 
-// The compiled steps of registrations, and where the types differ by default.
+// Corrected C++ registrations and the differences in pre-#598 RTTI replay.
 const late = ["N6chrono5Late1E", "N6chrono5Late2E", "N6chrono5Late3E"];
 const lateModel = { objects: late.map(type => ({ type, members: [] })), root: 0 };
 const compiled = await createClassFactory(module, lateModel, { compiledQuirks: true });
@@ -56,13 +56,13 @@ for (const [step, action, name, type, asked, isType, registered, tag] of rows("s
         for (const f of [compiled, byDefault]) assert.equal(f.isClassRegistered(asked), registered === "1");
         continue;
     }
-    assert.equal(compiled.isTypeRegistered(asked), registered === "1");
-    if (registered === "1") assert.equal(compiled.classTagName(asked), tag);
-    const now = byDefault.isTypeRegistered(asked) ? byDefault.classTagName(asked) : "";
+    assert.equal(byDefault.isTypeRegistered(asked), registered === "1");
+    if (registered === "1") assert.equal(byDefault.classTagName(asked), tag);
+    const now = compiled.isTypeRegistered(asked) ? compiled.classTagName(asked) : "";
     if (now !== tag) differ.push(`${step} ${asked} ${now}`);
 }
 assert.equal(done, "7");
-assert.deepEqual(differ.sort(), [2, 3, 4, 5, 6, 7].map(k => `${k} ${late[0]} `).concat(`6 ${late[2]} C`).sort());
+assert.deepEqual(differ.sort(), [2, 3, 4, 5, 6, 7].map(k => `${k} ${late[0]} A`).concat(`6 ${late[2]} `).sort());
 assert.deepEqual(byDefault.names(), []);
 byDefault.register(0, { name: "A" });
 assert.equal(byDefault.classTagName(late[0]), "A");

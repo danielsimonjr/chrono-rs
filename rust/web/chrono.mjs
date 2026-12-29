@@ -32557,7 +32557,7 @@ export async function readArchiveBinary(source, model, bytes, options = {}) {
 // rust/src/chrono_serialization/model_json.rs; text of at most 1 MiB), each of which stands
 // for a default-constructed class. Every instance has its own registry. A class that is not
 // registered throws a RangeError with its name, as the C++ exception. compiledQuirks keeps
-// and loses types as the compiled registry does when a name or a type is registered twice.
+// and loses types as the pre-#598 C++ registry did on repeated registrations.
 //
 // `format` is "json" (ChArchiveOutJSON text), "binary" (ChArchiveOutBinary, a Uint8Array)
 // or "ascii" (ChArchiveOutASCII text). A `document` is a JSON text, { xml: text } or a

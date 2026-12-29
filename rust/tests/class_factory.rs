@@ -100,7 +100,7 @@ fn registrations_match_the_compiled_registry() {
     assert_eq!(factory.class_of_type("N6chrono4BothE"), None);
 }
 
-/// The compiled steps, then the types that are registered by default where they differ.
+/// The corrected C++ registry and the exact differences in legacy RTTI replay.
 #[test]
 fn registering_and_unregistering_follow_the_compiled_steps() {
     let mut compiled = ClassFactory::new();
@@ -126,11 +126,11 @@ fn registering_and_unregistering_follow_the_compiled_steps() {
                 assert_eq!(f.is_registered(r[4]), registered, "{r:?}");
             }
         } else {
-            assert_eq!(compiled.is_type_registered(r[4]), registered, "{r:?}");
-            let tag = compiled.class_tag_name(r[4]).unwrap_or("");
-            assert_eq!(tag, r[7], "{r:?}");
+            assert_eq!(default.is_type_registered(r[4]), registered, "{r:?}");
             let tag = default.class_tag_name(r[4]).unwrap_or("");
-            assert_eq!(default.is_type_registered(r[4]), !tag.is_empty());
+            assert_eq!(tag, r[7], "{r:?}");
+            let tag = compiled.class_tag_name(r[4]).unwrap_or("");
+            assert_eq!(compiled.is_type_registered(r[4]), !tag.is_empty());
             if tag != r[7] {
                 differ.push(format!("{step} {} {tag}", r[4]));
             }
@@ -138,11 +138,11 @@ fn registering_and_unregistering_follow_the_compiled_steps() {
     }
     assert_eq!(done, 7);
     // Late1 is no longer registered once A names Late2, and Late3 keeps its name C.
-    let late1 = (2..8).map(|k| format!("{k} N6chrono5Late1E "));
+    let late1 = (2..8).map(|k| format!("{k} N6chrono5Late1E A"));
     let mut expected: Vec<String> = late1.collect();
-    expected.insert(5, "6 N6chrono5Late3E C".into());
+    expected.insert(5, "6 N6chrono5Late3E ".into());
     assert_eq!(differ, expected);
-    // The last class is gone: the factory works on, where C++ uses freed memory.
+    // The last class is gone: the registry is reusable.
     assert_eq!(default, ClassFactory::new());
     assert_eq!(default.register(simple("A", "1A")), Ok(None));
     assert_eq!(default.class_tag_name("1A"), Ok("A"));
@@ -253,13 +253,13 @@ fn a_class_writes_what_its_traits_name() {
 }
 
 #[test]
-fn a_replaced_class_leaves_its_type_only_as_compiled() {
+fn a_replaced_class_leaves_its_type_only_in_legacy_replay() {
     for compiled_quirks in [false, true] {
         let mut factory = ClassFactory::new();
         factory.compiled_quirks = compiled_quirks;
         factory.register(simple("C", "T0")).unwrap();
         factory.register(simple("C", "T1")).unwrap();
-        // The compiled map keeps the tag of the type that is gone.
+        // The pre-#598 map keeps the tag of the type that is gone.
         assert_eq!(
             factory.class_tag_name("T0").ok() == Some("C"),
             compiled_quirks
