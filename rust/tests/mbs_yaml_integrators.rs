@@ -1,4 +1,4 @@
-//! ChParserMbsYAML::SetIntegrator on a lock and a torque-driven revolute joint (#554).
+//! ChParserMbsYAML::SetIntegrator on rigid joint masks, driven motors and body loads (#554, #582).
 use chrono_rs::{
     constrained_hht::JacobianUpdate,
     math::Vec3,
@@ -20,7 +20,7 @@ const METHODS: [&str; 6] = [
     "HHT",
     "EULER_IMPLICIT",
 ];
-const CASES: [&str; 10] = [
+const CASES: [&str; 13] = [
     "joint_lock",
     "motor_rotation_force_constant",
     "motor_rotation_force_sine",
@@ -31,6 +31,9 @@ const CASES: [&str; 10] = [
     "controller_force_false",
     "controller_torque_true",
     "controller_torque_false",
+    "joint_point_line",
+    "joint_point_plane",
+    "joint_cylindrical",
 ];
 
 #[derive(Default)]
@@ -166,7 +169,7 @@ fn replay(reference: &str, legacy: bool) {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), if legacy { 208 } else { 1500 });
+    assert_eq!(rows.len(), if legacy { 208 } else { 1836 });
     let mut worst = [0f64; 4];
     let mut failures = 0;
     let mut index = 0;
@@ -179,6 +182,13 @@ fn replay(reference: &str, legacy: bool) {
                 .iter()
                 .enumerate()
             {
+                if c >= 10 && matches!(m, 3 | 4) {
+                    // HHT has a distinct convergence test and is still gated for these masks.
+                    let err = build(&settings(s, m, 0), case, true).unwrap_err();
+                    assert_eq!(err.part, Part::Integrator);
+                    assert_eq!(err.name, "HHT");
+                    continue;
+                }
                 for r in 0..2 {
                     let mut model = build(&settings(s, m, r), case, true).unwrap();
                     if legacy {
@@ -186,9 +196,10 @@ fn replay(reference: &str, legacy: bool) {
                     }
                     check_integrator(&model, m);
                     let drive = Rc::new(RefCell::new(Drive::default()));
-                    if c >= 6 {
+                    let controller = (4..10).contains(&c);
+                    if controller && c >= 6 {
                         model.attach_load_controller(drive.clone(), "c", 0).unwrap();
-                    } else if c >= 4 {
+                    } else if controller {
                         model
                             .attach_motor_controller(drive.clone(), "m", 0)
                             .unwrap();
@@ -208,7 +219,7 @@ fn replay(reference: &str, legacy: bool) {
                             assert_eq!(failure.name, *method);
                             assert_eq!(before, model.system().state_gather().unwrap());
                             assert_eq!(reactions, model.system().state_gather_reactions().unwrap());
-                            if c >= 4 {
+                            if controller {
                                 let d = drive.borrow();
                                 assert_eq!((d.calls, d.elapsed), (0, 0.));
                                 if c < 6 {
@@ -224,7 +235,7 @@ fn replay(reference: &str, legacy: bool) {
                         assert_eq!(row[4], step as f64);
                         // Reject a bad command just before the reversal, then retry
                         // against the original C++ row with the same controller.
-                        if c >= 4 && m > 0 && model.system().time() == 0.002 {
+                        if controller && m > 0 && model.system().time() == 0.002 {
                             let command =
                                 |model: &Model| model.motor("m").and_then(|m| model.command(m, 0.));
                             let before = command(&model);
@@ -237,7 +248,7 @@ fn replay(reference: &str, legacy: bool) {
                         }
                         let start = model.system().time();
                         model.try_step().unwrap();
-                        if c >= 4 {
+                        if controller {
                             let d = drive.borrow();
                             assert_eq!((d.calls, d.start, d.elapsed), (step, start, row[5]));
                             if c < 6 {
@@ -296,7 +307,7 @@ fn replay(reference: &str, legacy: bool) {
     }
     assert_eq!(
         (index, failures),
-        (rows.len(), if legacy { 16 } else { 60 })
+        (rows.len(), if legacy { 16 } else { 72 })
     );
     println!("pose, velocity, gap, multiplier errors {worst:?}");
 }
@@ -357,15 +368,23 @@ fn substitution_and_settings_are_observable() {
         (first_y(&psor) - first_y(&psor.replace("iterations: 100", "iterations: 1"))).abs() > 1e-9
     );
     // Corrected default PSOR honors HHT's mass factor. It converges to the direct result.
-    for case in CASES {
-        let solve = |s| {
-            let mut model = build(&settings(s, 3, 0), case, false).unwrap();
-            model.try_step().unwrap();
-            model.system().state_gather().unwrap()
-        };
-        let (direct, sweep) = (solve(0), solve(1));
-        for (a, b) in direct.v.iter().zip(&sweep.v) {
-            assert!((a - b).abs() < BOUNDS[1]);
+    for (c, case) in CASES.into_iter().enumerate() {
+        if c >= 10 {
+            let err = build(&settings(0, 3, 0), case, false).unwrap_err();
+            assert_eq!(err.part, Part::Integrator);
+            assert_eq!(err.name, "HHT");
+        }
+        let methods: &[usize] = if c >= 10 { &[1, 2] } else { &[3] };
+        for &m in methods {
+            let solve = |s| {
+                let mut model = build(&settings(s, m, 0), case, false).unwrap();
+                model.try_step().unwrap();
+                model.system().state_gather().unwrap()
+            };
+            let (direct, sweep) = (solve(0), solve(1));
+            for (a, b) in direct.v.iter().zip(&sweep.v) {
+                assert!((a - b).abs() < BOUNDS[1]);
+            }
         }
     }
 }
@@ -392,6 +411,13 @@ fn reject_invalid_settings_and_unsupported_models_by_method() {
         build(&settings(2, 3, 0), CASES[0], false).unwrap_err().part,
         Part::Integrator
     );
+    for case in ["joint_prismatic", "joint_universal"] {
+        for m in [1, 2, 3] {
+            let err = build(&settings(0, m, 0), case, false).unwrap_err();
+            assert_eq!(err.part, Part::Integrator);
+            assert_eq!(err.name, METHODS[m]);
+        }
+    }
     for case in [
         "bushing_lock",
         "motor_rotation_speed_revolute",
