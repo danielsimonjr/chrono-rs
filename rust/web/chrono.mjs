@@ -10302,6 +10302,14 @@ function sphFsiHandle(wasm, markers) {
         setFrameAcceleration(frame) {
             check(wasm.sph_fsi_frame(...sineFrame(frame)) === 1);
         },
+        // FEA nodes at the last exchange, in mesh order (absolute axes, SI).
+        nodes() {
+            const d = geometryResult(wasm, wasm.sph_fsi_nodes());
+            return Array.from({ length: d[0] }, (_, i) => {
+                const k = 1 + 12 * i;
+                return { position: v3(d, k), velocity: v3(d, k + 3), acceleration: v3(d, k + 6), force: v3(d, k + 9) };
+            });
+        },
         state() {
             const d = geometryResult(wasm, wasm.sph_fsi_state());
             const [time, step, stepCfd, stepMbd, nb, fluid, wall] = d;

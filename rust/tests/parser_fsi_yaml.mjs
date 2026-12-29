@@ -655,3 +655,39 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
         await assert.rejects(createSphFsiFromYaml(source, yaml, parts, { reference: "scenes" }), /mesh/);
     }
 }
+
+// Host ChParserFsiYAML cable, same absolute SI limits as cable_exchange.
+{
+    const parser = await createFsiYamlParser(source, scenes["cable.yaml"], scenes, "scenes");
+    const system = parser.createFsiSystem();
+    const rows = (await text("parser-fsi-cable.csv")).trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(rows.length, 18);
+    for (let step = 0; step <= 5; ++step) {
+        if (step) system.step();
+        const count = system.state().markers.filter(m => m.code > 0).length;
+        const nodes = system.nodes();
+        assert.equal(nodes.length, 3);
+        nodes.forEach(({ position, velocity, force }, j) => {
+            const row = rows[3 * step + j];
+            assert.deepEqual(row.slice(0, 3), [step, j, count]);
+            [position, velocity, force].forEach((v, k) => v.forEach((got, i) => {
+                const expected = row[3 + 3 * k + i];
+                assert.ok(Math.abs(got - expected) < [1e-12, 1e-9, 1e-7][k], `step ${step} node ${j}: ${got} vs ${expected}`);
+            }));
+        });
+    }
+    const before = system.nodes();
+    assert.throws(() => system.step(1e9));
+    assert.deepEqual(system.nodes(), before);
+    for (const [from, to] of [
+        ["check_embedded: false", "check_embedded: true"],
+        ["remove_center: false", "remove_center: true"],
+        ["node_directions: NONE", "node_directions: AVERAGE"],
+        ["STAR", "FULL"],
+        ["name: cable", "name: missing"],
+    ]) {
+        const yaml = scenes["cable.yaml"].replace(from, to);
+        const broken = await createFsiYamlParser(source, yaml, scenes, "scenes");
+        assert.throws(() => broken.createFsiSystem(), /FSI meshes/);
+    }
+}

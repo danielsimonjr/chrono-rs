@@ -654,6 +654,24 @@ pub extern "C" fn sph_fsi_scheme(scheme: u32) -> i32 {
     })
 }
 
+/// The last FSI exchange in mesh node order: count, then position, velocity, acceleration
+/// and fluid force per node (absolute axes, SI).
+#[no_mangle]
+pub extern "C" fn sph_fsi_nodes() -> i32 {
+    FSI.with_borrow(|slot| {
+        let Some(f) = slot else { return -1 };
+        let nodes = f.fsi.nodes();
+        let mut out = Vec::with_capacity(1 + 12 * nodes.len());
+        out.push(nodes.len() as f64);
+        for (n, force) in nodes.iter().zip(f.fsi.node_forces()) {
+            for v in [n.pos, n.vel, n.acc, force] {
+                out.extend([v.x, v.y, v.z]);
+            }
+        }
+        publish(out) as i32
+    })
+}
+
 /// Publish the coupled system: time, co-simulation step, fluid and multibody steps, the number
 /// of FSI bodies, fluid particles and wall markers, then per FSI body its multibody index,
 /// position (m), quaternion, velocity (m/s), angular velocity (rad/s, absolute axes), and the

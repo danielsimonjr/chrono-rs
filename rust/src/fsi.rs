@@ -1,10 +1,10 @@
-//! Two-way coupling of a rigid multibody system and SPH.
+//! Two-way coupling of a multibody system and SPH.
 //!
 //! [FsiSystem] is `ChFsiSystemSPH` (`src/chrono_fsi/ChFsiSystem.cpp`,
 //! `src/chrono_fsi/sph/ChFsiSystemSPH.cpp`): the explicit SPH step of [crate::sph::run] and the
 //! bodies of a [physics::System] advance in turn and exchange solid states and fluid loads once per
-//! coupling step through an [Interface] (`ChFsiInterface`). The nodes of the FEA meshes advance
-//! outside: the caller hands their states to [FsiSystem::set_nodes] and takes the fluid forces of
+//! coupling step through an [Interface] (`ChFsiInterface`). The YAML ANCF cable advances with the bodies.
+//! Other FEA meshes advance outside the coupling: the caller hands their states to [FsiSystem::set_nodes] and takes the fluid forces of
 //! [FsiSystem::node_forces].
 use crate::{
     fea::contact::surface::ContactSurface,
@@ -370,6 +370,49 @@ pub struct Timers {
     pub fsi: f64,
 }
 
+/// One ANCF cable, with the same contiguous node indices in the contact surface
+/// and the MBS mesh. Keep FSI loads separate from user loads and other accumulators.
+#[derive(Clone, PartialEq)]
+struct Cable {
+    mesh: usize,
+    slots: Rc<[Option<usize>]>,
+}
+
+impl FsiSystem {
+    pub(crate) fn bind_cable(&mut self, system: &mut System, id: usize) -> Option<()> {
+        use crate::fea::contact::{surface::BeamElement, ContactNode, NodeKind};
+        let mesh = system.mesh_mut(id)?;
+        if mesh.node_count() != mesh.element_count() + 1 || !self.nodes.is_empty() {
+            return None;
+        }
+        // Model::meshes builds ANCF_CABLE as a chain in start-to-end order.
+        let nodes = (0..mesh.node_count())
+            .map(|i| {
+                let (p, v) = mesh.node(i)?;
+                let mut node = ContactNode::new(NodeKind::Xyz, Vec3::new(p[0], p[1], p[2]));
+                node.pos_dt = Vec3::new(v[0], v[1], v[2]);
+                Some(node)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let beams: Vec<_> = (0..mesh.element_count())
+            .map(|i| BeamElement::Cable([i, i + 1]))
+            .collect();
+        let surface = FeaMesh {
+            nodes: &nodes,
+            beams: &beams,
+            surfaces: &[],
+            boundary: &[],
+        }
+        .segment_surface()?;
+        let slots = mesh.add_accumulators().ok()?.into();
+        self.fluid
+            .set_bce_pattern_1d(crate::bce::CablePattern::Star, false);
+        self.add_fea_mesh_1d(system, &surface).ok()??;
+        self.yaml_cable = Some(Cable { mesh: id, slots });
+        Some(())
+    }
+}
+
 /// `ChFsiSystemSPH`: a fluid phase, by default the explicit SPH step, and the multibody bodies
 /// that it couples. Body `i` of the fluid (in the order of [run::System::add_body]) is the body
 /// `bodies[i]` of the [physics::System], whose markers sit in its center-of-mass frame. Units
@@ -404,6 +447,7 @@ pub struct FsiSystem<F: FluidPhase = run::System> {
     pub(crate) yaml_motors: Rc<[BuiltMotor]>,
     /// Held force and torque commands of the associated YAML model.
     pub(crate) yaml_loads: Rc<[BuiltController]>,
+    yaml_cable: Option<Cable>,
     scheme: CouplingScheme,
     step_cfd: f64,
     step_mbd: f64,
@@ -438,6 +482,7 @@ impl<F: FluidPhase + PartialEq> PartialEq for FsiSystem<F> {
             && self.motors == o.motors
             && self.yaml_motors == o.yaml_motors
             && self.yaml_loads == o.yaml_loads
+            && self.yaml_cable == o.yaml_cable
             && self.scheme == o.scheme
             && self.step_cfd == o.step_cfd
             && self.step_mbd == o.step_mbd
@@ -509,6 +554,7 @@ impl<F: FluidPhase> FsiSystem<F> {
             motors: Vec::new(),
             yaml_motors: Rc::default(),
             yaml_loads: Rc::default(),
+            yaml_cable: None,
             scheme: CouplingScheme::Concurrent,
             step_cfd,
             step_mbd: step_cfd,
@@ -594,11 +640,11 @@ impl<F: FluidPhase> FsiSystem<F> {
     /// accumulator of its fluid loads and the fluid takes its state; the step sizes, the gravity
     /// of the new system and the time stay. The caller hands this system to [Self::step]. False,
     /// both unchanged, for another body count, an unknown or repeated body or one without a free
-    /// accumulator slot.
+    /// accumulator slot, or when a YAML cable is bound to the original system.
     pub fn attach_multibody_system(&mut self, system: &mut System, bodies: &[usize]) -> bool {
         let repeated = (1..bodies.len()).any(|i| bodies[..i].contains(&bodies[i]));
         let fluid = self.fluid.clone();
-        let Ok(new) = (if repeated {
+        let Ok(new) = (if repeated || self.yaml_cable.is_some() {
             Err(Error::InvalidInput)
         } else {
             Self::new(fluid, system, bodies, self.step_cfd)
@@ -766,7 +812,32 @@ impl<F: FluidPhase> FsiSystem<F> {
         system: &mut System,
         forces: &SolidForces,
     ) -> Result<(), Error> {
-        self.interface.load_solid_forces(system, forces)
+        if self.yaml_cable.is_none() {
+            return self.interface.load_solid_forces(system, forces);
+        }
+        let (mut staged, mut trial) = (self.clone(), system.clone());
+        staged.apply_forces(&mut trial, forces)?;
+        (*self, *system) = (staged, trial);
+        Ok(())
+    }
+
+    fn apply_forces(&mut self, system: &mut System, forces: &SolidForces) -> Result<(), Error> {
+        self.interface.load_solid_forces(system, forces)?;
+        if let Some(cable) = &self.yaml_cable {
+            let mesh = system.mesh_mut(cable.mesh).ok_or(Error::InvalidInput)?;
+            mesh.empty_accumulators(&cable.slots)
+                .map_err(|_| Error::InvalidInput)?;
+            for (i, (slot, f)) in cable.slots.iter().zip(self.node_forces()).enumerate() {
+                mesh.accumulate(
+                    i,
+                    slot.ok_or(Error::InvalidInput)?,
+                    [f.x, f.y, f.z],
+                    [0.; 3],
+                )
+                .map_err(|_| Error::InvalidInput)?;
+            }
+        }
+        Ok(())
     }
 
     /// The choice of `use_generic_interface` in the constructor of `ChFsiSystemSPH`
@@ -860,9 +931,12 @@ impl<F: FluidPhase> FsiSystem<F> {
     /// Set the states of the node table for the next exchange. The multibody phase of the C++ also
     /// advances the FEA nodes; here the caller does it under [Self::node_forces]: before
     /// [Self::step] with [CouplingScheme::Concurrent], after it with [CouplingScheme::Sequential].
-    /// False, unchanged, for another number of nodes or a state that is not finite.
+    /// False, unchanged, for another number of nodes, a nonfinite state or a YAML cable
+    /// whose nodes are advanced automatically in the multibody phase.
     pub fn set_nodes(&mut self, nodes: &[NodeState]) -> bool {
-        let ok = nodes.len() == self.nodes.len() && nodes.iter().all(NodeState::is_finite);
+        let ok = self.yaml_cable.is_none()
+            && nodes.len() == self.nodes.len()
+            && nodes.iter().all(NodeState::is_finite);
         if ok {
             self.nodes.copy_from_slice(nodes);
         }
@@ -945,11 +1019,24 @@ impl<F: FluidPhase> FsiSystem<F> {
             meshes_1d,
             meshes_2d,
         };
-        self.interface.load_solid_forces(system, &forces)
+        self.apply_forces(system, &forces)
     }
 
     // ExchangeSolidStates and OnExchangeSolidStates.
     fn exchange_states(&mut self, system: &System) -> Result<(), Error> {
+        if let Some(cable) = &self.yaml_cable {
+            let mesh = system.mesh(cable.mesh).ok_or(Error::InvalidInput)?;
+            if mesh.node_count() != self.nodes.len() {
+                return Err(Error::InvalidInput);
+            }
+            let xyz = |v: &[f64]| Vec3::new(v[0], v[1], v[2]);
+            for (i, node) in self.nodes.iter_mut().enumerate() {
+                let (p, v) = mesh.node(i).ok_or(Error::InvalidInput)?;
+                node.pos = xyz(p);
+                node.vel = xyz(v);
+                node.acc = xyz(&mesh.node_acceleration(i).ok_or(Error::InvalidInput)?);
+            }
+        }
         load_states(&self.interface, &self.nodes, &mut self.fluid, system)
     }
 }

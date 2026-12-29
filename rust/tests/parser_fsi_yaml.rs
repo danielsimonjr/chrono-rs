@@ -1707,3 +1707,76 @@ fn rigid_mesh_markers_and_pruning() {
         assert!(err.reason.contains("mesh"), "{err}");
     }
 }
+
+/// Host SPH + ChParserFsiYAML, including the load on the anchored node. Compare
+/// absolute errors in SI, allowing for MINRES vs direct solve and differentiation
+/// over 1e-4 s in the fluid update.
+#[test]
+fn cable_exchange() {
+    let mut parser = wrapper("scenes/cable.yaml", DOCUMENTED).unwrap();
+    let CoupledSystem::Sph(mut s) = parser.create_fsi_system(&|_| None).unwrap() else {
+        panic!("expected SPH")
+    };
+    let mut rows = include_str!("parser-fsi-cable.csv").lines();
+    for step in 0..=5 {
+        if step > 0 {
+            s.fsi.step(&mut s.system, s.step).unwrap();
+        }
+        let count = s
+            .fsi
+            .fluid()
+            .state()
+            .rho_pres_mu
+            .iter()
+            .filter(|r| r[3] > 0.)
+            .count();
+        assert_eq!(s.fsi.nodes().len(), 3);
+        for (j, (n, f)) in s.fsi.nodes().iter().zip(s.fsi.node_forces()).enumerate() {
+            let row: Vec<f64> = rows
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|v| v.parse().unwrap())
+                .collect();
+            assert_eq!(row[..3], [step as f64, j as f64, count as f64]);
+            for ((v, tol), want) in [(n.pos, 1e-12), (n.vel, 1e-9), (f, 1e-7)]
+                .into_iter()
+                .zip(row[3..].as_chunks::<3>().0)
+            {
+                for (got, expected) in [v.x, v.y, v.z].into_iter().zip(want) {
+                    assert!(
+                        (got - expected).abs() < tol,
+                        "step {step} node {j}: {got} vs {expected}"
+                    );
+                }
+            }
+            // Dedicated FSI accumulators leave the user's nodal load untouched.
+            assert_eq!(s.system.mesh(0).unwrap().force(j), Some([0.; 3]));
+        }
+    }
+    assert!(rows.next().is_none());
+    let nodes = s.fsi.nodes().to_vec();
+    assert!(!s.fsi.set_nodes(&nodes));
+    let loads = s.fsi.node_forces();
+    assert!(s.fsi.step(&mut s.system, 1e9).is_err());
+    assert_eq!(s.fsi.nodes(), nodes);
+    assert_eq!(s.fsi.node_forces(), loads);
+    for (from, to) in [
+        ("check_embedded: false", "check_embedded: true"),
+        ("remove_center: false", "remove_center: true"),
+        ("node_directions: NONE", "node_directions: AVERAGE"),
+        ("STAR", "FULL"),
+        ("name: cable", "name: missing"),
+    ] {
+        let mut parser = FsiParser::load(
+            &scene("cable.yaml").unwrap().replace(from, to),
+            &scene,
+            "scenes",
+            &|_| true,
+            DOCUMENTED,
+        )
+        .unwrap();
+        let error = parser.create_fsi_system(&|_| None).unwrap_err();
+        assert!(error.reason.contains("FSI meshes"), "{error}");
+    }
+}
