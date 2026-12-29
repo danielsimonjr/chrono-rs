@@ -25,6 +25,8 @@ terrain_random_surface	replays_the_compiled_random_surface_terrain	71b49d42d3	ca
 tire_fea	full_size_lug_links_match_cpp	71b49d42d3	assertion 'left == right' failed: tire 10 lug link 128 triangle
 vehicle_chassis	chassis_queries_match_cpp	71b49d42d3	assertion 'left == right' failed: motion [1.0, 1.0, 2.0, 0.0] field 42
 vehicle_cosim	bypass_tire_trace	71b49d42d3	assertion 'left == right' failed: bypass rank 1 call 9
+vehicle_cosim_flexible_tire	the_exchanges_and_files_match_the_compiled_node	f47827c2c1	Reissner first results.dat speed +0.0083421583 vs -0.0083421583 m/s and slip -1 vs 0
+vehicle_cosim_flexible_tire	tire_component_checkpoint	f47827c2c1	Restored mesh_state line 858 printed 8.58602e-12 vs 8.58603e-12
 vehicle_cosim_granular_omp	output_files_print_as_the_compiled_node	71b49d42d3	assertion 'left == right' failed
 vehicle_cosim_granular_omp	settling_beds_follow_the_compiled_node	71b49d42d3	case 1: pose 0.00000000000004757956181822287
 vehicle_cosim_granular_omp	mesh_proxies_follow_the_compiled_node	71b49d42d3	assertion 'left == right' failed: run 1 step 21

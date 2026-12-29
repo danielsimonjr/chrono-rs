@@ -199,6 +199,21 @@ fn compare_forces(
 }
 
 #[test]
+fn reissner_diagonals_preserve_the_two_sides_of_pi_over_four() {
+    // The equator has unit radius. The binary64 angle lies just below π/4.
+    let mut spec = TireSpec::reissner_toroidal();
+    spec.set_toroidal(0.75, 0.25, 0.012, 8, 4).unwrap();
+    let cosine = std::f64::consts::FRAC_1_SQRT_2;
+    let sine = cosine.next_down();
+    for quirks in [false, true] {
+        let mesh = spec.build(&WheelFrame::default(), quirks).unwrap();
+        assert_eq!(mesh.nodes[7].position, Vec3::new(cosine, 0., sine));
+        assert_eq!(mesh.nodes[3].position.y, 0.25 * sine);
+        assert_eq!(mesh.nodes[1].position.y, -0.25 * sine);
+    }
+}
+
+#[test]
 fn tire_meshes_masses_and_loads_match_cpp() {
     let t = table();
     let mut report = Vec::new();
