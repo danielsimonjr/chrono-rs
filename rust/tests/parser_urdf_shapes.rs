@@ -496,8 +496,12 @@ fn near(a: Vec3, b: Vec3) -> bool {
 fn a_collision_mesh_is_scaled_and_placed_once() {
     let text = pair(TURNED_WEDGE, "", true);
     for (quirks, lo, hi) in [
-        // The wedge of 0.4 x 0.1 x 0.15 m turned to Y.
-        (false, Vec3::new(-0.1, 0., 1.), Vec3::new(0., 0.4, 1.15)),
+        // The turned wedge includes its 2 mm sweep. Compiled quirks keep the original vertex bounds.
+        (
+            false,
+            Vec3::new(-0.102, -0.002, 0.998),
+            Vec3::new(0.002, 0.402, 1.152),
+        ),
         // ChParserURDF.cpp:462: not scaled, turned by half a turn and lifted twice.
         (true, Vec3::new(-0.2, -0.1, 2.), Vec3::new(0., 0., 2.15)),
     ] {

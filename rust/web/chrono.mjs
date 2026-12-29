@@ -5574,7 +5574,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isFinite(value));
             return value;
         },
-        // Fresh proxy bounds at current poses. Local bounds omit padding.
+        // Fresh proxy bounds at current poses. Local bounds include mesh sweep and omit the NSC envelope.
         modelBounds(body, local = false) {
             check(typeof local === "boolean");
             const size = wasm.model_bounds(id(body), local);
@@ -45967,6 +45967,8 @@ function ancfBelt(numbers) {
     const counts = take(4), lengths = take(2), thickness = take(3), angles = take(3);
     const material = () => ({ density: take(1)[0], young: take(3), poisson: take(3), shear: take(3) });
     return { counts: { elements: counts[0], nodes: counts[1], states: counts[2], constraints: counts[3] },
+        // ANCF4 has four 6-coordinate nodes per shell, ANCF8 has eight 9-coordinate nodes.
+        elementCoordinates: elements * (size === 4 ? 24 : 72),
         elementLengths: lengths, layers: thickness.map((t, i) => ({ thickness: t, angle: angles[i] })),
         rubber: material(), steel: material(), damping: take(1)[0],
         contactMaterial: (([friction, restitution, kn, gn]) => ({ friction, restitution, kn, gn }))(take(4)),

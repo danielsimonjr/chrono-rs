@@ -16,6 +16,7 @@ impl System {
     /// and otherwise world axes at the anchors. System steps retain shaft accelerations.
     /// RotationSpeed, Drive::rotation and angular steering report the measured multi-turn angle.
     /// Steering torque uses the updated frame projection. Linear drives use the stored relative coordinate.
+    /// A rack actuator is a joint with a signed distance violation and marker-frame forces.
     pub fn output_components(&self) -> Option<Components> {
         let mut out = Components::default();
         let bodies = self.bodies();
@@ -148,6 +149,17 @@ impl System {
                         });
                         continue;
                     }
+                    // ChRackPinion uses ChLinkLockLinActuator, a joint. The chassis
+                    // marker retains the rack's Y axis and the moving marker points
+                    // its X axis back at the chassis. The load acts at each marker.
+                    let rack = match joint {
+                        Joint::Drive(d) if d.is_rack() => {
+                            gaps[i] = vec![d.rack_gap(bodies)?];
+                            let force = self.drive_reaction(i).unwrap_or_default();
+                            Some([-force * Vec3::Y, force * Vec3::X])
+                        }
+                        _ => None,
+                    };
                     let mate = match (joint, &reaction) {
                         (Joint::MotionImposed(link), Some(r)) => Some(link.output_reactions(
                             bodies,
@@ -189,6 +201,9 @@ impl System {
                         _ => None,
                     };
                     let part = |k: usize| {
+                        if let Some(forces) = rack {
+                            return [forces[k], Vec3::ZERO];
+                        }
                         if let Some(w) = mate.or(connector) {
                             return [w[k].force, w[k].torque];
                         }

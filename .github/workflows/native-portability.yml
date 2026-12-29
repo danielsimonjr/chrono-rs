@@ -27,6 +27,8 @@ on:
       - 'rust/tests/*rotation*.rs'
       - 'rust/tests/*quaternion*.rs'
       - 'rust/tests/tire_fea*.rs'
+      - 'rust/src/vehicle_cosim/flexible_tire.rs'
+      - 'rust/tests/vehicle_cosim_flexible_tire.rs'
       - 'rust/tests/vehicle_cosim_granular_rig.rs'
       - 'rust/src/driveline/track/single_pin.rs'
       - 'rust/tests/track_rig_moving.rs'
