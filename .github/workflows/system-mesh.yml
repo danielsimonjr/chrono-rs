@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   mesh:
-    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.pull_request.head.repo.full_name && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
     # Build the whole core and its generator for the same Eigen target.
     # The moving cable failed at step one on the v3 build in #368.
     strategy:
