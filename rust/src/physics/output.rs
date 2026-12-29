@@ -12,6 +12,7 @@ impl System {
     /// Snapshot live components in assembly order. Links, shaft couples and bushings take an object ID
     /// and default name on first use. The hierarchy and subsequent frames reuse them. Joint gaps use the solver's row convention
     /// (see [super::ConstraintRow]); reactions use marker axes when stored, the inward X axes of a rod,
+    /// the moving frames of revolute-spherical and revolute-translational joints,
     /// and otherwise world axes at the anchors. System steps retain shaft accelerations.
     /// RotationSpeed and Drive::rotation report the measured multi-turn angle.
     /// Linear drives and steering actuators use the stored relative coordinate.
@@ -170,8 +171,20 @@ impl System {
                         ]),
                         _ => None,
                     };
+                    let connector = match joint {
+                        Joint::RevoluteSpherical { .. } | Joint::RevoluteTranslational { .. } => {
+                            let values = self.multipliers.get(i).and_then(|v| v.of_step());
+                            match values {
+                                Some(l) if !l.is_empty() => {
+                                    Some(joint.connector_reactions(bodies, l)?)
+                                }
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    };
                     let part = |k: usize| {
-                        if let Some(w) = mate {
+                        if let Some(w) = mate.or(connector) {
                             return [w[k].force, w[k].torque];
                         }
                         if let Some(tension) = self.distance_reaction(i) {

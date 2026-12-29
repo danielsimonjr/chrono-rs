@@ -1241,7 +1241,7 @@ These are the calls of `ChSystem` about a step as a whole.
 
 ### Joints with rows of their own
 
-`joints::DirectLink` is one of ChLinkRevolute, ChLinkRevoluteSpherical, ChLinkRevoluteTranslational and ChLinkUniversal between two body frames, outside a world. `from_frame`, `from_frames` and `from_points` are the forms of `Initialize`; the points and directions can be on the bodies or in world axes, and the distance is given or measured. `update` takes the frames of the bodies; then the joint gives its violations, Jacobians, link frames, points, directions and solver terms, and after `int_state_scatter_reactions` the reactions on both bodies. JavaScript: `createDirectLink(source, { type, body1, body2, ... })` with the type `"revolute"`, `"revoluteSpherical"`, `"revoluteTranslational"` or `"universal"`. The joints of a world and these joints share the rows. Four things follow the documentation and differ from the compiled classes, which `set_compiled_quirks(true)` gives: ChLinkRevoluteTranslational has a reaction (compiled: always zero), the plane row of ChLinkRevoluteSpherical turns body 1 the right way (compiled: `ChLinkRevoluteSpherical.cpp:225`), a disabled joint loads no body (compiled: `IntLoadResidual_CqL` of ChLinkRevoluteSpherical and ChLinkRevoluteTranslational does), and the link frames of a violated joint are rotations.
+`joints::DirectLink` is one of ChLinkRevolute, ChLinkRevoluteSpherical, ChLinkRevoluteTranslational and ChLinkUniversal between two body frames, outside a world. `from_frame`, `from_frames` and `from_points` are the forms of `Initialize`; the points and directions can be on the bodies or in world axes, and the distance is given or measured. `update` takes the frames of the bodies; then the joint gives its violations, Jacobians, link frames, points, directions and solver terms, and after `int_state_scatter_reactions` the reactions on both bodies. JavaScript: `createDirectLink(source, { type, body1, body2, ... })` with the type `"revolute"`, `"revoluteSpherical"`, `"revoluteTranslational"` or `"universal"`. The joints of a world and these joints share the rows. The default computes reactions for ChLinkRevoluteTranslational, differentiates the plane constraint of ChLinkRevoluteSpherical, skips disabled links and constructs unit rotations for the link frames. Use `set_compiled_quirks(true)` to replay the historical [direct link table](tests/link-direct.csv). It records the zero reactions before #729, the plane Jacobian from `ChLinkRevoluteSpherical.cpp:225`, residuals of disabled point links and unnormalized frames for violated joints.
 
 ### Mates and imposed motions
 
@@ -2038,8 +2038,11 @@ For `ChLinkMotionImposed`, output uses the moving frame M at the end of
 the step. To reproduce [historical reactions](tests/system-output-mate-archive.csv)
 from before #671, set `CompiledQuirks::imposed_reaction_arm` or call
 `setCompiledQuirks({ imposedReactionArm: true })`. These replays measure
-the torque arm from the original frame 2. Joints without a stored pair
-still use world axes. Steering actuators report their stored coordinates. See
+the torque arm from the original frame 2. Revolute-spherical and
+revolute-translational links reconstruct both moving frames from their
+anchors and directions. The [connector replay](tests/system-output-connectors.csv)
+checks every row individually, a combined load and a zero reset. Other
+joints without a stored pair still use world axes. Steering actuators report their stored coordinates. See
 `tests/system_output.rs` and `tests/system_output.mjs`.
 
 `exchange_povray::PovRay` writes the ChPovRay files: the main script, the
@@ -14437,8 +14440,9 @@ point in the plane of the pivot, and the connector at `distance` metres. Omit `d
 initial separation. In Rust, use `Joint::revolute_translational` (one frame) or
 `Joint::revolute_translational_at` (world points and directions).
 Each row clamps C/dt at the system recovery speed, 0.6 m/s unless set.
-C++ returns zero from `GetReaction1` and `GetReaction2`, because the
-reaction code is a TODO. `world.linkMultipliers(joint)` returns the four multipliers, divided by the
+After #729, C++ reports the two reaction wrenches in link axes at the
+respective anchors. Rebuild the core for both reaction paths, including
+scaled descriptor fetches. `world.linkMultipliers(joint)` returns the four multipliers, divided by the
 step, and `world.linkReactions(joint)` returns the real world wrench on each body. The
 [replay](tests/joint_revolute_translational.rs) compares the multipliers with C++ in three scenes and checks the
 wrench against the momentum change.

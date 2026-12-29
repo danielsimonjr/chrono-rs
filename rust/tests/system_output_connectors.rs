@@ -1,0 +1,73 @@
+//! Live connector wrenches and violations from ChSystem::WriteOutput after StateScatterReactions.
+use chrono_rs::{
+    chrono_io::{
+        output::{OutputFormat, OutputMode},
+        output_database::OutputDatabase,
+    },
+    joints::Joint,
+    math::Vec3,
+    physics::{Body, Item, System},
+};
+
+#[test]
+fn connector_reactions_follow_scattered_rows() {
+    let mut s = System::new(Vec3::ZERO);
+    for _ in 0..2 {
+        s.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    }
+    let mut x = [
+        -0.5, 0.25, 0., 0.5, 0.5, 0.5, 0.5, 1., -0.25, 0.5, 0.5, -0.5, -0.5, -0.5,
+    ];
+    s.state_scatter(&x, &[0.; 12], 0.).unwrap();
+    let p = Vec3::new(0.25, -0.5, 0.125);
+    let end = p + Vec3::Y;
+    let slide = Joint::revolute_translational_at(
+        0,
+        1,
+        p,
+        Vec3::X,
+        end + Vec3::Z * 0.5,
+        Vec3::Y,
+        Vec3::Z,
+        None,
+        s.bodies(),
+    );
+    let ball = Joint::revolute_spherical(0, 1, p, Vec3::X, end, s.bodies());
+    s.joints.extend([slide.unwrap(), ball.unwrap()]);
+    assert!(s.set_item_name(Item::Joint(0), "slide"));
+    assert!(s.set_item_name(Item::Joint(1), "ball"));
+
+    let trace = include_str!("system-output-connectors.csv");
+    assert_eq!(trace.lines().count(), 8);
+    let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
+    for (sample, line) in trace.lines().enumerate() {
+        let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
+        assert_eq!(row.len(), 37);
+        assert_eq!(row[0], sample as f64);
+        if sample == 1 {
+            x[8] += 0.125;
+            s.state_scatter(&x, &[0.; 12], 0.).unwrap();
+        }
+        s.state_scatter_reactions(&row[1..7]).unwrap();
+        // The slide marker X, Y and Z axes point along world Y, Z and X.
+        let world = |i| Vec3::new(row[i + 2], row[i], row[i + 1]);
+        for (k, load) in s.link_reaction(0).unwrap().loads.iter().enumerate() {
+            assert_eq!(load.force, world(7 + 3 * k));
+            assert_eq!(load.torque, world(13 + 3 * k));
+        }
+        let frame = s.output_components().unwrap();
+        assert_eq!(frame.joints.len(), 2);
+        for (joint, expected) in frame.joints.iter().zip([&row[7..23], &row[23..]]) {
+            let mut actual = Vec::new();
+            for v in [joint.force1, joint.force2, joint.torque1, joint.torque2] {
+                actual.extend([v.x, v.y, v.z]);
+            }
+            actual.extend(&joint.violations);
+            assert_eq!(actual, expected, "sample {sample} {}", joint.name);
+        }
+        s.write_output(sample as i32, &mut db).unwrap();
+    }
+    let text = String::from_utf8(db.finish().unwrap()).unwrap();
+    assert_eq!(text.matches("'slide'").count(), 8);
+    assert_eq!(text.matches("'ball'").count(), 8);
+}
