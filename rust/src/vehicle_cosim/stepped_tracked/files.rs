@@ -22,7 +22,8 @@ pub(super) struct VehicleFiles {
 impl SteppedTrackedVehicle {
     /// The three-file constructor of ChVehicleCosimTrackedVehicleNode. The
     /// arguments are the JSON texts. Resolve referenced parts relative to
-    /// the vehicle data directory. Both tracks must use single-pin shoes or both use one-connector double-pin shoes.
+    /// the vehicle data directory. Both tracks must use the same pin topology.
+    /// Double-pin shoes with separate connectors require bushings on both tracks.
     pub fn from_files(
         vehicle_json: &str,
         engine_json: &str,
@@ -35,9 +36,12 @@ impl SteppedTrackedVehicle {
         let supported = match [&parts.tracks[0].shoe, &parts.tracks[1].shoe] {
             [TrackShoe::SinglePin(_), TrackShoe::SinglePin(_)] => true,
             [TrackShoe::DoublePin(left), TrackShoe::DoublePin(right)] => {
-                [left, right].iter().all(|pin| {
-                    pin.shoe.topology == crate::driveline::track::DoublePinTopology::OneConnector
-                })
+                left.shoe.topology == right.shoe.topology
+                    && parts.tracks.iter().all(|track| {
+                        left.shoe
+                            .joints(track.description.shoes.bushing.is_some(), 0)
+                            .is_some()
+                    })
             }
             _ => false,
         };
