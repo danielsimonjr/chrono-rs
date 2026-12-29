@@ -88,6 +88,18 @@ for (const [k, [name, from, to, error]] of bad.entries()) {
     const run = await tracePreciceMbsYaml(wasm, { xml: await text(am), yaml: yaml.replace(from, to), files });
     assert.deepEqual([run.error, run.rows.length], [error, 0], `case ${3 + k}`);
 }
+// A speed drive under HHT carries state outside the coupling checkpoint.
+// The same input with a torque drive does not need that state.
+{
+    const solver = files["yaml-solver.yaml"].replace("Euler_implicit_linearized", "HHT").replace("Barzilai_Borwein", "SPARSE_LU");
+    const xml = await text("mbs.xml"), yaml = await text("yaml-mbs.yaml");
+    const run = model => tracePreciceMbsYaml(wasm, { xml, yaml, end: 0.05,
+        files: { ...files, "yaml-solver.yaml": solver, "yaml-model.yaml": model } });
+    const model = files["yaml-model.yaml"];
+    const rejected = await run(model);
+    assert.deepEqual([rejected.error, rejected.rows.length], [MODEL, 0]);
+    assert.equal((await run(model.replace("actuation_type: SPEED", "actuation_type: FORCE"))).error, null);
+}
 // An absent model file, then a file above 32 MiB.
 const input = { xml: await text(am), yaml: await text("yaml-am.yaml") };
 assert.equal((await tracePreciceMbsYaml(wasm, { ...input })).error, MODEL);
