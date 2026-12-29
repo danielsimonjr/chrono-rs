@@ -7,6 +7,8 @@ use std::f64::consts::PI;
 mod any;
 pub use any::{AnyGeometry, GeometryKind, GEOMETRY_CLASSES};
 pub(crate) mod archive;
+#[cfg(test)]
+mod box_cylinder_test;
 mod box_detector;
 pub mod bullet_queries;
 mod capsule;
