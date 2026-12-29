@@ -60,7 +60,7 @@ int main(int, char** argv) {
         const auto& repeated = texts.at(prefix + "repeat");
         texts[prefix + "ramp"] = repeated.substr(0, repeated.find("        repeat:"));
     }
-    const std::vector<std::string> solvers = {"SPARSE_LU", "PSOR", "PSOR", "PSOR"};
+    const std::vector<std::string> solvers = {"SPARSE_LU", "PSOR", "PSOR", "PSOR", "SPARSE_QR"};
     const std::vector<std::string> methods = {"EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT",
                                                "EULER_IMPLICIT_PROJECTED", "HHT", "HHT", "EULER_IMPLICIT"};
     const std::vector<std::string> cases = {"joint_lock", "motor_rotation_force_constant", "motor_rotation_force_sine", "motor_linear_force_sine",
@@ -95,7 +95,7 @@ int main(int, char** argv) {
     for (int r = 0; r < 2; ++r) {
         // #582: 15 warm PSOR sweeps converge for both Euler variants.
         // At five warm sweeps the Newton outcome depends on the joint.
-        if ((s == 2 && m != 1 && m != 2) || (s == 3 && m != 1))
+        if ((s == 4 && m == 0) || (s == 2 && m != 1 && m != 2) || (s == 3 && m != 1))
             continue;
         ChParserMbsYAML parser;
         parser.LoadSimData(YAML::Load("simulation:\n  end_time: 1\n  gravity: [0.5, -1, -9.81]\n"));
@@ -106,7 +106,7 @@ int main(int, char** argv) {
             "\n  rel_tolerance: 1e-6\n  abs_tolerance_states: 1e-9\n  abs_tolerance_multipliers: 1e-7\n"
             "  use_stepsize_control: " + toggle + "\n  use_modified_newton: " + toggle +
             "\nsolver:\n  type: " + solvers[s] + "\n  max_iterations: " +
-            (s == 3 ? "5" : s == 2 ? "15" : "100") + (s >= 2 ? "\n  warm_start: true\n" : "\n")));
+            (s == 3 ? "5" : s == 2 ? "15" : "100") + (s == 2 || s == 3 ? "\n  warm_start: true\n" : "\n")));
         // Body controller cases include a lock so a change of frame or timing
         // also changes the constraints and reactions.
         const bool body_controller = cases[c].rfind("controller_", 0) == 0;
@@ -205,5 +205,5 @@ int main(int, char** argv) {
 CPP
 mbs_yaml_build
 ./reference "$out/mbs-yaml-integrators.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-joint-wrenches.csv"
-awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 7477) exit 1 }' "$out/mbs-yaml-integrators.csv"
-awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 288) exit 1 }' "$out/mbs-yaml-joint-wrenches.csv"
+awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 9932) exit 1 }' "$out/mbs-yaml-integrators.csv"
+awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 384) exit 1 }' "$out/mbs-yaml-joint-wrenches.csv"

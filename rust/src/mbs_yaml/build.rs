@@ -601,13 +601,15 @@ impl Builder<'_> {
             .set_implicit_stepper(stepper.kind, controls)
             .map_err(invalid)?;
         let solver = &self.d.sim.solver;
-        if !matches!(solver.kind, SolverType::SparseLu | SolverType::Psor)
-            || (solver.warm_start && (solver.kind != SolverType::Psor || kind == Type::Hht))
+        if !matches!(
+            solver.kind,
+            SolverType::SparseLu | SolverType::SparseQr | SolverType::Psor
+        ) || (solver.warm_start && (solver.kind != SolverType::Psor || kind == Type::Hht))
         {
             return refuse(
                 Part::Integrator,
                 kind.name(),
-                "implicit corrections require SPARSE_LU or PSOR (warm starts only for Euler)",
+                "implicit corrections require SPARSE_LU, SPARSE_QR or PSOR (warm starts only for Euler)",
             );
         }
         Ok(())
@@ -617,6 +619,13 @@ impl Builder<'_> {
     fn check_implicit_model(&self) -> Result<(), BuildError> {
         let kind = self.system.timestepper_type();
         if kind == Type::EulerImplicitLinearized {
+            if self.d.sim.solver.kind == SolverType::SparseQr {
+                return refuse(
+                    Part::Integrator,
+                    kind.name(),
+                    "SPARSE_QR requires implicit Euler, projected Euler or HHT",
+                );
+            }
             return Ok(());
         }
         if self.d.joints.iter().any(|(_, j)| j.bushing.is_some())
@@ -640,12 +649,15 @@ impl Builder<'_> {
                 && kind == Type::Hht
                 && self.d.sim.integrator.use_modified_newton
                 && self.d.sim.integrator.use_stepsize_control
-                && self.d.sim.solver.kind == SolverType::SparseLu
+                && matches!(
+                    self.d.sim.solver.kind,
+                    SolverType::SparseLu | SolverType::SparseQr
+                )
             {
                 return refuse(
                     Part::Integrator,
                     kind.name(),
-                    "SPARSE_LU with modified Newton and step control does not support an angular position controller",
+                    format!("{} with modified Newton and step control does not support an angular position controller", self.d.sim.solver.kind.name()),
                 );
             }
             if motor.actuation == MotorActuation::None {
@@ -1673,6 +1685,12 @@ impl Model {
             ..
         } = b;
         system.force_update();
+        if system.implicit_stepper().is_some()
+            && self.description.sim.solver.kind == SolverType::SparseQr
+            && system.check_implicit_qr().is_err()
+        {
+            return refuse(Part::Solver, "SPARSE_QR", "implicit corrections require a full-rank rigid system within sparse storage limits");
+        }
         for (i, m) in motors.iter_mut().enumerate() {
             m.track_angle(system.bodies());
             // The motors of all instances share one compiled function object.
@@ -1953,7 +1971,14 @@ impl Model {
                 speeds: &mut speeds,
             };
             system
-                .advance_yaml_implicit(dt, lock_masks, solver.warm_start, pending, drives)
+                .advance_yaml_implicit(
+                    dt,
+                    lock_masks,
+                    solver.warm_start,
+                    solver.kind == SolverType::SparseQr,
+                    pending,
+                    drives,
+                )
                 .ok()?;
             return Some(speeds);
         }

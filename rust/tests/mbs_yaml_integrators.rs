@@ -125,10 +125,14 @@ fn settings(s: usize, m: usize, r: usize) -> String {
         ["1e-3", "5e-4"][r],
         if m == 5 { 1 } else { 16 },
         m == 4,
-        if s == 0 { "SPARSE_LU" } else { "PSOR" },
+        ["SPARSE_LU", "PSOR", "PSOR", "PSOR", "SPARSE_QR"][s],
     );
-    let sweeps = [100, 100, 15, 5][s];
-    let warm = if s >= 2 { "\n  warm_start: true" } else { "" };
+    let sweeps = [100, 100, 15, 5, 100][s];
+    let warm = if matches!(s, 2 | 3) {
+        "\n  warm_start: true"
+    } else {
+        ""
+    };
     format!("chrono-version: 11.0\ncontact_method: NSC\nintegrator:\n  type: {method}\n  time_step: {step}\n  max_iterations: {limit}\n  rel_tolerance: 1e-6\n  abs_tolerance_states: 1e-9\n  abs_tolerance_multipliers: 1e-7\n  use_stepsize_control: {modified}\n  use_modified_newton: {modified}\nsolver:\n  type: {solver}\n  max_iterations: {sweeps}{warm}\n")
 }
 
@@ -242,14 +246,14 @@ fn replay(reference: &str, legacy: bool) {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), if legacy { 208 } else { 7477 });
+    assert_eq!(rows.len(), if legacy { 208 } else { 9932 });
     let mut wrenches = include_str!("mbs-yaml-joint-wrenches.csv").lines();
     let mut worst = [0f64; 4];
     let mut failures = 0;
     let mut index = 0;
-    for s in 0..if legacy { 2 } else { 4 } {
+    for s in 0..if legacy { 2 } else { 5 } {
         for (m, method) in METHODS.iter().enumerate() {
-            if (s == 2 && !matches!(m, 1 | 2)) || (s == 3 && m != 1) {
+            if (s == 4 && m == 0) || (s == 2 && !matches!(m, 1 | 2)) || (s == 3 && m != 1) {
                 continue;
             }
             for (c, case) in CASES[..if legacy { 2 } else { CASES.len() }]
@@ -259,13 +263,18 @@ fn replay(reference: &str, legacy: bool) {
                 for r in 0..2 {
                     // #582. Retain the complete C++ history for this
                     // unsupported drive, including the adaptive solve counts.
-                    if (s, m, *case) == (0, 4, "motor_rotation_position_controller") {
+                    if matches!(s, 0 | 4) && m == 4 && *case == "motor_rotation_position_controller"
+                    {
                         let solver = settings(s, m, r);
                         for compiled in [false, true] {
                             let err = build(&solver, case, compiled).unwrap_err();
                             assert_eq!(err.part, Part::Integrator);
                             assert_eq!(err.name, "HHT");
-                            assert!(err.reason.contains("SPARSE_LU"));
+                            assert!(err.reason.contains(if s == 4 {
+                                "SPARSE_QR"
+                            } else {
+                                "SPARSE_LU"
+                            }));
                             assert!(err.reason.contains("angular position controller"));
                         }
                         for setting in ["use_stepsize_control", "use_modified_newton"] {
@@ -452,7 +461,7 @@ fn replay(reference: &str, legacy: bool) {
     }
     assert_eq!(
         (index, failures),
-        (rows.len(), if legacy { 16 } else { 343 })
+        (rows.len(), if legacy { 16 } else { 465 })
     );
     if !legacy {
         assert!(wrenches.next().is_none());
@@ -564,4 +573,32 @@ fn reject_invalid_settings_and_unsupported_models_by_method() {
     let err = build(&settings(0, 3, 0), "bushing_lock", false).unwrap_err();
     assert_eq!(err.part, Part::Integrator);
     assert_eq!(err.name, "HHT");
+}
+
+#[test]
+fn sparse_qr_requires_independent_rows_and_uses_its_own_factors() {
+    let (head, _) = MODELS.split_once("\n# case ").unwrap();
+    let err = build(&settings(4, 0, 0), "joint_lock", true).unwrap_err();
+    assert_eq!(err.part, Part::Integrator);
+    assert_eq!(err.name, METHODS[0]);
+    assert!(err.reason.contains("SPARSE_QR"));
+    let lock = section("joint_lock");
+    let duplicate = lock
+        .trim_start_matches("  joints:\n")
+        .replace("name: j", "name: duplicate");
+    let model = format!("{head}\n{lock}{duplicate}");
+    let solver = settings(4, 1, 0);
+    let files = BTreeMap::from([("model", model.as_str()), ("solver", solver.as_str())]);
+    let failure = Model::parse_with(SCENE, &files, true).unwrap_err();
+    assert_eq!(failure.part, Part::Solver);
+    assert_eq!(failure.name, "SPARSE_QR");
+    assert!(failure.reason.contains("full-rank"));
+    let solve = |s| {
+        let mut model = build(&settings(s, 1, 0), "joint_lock", true).unwrap();
+        model.try_step().unwrap();
+        model.constraint_state().unwrap().1
+    };
+    // Both trajectories satisfy their C++ bounds. The distinct rounding
+    // of the Givens rotations also detects silently routing QR through LU.
+    assert_ne!(solve(0), solve(4));
 }

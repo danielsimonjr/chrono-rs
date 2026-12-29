@@ -43,8 +43,8 @@ integrator:
   use_stepsize_control: ${m === 4}
   use_modified_newton: ${m === 4}
 solver:
-  type: ${s ? "PSOR" : "SPARSE_LU"}
-  max_iterations: ${[100, 100, 15, 5][s]}${s >= 2 ? "\n  warm_start: true" : ""}
+  type: ${["SPARSE_LU", "PSOR", "PSOR", "PSOR", "SPARSE_QR"][s]}
+  max_iterations: ${[100, 100, 15, 5, 100][s]}${s === 2 || s === 3 ? "\n  warm_start: true" : ""}
 `;
 const section = name => name.endsWith("_ramp")
     ? section(name.replace(/_ramp$/, "_repeat")).split("        repeat:")[0]
@@ -92,15 +92,15 @@ await replay(rows, false);
 await replay((await read("mbs-yaml-integrators-archive.csv")).trim().split("\n").map(line => line.split(",").map(Number)), true);
 async function replay(rows, legacy) {
     let index = 0, failures = 0, output = 0;
-    for (const s of legacy ? [0, 1] : [0, 1, 2, 3]) for (const [m, method] of methods.entries())
+    for (const s of legacy ? [0, 1] : [0, 1, 2, 3, 4]) for (const [m, method] of methods.entries())
         for (const [c, name] of (legacy ? cases.slice(0, 2) : cases).entries()) for (const r of [0, 1]) {
-            if ((s === 2 && m !== 1 && m !== 2) || (s === 3 && m !== 1)) continue;
+            if ((s === 4 && m === 0) || (s === 2 && m !== 1 && m !== 2) || (s === 3 && m !== 1)) continue;
             // #582. Check the explicit refusal in both modes. The C++
             // generator still captures the complete adaptive trajectory.
-            if (s === 0 && m === 4 && name === "motor_rotation_position_controller") {
+            if ((s === 0 || s === 4) && m === 4 && name === "motor_rotation_position_controller") {
                 const solver = settings(s, m, r);
                 for (const compiled of [false, true])
-                    await assert.rejects(load(solver, name, compiled), /HHT.*SPARSE_LU.*angular position controller/);
+                    await assert.rejects(load(solver, name, compiled), new RegExp(`HHT.*${s === 4 ? "SPARSE_QR" : "SPARSE_LU"}.*angular position controller`));
                 for (const key of ["use_stepsize_control", "use_modified_newton"])
                     await load(solver.replace(`${key}: true`, `${key}: false`), name);
                 for (let step = 1; step <= (4 << r); ++step) {
@@ -208,7 +208,7 @@ async function replay(rows, legacy) {
                 }
             }
         }
-    assert.deepEqual([index, failures], legacy ? [208, 16] : [7477, 343]);
+    assert.deepEqual([index, failures], legacy ? [208, 16] : [9932, 465]);
     assert.equal(rows.length, index);
     if (!legacy) assert.equal(output, wrenches.length);
 }
@@ -289,4 +289,18 @@ for (const m of [1, 3]) for (const [from, to] of [
 ]) await assert.rejects(load(settings(1, m, 0).replace(from, to), cases[0], false), new RegExp(methods[m]));
 await assert.rejects(load(settings(2, 3, 0), cases[0], false), /HHT/);
 await assert.rejects(load(settings(0, 3, 0), "bushing_lock", false), /HHT/);
+{
+    await assert.rejects(load(settings(4, 0, 0), "joint_lock"), /EULER_IMPLICIT_LINEARIZED.*SPARSE_QR/);
+    const lock = section("joint_lock");
+    const duplicate = lock.replace("  joints:\n", "").replace("name: j", "name: duplicate");
+    const model = head + lock + duplicate;
+    await assert.rejects(parseMbsYaml(source, scene, { model, solver: settings(4, 1, 0) }),
+        /SPARSE_QR.*full-rank/);
+    const solve = async s => {
+        const sim = await load(settings(s, 1, 0), "joint_lock");
+        sim.step();
+        return sim.constraintState().reactions;
+    };
+    assert.notDeepEqual(await solve(0), await solve(4));
+}
 console.log("MBS YAML integrators, pose, velocity, gap, multiplier errors", worst);
