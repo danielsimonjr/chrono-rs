@@ -177,14 +177,38 @@ function vehicleFiles(folder) {
     };
     for (const bad of [{ files: {} }, { engineJSON: "{}" }, { transmissionJSON: undefined }, { engineJSON: "a\0b" }])
         await assert.rejects(createSteppedTrackedVehicle(wasm, { ...options, ...bad }), RangeError);
-    const car = await createSteppedTrackedVehicle(wasm, options);
-    const rows = indexRows(readTable("vehicle-cosim-tracked-json.csv"));
-    assert(differences(car.state(), state(0, rows)).every(e => e <= 1e-15));
-    for (let step = 0; step < 4; step++) {
-        car.setState(state(step, rows));
-        replayStep(car, rows("C", step).map(contact), rows, step, true);
-        const e = differences(car.state(), state(step + 1, rows));
-        assert(e.every((d, k) => d <= STATE[k]), `JSON step ${step}: ${e}`);
+    for (const [engine, transmission, file, shafts] of [
+        ["Shafts", "Shafts", "vehicle-cosim-tracked-json.csv", 8],
+        ["Shafts", "SimpleMap", "vehicle-cosim-tracked-shaft-engine.csv", 4],
+        ["SimpleMap", "Shafts", "vehicle-cosim-tracked-map-engine.csv", 6],
+        ["Simple", "Shafts", "vehicle-cosim-tracked-simple-engine.csv", 6],
+    ]) {
+        const car = await createSteppedTrackedVehicle(wasm, {
+            ...options,
+            engineJSON: files[`M113/powertrain/M113_Engine${engine}.json`],
+            transmissionJSON: files[`M113/powertrain/M113_AutomaticTransmission${transmission}.json`],
+        });
+        const table = readTable(file);
+        assert.equal(table.length, shafts === 8 ? 1014 : 1012);
+        const rows = indexRows(table);
+        assert.equal(car.state().shaftSpeeds.length, shafts);
+        assert(differences(car.state(), state(0, rows)).every(e => e <= 1e-15));
+        function checkDrive(step) {
+            const d = car.driveState(), p = d.powertrain;
+            const actual = [d.time, ...d.sprocketTorques, d.driveshaftSpeed, p.driveshaftTorque, p.motorSpeed, p.gear];
+            const expected = rows("D", step)[0].slice(2);
+            const limits = [1e-14, 1e-5, 1e-5, STATE[4], 1e-5, STATE[4], 0];
+            actual.forEach((x, i) => assert(Math.abs(x - expected[i]) <= limits[i],
+                `${file} step ${step} field ${i}: ${x} vs ${expected[i]}`));
+        }
+        checkDrive(0);
+        for (let step = 0; step < 4; step++) {
+            car.setState(state(step, rows));
+            replayStep(car, rows("C", step).map(contact), rows, step, true);
+            checkDrive(step + 1);
+            const e = differences(car.state(), state(step + 1, rows));
+            assert(e.every((d, k) => d <= STATE[k]), `${file} step ${step}: ${e}`);
+        }
     }
     const simple = await createSteppedTrackedVehicle(wasm, {
         ...options,

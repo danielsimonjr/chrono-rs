@@ -224,7 +224,6 @@ impl Mixed {
             }
         }
     }
-    #[cfg(target_arch = "wasm32")]
     pub(crate) fn speeds(&self, train: &Train) -> Option<(f64, f64)> {
         match self {
             Self::ShaftEngine { motor, speed, .. } => {

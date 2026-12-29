@@ -34,8 +34,8 @@ use crate::{
     math::{Frame, Vec3},
     physics::System,
     powertrain::{
-        ConfiguredPowertrain, DriveMode, PowertrainQueries, ShaftPowertrainAssembly,
-        ShaftPowertrainSpec, ShaftTorques,
+        ConfiguredPowertrain, ConverterQueries, DriveMode, Mixed, PowertrainQueries,
+        ShaftPowertrainAssembly, ShaftPowertrainSpec, ShaftTorques,
     },
     shaft::{checkpoint::Train, Error},
     vehicle_core::DriverCommands,
@@ -77,6 +77,109 @@ pub enum TrackedPowertrain {
     /// `ChEngineSimple` or `ChEngineSimpleMap` with
     /// `ChAutomaticTransmissionSimpleMap`.
     Simple(ConfiguredPowertrain),
+    /// One shaft component and one simple component, with an automatic transmission.
+    Mixed(Box<MixedTrackedPowertrain>),
+}
+
+/// The shaft component reacts against the chassis via exactly one rotation coupling.
+/// The other component exchanges speed and torque at synchronization.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MixedTrackedPowertrain {
+    assembly: Mixed,
+    coupling: usize,
+}
+
+impl MixedTrackedPowertrain {
+    fn install(
+        engine: &str,
+        transmission: &str,
+        train: &mut Train,
+        links: &mut Couplings,
+        chassis: usize,
+    ) -> Option<Self> {
+        let coupling = links.links.len();
+        let assembly = Mixed::install(engine, transmission, train, links, chassis, Vec3::X)?;
+        // ChTrackedVehicle uses automatic transmissions. Manual clutches
+        // require a different synchronization and shift protocol.
+        if matches!(
+            assembly,
+            Mixed::ShaftTransmission {
+                converter: None,
+                ..
+            }
+        ) {
+            return None;
+        }
+        Some(Self { assembly, coupling })
+    }
+
+    pub(crate) fn accepts(engine: &str, transmission: &str) -> bool {
+        Self::install(
+            engine,
+            transmission,
+            &mut Train::default(),
+            &mut Couplings::default(),
+            0,
+        )
+        .is_some()
+    }
+
+    fn queries(&self, train: &Train, links: &Couplings) -> Option<PowertrainQueries> {
+        links.links.get(self.coupling)?;
+        let reaction = links
+            .reactions
+            .get(self.coupling)
+            .copied()
+            .unwrap_or_default();
+        let (motor_speed, motorshaft_speed) = self.assembly.speeds(train)?;
+        let gear = self.assembly.gear(train)?;
+        let driveshaft_torque = self.assembly.output(train)?;
+        match &self.assembly {
+            Mixed::ShaftEngine { engine, gears, .. } => Some(PowertrainQueries {
+                motor_speed,
+                motorshaft_torque: train.engines.get(*engine)?.evaluate(&train.shafts)?.torque,
+                engine_reaction_torque: reaction,
+                converter: ConverterQueries::default(),
+                driveshaft_torque,
+                motorshaft_speed,
+                transmission_reaction_torque: 0.,
+                gear,
+                gear_ratio: gears.ratio(),
+            }),
+            Mixed::ShaftTransmission {
+                transmission,
+                converter,
+                torque,
+                ..
+            } => {
+                let gearbox = train.transmissions.get(*transmission)?;
+                let state = train
+                    .converters
+                    .get((*converter)?)?
+                    .evaluate(&train.shafts)?;
+                Some(PowertrainQueries {
+                    motor_speed,
+                    motorshaft_torque: *torque,
+                    engine_reaction_torque: 0.,
+                    converter: ConverterQueries {
+                        slippage: state.slippage(),
+                        input_torque: -state.torques[0],
+                        output_torque: state.torques[1],
+                        output_speed: train.shafts.get(gearbox.shafts[0])?.speed,
+                    },
+                    driveshaft_torque,
+                    motorshaft_speed,
+                    transmission_reaction_torque: reaction,
+                    gear,
+                    gear_ratio: if gear == 0 {
+                        crate::vehicle_core::NEUTRAL_GEAR_RATIO
+                    } else {
+                        gearbox.ratio(gear)?
+                    },
+                })
+            }
+        }
+    }
 }
 
 /// A tracked vehicle that steps (`ChTrackedVehicle` with its driveline, brakes
@@ -281,9 +384,10 @@ impl TrackedDrive {
             } else if let Some(p) = ConfiguredPowertrain::from_json(e, g) {
                 TrackedPowertrain::Simple(p)
             } else {
-                return Err(TrackedModelError::Unsupported(
-                    "a shaft engine or transmission with a simple one",
-                ));
+                let mixed = MixedTrackedPowertrain::install(e, g, &mut t, &mut l, chassis).ok_or(
+                    TrackedModelError::Unsupported("tracked powertrain combination"),
+                )?;
+                TrackedPowertrain::Mixed(Box::new(mixed))
             }),
             None => None,
         };
@@ -479,6 +583,15 @@ impl TrackedDrive {
             Some(TrackedPowertrain::Simple(p)) => {
                 p.synchronize(speed, inputs.throttle, next.drive_mode)?;
             }
+            Some(TrackedPowertrain::Mixed(p)) => {
+                p.assembly.synchronize(
+                    &mut t,
+                    inputs.throttle,
+                    inputs.clutch,
+                    speed,
+                    next.drive_mode,
+                )?;
+            }
             None => {}
         }
         match &mut next.line {
@@ -552,6 +665,9 @@ impl TrackedDrive {
                 (Some(TrackedPowertrain::Shafts(p)), Some(torques)) => {
                     p.advance(&mut w, &mut t, &mut l, dt, torques)?
                 }
+                (Some(TrackedPowertrain::Mixed(p)), Some(torques)) => {
+                    p.assembly.advance(&mut w, &mut t, &mut l, dt, torques)?
+                }
                 _ => l.step(&mut w, &mut t, dt)?,
             }
             // ChShaftsClutch::Setup asks for an Update when its decision changes.
@@ -576,8 +692,9 @@ impl TrackedDrive {
                 (w, t, l)
             }
         };
-        self.last_update = match &self.power {
+        self.last_update = match &mut self.power {
             Some(TrackedPowertrain::Shafts(p)) => p.element_torques(&t),
+            Some(TrackedPowertrain::Mixed(p)) => p.assembly.after_step(&t),
             _ => None,
         };
         self.held.clear();
@@ -671,6 +788,7 @@ impl TrackedDrive {
     pub fn set_drive_mode(&mut self, train: &mut Train, mode: DriveMode) -> Option<()> {
         match self.power.as_mut()? {
             TrackedPowertrain::Simple(p) => p.set_drive_mode(mode),
+            TrackedPowertrain::Mixed(p) => p.assembly.select(train, mode)?,
             TrackedPowertrain::Shafts(p) if self.drive_mode != mode => {
                 p.select_drive_mode(train, mode)?;
             }
@@ -702,6 +820,7 @@ impl TrackedDrive {
     pub fn powertrain_torque(&self, train: &Train) -> Option<f64> {
         match &self.power {
             Some(TrackedPowertrain::Shafts(p)) => p.output_torque(train),
+            Some(TrackedPowertrain::Mixed(p)) => p.assembly.output(train),
             Some(TrackedPowertrain::Simple(p)) => Some(p.queries().driveshaft_torque),
             None => Some(0.),
         }
@@ -715,6 +834,7 @@ impl TrackedDrive {
     ) -> Option<PowertrainQueries> {
         match self.power.as_ref()? {
             TrackedPowertrain::Shafts(p) => p.queries(train, links),
+            TrackedPowertrain::Mixed(p) => p.queries(train, links),
             TrackedPowertrain::Simple(p) => Some(p.queries()),
         }
     }

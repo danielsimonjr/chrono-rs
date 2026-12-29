@@ -40899,6 +40899,11 @@ export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0]
     if (chassisFixed) check(wasm.cosim_tracked_vehicle_set_chassis_fixed(true));
     const vector = v => Array.isArray(v) && v.length === 3;
     return {
+        driveState() {
+            const v = Array.from(geometryResult(wasm, wasm.cosim_tracked_vehicle_drive_state()));
+            check(v.length === 16);
+            return { time: v[0], sprocketTorques: v.slice(1, 3), driveshaftSpeed: v[3], powertrain: powertrainQueries(v.slice(4)) };
+        },
         state() {
             const v = Array.from(geometryResult(wasm, wasm.cosim_tracked_vehicle_state()));
             const bodies = Array.from({ length: count }, (_, i) => {
