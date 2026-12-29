@@ -47,16 +47,7 @@ fn replay<const SEQUENTIAL: bool>(csv: &str) {
             .solve_contacts(&INV, &FREE, &mut constraints, 1, &[row[5]])
             .unwrap();
         projected::compare(&row, 8, &result, &constraints);
-        let lambda = constraints.map(|c| c.lambda);
-        // PSOR applies the full impulse. Jacobi applies changes from each seed.
-        let [joint, n, u, v] = std::array::from_fn(|i| {
-            lambda[i]
-                - if solver.warm_start && !SEQUENTIAL {
-                    SEED[i]
-                } else {
-                    0.
-                }
-        });
+        let [joint, n, u, v] = constraints.map(|c| c.lambda);
         let impulse = [joint + n, u, v, -n, joint - u, -v];
         for i in 0..6 {
             near(result.velocity[i], FREE[i] + INV[i] * impulse[i]);

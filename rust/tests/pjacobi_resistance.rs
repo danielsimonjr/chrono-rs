@@ -50,15 +50,7 @@ fn replay<const SEQUENTIAL: bool>(csv: &str) {
         for i in 0..6 {
             near(applied(i), -applied(i + 6));
             if i != 0 {
-                near(
-                    applied(i),
-                    lambda[i]
-                        - if solver.warm_start && !SEQUENTIAL {
-                            SEED[i]
-                        } else {
-                            0.
-                        },
-                );
+                near(applied(i), lambda[i]);
             }
         }
         // The normal increment was recorded before the angular projection.
