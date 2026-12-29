@@ -874,6 +874,7 @@ fn read_fields(text: &str) -> Option<crate::vehicle_models::wrapper::VehicleMode
                 model.enable_brake_locking(pick(2)? == 1);
                 true
             }
+            "rigidSteeringColumn" => model.set_rigid_steering_column(pick(2)? == 1),
             "tierodBodies" => model.use_tierod_bodies(pick(2)? == 1),
             "voltageRatio" | "stallTorque" | "rollingResistance" => {
                 let &[x] = numbers.as_slice() else {

@@ -73,6 +73,14 @@ fn pitman_joints(a: &PitmanArm) -> Vec<(&'static str, usize)> {
     ]
 }
 
+fn column_joints(a: &PitmanColumn) -> Vec<(&'static str, usize)> {
+    vec![
+        ("Revolute", a.hinge),
+        ("Revolute-spherical", a.idler),
+        ("Universal", a.universal),
+    ]
+}
+
 fn rotary_joints(a: &RotaryArm) -> Vec<(&'static str, usize)> {
     vec![("Motor", a.hinge)]
 }
@@ -85,6 +93,7 @@ impl Steering {
             Self::Rack(a) => rack_joints(a),
             Self::Rotary(a) => rotary_joints(a),
             Self::Pitman(a) => pitman_joints(a),
+            Self::Column(a) => column_joints(a),
             Self::Articulated {
                 joint, actuator, ..
             } => vec![("Connector", *joint), ("Actuator", *actuator)],
@@ -145,11 +154,7 @@ impl Subsystem<'_> {
             Self::Column(_, a) => {
                 c.bodies = vec![a.link, a.arm];
                 c.shafts = a.shafts.to_vec();
-                c.joints = vec![
-                    ("Revolute", a.hinge),
-                    ("Revolute-spherical", a.idler),
-                    ("Universal", a.universal),
-                ];
+                c.joints = column_joints(a);
                 c.couples = vec![a.motor, a.gear, a.column];
             }
             Self::Rotary(_, a) => {

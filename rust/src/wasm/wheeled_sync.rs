@@ -329,7 +329,7 @@ pub(super) fn install(
         data.push(car.car.chassis.body as f64);
         data.extend(car.car.wheels.map(|id| id as f64));
         data.extend(car.car.brakes.map(part));
-        data.push(car.car.steering.actuator() as f64);
+        data.push(part(car.car.steering.actuator()));
         let power = car.power.is_some() || car.simple_powertrain().is_some();
         data.push(f64::from(u8::from(power)));
         data.push(part(car.car.line.drive));
@@ -371,6 +371,19 @@ pub extern "C" fn wheeled_sync_trailer() -> usize {
     DATA.with_borrow_mut(|data| {
         data.clear();
         data.extend(values);
+        data.len()
+    })
+}
+
+/// Shaft-driven Pitman steering handles, in the order of pitman_column_add after body count.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_column() -> usize {
+    let Some(crate::wheeled::Steering::Column(p)) = with_vehicle(|car| car.car.steering) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        super::steering::write_column(data, p);
         data.len()
     })
 }

@@ -13,6 +13,8 @@
 # first Synchronize): variant, step, time [s], chassis reference position xyz [m], rotation e0..e3, GetSpeed [m/s],
 # spindle angular speeds FL FR RL RR [rad/s], gear, engine motor speed [rad/s], vehicle mass [kg] (GetMass after
 # the wrapper recomputed the inertia properties), tire mass [kg] of the front left tire.
+# OUT/column.csv: HMMWV_Full with fixed chassis, no ground contact, 2000 iterations. Columns are the
+# rigid flag, step, motor command (rad), shaft angles (rad) and speeds (rad/s) in C, C1, A1, A order.
 set -euo pipefail
 build=$(realpath "${1:?Provide the shared Chrono build directory with Chrono_vehicle}")
 mkdir -p "${2:?Provide the output directory}"
@@ -29,6 +31,7 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include <string>
 #include "chrono/solver/ChIterativeSolver.h"
 #include "chrono_vehicle/ChVehicleDataPath.h"
+#include "chrono_vehicle/wheeled_vehicle/steering/ChPitmanArmShafts.h"
 #include "chrono_vehicle/terrain/RigidTerrain.h"
 #include "chrono_models/vehicle/hmmwv/HMMWV.h"
 
@@ -79,8 +82,49 @@ static void run(int variant) {
     }
 }
 
+static void columns() {
+    for (bool rigid : {false, true}) {
+        hmmwv::HMMWV_Full model;
+        model.SetContactMethod(ChContactMethod::NSC);
+        model.SetTireType(TireModelType::TMEASY);
+        model.SetChassisFixed(true);
+        model.SetSteeringType(SteeringTypeWV::PITMAN_ARM_SHAFTS);
+        model.SetRigidSteeringColumn(rigid);
+        model.SetInitPosition(ChCoordsys<>(ChVector3d(0, 0, 1), QUNIT));
+        model.Initialize();
+        auto sys = model.GetSystem();
+        sys->GetSolver()->AsIterative()->SetMaxIterations(2000);
+        auto& s = *std::static_pointer_cast<ChPitmanArmShafts>(model.GetVehicle().GetSteering(0));
+        RigidTerrain terrain(sys);
+        terrain.Initialize();
+        for (int i = 1; i <= 6; ++i) {
+            const double t = sys->GetChTime();
+            terrain.Synchronize(t);
+            DriverInputs d{};
+            d.m_steering = i * 0.0001;
+            model.Synchronize(t, d, terrain);
+            terrain.Advance(1e-3);
+            model.Advance(1e-3);
+            double command, derivative;
+            std::vector<double> angles, speeds, violations;
+            ChVector3d omega;
+            s.GetShaftInformation(sys->GetChTime(), command, derivative, angles, speeds, violations, omega);
+            std::printf("%d,%d,%.17g", (int)rigid, i, command);
+            for (double v : angles)
+                std::printf(",%.17g", v);
+            for (double v : speeds)
+                std::printf(",%.17g", v);
+            std::puts("");
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     SetVehicleDataPath(std::string(argv[1]) + "/data/vehicle/");
+    if (argc > 2) {
+        columns();
+        return 0;
+    }
     run<hmmwv::HMMWV_Full>(0);
     run<hmmwv::HMMWV_Full>(1);
     run<hmmwv::HMMWV_Reduced>(2);
@@ -96,3 +140,4 @@ done
     -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$tmp/main.cpp" "${sources[@]}" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/run"
 "$tmp/run" "$root" | grep -v -e '^Loaded' > "$out/run.csv"
+"$tmp/run" "$root" columns | grep -v -e '^Loaded' > "$out/column.csv"

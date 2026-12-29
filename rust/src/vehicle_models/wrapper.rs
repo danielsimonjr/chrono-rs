@@ -29,8 +29,7 @@
 //! the powertrain and the tire model, since a wrapper may build one class for
 //! several types.
 //!
-//! A vehicle has two to four axles. The wrapper has no
-//! `SetRigidSteeringColumn` of `HMMWV_Full`. The tires apply their force one step late, as
+//! A vehicle has two to four axles. The tires apply their force one step late, as
 //! `ChWheel::Synchronize` does ([System::set_tire_force_lag]); a rigid tire has contacts, whose forces the solver
 //! finds in the step itself.
 use crate::{
@@ -248,6 +247,14 @@ const HMMWV: &[ModelClasses] = &[
                 "HMMWV_VehicleFull",
             ),
             (
+                (
+                    DriveKind::Awd,
+                    BrakeType::Simple,
+                    SteeringKind::PitmanArmShafts,
+                ),
+                "HMMWV_VehicleFull",
+            ),
+            (
                 (DriveKind::Rwd, BrakeType::Shafts, SteeringKind::RackPinion),
                 "HMMWV_VehicleFull_RWD_Shafts_RackPinion",
             ),
@@ -419,6 +426,7 @@ pub struct VehicleModel {
     omegas_set: usize,
     compiled_quirks: bool,
     tierod_bodies: bool,
+    rigid_column: bool,
     walking_beam: bool,
     artcar: ArtcarOptions,
     ride_height: i32,
@@ -440,6 +448,7 @@ impl VehicleModel {
             omegas_set: 0,
             compiled_quirks: false,
             tierod_bodies: false,
+            rigid_column: false,
             walking_beam: false,
             artcar: ArtcarOptions::default(),
             ride_height: 1,
@@ -640,6 +649,16 @@ impl VehicleModel {
     /// `EnableBrakeLocking`.
     pub fn enable_brake_locking(&mut self, lock: bool) {
         self.options.brake_locking = lock;
+    }
+
+    /// `HMMWV_Full::SetRigidSteeringColumn`. The default column uses a
+    /// torsion spring. This setting affects only `PitmanArmShafts`.
+    pub fn set_rigid_steering_column(&mut self, rigid: bool) -> bool {
+        if self.name() != "HMMWV_Full" {
+            return false;
+        }
+        self.rigid_column = rigid;
+        true
     }
 
     /// `HMMWV_Full::UseTierodBodies`: tie rods as bodies with joints in place
@@ -853,6 +872,16 @@ impl VehicleModel {
         let mut car = self
             .install(&manifest, power.as_ref(), systems)
             .ok_or(ModelError::Invalid)?;
+        if let crate::wheeled::Steering::Column(column) = car.car.steering {
+            if self.compiled_quirks {
+                // ChPitmanArmShafts passes the world hinge axis as a body-local direction.
+                let arm = w.body(column.arm).ok_or(ModelError::Invalid)?;
+                let axis = arm.orientation.rotate(Vec3::Z);
+                if !l.set_shaft_direction(column.coupling, axis, &w, &t) {
+                    return Err(ModelError::Invalid);
+                }
+            }
+        }
         if let Some(p) = simple {
             car.initialize_simple_powertrain(p)
                 .ok_or(ModelError::Invalid)?;
@@ -967,7 +996,15 @@ impl VehicleModel {
         let text = super::compiled_vehicle(class, self.compiled_quirks, &edits)?;
         let files = super::compiled_input_files(class, self.compiled_quirks, &edits)?;
         let catalog = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        Manifest::read(&text, &catalog)
+        let mut manifest = Manifest::read(&text, &catalog)?;
+        if self.name() == "HMMWV_Full" && self.options.steering == SteeringKind::PitmanArmShafts {
+            let (arm, column) = crate::hmmwv::pitman_arm_shafts(self.rigid_column)?;
+            let Manifest::Two(spec) = &mut manifest else {
+                return None;
+            };
+            spec.steering = SteeringSpec::Column(Box::new(arm), column);
+        }
+        Some(manifest)
     }
 
     /// The parts of the vehicle class that follow the options beyond its description.

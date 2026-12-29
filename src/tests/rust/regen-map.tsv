@@ -809,6 +809,7 @@ models-tires.csv	models-tires		tires.csv
 models-feda-tire-corrected.csv	models-feda-tire		sweep.csv
 models-feda-tire-pressure.csv	models-feda-tire	?	-
 models-feda-tire.csv	models-feda-tire	?	-
+models-wrapper-column.csv	models-wrapper		column.csv
 models-wrapper.csv	models-wrapper		run.csv
 models-truck-wrappers-choices.csv	models-truck-wrappers		choices.csv
 models-truck-wrappers-defaults.csv	models-truck-wrappers		defaults.csv

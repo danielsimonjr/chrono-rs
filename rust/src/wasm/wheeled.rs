@@ -92,6 +92,10 @@ fn write_ids(data: &mut Vec<f64>, ids: &[usize]) {
 fn write_steering_system(data: &mut Vec<f64>, steering: Steering, rear: Option<Chassis>) {
     match steering {
         Steering::Rack(rack) => write_ids(data, &rack_ids(rack)),
+        Steering::Column(p) => {
+            data.push(14.);
+            super::steering::write_column(data, p);
+        }
         Steering::Pitman(pitman) => write_ids(data, &pitman_ids(pitman)),
         Steering::Rotary(arm) => {
             // A reserved slot distinguishes the rotary record from six Pitman IDs.

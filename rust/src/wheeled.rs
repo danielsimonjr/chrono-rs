@@ -163,6 +163,7 @@ pub enum SteeringSpec {
     Rack(RackSpec),
     Rotary(RotarySpec),
     Pitman(Box<PitmanSpec>),
+    Column(Box<PitmanSpec>, crate::steering::ColumnSpec),
     /// A steerable connector between two rigid chassis sections.
     Articulated {
         rear: Box<ChassisSpec>,
@@ -240,6 +241,7 @@ pub enum Steering {
     Rack(Rack),
     Rotary(RotaryArm),
     Pitman(PitmanArm),
+    Column(crate::steering::PitmanColumn),
     /// The steered link is the rear chassis body.
     Articulated {
         link: usize,
@@ -254,16 +256,18 @@ impl Steering {
             Self::Rack(r) => r.link,
             Self::Rotary(r) => r.link,
             Self::Pitman(p) => p.link,
+            Self::Column(p) => p.link,
             Self::Articulated { link, .. } => link,
         }
     }
 
-    /// ID for [crate::steering::set_steering].
+    /// ID for [crate::steering::set_steering] or [NO_PART] for a shaft motor.
     pub fn actuator(self) -> usize {
         match self {
             Self::Rack(r) => r.actuator,
             Self::Rotary(r) => r.actuator,
             Self::Pitman(p) => p.actuator,
+            Self::Column(_) => NO_PART,
             Self::Articulated { actuator, .. } => actuator,
         }
     }
@@ -599,6 +603,12 @@ impl<D, B> VehicleDefinition<D, B> {
                     actuator: attached.actuator?,
                 }
             }
+            SteeringSpec::Column(arm, column) => Steering::Column(column.install(
+                arm,
+                (&mut scene, &mut shafts, &mut links),
+                chassis.body,
+                chassis.reference * self.mount,
+            )?),
             other => other.install_link(&mut scene, chassis, self.mount)?,
         };
         let tie_rod = rear_chassis.is_none().then_some(steering.link());
@@ -665,7 +675,7 @@ impl SteeringSpec {
             Self::Rack(s) => Steering::Rack(s.install(scene, body, mount)?),
             Self::Rotary(s) => Steering::Rotary(s.install(scene, body, mount)?),
             Self::Pitman(s) => Steering::Pitman(s.install(scene, body, mount)?),
-            Self::Articulated { .. } => return None,
+            Self::Articulated { .. } | Self::Column(..) => return None,
         })
     }
 }
