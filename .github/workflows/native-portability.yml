@@ -6,6 +6,8 @@ on:
       - 'rust/ci/portability.py'
       - 'rust/ci/test_portability.py'
       - 'rust/ci/windows-reports.tsv'
+      - 'rust/src/bce.rs'
+      - 'rust/tests/sph_bce.rs'
       - 'rust/src/math.rs'
       - 'rust/src/math/**'
       - 'rust/src/geometry.rs'
