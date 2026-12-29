@@ -83,6 +83,20 @@ function compareForces(nodes, q, reference, relative, what) {
     return worst;
 }
 
+// The equator has unit radius. Preserve distinct sine and cosine at π/4.
+{
+    const t = await createFeaTire(module, "reissner-toroidal");
+    assert.ok(t.setToroidal(0.75, 0.25, 0.012, 8, 4));
+    const sine = 0.7071067811865475;
+    for (const quirks of [false, true]) {
+        assert.equal(t.build({}, quirks), 40);
+        const nodes = t.nodes();
+        assert.deepEqual(Array.from(nodes[7].slice(1, 4)), [Math.SQRT1_2, 0, sine]);
+        assert.equal(nodes[3][2], 0.25 * sine);
+        assert.equal(nodes[1][2], -0.25 * sine);
+    }
+}
+
 const report = [];
 for (let id = 0; id < 10; id++) {
     const t = await tire(id);

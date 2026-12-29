@@ -308,8 +308,15 @@ void body_geometry(const std::string& obj) {
     int index = 0;
     for (G s : {g, straight, empty, mesh_only, file_only}) {
         current++;
-        input(s, 2, 0, 0, index == 0 || index == 3 || index == 4);
+        const bool compiled = index == 0 || index == 3 || index == 4;
+        input(s, 2, 0, 0, compiled);
         index++;
+        // Compiled-quirk rows replay the pre-#693 raw bounds. The ordinary
+        // mixed geometry keeps its sweep radius for the corrected C++ query.
+        if (compiled) {
+            for (auto& mesh : s.coll_meshes)
+                mesh.radius = 0;
+        }
         auto b = s.CalculateAABB();
         file << "2," << current; p(b.min); p(b.max);
         p(double(s.HasCollision())); p(double(s.HasVisualizationPrimitives())); p(double(s.HasVisualizationMesh()));

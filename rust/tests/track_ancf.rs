@@ -263,7 +263,19 @@ fn check_belt(case: usize, belt: &AncfBelt) {
 fn the_belts_of_a_vehicle_match() {
     for case in [0, 1, 2, 5] {
         let belt = vehicle(case, true);
-        assert_eq!(belt.counts().map(|n| n as f64)[..], one(2, case)[..]);
+        let ordinary = vehicle(case, false);
+        for b in [&belt, &ordinary] {
+            assert_eq!(b.counts().map(|n| n as f64)[..], one(2, case)[..]);
+            let local: usize = b
+                .mesh()
+                .elements
+                .iter()
+                .flat_map(|e| &e.nodes)
+                .map(|&i| b.mesh().nodes[i].kind.coordinates())
+                .sum();
+            assert_eq!(b.element_coordinates(), local);
+            assert_eq!(b.counts()[2] == local, case == 5);
+        }
         check_belt(case, &belt);
         let r = one(7, case);
         let nodes = |n: usize| (0..n).map(|i| i as f64).collect::<Vec<_>>();

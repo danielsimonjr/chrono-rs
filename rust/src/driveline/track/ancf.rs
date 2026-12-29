@@ -520,19 +520,27 @@ impl AncfBelt {
         self.contact.as_ref()
     }
 
-    /// The numbers that `Initialize` prints: elements, nodes, element coordinates (24 or 72
-    /// for each element; nodes that elements share count more than once) and link rows.
+    /// The numbers printed by `Initialize`: elements, nodes, stored position-level
+    /// coordinates and link rows. Shared nodes count once, including constrained curvature.
     pub fn counts(&self) -> [usize; 4] {
+        // For ANCF slope and curvature nodes the position and velocity sizes coincide.
+        let coordinates = self.mesh.nodes.iter().map(|n| n.kind.coordinates()).sum();
+        [
+            self.mesh.elements.len(),
+            self.mesh.nodes.len(),
+            coordinates,
+            5 * self.connections.len(),
+        ]
+    }
+
+    /// Sum of the element-local coordinates (the former third entry of [Self::counts]).
+    /// A shared node contributes once for every shell incident on it.
+    pub fn element_coordinates(&self) -> usize {
         let per_element = match self.web.element {
             AncfElementType::Ancf4 => 24,
             AncfElementType::Ancf8 => 72,
         };
-        [
-            self.mesh.elements.len(),
-            self.mesh.nodes.len(),
-            self.mesh.elements.len() * per_element,
-            5 * self.connections.len(),
-        ]
+        self.mesh.elements.len() * per_element
     }
 
     // The mesh of the web of shoe `s` alone.
