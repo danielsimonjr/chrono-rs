@@ -3,6 +3,9 @@
 # --double-pin places the JSON M113 and offsets each gear 8 mm forward and 30 mm outwards before one step.
 # State 0 is the installed vehicle, 1 the displaced vehicle and 2 the result in vehicle-cosim-tracked-double-pin.csv.
 # --double-pin-legacy replays the archived C++ inertia and right-arc call in vehicle-cosim-tracked-double-pin-legacy.csv.
+# --box-cylinder runs four isolated #621 replays with identical step 0, changing
+# only body 89 orientation (rotate2) and enabling the test query from step 1 (face).
+# This option needs a shared build with ELF symbol interposition.
 # --json runs four steps of the three-file constructor, without the guide-pin displacement,
 # in OUT/vehicle-cosim-tracked-json.csv. The other options below describe the class replay.
 # BUILD as for vehicle-cosim-tracked.sh. Steps the two compiled nodes of that script on the terrain:
@@ -40,6 +43,9 @@ trap 'rm -rf -- "$tmp"' EXIT
 
 cat >"$tmp/tracked.cpp" <<'CPP'
 #include <mpi.h>
+#ifdef CH_BOX_CYLINDER_TEST
+void EnableBoxCylinderFace(bool);
+#endif
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -185,6 +191,17 @@ int main(int argc, char** argv) {
         }
         if (car)
             receiving = n;
+#ifdef CH_BOX_CYLINDER_TEST
+        if (car && is == 1) {
+            // Keep the archived step-1 pose and manifold before changing either setting.
+            EnableBoxCylinderFace(move_at != 0);
+            if (move == 2) {
+                auto wheel = car->GetVehicle()->GetSystem()->GetBodies().at(89);
+                auto q = wheel->GetRot();
+                wheel->SetRot(ChQuaterniond(q.e0(), -2.451058868619425e-8, q.e2(), 1.6242901458265034e-8));
+            }
+        }
+#else
         if (car && move && is == move_at) {
             unsigned int pattern = 1;
             for (auto& b : car->GetVehicle()->GetSystem()->GetBodies()) {
@@ -198,6 +215,7 @@ int main(int argc, char** argv) {
                 b->SetPos(p);
             }
         }
+#endif
         node->Synchronize(is, is * step);
         node->Advance(step);
         if (car) {
@@ -248,6 +266,52 @@ obj=${OBJ:-$tmp/obj}
 if [ ! -d "$obj" ]; then
     mkdir "$obj"
     xargs -a "$tmp/list" -P 4 -I{} sh -c 'o=$1; f=$2; shift 2; exec mpicxx "$@" -c "$f" -o "$o/$(basename "$f").o"' _ "$obj" {} "${flags[@]}"
+fi
+if [[ ${3:-} == --box-cylinder ]]; then
+    here=$(dirname "$(realpath "$0")")
+    mpicxx "${flags[@]}" -DCH_BOX_CYLINDER_TEST -rdynamic "$tmp/tracked.cpp" "$here/box-cylinder-query.cpp" \
+        "$obj"/*.o -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_core -o "$tmp/probe"
+    for query in legacy face; do
+        on=0
+        if [[ $query == face ]]; then on=1; fi
+        for move in 0 2; do
+            name=$query-rotate$move
+            (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/probe" 4 "$tmp/$name" \
+                "$root/data" "$tmp/vdata" "$move" 0.59 "$on" > "$tmp/$name.log")
+            cp "$tmp/$name.csv" "$out/$name.csv"
+        done
+    done
+    # Detect an unavailable interposition path. On the original #621 build the
+    # two legacy depths differed by 0.412 mm and the force vectors by 238.88 N.
+    # The face diagnostic gave identical depths and 26 contacts at label 2.
+    awk -F, '
+        $1=="B" && $2==1 {
+            if (($3 in body) && body[$3]!=$0) { print "Different initial body state", $3; exit 1 }
+            body[$3]=$0
+        }
+        $1=="C" && $2==1 && $3==89 && $4==123 && $6 < -1.1 {
+            print FILENAME, "point A", $5,$6,$7, "distance", $14, "force", $15,$16,$17
+            if (++hits[FILENAME] != 1) exit 1
+            if (FILENAME ~ /face-rotate0.csv$/) {
+                d=$14; fx=$15; fy=$16; fz=$17
+            }
+            if (FILENAME ~ /face-rotate2.csv$/) {
+                error=sqrt(($15-fx)^2+($16-fy)^2+($17-fz)^2)
+                if (($14-d)^2 > 1e-14 || error > 1e-5) {
+                    print "Face replay diverged. Check shared-library symbol interposition."
+                    exit 1
+                }
+            }
+        }
+        $1=="C" && $2==2 { count[FILENAME]++ }
+        END {
+            for (i=1; i<ARGC; i++) {
+                print ARGV[i], "contacts at label 2", count[ARGV[i]]
+                if (hits[ARGV[i]] != 1 || !count[ARGV[i]]) exit 1
+            }
+            if (count[ARGV[3]] != count[ARGV[4]]) exit 1
+        }' "$out"/{legacy,face}-rotate{0,2}.csv
+    exit 0
 fi
 if [[ -n ${MATCH_ARCHIVE:-} ]]; then
     # Compare fresh runs with identical model objects, link order and exported
