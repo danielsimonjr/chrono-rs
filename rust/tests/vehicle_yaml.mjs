@@ -131,7 +131,7 @@ function compare(p, heads, parts, steps, inputs, bodies) {
 
 // Case 3 with the complete ANCF band vehicle. Each shell has four nodes.
 const band = (await text("vehicle-yaml-band.csv")).trim().split("\n").map(l => l.split(",").map(Number));
-for (const [length, width] of [[1, 1], [2, 1], [1, 2]]) {
+for (const [length, width] of [[1, 1], [2, 1], [1, 2], [2, 2]]) {
     const model = scenes["m113.yaml"].replace("SinglePin_BDS", "BandANCF");
     const files = await filesOf(3, model);
     // C++ requires SMC in debug builds. The collision-disabled Release NSC run
@@ -141,7 +141,7 @@ for (const [length, width] of [[1, 1], [2, 1], [1, 2]]) {
     const web = (l, w) => files[shoe].replace('"Number Elements Length": 3', `"Number Elements Length": ${l}`)
         .replace('"Number Elements Width": 4', `"Number Elements Width": ${w}`);
     if (length === 1 && width === 1) {
-        for (const unsupported of [web(2, 2), web(3, 1), web(1, 3), files[shoe]]) {
+        for (const unsupported of [web(3, 1), web(1, 3), files[shoe]]) {
             const rejected = await open(3, { ...files, [shoe]: unsupported }, extra);
             assert.throws(() => rejected.createVehicle(), /ANCF4 webs/);
             assert.equal(rejected.info().hasVehicle, false);
