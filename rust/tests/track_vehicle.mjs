@@ -106,7 +106,7 @@ assert.equal(coarse.addTrackedVehicle(ancf, flexible).chassis, 0);
 // and the translational and slope rates of the two meshes start at rest.
 const bandSpeeds = (await readFile(new URL("track-vehicle-band-speed.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
-const bandGrids = [[1, 1], [2, 1], [1, 2], [2, 2]];
+const bandGrids = [[1, 1], [2, 1], [1, 2], [2, 2], [3, 1], [4, 1]];
 assert.equal(bandSpeeds.length, 2 * bandGrids.length);
 for (const [index, r] of bandSpeeds.entries()) {
     const [length, width] = bandGrids[Math.floor(index / 2)];
