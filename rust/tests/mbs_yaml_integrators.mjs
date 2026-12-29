@@ -19,7 +19,12 @@ const cases = ["joint_lock", "motor_rotation_force_constant", "motor_rotation_fo
     "motor_rotation_force_ramp", "motor_linear_force_ramp",
     "motor_linear_position_constant", "motor_rotation_position_constant", "motor_linear_position_sine",
     "motor_linear_speed_constant", "motor_rotation_speed_constant", "motor_linear_speed_sine", "motor_rotation_speed_sine",
-    "motor_rotation_position_sine"];
+    "motor_rotation_position_sine",
+    "motor_linear_speed_controller", "motor_rotation_speed_controller",
+    "motor_linear_speed_polynomial", "motor_rotation_speed_polynomial",
+    "motor_linear_speed_data", "motor_rotation_speed_data",
+    "motor_linear_speed_repeat", "motor_rotation_speed_repeat",
+    "motor_linear_speed_ramp", "motor_rotation_speed_ramp"];
 const methods = ["EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED", "HHT", "HHT", "EULER_IMPLICIT"];
 const settings = (s, m, r) => `chrono-version: 11.0
 contact_method: NSC
@@ -93,11 +98,11 @@ async function replay(rows, legacy) {
             reported?.populate();
             const drive = new Drive();
             let attached;
-            if (c >= 4 && c < 10) {
+            if (name.includes("controller")) {
                 attached = await createMbsYamlParser(source, { model: modelText(name), solver: settings(s, m, r),
                     simulation: scene.slice(scene.indexOf("simulation:")) }, { compiledQuirks: true });
                 attached.populate();
-                if (c >= 6) attached.attachLoadController(drive, "c", 0);
+                if (name.startsWith("controller_")) attached.attachLoadController(drive, "c", 0);
                 else attached.attachMotorController(drive, "m", 0);
             }
             for (let step = 1; step <= (4 << r); ++step) {
@@ -107,7 +112,7 @@ async function replay(rows, legacy) {
                 const start = sim.state().time;
                 if (attached) {
                     const x = (start < 0.002 ? 0.25 : -0.3) + 30 * (start + (r ? 5e-4 : 1e-3));
-                    if (c >= 6) sim.setLoad("c", [x, -2 * x, 3 * x]);
+                    if (name.startsWith("controller_")) sim.setLoad("c", [x, -2 * x, 3 * x]);
                     else sim.setActuation("m", x);
                 }
                 if (row[4] < 0) {
@@ -174,7 +179,7 @@ async function replay(rows, legacy) {
                 }
             }
         }
-    assert.deepEqual([index, failures], legacy ? [208, 16] : [4560, 204]);
+    assert.deepEqual([index, failures], legacy ? [208, 16] : [6060, 264]);
     assert.equal(rows.length, index);
     if (!legacy) assert.equal(output, wrenches.length);
 }
@@ -213,10 +218,10 @@ for (const [m, current, compiled] of [[0, 0.31, 0.28], [1, 0.31, 0.31], [2, 0.31
         assert.ok(Math.abs(force - expected) < 1e-10, [m, mode, force]);
     }
 
-// A finite initial force can have a non-finite slope on the next segment.
-{
-    const model = modelText("motor_linear_force_data")
-        .replace("[0.0055, 6]", "[0.0005, 6]")
+// A finite initial command can have a non-finite slope on the next segment.
+for (const name of ["motor_linear_force_data", "motor_linear_speed_data", "motor_rotation_speed_data"]) {
+    const model = modelText(name)
+        .replace("[0.0055,", "[0.0005,")
         .replace("[0.03, 0.02]", "[0.0015, 1e308]");
     const sim = await parseMbsYaml(source, scene, { model, solver: settings(0, 1, 0) }, { compiledQuirks: false });
     const state = sim.state(), constraints = sim.constraintState();
@@ -253,7 +258,6 @@ for (const m of [1, 3]) for (const [from, to] of [
     ["iterations: 16", "iterations: 100001"], ["PSOR", "APGD"], ["PSOR", "APGD\n  warm_start: true"],
 ]) await assert.rejects(load(settings(1, m, 0).replace(from, to), cases[0], false), new RegExp(methods[m]));
 await assert.rejects(load(settings(2, 3, 0), cases[0], false), /HHT/);
-for (const name of ["bushing_lock", "motor_linear_speed_controller", "motor_rotation_speed_controller", "motor_linear_position_controller",
-    "motor_rotation_position_polynomial", "motor_linear_speed_polynomial", "motor_rotation_speed_data"])
+for (const name of ["bushing_lock", "motor_linear_position_controller", "motor_rotation_position_polynomial"])
     await assert.rejects(load(settings(0, 3, 0), name, false), /HHT/);
 console.log("MBS YAML integrators, pose, velocity, gap, multiplier errors", worst);

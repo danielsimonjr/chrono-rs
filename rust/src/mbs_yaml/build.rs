@@ -254,6 +254,17 @@ impl BuiltMotor {
         Some([value, rate])
     }
 
+    /// One command for the current implicit solve. Controller setpoints are held
+    /// across all Newton corrections, while prescribed functions follow trial time.
+    fn trial_function(&self) -> LoadFunction {
+        if self.function == FunctionSpec::Controller {
+            let value = self.history.held()[0];
+            return LoadFunction::new(move |_: f64| value);
+        }
+        let spec = self.function.clone();
+        LoadFunction::new(move |t| sample_function(&spec, t).map_or(f64::NAN, |s| s[0]))
+    }
+
     fn sine_command(&self) -> Option<MotorFunction> {
         match self.function {
             FunctionSpec::Sine {
@@ -593,8 +604,8 @@ impl Builder<'_> {
         }
         for (_, motor) in &self.d.motors {
             let supported = match motor.actuation {
-                MotorActuation::Force => true,
-                MotorActuation::Position | MotorActuation::Speed => matches!(
+                MotorActuation::Force | MotorActuation::Speed => true,
+                MotorActuation::Position => matches!(
                     motor.function,
                     FunctionSpec::Constant(_) | FunctionSpec::Sine { .. }
                 ),
@@ -1883,7 +1894,7 @@ impl Model {
                         motor: id,
                         joint: motor.joint?,
                         linear: motor.linear,
-                        command: modulation(&motor.function)?,
+                        command: motor.trial_function(),
                         state: motor.speed_state,
                     });
                 }
@@ -1891,9 +1902,7 @@ impl Model {
                     && motor.function != FunctionSpec::Controller
                     && modulation(&motor.function).is_none()
                 {
-                    let spec = motor.function.clone();
-                    let value = move |t| sample_function(&spec, t).map_or(f64::NAN, |s| s[0]);
-                    motor_functions.push((motor.load?, LoadFunction::new(value)));
+                    motor_functions.push((motor.load?, motor.trial_function()));
                 }
             }
             let drives = YamlDrives {

@@ -218,7 +218,7 @@ pub(crate) struct SpeedDrive {
     pub(crate) motor: usize,
     pub(crate) joint: usize,
     pub(crate) linear: bool,
-    pub(crate) command: Modulation,
+    pub(crate) command: LoadFunction,
     pub(crate) state: [f64; 2],
 }
 

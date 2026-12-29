@@ -55,7 +55,8 @@ int main(int, char** argv) {
             (name.empty() ? head : texts[name]) += line + "\n";
     }
     // Also check the ramp without the repeat operator.
-    for (auto prefix : {std::string("motor_rotation_force_"), std::string("motor_linear_force_")}) {
+    for (auto prefix : {std::string("motor_rotation_force_"), std::string("motor_linear_force_"),
+                        std::string("motor_rotation_speed_"), std::string("motor_linear_speed_")}) {
         const auto& repeated = texts.at(prefix + "repeat");
         texts[prefix + "ramp"] = repeated.substr(0, repeated.find("        repeat:"));
     }
@@ -76,8 +77,13 @@ int main(int, char** argv) {
                                             "motor_linear_position_sine",
                                             "motor_linear_speed_constant", "motor_rotation_speed_constant",
                                             "motor_linear_speed_sine", "motor_rotation_speed_sine",
-                                            "motor_rotation_position_sine"};
-    const std::vector<int> rows = {6, 5, 5, 5, 5, 5, 6, 6, 6, 6, 2, 1, 4, 5, 4, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6};
+                                            "motor_rotation_position_sine",
+                                            "motor_linear_speed_controller", "motor_rotation_speed_controller",
+                                            "motor_linear_speed_polynomial", "motor_rotation_speed_polynomial",
+                                            "motor_linear_speed_data", "motor_rotation_speed_data",
+                                            "motor_linear_speed_repeat", "motor_rotation_speed_repeat",
+                                            "motor_linear_speed_ramp", "motor_rotation_speed_ramp"};
+    const std::vector<int> rows = {6, 5, 5, 5, 5, 5, 6, 6, 6, 6, 2, 1, 4, 5, 4, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6};
     for (size_t s = 0; s < solvers.size(); ++s)
     for (size_t m = 0; m < methods.size(); ++m)
     for (size_t c = 0; c < cases.size(); ++c)
@@ -96,15 +102,16 @@ int main(int, char** argv) {
             "  use_stepsize_control: " + toggle + "\n  use_modified_newton: " + toggle +
             "\nsolver:\n  type: " + solvers[s] + "\n  max_iterations: " +
             (s == 3 ? "5" : s == 2 ? "15" : "100") + (s >= 2 ? "\n  warm_start: true\n" : "\n")));
-        // Controller cases include a lock so a change of frame or timing
+        // Body controller cases include a lock so a change of frame or timing
         // also changes the constraints and reactions.
-        const bool controller = c >= 4 && c < 10;
-        auto model = head + (controller && c >= 6 ? texts.at("joint_lock") : "") + texts.at(cases[c]);
+        const bool body_controller = cases[c].rfind("controller_", 0) == 0;
+        const bool controller = cases[c].find("controller") != std::string::npos;
+        auto model = head + (body_controller ? texts.at("joint_lock") : "") + texts.at(cases[c]);
         parser.LoadModelData(YAML::Load(model));
         auto sys = parser.CreateSystem();
         parser.Populate(*sys);
         auto drive = std::make_shared<Drive>();
-        if (controller && c >= 6)
+        if (body_controller)
             parser.AttachLoadController(drive, "c", 0);
         else if (controller)
             parser.AttachMotorController(drive, "m", 0);
@@ -193,5 +200,5 @@ int main(int, char** argv) {
 CPP
 mbs_yaml_build
 ./reference "$out/mbs-yaml-integrators.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-joint-wrenches.csv"
-awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 4560) exit 1 }' "$out/mbs-yaml-integrators.csv"
+awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 6060) exit 1 }' "$out/mbs-yaml-integrators.csv"
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 288) exit 1 }' "$out/mbs-yaml-joint-wrenches.csv"
