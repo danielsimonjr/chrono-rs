@@ -83,8 +83,6 @@ async function replay(rows, legacy) {
     for (const s of legacy ? [0, 1] : [0, 1, 2, 3]) for (const [m, method] of methods.entries())
         for (const [c, name] of (legacy ? cases.slice(0, 2) : cases).entries()) for (const r of [0, 1]) {
             if ((s === 2 && m !== 1 && m !== 2) || (s === 3 && m !== 1)) continue;
-            // Prescribed positions here exercise the nonlinear steppers only.
-            if (c >= 23 && m === 0) continue;
             const sim = await load(settings(s, m, r), name);
             if (legacy) sim.setLegacyPsorMassFactor(true);
             checkMethod(sim, m);
@@ -173,7 +171,7 @@ async function replay(rows, legacy) {
                 }
             }
         }
-    assert.deepEqual([index, failures], legacy ? [208, 16] : [3738, 174]);
+    assert.deepEqual([index, failures], legacy ? [208, 16] : [3810, 174]);
     assert.equal(rows.length, index);
     if (!legacy) assert.equal(output, wrenches.length);
 }

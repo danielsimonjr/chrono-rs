@@ -209,7 +209,7 @@ fn replay(reference: &str, legacy: bool) {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), if legacy { 208 } else { 3738 });
+    assert_eq!(rows.len(), if legacy { 208 } else { 3810 });
     let mut wrenches = include_str!("mbs-yaml-joint-wrenches.csv").lines();
     let mut worst = [0f64; 4];
     let mut failures = 0;
@@ -223,10 +223,6 @@ fn replay(reference: &str, legacy: bool) {
                 .iter()
                 .enumerate()
             {
-                // Prescribed positions here exercise the nonlinear steppers only.
-                if c >= 23 && m == 0 {
-                    continue;
-                }
                 for r in 0..2 {
                     let mut model = build(&settings(s, m, r), case, true).unwrap();
                     if legacy {

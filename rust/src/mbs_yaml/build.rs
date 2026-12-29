@@ -283,7 +283,7 @@ impl BuiltMotor {
                             frequency,
                             phase,
                             shift,
-                        } if implicit => MotorFunction::Sine {
+                        } => MotorFunction::Sine {
                             amplitude,
                             frequency_hz: frequency,
                             phase,
@@ -1869,7 +1869,12 @@ impl Model {
                 .ok();
         }
         system
-            .step_yaml(dt, solver.enable_diagonal_preconditioner, solver.warm_start)
+            .step_yaml(
+                dt,
+                solver.enable_diagonal_preconditioner,
+                solver.warm_start,
+                solver.kind == SolverType::SparseLu,
+            )
             .ok()
     }
 }
