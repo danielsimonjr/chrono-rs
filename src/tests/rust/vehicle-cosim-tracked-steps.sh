@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Usage: bash vehicle-cosim-tracked-steps.sh BUILD OUT [--json|--double-pin|--double-pin-legacy]
+# Usage: bash vehicle-cosim-tracked-steps.sh BUILD OUT [--json|--rollers|--double-pin|--double-pin-legacy]
+# --rollers runs one Marder JSON step with six support rollers and simple-map powertrain at Z=1 m,
+# above the terrain. The S rows in vehicle-cosim-tracked-rollers.csv carry this vehicle's shafts.
 # --double-pin places the JSON M113 and offsets each gear 8 mm forward and 30 mm outwards before one step.
 # State 0 is the installed vehicle, 1 the displaced vehicle and 2 the result in vehicle-cosim-tracked-double-pin.csv.
 # --double-pin-legacy replays the archived C++ inertia and right-arc call in vehicle-cosim-tracked-double-pin-legacy.csv.
@@ -128,10 +130,8 @@ int main(int argc, char** argv) {
     if (rank == MBS_NODE_RANK) {
         csv = std::fopen((out + ".csv").c_str(), "w");
 #ifdef CH_TRACKED_JSON
-        car = new ChVehicleCosimTrackedVehicleNode(
-            GetVehicleDataFile(std::string("M113/vehicle/M113_Vehicle_") + argv[8] + ".json"),
-            GetVehicleDataFile("M113/powertrain/M113_EngineShafts.json"),
-            GetVehicleDataFile("M113/powertrain/M113_AutomaticTransmissionShafts.json"));
+        car = new ChVehicleCosimTrackedVehicleNode(GetVehicleDataFile(argv[8]), GetVehicleDataFile(argv[9]),
+                                                  GetVehicleDataFile(argv[10]));
 #else
         car = new ChVehicleCosimTrackedVehicleNode(
             chrono_types::make_shared<m113::M113_Vehicle_SinglePin>(false, DrivelineTypeTV::SIMPLE, BrakeType::SIMPLE, false, false, false, nullptr),
@@ -220,13 +220,23 @@ flags=(-std=c++17 -O2 -DNDEBUG -I"$root/src" -I"$root/src/chrono/collision/bulle
        -L"$build/lib" -Wl,-rpath,"$build/lib")
 mpi=(mpirun --oversubscribe)
 [ "$(id -u)" = 0 ] && mpi+=(--allow-run-as-root)
-if [[ ${3:-} == --json || ${3:-} == --double-pin || ${3:-} == --double-pin-legacy ]]; then
-    vehicle=SinglePin
+if [[ ${3:-} == --json || ${3:-} == --rollers || ${3:-} == --double-pin || ${3:-} == --double-pin-legacy ]]; then
+    vehicle=M113/vehicle/M113_Vehicle_SinglePin.json
+    power=M113/powertrain/M113_
+    type=Shafts
+    height=0.59
     steps=4
     name=json
     callback=()
-    if [[ $3 != --json ]]; then
-        vehicle=DoublePin
+    if [[ $3 == --rollers ]]; then
+        vehicle=Marder/vehicle/marder_sp_joints_shafts.json
+        power=Marder/powertrain/Marder_
+        type=SimpleMap
+        height=1
+        steps=1
+        name=rollers
+    elif [[ $3 != --json ]]; then
+        vehicle=M113/vehicle/M113_Vehicle_DoublePin.json
         steps=0
         name=${3#--}
         if [[ $3 == --double-pin-legacy ]]; then
@@ -236,7 +246,8 @@ if [[ ${3:-} == --json || ${3:-} == --double-pin || ${3:-} == --double-pin-legac
         fi
     fi
     mpicxx "${flags[@]}" -DCH_TRACKED_JSON "$tmp/tracked.cpp" "${callback[@]}" -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_core -o "$tmp/tracked"
-    (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" "$steps" "$tmp/json" "$root/data" "$tmp/vdata" 0 0.59 0 "$vehicle" > "$tmp/json.log")
+    (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" "$steps" "$tmp/json" "$root/data" "$tmp/vdata" 0 "$height" 0 \
+        "$vehicle" "${power}Engine${type}.json" "${power}AutomaticTransmission${type}.json" > "$tmp/json.log")
     cp "$tmp/json.csv" "$out/vehicle-cosim-tracked-$name.csv"
     exit 0
 fi

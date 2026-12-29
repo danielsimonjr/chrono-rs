@@ -5,7 +5,7 @@ use chrono_rs::driveline::track::{TrackShoe, TrackedVehicleDescription};
 use chrono_rs::driver::DriverInputs;
 use chrono_rs::geometry::Contact;
 use chrono_rs::math::{Frame, Quat, Vec3};
-use chrono_rs::physics::Hit;
+use chrono_rs::physics::{ContactReport, Hit};
 use chrono_rs::vehicle_cosim::stepped_tracked::{
     SteppedTrackedVehicle, TrackedState, MAX_WHEEL_CONTACTS, MIN_STEP,
 };
@@ -583,16 +583,7 @@ fn double_pin_json_matches_compiled_connector_and_guide_contacts() {
         let (mut point, mut force) = (0_f64, 0_f64);
         for row in &expected {
             let want = hit(row);
-            let (index, _) = reports
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| r.hit.a == want.a && r.hit.b == want.b)
-                .min_by(|(_, a), (_, b)| {
-                    let distance = |p: Vec3| (p - want.contact.point_a).norm();
-                    distance(a.hit.contact.point_a).total_cmp(&distance(b.hit.contact.point_a))
-                })
-                .unwrap_or_else(|| panic!("missing {want:?}"));
-            let got = reports.swap_remove(index);
+            let got = take_nearest(&mut reports, &want);
             let (a, b) = (got.hit.contact, want.contact);
             point = point
                 .max((a.point_a - b.point_a).norm())
@@ -615,5 +606,127 @@ fn double_pin_json_matches_compiled_connector_and_guide_contacts() {
         assert!(e.iter().zip(STATE).all(|(e, limit)| *e <= limit));
         // Normalization of the cap-to-arc vector amplifies point rounding (1.26e-14 measured).
         assert!(point <= POINT && force <= FORCE && normal <= 3e-14);
+    }
+}
+
+fn take_nearest(reports: &mut Vec<ContactReport>, want: &Hit) -> ContactReport {
+    let (index, _) = reports
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.hit.a == want.a && r.hit.b == want.b)
+        .min_by(|(_, a), (_, b)| {
+            let distance = |p: Vec3| (p - want.contact.point_a).norm();
+            distance(a.hit.contact.point_a).total_cmp(&distance(b.hit.contact.point_a))
+        })
+        .unwrap_or_else(|| panic!("missing {want:?}"));
+    reports.swap_remove(index)
+}
+
+fn marder_node(brakes: [bool; 2], bds: bool) -> TrackedVehicleNode<SteppedTrackedVehicle> {
+    let read = |name: &str| {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/vehicle/");
+        let mut text = std::fs::read_to_string(format!("{root}{name}")).ok()?;
+        for (i, shaft) in brakes.into_iter().enumerate() {
+            if !shaft && name.ends_with(&format!("assembly_sp_joints_shafts_{i}.json")) {
+                text = text.replace("brake_shafts.json", "brake_simple.json");
+            }
+        }
+        Some(text)
+    };
+    let mut vehicle = read("Marder/vehicle/marder_sp_joints_shafts.json").unwrap();
+    if bds {
+        vehicle = vehicle.replace(
+            "Marder/driveline/simpleDriveline.json",
+            "M113/driveline/M113_TrackDrivelineBDS.json",
+        );
+    }
+    let model = SteppedTrackedVehicle::from_files(
+        &vehicle,
+        &read("Marder/powertrain/Marder_EngineSimpleMap.json").unwrap(),
+        &read("Marder/powertrain/Marder_AutomaticTransmissionSimpleMap.json").unwrap(),
+        read,
+        false,
+    )
+    .unwrap();
+    let mut node = TrackedVehicleNode::new(model);
+    node.init_loc = Vec3::new(5., 0., 1.);
+    assert_eq!(node.initialize_mbs([20., 5.], 0.05, &[]).unwrap(), [77, 78]);
+    node
+}
+
+#[test]
+fn tracked_shafts_follow_the_assembly_order_even_with_different_brakes() {
+    for brakes in [[false, false], [true, false], [false, true], [true, true]] {
+        for bds in [false, true] {
+            let mut node = marder_node(brakes, bds);
+            let car = &mut node.vehicle;
+            let mut state = car.state().unwrap();
+            let count = 2 + usize::from(brakes[0]) + usize::from(brakes[1]) + 2 * usize::from(bds);
+            assert_eq!(state.shaft_speeds.len(), count);
+            state.shaft_speeds = (1..=count).map(|i| i as f64).collect();
+            assert!(car.set_state(&state));
+            assert_eq!(car.state().unwrap(), state);
+            for invalid in [
+                vec![0.; count - 1],
+                vec![0.; count + 1],
+                vec![f64::NAN; count],
+            ] {
+                let mut bad = state.clone();
+                bad.bodies[0].pos.x += 1.;
+                bad.shaft_speeds = invalid;
+                assert!(!car.set_state(&bad));
+                assert_eq!(car.state().unwrap(), state);
+            }
+            // Overwrite only the sprockets through a separate API. Brakes and BDS retain their markers.
+            car.set_sprocket_speed(-7.);
+            state.shaft_speeds[0] = -7.;
+            state.shaft_speeds[1 + usize::from(brakes[0])] = -7.;
+            assert_eq!(car.state().unwrap(), state);
+        }
+    }
+}
+
+#[test]
+fn marder_json_matches_the_compiled_roller_step() {
+    let all = parse_rows(include_str!("vehicle-cosim-tracked-rollers.csv"));
+    assert_eq!(of(&all, 'F', 0).count(), 0);
+    let wheels: Vec<_> = of(&all, 'C', 0)
+        .map(|r| hit(r))
+        .filter(|h| !matches!(h.a, 1 | 96))
+        .collect();
+    assert_eq!(wheels.len(), 80);
+    for supplied in [false, true] {
+        let mut node = marder_node([true; 2], false);
+        let start = differences(&node.vehicle.state().unwrap(), &state(&all, 0));
+        assert!(start.iter().all(|&e| e <= 1e-15), "{start:?}");
+        if supplied {
+            assert!(node.vehicle.set_wheel_contacts(&wheels));
+        }
+        node.advance(STEP).unwrap();
+        let e = differences(&node.vehicle.state().unwrap(), &state(&all, 1));
+        assert!(e.iter().zip(STATE).all(|(e, limit)| *e <= limit), "{e:?}");
+        let mut reports = node.vehicle.contacts();
+        assert_eq!(reports.len(), 124);
+        let mut rollers = [0; 6];
+        for row in of(&all, 'C', 0) {
+            let want = hit(row);
+            let got = take_nearest(&mut reports, &want);
+            let (a, b) = (got.hit.contact, want.contact);
+            assert!((a.point_a - b.point_a).norm() <= POINT);
+            assert!((a.point_b - b.point_b).norm() <= POINT);
+            assert!((a.depth - b.depth).abs() <= POINT);
+            assert!((a.normal - b.normal).norm() <= POINT);
+            let f = v3(&row[13..]);
+            assert!((got.force - f).norm() <= FORCE * (1. + f.norm()));
+            if let Some(i) = [16, 17, 18, 111, 112, 113]
+                .iter()
+                .position(|&id| id == want.a)
+            {
+                assert!(a.depth < 0. && got.force.norm() > 0.);
+                rollers[i] += 1;
+            }
+        }
+        assert_eq!(rollers, [6, 2, 2, 4, 4, 2]);
+        assert!(reports.is_empty());
     }
 }
