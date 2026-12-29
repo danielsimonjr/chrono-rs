@@ -8,7 +8,7 @@ set(TESTS
 )
 
 if(CH_ENABLE_MODULE_FEA)
-    list(APPEND TESTS utest_VEH_fea_tires)
+    list(APPEND TESTS utest_VEH_fea_tires utest_VEH_ancf_teardown)
 endif()
 
 set(UTILS
@@ -20,6 +20,11 @@ list(APPEND LIBS Chrono_vehicle)
 message(STATUS "Add unit test programs for VEHICLE module")
 build_utests(YES "${TESTS}" "vehicle" "${LIBS}" "${UTILS}")
 target_compile_definitions(utest_VEH_wheel_rack PRIVATE CH_WHEEL_RACK_DATA="${CMAKE_SOURCE_DIR}/data/")
+
+if(TARGET utest_VEH_ancf_teardown)
+    target_compile_definitions(utest_VEH_ancf_teardown PRIVATE
+        CH_ANCF_SHOE_JSON="${CMAKE_SOURCE_DIR}/data/vehicle/M113/track_shoe/M113_TrackShoeBandANCF.json")
+endif()
 
 # Run the SCM backend tests a second time with every GPU hidden. A library built with GPU support must then
 # select the CPU at run time, including when the GPU backend is requested explicitly. SCM_UTEST_EXPECT_NO_GPU=1
