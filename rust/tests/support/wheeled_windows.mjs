@@ -59,7 +59,7 @@ function steeringError({ world, train }, { bodies, shafts }) {
     return errors;
 }
 
-function maxima(name, expected) {
+function maxima(name, expected, label = name) {
     const bounds = limits.get(name);
     const peak = Array(22).fill(0), at = peak.slice();
     assert.ok(bounds, name);
@@ -73,11 +73,33 @@ function maxima(name, expected) {
                 assert.ok(e <= limit, `${name} step ${r[0]} column ${i + 2} error ${e} exceeds ${limit}`);
             }
         },
-        report: () => console.log(name, peak.map((v, i) => v.toExponential(3) + "@" + at[i]).join(" ")),
+        report: () => console.log(label, peak.map((v, i) => v.toExponential(3) + "@" + at[i]).join(" ")),
     };
 }
 
-export async function vehicleWindows({ system, car, vehicleRow, vehicleState, inputs, installed }, scenario, sweeps) {
+// Check the common step-1640 restart and command history before comparing
+// the ordinary replay to the C++ control with the larger solver budget.
+async function steeringControl(saved, trace, converged) {
+    const history = await rows("steering-16384-state");
+    assert.deepEqual(saved.get(1640).slice(1), history.find(r => r[1] === 1640).slice(1));
+    const high = await rows("steering-16384-reactions");
+    assert.deepEqual(limits.get("steering-16384-restart").slice(0, 17), converged.slice(2).map(v => v ?? 0));
+    assert.equal(trace.length, 5);
+    assert.equal(high.length, trace.length);
+    for (const [i, control] of high.entries()) {
+        const normal = trace[i];
+        assert.deepEqual(normal.slice(1, 5), control.slice(1, 5));
+        assert.equal(normal[5], 4096);
+        assert.equal(control[5], 16384);
+        assert.ok(control[6] >= 0 && control[6] < normal[6]);
+    }
+    return {
+        data: new Map((await rows("steering-16384")).map(r => [r[1], r.slice(1)])),
+        impulses: high.map(r => -0.5 * r[12]),
+    };
+}
+
+export async function vehicleWindows({ system, car, vehicleRow, vehicleState, inputs, installed, converged }, scenario, sweeps) {
     const { world } = system;
     const relocate = scenario === "relocate", initial = scenario === "normalized" || scenario === "raw";
     const stem = initial ? "steering-" + scenario : scenario + "-" + sweeps;
@@ -97,6 +119,7 @@ export async function vehicleWindows({ system, car, vehicleRow, vehicleState, in
     const loads = relocate ? await rows(stem + "-forces") : [];
     const trace = initial ? [] : await rows(stem + "-reactions");
     if (relocate) checkMove(expected.get(800), expected.get(-1));
+    const control = stem === "steering-4096" ? await steeringControl(saved, trace, converged) : null;
     const prepare = start => {
         system.restore(installed);
         world.setCompiledQuirks({ revoluteSphericalJacobian: true });
@@ -131,7 +154,7 @@ export async function vehicleWindows({ system, car, vehicleRow, vehicleState, in
                 }
                 car.synchronize(commands(t));
                 if (relocate && i === 800 && start === 800) checkLoads(world, car, loads);
-                if (kind === "jump") {
+                if (kind === "jump" || (control && i >= jump && i < jump + 5)) {
                     assert.equal(trace[i - jump].length, 122);
                     const [variant, step, time, angle, rate] = trace[i - jump];
                     const set = world.setpointState(car.actuator);
@@ -146,6 +169,23 @@ export async function vehicleWindows({ system, car, vehicleRow, vehicleState, in
                 if (refresh) car.setPowertrainLag(true);
                 t += 1e-3;
                 if (car.state().gear !== gear) shift = i;
+                if (control && kind === "restart") {
+                    if (i >= jump && i < jump + control.impulses.length) {
+                        // Include the measured C++ budget spread only in this extra check.
+                        const target = control.impulses[i - jump];
+                        const spread = Math.abs(-0.5 * trace[i - jump][12] - target);
+                        const actual = 1e-3 * world.driveReaction(car.actuator);
+                        assert.equal(world.contactSolveStats().iterations, sweeps);
+                        assert.ok(Math.abs(actual - target) <= spread + 2e-3 + 1e-3 * Math.abs(target),
+                            `input ${i} steering impulse ${actual} vs ${target}, C++ spread ${spread}`);
+                    }
+                    if (i + 1 === 1650 || i + 1 === 1651) {
+                        assert.equal(control.data.get(i + 1)[25], 16384);
+                        const before = maxima("steering-16384-restart", control.data, "steering 4096 vs 16384 before command");
+                        before.sample(snapshot(i + 1));
+                        before.report();
+                    }
+                }
                 if (i + 1 === end || (kind === "free" && expected.has(i + 1)) || (kind === "event" && i === 799))
                     measure.sample(snapshot(i + 1));
                 if (initial) console.log(stem, i + 1, "steering", steeringError(system, vehicleState(saved.get(i + 1))).join(" "));

@@ -128,6 +128,43 @@ fn steering_error(s: &Scene, map: &[usize], state: &State) -> [f64; 9] {
     e
 }
 
+// The matched steering runs change only the sweep budget after step 1640.
+// Check that the high-budget reference is a valid control before using it.
+struct SteeringControl {
+    data: Vec<Vec<f64>>,
+    impulses: Vec<f64>,
+}
+
+fn steering_control(history: &str, trace: &[Vec<f64>]) -> SteeringControl {
+    let high = table(include_str!("../steering-16384.csv"));
+    let high_trace = table(include_str!("../steering-16384-reactions.csv"));
+    let start = (STEERING_WINDOW * ROW_STEPS) as f64;
+    let prefix = |text: &str| {
+        let rows = table(text);
+        rows.iter().find(|r| r[1] == start).unwrap()[1..].to_vec()
+    };
+    assert_eq!(
+        prefix(history),
+        prefix(include_str!("../steering-16384-state.csv"))
+    );
+    let bounds = Maxima::new("steering-16384-restart".into()).bounds;
+    for (limit, ordinary) in bounds.iter().zip(&CONVERGED[2..]) {
+        assert_eq!(*limit, ordinary.unwrap_or(0.));
+    }
+    assert_eq!(trace.len(), 5);
+    assert_eq!(high_trace.len(), trace.len());
+    for (normal, control) in trace.iter().zip(&high_trace) {
+        assert_eq!(normal[1..5], control[1..5]); // step, clock, setpoint, rate
+        assert_eq!(normal[5], 4096.);
+        assert_eq!(control[5], 16384.);
+        assert!(control[6] >= 0. && control[6] < normal[6]);
+    }
+    SteeringControl {
+        data: high,
+        impulses: high_trace.iter().map(|r| -0.5 * r[12]).collect(),
+    }
+}
+
 struct Case {
     name: &'static str,
     sweeps: usize,
@@ -174,6 +211,8 @@ impl Case {
         if relocate {
             check_move(expected(800), expected(-1));
         }
+        let control =
+            (self.name == "steering-4096").then(|| steering_control(self.history, &trace));
         let base = lagged_scene_with(sweeps);
         let map = body_map(&base, &masses, &states[0]);
         let jump = if relocate { 300 } else { 1650 };
@@ -221,7 +260,8 @@ impl Case {
                     if relocate && i == 800 && start == 800 {
                         check_loads(&s, &loads);
                     }
-                    if kind == "jump" {
+                    // Also check all five commands on the uninterrupted restart.
+                    if kind == "jump" || (control.is_some() && (jump..jump + 5).contains(&i)) {
                         let r = &trace[i - jump];
                         assert_eq!(r.len(), 122);
                         let Joint::Drive(drive) = &s.world.joints[s.car.car.steering.actuator()]
@@ -265,6 +305,33 @@ impl Case {
                         shift = Some(i);
                     }
                     let step = (i + 1) as i32;
+                    if let Some(high) = control.as_ref().filter(|_| kind == "restart") {
+                        if (jump..jump + high.impulses.len()).contains(&i) {
+                            // The two C++ budgets disagree even with the same starting state.
+                            // Account for that spread only on this cross-budget comparison.
+                            let target = high.impulses[i - jump];
+                            let spread = (-0.5 * trace[i - jump][12] - target).abs();
+                            let actual = TIME_STEP
+                                * s.world
+                                    .drive_reaction(s.car.car.steering.actuator())
+                                    .unwrap();
+                            assert_eq!(s.world.contact_solve_stats().unwrap().iterations, sweeps);
+                            assert!((actual - target).abs() <= spread + 2e-3 + 1e-3 * target.abs(),
+                                "input {i} steering impulse {actual} vs {target}, C++ spread {spread}");
+                            eprintln!("input {i} steering impulse {actual} vs {target}, C++ spread {spread}");
+                        }
+                        if matches!(step, 1650 | 1651) {
+                            let compiled =
+                                high.data.iter().find(|r| r[1] == f64::from(step)).unwrap();
+                            assert_eq!(compiled[26], 16384.);
+                            let mut before = Maxima::new("steering-16384-restart".into());
+                            before.sample(&snapshot(&s, step, t, shift), &compiled[1..]);
+                            eprintln!(
+                                "steering 4096 vs 16384 before command at {step}: {:?}",
+                                before.peak
+                            );
+                        }
+                    }
                     if i + 1 == end
                         || (kind == "free" && data.iter().any(|r| r[1] == f64::from(step)))
                         || (kind == "event" && i == 799)
