@@ -5574,7 +5574,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isFinite(value));
             return value;
         },
-        // Fresh proxy bounds at current poses. Local bounds omit padding.
+        // Fresh proxy bounds at current poses. Local bounds include mesh sweep and omit the NSC envelope.
         modelBounds(body, local = false) {
             check(typeof local === "boolean");
             const size = wasm.model_bounds(id(body), local);

@@ -318,6 +318,15 @@ impl Aabb {
         result
     }
 
+    /// Apply a collision mesh's outward layer to its raw vertex bounds.
+    pub(crate) fn with_mesh_sweep(self, radius: f64) -> Self {
+        if radius > 0. && !self.is_inverted() {
+            self.inflate(Vec3::new(radius, radius, radius))
+        } else {
+            self
+        }
+    }
+
     pub fn inflate(self, amount: Vec3) -> Self {
         Self {
             min: self.min - amount,

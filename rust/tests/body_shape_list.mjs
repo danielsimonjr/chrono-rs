@@ -260,6 +260,6 @@ assert.ok(Math.abs(world.rayHit([0, -3, 0], [0, 0, 0]).point[1] + 0.24) < 1e-3);
 // A mesh without connectivity has the type of a mesh, and no archive.
 const separate = await createCollisionShape(source, { ...meshShape(1, 0.02), isConvex: true, connected: false });
 const { type, radius, boundingBox, parameters } = separate.state();
-assert.deepEqual([type, radius, boundingBox.max], ["triangleMesh", 0.02, [0.2, 0.15, 0.1]]);
+assert.deepEqual([type, radius, boundingBox.max], ["triangleMesh", 0.02, [0.2, 0.15, 0.1].map(v => v + 0.02)]);
 assert.deepEqual(parameters.slice(0, 5), [2, 1, 0.02, 36, 12]);
 assert.throws(() => separate.archive());

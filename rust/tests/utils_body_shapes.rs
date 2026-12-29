@@ -1002,3 +1002,49 @@ fn rejected_creators_change_nothing() {
     assert!(ring(2).is_none() && ring(65537).is_none() && ring(3).is_some());
     assert!(CreatedBody::create_box_container(m, &BoxContainer::new(one, -0.1)).is_none());
 }
+
+#[test]
+fn mesh_sweep_follows_the_vertex_transform_before_union() {
+    let mesh = ConnectedAsset::from_mesh(
+        TriangleMesh::new(
+            vec![
+                Vec3::new(-0.5, -0.5, 0.1),
+                Vec3::new(0.5, -0.5, 0.1),
+                Vec3::new(0.5, 0.5, 0.1),
+                Vec3::new(-0.5, 0.5, 0.1),
+            ],
+            vec![[0, 1, 2], [0, 2, 3]],
+        )
+        .unwrap(),
+    );
+    let floor = |r| {
+        TrimeshShape::new(
+            Vec3::new(0.05, 0.03, 0.049),
+            Quat::from_axis_angle(Vec3::Z, std::f64::consts::FRAC_PI_2),
+            &mesh,
+            Vec3::ZERO,
+            0.5,
+            r,
+            0,
+        )
+    };
+    assert!(floor(-0.001).is_none());
+    for radius in [0., 0.001] {
+        let mut g = BodyGeometry::default();
+        g.coll_meshes.push(floor(radius).unwrap());
+        let raw = g.coll_meshes[0].mesh.mesh.bounds();
+        assert!(close(raw.min, Vec3::new(-0.2, -0.22, 0.099)));
+        assert!(close(raw.max, Vec3::new(0.3, 0.28, 0.099)));
+        assert_eq!(g.calculate_aabb(true), raw);
+        let swept = g.calculate_aabb(false);
+        let offset = Vec3::new(radius, radius, radius);
+        assert_eq!(swept.min, raw.min - offset);
+        assert_eq!(swept.max, raw.max + offset);
+        assert_eq!(swept.max.z >= 0.0995, radius > 0.);
+        g.coll_spheres
+            .push(SphereShape::new(Vec3::new(1., 0., 0.099), 0.01, 0));
+        let mixed = g.calculate_aabb(false);
+        assert_eq!(mixed.max.x, 1.01);
+        assert_eq!(mixed.min.x, swept.min.x);
+    }
+}

@@ -283,3 +283,25 @@ const bytes = Math.max(...memory);
 assert.ok(bytes < 96 * 2 ** 20, `${memory}`);
 console.log(`Wasm utils body shapes: 80 creators, 36 geometries, largest error ${worst.toExponential(3)}, ` +
     `largest memory ${(bytes / 2 ** 20).toFixed(1)} MiB`);
+
+// #693. Sweep the transformed mesh in body units, before including the sphere.
+const floor = radius => ({ collMeshes: [{
+    position: [0.05, 0.03, 0.049], rotation: [Math.SQRT1_2, 0, 0, Math.SQRT1_2],
+    scale: 0.5, radius, material: 0,
+    mesh: { positions: [-0.5,-0.5,0.1, 0.5,-0.5,0.1, 0.5,0.5,0.1, -0.5,0.5,0.1], indices: [0,1,2, 0,2,3] },
+}] });
+assert.throws(() => shapes.calculateAABB(floor(-0.001)), RangeError);
+for (const radius of [0, 0.001]) {
+    const g = floor(radius);
+    const raw = shapes.calculateAABB(g, { compiledQuirks: true });
+    near(raw.min, [-0.2, -0.22, 0.099]);
+    near(raw.max, [0.3, 0.28, 0.099]);
+    const swept = shapes.calculateAABB(g);
+    near(swept.min, raw.min.map(x => x - radius));
+    near(swept.max, raw.max.map(x => x + radius));
+    assert.equal(swept.max[2] >= 0.0995, radius > 0);
+    g.collSpheres = [{ position: [1, 0, 0.099], radius: 0.01, material: 0 }];
+    const mixed = shapes.calculateAABB(g);
+    assert.equal(mixed.max[0], 1.01);
+    assert.equal(mixed.min[0], swept.min[0]);
+}
