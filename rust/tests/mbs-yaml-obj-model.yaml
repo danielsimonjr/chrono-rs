@@ -1,0 +1,32 @@
+chrono-version: 11.0
+model:
+  name: bed
+  data_path:
+    type: RELATIVE
+    root: shapes
+  bodies:
+    - name: block
+      location: [0.2, 0.04, 0.197]
+      mass: 2
+      inertia:
+        moments: [1, 1, 1]
+      contact:
+        materials:
+          - name: steel
+            coefficient_of_friction: 0.5
+        shapes:
+          - type: sphere
+            radius: 0.1
+            location: [0, 0, 0]
+            material: steel
+    - name: floor
+      location: [0, 0, 0]
+      fixed: true
+      contact:
+        materials:
+          - name: steel
+            coefficient_of_friction: 0.5
+        shapes:
+          - type: MESH
+            filename: slab.obj
+            material: steel

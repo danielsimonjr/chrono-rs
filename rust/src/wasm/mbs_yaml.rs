@@ -23,8 +23,8 @@ fn load(compiled_quirks: bool) -> Result<usize, String> {
             .map_err(|e| e.to_string())?
             .split('\0');
         let scene = fields.next().ok_or("missing wrapper")?;
-        let parts = read_parts(fields.take(5)).ok_or("bad catalog")?;
-        if parts.len() != 2 {
+        let parts = read_parts(fields).ok_or("bad catalog")?;
+        if parts.len() < 2 {
             return Err("the catalog must hold the model and the solver file".to_owned());
         }
         Model::parse_with(scene, &parts, compiled_quirks).map_err(|e| e.to_string())

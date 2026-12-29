@@ -16,7 +16,7 @@ assert.equal(rows.length, 1515);
 const nscBlock = block.split("          - type: cylinder")[0];
 const nscSolver = solver.replace("SMC", "NSC");
 const load = (model, settings) => parseMbsYaml(source, scene, { "model.yaml": model, "solver.yaml": settings });
-await assert.rejects(load(block, nscSolver), /NSC contact supports spheres and boxes only/);
+await assert.rejects(load(block, nscSolver), /NSC contact does not support cylinders/);
 for (const name of ["SPARSE_LU", "APGD"])
     await assert.rejects(load(nscBlock, nscSolver.replace("Barzilai_Borwein", name)), new RegExp(name));
 await assert.rejects(load(nscBlock, nscSolver.replace("Euler_implicit_linearized", "HHT")), /HHT/);

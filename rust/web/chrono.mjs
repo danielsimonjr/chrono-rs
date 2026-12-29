@@ -44572,7 +44572,7 @@ export async function createShaftGearChain(source, options) {
 }
 
 // Build the world of a Chrono MBS wrapper and its model/solver pair (ChParserMbsYAML
-// CreateSystem and Populate). Resolve exact filenames in memory. Each step consumes the
+// CreateSystem and Populate). Resolve exact filenames, including Wavefront collision assets, in memory. Each step consumes the
 // configured fixed interval. A part that cannot be built throws a RangeError that
 // names it. `options.compiledQuirks` builds and steps as the compiled C++ does (initial
 // velocities of the COM frame, silent fallbacks, the load lag and cached lock Jacobians).
@@ -44583,7 +44583,7 @@ export async function parseMbsYaml(source, scene, catalog, options = {}) {
     const bounded = text => typeof text === "string" && text.length <= 1024 * 1024;
     check(bounded(scene) && catalog && typeof catalog === "object" && !Array.isArray(catalog));
     const parts = Object.entries(catalog);
-    check(parts.length === 2 && parts.every(([name, text]) => bounded(name) && bounded(text)));
+    check(parts.length >= 2 && parts.every(([name, text]) => bounded(name) && bounded(text)));
     const wasm = await instantiate(source);
     check(typeof wasm.parse_mbs_yaml === "function");
     writePartCatalog(wasm, scene, Object.fromEntries(parts));
@@ -44694,7 +44694,8 @@ export async function parseMbsYaml(source, scene, catalog, options = {}) {
 }
 
 // ChParserMbsYAML with any number of instances of its model in one system. `files` holds the texts `simulation` (the
-// blocks simulation, output and visualization), `solver` and `model`; a missing one is not loaded. A name is that of the
+// blocks simulation, output and visualization), `solver` and `model`. Optional `assets` maps resolved OBJ names to text.
+// A missing YAML file is not loaded. A name is that of the
 // model file, without a prefix; a null instance is the current one, the last that populate made. A refused call throws a
 // RangeError with the reason and changes nothing. A lookup gives the index of the item: of a body in state().bodies, of a
 // mesh for meshNodes, of a motor among those of all instances. options.compiledQuirks gives the results of the compiled
@@ -44704,8 +44705,9 @@ export async function parseMbsYaml(source, scene, catalog, options = {}) {
 export async function createMbsYamlParser(source, files = {}, options = {}) {
     const quirks = options?.compiledQuirks ?? false;
     check(files && typeof files === "object" && typeof quirks === "boolean");
-    const { simulation = "", solver = "", model = "" } = files;
-    const texts = [simulation, solver, model];
+    const { simulation = "", solver = "", model = "", assets = {} } = files;
+    check(assets && typeof assets === "object" && !Array.isArray(assets));
+    const texts = [simulation, solver, model, ...Object.entries(assets).flat()];
     check(texts.every(t => typeof t === "string" && t.length <= 1024 * 1024 && !t.includes("\0")));
     const wasm = await instantiate(source);
     check(typeof wasm.mbs_parser_load === "function");

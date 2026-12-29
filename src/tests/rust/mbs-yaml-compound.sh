@@ -82,3 +82,35 @@ done
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 }
          $2 == 1 && $3 != ($1 < 5 ? ($1 >= 3 ? 3 : 1) : ($1 % 5 == 2 ? 2 : 1)) { exit 1 }
          END { if (NR != 1515) exit 1 }' "$out/mbs-yaml-compound.csv"
+
+# Same columns for OBJ contacts. Load a triangle mesh, a convex hull,
+# a transformed mesh with a swept radius and a file with two hull groups.
+cases=()
+for method in SMC NSC; do
+    for solver in Barzilai_Borwein PSOR; do
+        if [[ $method == SMC && $solver == PSOR ]]; then continue; fi
+        for i in 0 1 2 3; do
+            d="obj-$method-$solver-$i"
+            mkdir -p "$d/shapes"
+            cp "$tests/mbs-yaml-compound.yaml" "$d/scene.yaml"
+            cp "$tests/mbs-yaml-slab.obj" "$d/shapes/slab.obj"
+            cp "$tests/mbs-yaml-hulls.obj" "$d/shapes/groups.obj"
+            sed "s/SMC/$method/;s/Barzilai_Borwein/$solver/" "$root/data/yaml/mbs/solver_nonstiff.yaml" > "$d/solver.yaml"
+            awk -v i="$i" '
+                i == 1 || i == 3 { sub(/type: MESH/, "type: HULL") }
+                i == 3 { sub(/slab.obj/, "groups.obj") }
+                { print }
+                i == 2 && /filename: slab.obj/ {
+                    print "            scale: 0.5"
+                    print "            location: [0.05, 0.03, 0.049]"
+                    print "            orientation: [0.7071067811865476, 0, 0, 0.7071067811865476]"
+                    print "            contact_radius: 0.001"
+                }
+            ' "$tests/mbs-yaml-obj-model.yaml" > "$d/model.yaml"
+            cases+=("$PWD/$d/scene.yaml")
+        done
+    done
+done
+./reference "$out/mbs-yaml-obj.csv" "${cases[@]}"
+awk -F, 'NF != 17 || /nan|inf/ || ($2 == 1 && $3 < 1) { exit 1 }
+         END { if (NR != 1212) exit 1 }' "$out/mbs-yaml-obj.csv"
