@@ -29,11 +29,14 @@ world.setJointSolver("chrono-bb");
 world.setBbContactSettings({ maxIterations: 150 });
 world.setMaxPenetrationRecoverySpeed(0.6);
 world.resetWheelTerrain(0, Math.fround(0.9));
-// A simple engine with a shaft transmission is no powertrain: refused, with the system empty.
+// A simple engine can now drive a manual shaft transmission. Reject an invalid transmission atomically.
 const shafts = await readFile(new URL("../../data/vehicle/sedan/powertrain/Sedan_ManualTransmissionShafts.json",
     import.meta.url), "utf8");
 const empty = system.checkpoint();
-assert.throws(() => system.addSyncedWheeledVehicle(manifest, parts, { engine, transmission: shafts }), RangeError);
+const mixed = await createShaftCoupledSystem(module);
+assert.ok(mixed.addSyncedWheeledVehicle(manifest, parts, { engine, transmission: shafts }).powertrain);
+const invalid = shafts.replace("ManualTransmissionShafts", "UnknownTransmission");
+assert.throws(() => system.addSyncedWheeledVehicle(manifest, parts, { engine, transmission: invalid }), RangeError);
 assert.deepEqual(system.checkpoint(), empty);
 const car = system.addSyncedWheeledVehicle(manifest, parts, { engine, transmission, position: [0, 0, 0.5] });
 assert.ok(car.powertrain);
