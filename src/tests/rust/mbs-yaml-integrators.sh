@@ -62,8 +62,6 @@ int main(int, char** argv) {
     for (int r = 0; r < 2; ++r) {
         // #582: 15 warm PSOR sweeps converge for both Euler variants.
         // At five warm sweeps the Newton outcome depends on the joint.
-        if (c >= 10 && (m == 3 || m == 4))  // additional masks are Euler only
-            continue;
         if ((s == 2 && m != 1 && m != 2) || (s == 3 && m != 1))
             continue;
         ChParserMbsYAML parser;

@@ -571,9 +571,12 @@ impl Builder<'_> {
         }
         for (_, joint) in &self.d.joints {
             match joint.kind {
-                JointType::Lock | JointType::Revolute | JointType::Spherical => {}
-                JointType::PointLine | JointType::PointPlane | JointType::Cylindrical
-                    if matches!(kind, Type::EulerImplicit | Type::EulerImplicitProjected) => {}
+                JointType::Lock
+                | JointType::Revolute
+                | JointType::Spherical
+                | JointType::PointLine
+                | JointType::PointPlane
+                | JointType::Cylindrical => {}
                 _ => {
                     return refuse(
                         Part::Integrator,

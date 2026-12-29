@@ -169,7 +169,7 @@ fn replay(reference: &str, legacy: bool) {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), if legacy { 208 } else { 1836 });
+    assert_eq!(rows.len(), if legacy { 208 } else { 1980 });
     let mut worst = [0f64; 4];
     let mut failures = 0;
     let mut index = 0;
@@ -182,13 +182,6 @@ fn replay(reference: &str, legacy: bool) {
                 .iter()
                 .enumerate()
             {
-                if c >= 10 && matches!(m, 3 | 4) {
-                    // HHT has a distinct convergence test and is still gated for these masks.
-                    let err = build(&settings(s, m, 0), case, true).unwrap_err();
-                    assert_eq!(err.part, Part::Integrator);
-                    assert_eq!(err.name, "HHT");
-                    continue;
-                }
                 for r in 0..2 {
                     let mut model = build(&settings(s, m, r), case, true).unwrap();
                     if legacy {
@@ -369,12 +362,7 @@ fn substitution_and_settings_are_observable() {
     );
     // Corrected default PSOR honors HHT's mass factor. It converges to the direct result.
     for (c, case) in CASES.into_iter().enumerate() {
-        if c >= 10 {
-            let err = build(&settings(0, 3, 0), case, false).unwrap_err();
-            assert_eq!(err.part, Part::Integrator);
-            assert_eq!(err.name, "HHT");
-        }
-        let methods: &[usize] = if c >= 10 { &[1, 2] } else { &[3] };
+        let methods: &[usize] = if c >= 10 { &[1, 2, 3, 4] } else { &[3] };
         for &m in methods {
             let solve = |s| {
                 let mut model = build(&settings(s, m, 0), case, false).unwrap();
