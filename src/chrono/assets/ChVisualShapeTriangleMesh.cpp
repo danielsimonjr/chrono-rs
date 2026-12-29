@@ -34,9 +34,12 @@ ChVisualShapeTriangleMesh::ChVisualShapeTriangleMesh(std::shared_ptr<ChTriangleM
 }
 
 void ChVisualShapeTriangleMesh::SetMesh(std::shared_ptr<ChTriangleMeshConnected> mesh, bool load_materials) {
+    if (!mesh)
+        return;
+
     trimesh = mesh;
 
-    // Try to read material information form an MTL file
+    // Try to read material information from an MTL file
     const auto& filename = mesh->GetFileName();
     auto mtl_base = std::filesystem::path(std::filesystem::path(filename).parent_path()).string();
     std::vector<tinyobj::shape_t> shapes;
