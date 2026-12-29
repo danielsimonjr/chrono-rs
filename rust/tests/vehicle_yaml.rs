@@ -621,7 +621,7 @@ const BAND_BOUNDS: [f64; 5] = [1e-12, 1e-12, 1e-9, 5e-9, 1e-8];
 
 #[test]
 fn both_ancf_tracks_and_the_vehicle_share_one_step() {
-    for (length, width) in [(1, 1), (2, 1)] {
+    for (length, width) in [(1, 1), (2, 1), (1, 2)] {
         band_step(length, width);
     }
 }
@@ -690,8 +690,8 @@ fn band_step(length: usize, width: usize) {
             .iter()
             .any(|&force| force != 0.)));
     }
-    // The limit applies separately to length and width.
-    for unsupported in [web(1, 2), web(2, 2), web(3, 1), full] {
+    // Splitting both directions or using three elements on either axis is unsupported.
+    for unsupported in [web(2, 2), web(3, 1), web(1, 3), full] {
         files.insert(shoe.into(), unsupported);
         assert!(p.create_vehicle(&view(&files)).is_err());
         assert_eq!(p.created().unwrap().world.time(), 2e-5);
