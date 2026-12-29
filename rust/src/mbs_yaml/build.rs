@@ -586,20 +586,32 @@ impl Builder<'_> {
         if kind == Type::EulerImplicitLinearized {
             return Ok(());
         }
-        if self.d.joints.iter().any(|(_, j)| {
-            j.bushing.is_some()
-                || !matches!(
-                    j.kind,
-                    JointType::Lock | JointType::Revolute | JointType::Spherical
-                )
-        }) || !self.d.fea_beams.is_empty()
+        if self.d.joints.iter().any(|(_, j)| j.bushing.is_some())
+            || !self.d.fea_beams.is_empty()
             || !self.d.fea_constraints.is_empty()
         {
             return refuse(
                 Part::Integrator,
                 kind.name(),
-                "requires rigid lock, revolute, spherical or distance joints without bushings",
+                "requires rigid joints without bushings or finite elements",
             );
+        }
+        for (_, joint) in &self.d.joints {
+            match joint.kind {
+                JointType::Lock
+                | JointType::Revolute
+                | JointType::Spherical
+                | JointType::PointLine
+                | JointType::PointPlane
+                | JointType::Cylindrical => {}
+                _ => {
+                    return refuse(
+                        Part::Integrator,
+                        kind.name(),
+                        format!("unsupported {:?} joint", joint.kind),
+                    )
+                }
+            }
         }
         if self.d.motors.iter().any(|(_, m)| {
             m.actuation != MotorActuation::Force
@@ -1823,8 +1835,20 @@ impl Model {
                 .filter(|c| self.compiled_quirks && c.previous.is_some())
                 .map(|c| (c.load, c.value))
                 .collect();
+            // Lock masks and motor guides both use Joint::mate. Only the locks
+            // reuse the Jacobian from the preceding setup for the multiplier residual.
+            let mut lock_masks = Vec::new();
+            if self.compiled_quirks && !self.joints.is_empty() {
+                lock_masks.resize(system.joints.len(), false);
+                for &(_, id) in &self.joints {
+                    lock_masks[id] = matches!(
+                        system.joints.get(id)?,
+                        Joint::Anchored { .. } | Joint::MotionImposed(_)
+                    );
+                }
+            }
             return system
-                .advance_yaml_implicit(dt, self.compiled_quirks, solver.warm_start, pending)
+                .advance_yaml_implicit(dt, lock_masks, solver.warm_start, pending)
                 .ok();
         }
         system

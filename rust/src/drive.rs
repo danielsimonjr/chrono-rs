@@ -730,15 +730,23 @@ impl Drive {
         })
     }
 
-    /// Distance in metres from the neutral point of a rack on its chassis to the point `lever` in the frame of the rack:
-    /// the marker distance of `ChLinkLockLinActuator`. None for another drive.
-    pub(crate) fn rack_distance(&self, bodies: &[Body], lever: Vec3) -> Option<f64> {
+    pub(crate) fn is_rack(&self) -> bool {
+        matches!(self.kind, Kind::Steering { .. })
+    }
+
+    /// Signed ChLinkLockLinActuator residual. ChRackPinion::Construct places the
+    /// moving marker two metres along negative local Y. Its distance increases
+    /// when the steering coordinate decreases. Output uses the current command
+    /// even if the solver stepped with the residual of the previous update.
+    pub(crate) fn rack_gap(&self, bodies: &[Body]) -> Option<f64> {
+        const OFFSET: f64 = 2.;
         let Kind::Steering { neutral, .. } = self.kind else {
             return None;
         };
         let (chassis, rack) = frames(self.a, self.b, bodies)?;
-        let distance = (chassis.transform_point(neutral) - rack.transform_point(lever)).norm();
-        distance.is_finite().then_some(distance)
+        let delta = chassis.transform_point(neutral) - rack.transform_point(-OFFSET * Vec3::Y);
+        let gap = delta.norm() - OFFSET + self.steering_state(bodies)?.target;
+        gap.is_finite().then_some(gap)
     }
 
     /// Signed speed relation ω_B = ratio × ω_A along the supplied axes.
@@ -1281,10 +1289,6 @@ impl Drive {
                     crate::robot::motor::unwrap_turns(measured, s.displacement),
                     s.velocity,
                 ));
-            }
-            Kind::Steering { .. } => {
-                let s = self.steering_state(bodies)?;
-                return Some((true, s.displacement, s.velocity));
             }
             Kind::Rotation { .. } => {
                 let angle = self.rotation_reading(bodies)?;
