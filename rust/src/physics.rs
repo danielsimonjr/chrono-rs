@@ -2898,14 +2898,16 @@ impl System {
         }
     }
 
-    /// Apply the solver file's preconditioner and warm start for one YAML step only.
+    /// Apply the solver file's direct solve request, preconditioner and warm start for one YAML step only.
     pub(crate) fn step_yaml(
         &mut self,
         dt: f64,
         scaled: bool,
         warm_start: bool,
+        direct_bilateral: bool,
     ) -> Result<(), Error> {
         let saved = self.solver_settings;
+        self.solver_settings.direct_bilateral = direct_bilateral;
         self.solver_settings.bb_unscaled = !scaled;
         self.solver_settings.warm_start_joints = warm_start
             && matches!(
