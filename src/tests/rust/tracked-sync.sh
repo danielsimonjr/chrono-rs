@@ -289,5 +289,10 @@ i=0
 for source in "$tmp/main.cpp" "$models"/m113/*.cpp "$models"/m113/*/*.cpp "$models"/marder/*.cpp "$models"/marder/*/*.cpp; do
     printf '%s\0%s\0' "$source" "$tmp/$((i++)).o"
 done | xargs -0 -n 2 -P 4 bash -c 'n=$#; exec "${@:1:n-2}" -c "${@:n-1:1}" -o "${@:n}"' compile "${CXX:-$compiler}" "${flags[@]}"
-"${CXX:-$compiler}" "$tmp"/*.o -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/record"
+# Archived cases 1 and 8 retain the one-connector inertia used by compiled_quirks.
+source "$here/legacy-double-pin.bash"
+legacy_double_pin "$root" "$tmp"
+"${CXX:-$compiler}" "${flags[@]}" -UCH_API_COMPILE_MODELS -DCH_API_COMPILE_VEHICLE \
+    -c "$tmp/legacy-shoe.cpp" -o "$tmp/legacy-shoe.o"
+"${CXX:-$compiler}" -rdynamic "$tmp"/*.o -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/record"
 "$tmp/record" "$out/tracked-sync.csv" "$repo/data"

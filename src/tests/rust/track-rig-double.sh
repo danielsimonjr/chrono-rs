@@ -8,5 +8,5 @@
 # shoes), and the inertia properties of every part. The records are those of track-rig-dynamics.sh.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-STEPS=3 CONTACT_STEPS="0 1 2" INERTIA=1 ASSEMBLY=M113/track_assembly/M113_TrackAssemblyDoublePin_Left.json \
+LEGACY_DOUBLE_PIN=1 STEPS=3 CONTACT_STEPS="0 1 2" INERTIA=1 ASSEMBLY=M113/track_assembly/M113_TrackAssemblyDoublePin_Left.json \
     bash "$here/track-rig-dynamics.sh" "$1" "$2" "${3:-60}"

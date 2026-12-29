@@ -7224,9 +7224,9 @@ the compiled rounding. `src/tests/rust/track-rig-double-two.sh` steps two connec
 compiled `ChSolverBB` throws for the matrices of bushings, so the reference uses `ChSolverSparseLU` without
 contacts. Four steps match to 4.3e-5 m/s at 15 m/s, again the size of the compiled rounding, which the finite
 differences of the bushing matrices magnify; `RigDynamics::tension` (`ChTrackShoe::GetTension` of a chain
-with bushings) matches to 0.04 N of 8.8 kN. ChTrackShoeDoublePin.cpp:127 adds the parallel-axis term of the one
+with bushings) matches to 0.04 N of 8.8 kN. The archived ChTrackShoeDoublePin adds the parallel-axis term of the one
 connector body to its moment about Y, along which the two halves are offset; the term belongs to the moments
-about X and Z, which `DoublePinShoeSpec::connector_body(false)` gives and the rig uses unless `compiled_quirks`
+about X and Z, as in the current C++ and `DoublePinShoeSpec::connector_body(false)`. The rig uses these unless `compiled_quirks`
 is set.
 A distance idler (`ChDistanceIdler`) turns its carrier on a revolute to the chassis, and a
 linear actuator from the last suspension arm to the carrier ramps the distance of its points to

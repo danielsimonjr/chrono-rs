@@ -309,7 +309,14 @@ int main(int argc, char** argv) {
     }
 }
 CPP
+legacy=()
+if [[ ${LEGACY_DOUBLE_PIN:-0} == 1 ]]; then
+    source "$here/legacy-double-pin.bash"
+    legacy_double_pin "$root" "$out" --contacts
+    legacy=(-rdynamic -DCH_API_COMPILE_VEHICLE -I"$root/src/chrono_thirdparty/yaml-cpp/include"
+            "$out/legacy-shoe.cpp" "$out/legacy-arc.cpp")
+fi
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG $abi -fno-access-control -I"$root/src" -I"$here" -I"$build" \
-    -I"$root/src/chrono/collision/bullet" -isystem "$eigen" "$out/rig.cpp" -L"$build/lib" \
+    -I"$root/src/chrono/collision/bullet" -isystem "$eigen" "$out/rig.cpp" "${legacy[@]}" -L"$build/lib" \
     -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$out/rig"
 "$out/rig" "$out/cpp.csv" "$repo/data" "$iterations" "$steps" "$contact_steps" "$bounce" "$assembly" "$track" "$restitution" "$inputs" "$record_from" "$perturb" "$inertia" "$tension" "$solver" "$collision" "$kick" "$delay" > "$out/log.txt"
