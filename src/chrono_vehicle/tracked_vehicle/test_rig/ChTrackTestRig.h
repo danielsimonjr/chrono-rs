@@ -44,14 +44,14 @@ class CH_VEHICLE_API ChTrackTestRig : public ChVehicle {
     /// Default constructor.
     ChTrackTestRig() : ChVehicle("TrackTestRig") {}
 
-    /// Construct a test rig from specified track assembly JSON file.
+    /// Construct from a track assembly JSON file. Throws if the file is unreadable or the template is unsupported.
     ChTrackTestRig(const std::string& filename,                            ///< [in] JSON file with rig specification
                    bool create_track = true,                               ///< [in] include track shoes?
                    ChContactMethod contact_method = ChContactMethod::NSC,  ///< [in] contact method
                    bool detracking_control = false                         ///< [in] detracking control
     );
 
-    /// Construct a test rig using the specified track assembly and subsystem locations.
+    /// Construct from a track assembly. Throws std::invalid_argument if the assembly is null.
     ChTrackTestRig(std::shared_ptr<ChTrackAssembly> assembly,              ///< [in] handle to the track assembly
                    bool create_track = true,                               ///< [in] include track shoes?
                    ChContactMethod contact_method = ChContactMethod::NSC,  ///< [in] contact method
