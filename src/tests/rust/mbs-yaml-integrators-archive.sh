@@ -9,5 +9,6 @@ out=$(realpath "$2")
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 bash "$(dirname "${BASH_SOURCE[0]}")/mbs-yaml-integrators.sh" "$build" "$tmp"
-awk -F, '$1 == 1 && ($2 == 3 || $2 == 4) && $5 < 0 { n++ } END { exit !(NR == 208 && n == 8) }' "$tmp/mbs-yaml-integrators.csv"
-cp "$tmp/mbs-yaml-integrators.csv" "$out/mbs-yaml-integrators-archive.csv"
+awk -F, '$3 < 2' "$tmp/mbs-yaml-integrators.csv" > "$tmp/archive.csv"
+awk -F, '$1 == 1 && ($2 == 3 || $2 == 4) && $5 < 0 { n++ } END { exit !(NR == 208 && n == 8) }' "$tmp/archive.csv"
+cp "$tmp/archive.csv" "$out/mbs-yaml-integrators-archive.csv"

@@ -19,7 +19,12 @@ const METHODS: [&str; 6] = [
     "HHT",
     "EULER_IMPLICIT",
 ];
-const CASES: [&str; 2] = ["joint_lock", "motor_rotation_force_constant"];
+const CASES: [&str; 4] = [
+    "joint_lock",
+    "motor_rotation_force_constant",
+    "motor_rotation_force_sine",
+    "motor_linear_force_sine",
+];
 
 fn settings(s: usize, m: usize, r: usize) -> String {
     let (method, step, limit, modified, solver) = (
@@ -99,13 +104,16 @@ fn replay(reference: &str, legacy: bool) {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), if legacy { 208 } else { 248 });
+    assert_eq!(rows.len(), if legacy { 208 } else { 496 });
     let mut worst = [0f64; 4];
     let mut failures = 0;
     let mut index = 0;
     for s in 0..2 {
         for (m, method) in METHODS.iter().enumerate() {
-            for (c, case) in CASES.iter().enumerate() {
+            for (c, case) in CASES[..if legacy { 2 } else { CASES.len() }]
+                .iter()
+                .enumerate()
+            {
                 for r in 0..2 {
                     let mut model = build(&settings(s, m, r), case, true).unwrap();
                     if legacy {
@@ -179,7 +187,7 @@ fn replay(reference: &str, legacy: bool) {
             }
         }
     }
-    assert_eq!((index, failures), (rows.len(), if legacy { 16 } else { 8 }));
+    assert_eq!((index, failures), (rows.len(), 16));
     println!("pose, velocity, gap, multiplier errors {worst:?}");
 }
 
@@ -243,7 +251,7 @@ fn reject_invalid_settings_and_unsupported_models_by_method() {
     for case in [
         "bushing_lock",
         "motor_rotation_speed_revolute",
-        "motor_rotation_force_sine",
+        "motor_rotation_force_polynomial",
     ] {
         let err = build(&settings(0, 3, 0), case, false).unwrap_err();
         assert_eq!(err.part, Part::Integrator);

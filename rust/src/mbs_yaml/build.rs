@@ -532,13 +532,17 @@ impl Builder<'_> {
             );
         }
         if self.d.motors.iter().any(|(_, m)| {
-            m.actuation != MotorActuation::Force || !matches!(m.function, FunctionSpec::Constant(_))
+            m.actuation != MotorActuation::Force
+                || !matches!(
+                    m.function,
+                    FunctionSpec::Constant(_) | FunctionSpec::Sine { .. }
+                )
         }) || !self.d.load_controllers.is_empty()
         {
             return refuse(
                 Part::Integrator,
                 kind.name(),
-                "only constant force or torque motors, without controllers",
+                "only constant or sinusoidal force or torque motors, without controllers",
             );
         }
         Ok(())
@@ -1678,6 +1682,13 @@ impl Model {
         let t = system.time();
         for m in &self.motors {
             let [mut value, rate] = m.sample(t)?;
+            // Implicit corrections evaluate forces at each trial time. A held
+            // sample would give every Newton iteration the previous step's load.
+            let law = if system.implicit_stepper().is_some() {
+                modulation(&m.function)?
+            } else {
+                Modulation::Constant(value)
+            };
             let mut joint = m.joint.map(|i| system.joints.get_mut(i));
             let joint = joint.as_mut().and_then(Option::as_deref_mut);
             let ok = match m.kind {
@@ -1699,12 +1710,8 @@ impl Model {
                 }
                 MotorKind::LinearSpeed => joint?.set_z_speed(value, t),
                 MotorKind::RotationSpeed => joint?.set_rotation_speed(value),
-                MotorKind::LinearForce => {
-                    system.set_linear_motor_force(m.load?, Modulation::Constant(value))
-                }
-                MotorKind::RotationTorque => {
-                    system.set_motor_load(m.load?, Modulation::Constant(value))
-                }
+                MotorKind::LinearForce => system.set_linear_motor_force(m.load?, law),
+                MotorKind::RotationTorque => system.set_motor_load(m.load?, law),
             };
             ok.then_some(())?;
         }
