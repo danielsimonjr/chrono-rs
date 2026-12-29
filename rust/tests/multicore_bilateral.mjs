@@ -43,10 +43,14 @@ function chain(row, material, floor) {
 // The links of the generator, initialized at the first row of a scene.
 function links(scene) {
     const clearance = scene === 3 ? -.0002 : .0001;
-    const a = Math.asin((.5 - .08 - clearance) / .68);
-    const at = k => [Math.cos(a) * k, 0, .5 + -Math.sin(a) * k];
-    const half = Math.PI / 2 / 2;
-    const axis = [Math.cos(half), Math.sin(half), 0, 0];
+    // Box 1 starts at anchor + 0.15*d in the generator. Use that input
+    // instead of reevaluating the tilt with the host math library.
+    const horizontal = body(rows[51 * scene], 1).position[0] / .15;
+    const vertical = (.5 - .08 - clearance) / .68;
+    assert.ok(Math.abs(horizontal * horizontal + vertical * vertical - 1) <= Number.EPSILON);
+    const at = k => [horizontal * k, 0, .5 - vertical * k];
+    // Match Quat::from_axis_angle(X, pi/2) at the rounded binary64 angle.
+    const axis = [Math.SQRT1_2, Math.SQRT1_2 - Number.EPSILON / 2, 0, 0];
     const p = at(.6);
     return [
         { type: "spherical", bodies: [1, 0], frame: { position: [0, 0, .5] } },

@@ -102,13 +102,17 @@ fn links(scene: usize, first: &[f64]) -> Vec<LinkLock> {
     let bodies: Vec<RigidBody> = bodies(first).into_iter().map(|(b, _)| b).collect();
     let clearance = if scene == 3 { -0.0002 } else { 0.0001 };
     let (top, reach): (f64, f64) = (0.5, 0.68);
-    let a = ((top - 0.08 - clearance) / reach).asin();
+    // The generator places box 1 at anchor + 0.15*d. Recover its horizontal
+    // direction from this input pose instead of evaluating cos(asin(s))
+    // again on another host. One ulp here changes the residual at step 2.
+    let horizontal = bodies[1].position().x / 0.15;
+    let vertical = (top - 0.08 - clearance) / reach;
+    assert!((horizontal * horizontal + vertical * vertical - 1.).abs() <= f64::EPSILON);
     let anchor = Vec3::new(0., 0., top);
-    let d = Vec3::new(a.cos(), 0., -a.sin());
+    let d = Vec3::new(horizontal, 0., -vertical);
     let at = |k: f64| anchor + d * k;
     let id = Quat::IDENTITY;
-    let half = std::f64::consts::FRAC_PI_2 / 2.;
-    let about_x = Quat::new(half.cos(), half.sin(), 0., 0.);
+    let about_x = Quat::from_axis_angle(Vec3::X, std::f64::consts::FRAC_PI_2);
     let gap = at(0.6) + Vec3::new(0.01, 0.005, 0.002);
     vec![
         LinkLock::initialize(

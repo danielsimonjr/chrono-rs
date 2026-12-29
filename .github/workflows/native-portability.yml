@@ -14,6 +14,7 @@ on:
       - 'rust/src/quaternion_rate/**'
       - 'rust/src/tire_fea.rs'
       - 'rust/src/tire_fea/**'
+      - 'rust/tests/multicore_bilateral.rs'
       - 'rust/tests/*rotation*.rs'
       - 'rust/tests/*quaternion*.rs'
       - 'rust/tests/tire_fea*.rs'
