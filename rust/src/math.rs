@@ -3,6 +3,21 @@
 
 use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
+// Only set from the two manual diagnostic tests.
+thread_local! {
+    pub static ROLLING_PROBE: std::cell::Cell<Option<u8>> = const { std::cell::Cell::new(None) };
+    pub static ROLLING_LOG: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+pub fn rolling_record(label: &str, x: f64, y: f64, output: f64) -> f64 {
+    use std::fmt::Write;
+    if ROLLING_PROBE.get().is_some() {
+        ROLLING_LOG
+            .with_borrow_mut(|s| writeln!(s, "{label} {x:.17e} {y:.17e} {output:.17e}").unwrap());
+    }
+    output
+}
+
 mod mapped;
 pub use mapped::Mapped;
 mod planar;
@@ -208,7 +223,10 @@ impl Default for Quat {
 // The first omitted cosine term is below 2.4e-25.
 pub(crate) fn increment_sin_cos(x: f64) -> (f64, f64) {
     if x.abs() > 1. / 64. {
-        return x.sin_cos();
+        let (s, c) = x.sin_cos();
+        rolling_record("sin", x, 0., s);
+        rolling_record("cos", x, 0., c);
+        return (s, c);
     }
     let z = x * x;
     let s = -1. / 6. + z * (1. / 120. + z * (-1. / 5040. + z / 362880.));

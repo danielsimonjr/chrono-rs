@@ -72,12 +72,22 @@ def math_inventory(out):
                     rows.writerow([path.relative_to(root).as_posix(), number, method, line.strip()])
 
 
+def probe(full):
+    return (not full and Path("rust/src").is_dir()
+            and os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
+            and os.getenv("GITHUB_REF") == "refs/heads/diagnostic/reverse47")
+
+
 def run(out, full):
     out.mkdir(parents=True, exist_ok=True)
     if Path("rust/src").exists():
         math_inventory(out)
     cmd = ["cargo", "test", "--locked", "--no-fail-fast"]
-    if not full:
+    env = os.environ.copy()
+    if probe(full):
+        env["CHRONO_ROLLING_PROBE"] = "1"
+        cmd.extend(["--test", "wheeled_reverse", "--test", "wheeled_parking"])
+    elif not full:
         cmd.append("--lib")
         for target in sorted({row["target"] for row in reports().values()}):
             cmd.extend(["--test", target])
@@ -85,7 +95,7 @@ def run(out, full):
     with (out / "native.log").open("w", encoding="utf-8") as log:
         with subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            encoding="utf-8", errors="replace", env={**os.environ, "CARGO_TERM_COLOR": "never", "CHRONO_PORTABILITY_DIR": str(out.resolve())},
+            encoding="utf-8", errors="replace", env={**env, "CARGO_TERM_COLOR": "never", "CHRONO_PORTABILITY_DIR": str(out.resolve())},
         ) as cargo:
             for line in cargo.stdout:
                 log.write(line)
@@ -165,8 +175,28 @@ def main():
     if args.action == "run":
         return run(args.out, args.full)
     left, right = [json.loads(path.read_text(encoding="utf-8")) for path in args.paths]
-    summary, failed = compare(left, right, reports())
-    summary += compare_granular(args.paths)
+    witnesses = reports()
+    if probe(left["full"]):
+        witnesses = {k: v for k, v in witnesses.items() if v["target"] in ("wheeled_reverse", "wheeled_parking")}
+    summary, failed = compare(left, right, witnesses)
+    if probe(left["full"]):
+        for case in ("reverse", "parking"):
+            for mode in range(8):
+                a, b = (p.with_name(f"{case}-{mode}.txt") for p in args.paths)
+                if not a.exists() or not b.exists():
+                    summary += f"- {case}-{mode} missing trace\n"
+                    failed = True
+                    continue
+                x, y = [p.read_text(encoding="utf-8").splitlines() for p in (a, b)]
+                summary += f"- Linux {x[-1]} Windows {y[-1]}\n"
+                seen = set()
+                for i, (u, v) in enumerate(zip_longest(x[:-1], y[:-1], fillvalue="missing")):
+                    kind = u.split()[0]
+                    if u != v and kind not in seen:
+                        seen.add(kind)
+                        summary += f"- {case}-{mode} row {i} Linux {u} Windows {v}\n"
+    else:
+        summary += compare_granular(args.paths)
     print(summary)
     if "GITHUB_STEP_SUMMARY" in os.environ:
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:

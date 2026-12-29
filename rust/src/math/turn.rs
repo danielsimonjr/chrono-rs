@@ -248,11 +248,26 @@ pub(crate) fn rolling_tanh(omega: f64) -> f64 {
     let mid = q.mul_add(-7.936507578694872e-5, 0.0015873015872548183);
     let high = q.mul_add(-2.0109924575833114e-7, 4.008217831357606e-6);
     let sq = q * q;
-    let b = (sq * sq).mul_add(high, sq.mul_add(mid, lo));
+    // Disposable decomposition. 1 = denominator, 2 = reconstruction, 4 = coefficients.
+    let mode = super::ROLLING_PROBE.get().unwrap_or(7);
+    let b = if mode & 4 != 0 {
+        (sq * sq).mul_add(high, sq.mul_add(mid, lo))
+    } else {
+        1. + q
+            * (-0.03333333333333332
+                + q * (0.0015873015872886283
+                    + q * (-7.936507763829467e-05
+                        + q * (4.008256777497093e-06 - q * 2.0137737595038224e-07))))
+    };
     // exp(t)-1 = 2/(coth(h)-1). Separate its leading t before rounding.
     // Round each denominator once, including the subtraction.
-    let den = (-h).mul_add(b, 3.);
-    let err = q * ((b - den) / (-t).mul_add(den, 6.));
+    let err = if mode & 1 != 0 {
+        let den = (-h).mul_add(b, 3.);
+        q * ((b - den) / (-t).mul_add(den, 6.))
+    } else {
+        let den = 3. - h * b;
+        q * ((b - den) / (6. - t * den))
+    };
     let extra = if k == 0. {
         (-t).mul_add(err, q)
     } else {
@@ -263,17 +278,22 @@ pub(crate) fn rolling_tanh(omega: f64) -> f64 {
     let scale = f64::from_bits(((1023 + k as i32) as u64) << 52);
     let z = if k == 0. {
         t + extra
-    } else if k < -1. {
+    } else if k < -1. && mode & 2 != 0 {
         // At scale <= 1/4 the exponential is far from one. Reconstruct it
         // before subtracting one, as in the native rolling resistance term.
         scale * (1. + (t + extra)) - 1.
-    } else if k == -1. {
+    } else if k <= -1. {
         scale * (t + extra) + (scale - 1.)
     } else if k >= 20. {
         scale * (1. + (t + (extra - 1. / scale)))
     } else {
         scale * ((t + extra) + (1. - 1. / scale))
     };
+    if mode == 7 || mode == 0 {
+        super::rolling_record("reduced", omega, t, r.1);
+        super::rolling_record("polynomial", q, b, err);
+        super::rolling_record("reconstructed", k, extra, z);
+    }
     let value = if speed < 1. {
         -z / (z + 2.)
     } else {

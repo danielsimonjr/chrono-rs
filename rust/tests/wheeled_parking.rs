@@ -173,6 +173,11 @@ fn run(variant: usize) -> Vec<Vec<f64>> {
             r.extend(car.spindle_omegas(&train).unwrap());
             r.extend(spin.angles(&world));
             r.push(f64::from(u8::from(car.parking_brake())));
+            if chrono_rs::math::ROLLING_PROBE.get().is_some() {
+                use std::fmt::Write;
+                chrono_rs::math::ROLLING_LOG
+                    .with_borrow_mut(|log| writeln!(log, "state {r:?}").unwrap());
+            }
             rows.push(r);
         }
         if i == steps {
@@ -325,4 +330,29 @@ fn steerable_suspensions_report_the_brake_without_a_lock() {
     car.apply_parking_brake(&mut world, true).unwrap();
     assert!(car.parking_brake());
     assert_eq!(world.joints, joints);
+}
+
+// Diagnostic only. Keep the ordinary test and all its assertions enabled.
+#[test]
+fn rolling_controls() {
+    use chrono_rs::math::{ROLLING_LOG, ROLLING_PROBE};
+    if std::env::var_os("CHRONO_ROLLING_PROBE").is_none() {
+        return;
+    }
+    let dir = std::path::PathBuf::from(std::env::var_os("CHRONO_PORTABILITY_DIR").unwrap());
+    for mode in [7, 0, 5, 1, 2, 3, 4, 6] {
+        ROLLING_PROBE.set(Some(mode));
+        let result = std::panic::catch_unwind(parking_brake_matches_the_compiled_vehicle);
+        ROLLING_PROBE.set(None);
+        let status = match &result {
+            Ok(_) => "pass",
+            Err(e) => e
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .unwrap_or("failed"),
+        };
+        let mut log = ROLLING_LOG.take();
+        log.push_str(&format!("parking {mode} {status}"));
+        std::fs::write(dir.join(format!("parking-{mode}.txt")), log).unwrap();
+    }
 }

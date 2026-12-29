@@ -127,6 +127,11 @@ fn run(compiled: bool) -> Vec<Vec<f64>> {
                 train.shafts[car.car.line.drive].speed,
             ]);
             r.push(p.output_torque(&train).unwrap());
+            if chrono_rs::math::ROLLING_PROBE.get().is_some() {
+                use std::fmt::Write;
+                chrono_rs::math::ROLLING_LOG
+                    .with_borrow_mut(|log| writeln!(log, "state {r:?}").unwrap());
+            }
             rows.push(r);
         }
         if i == 2000 {
@@ -287,5 +292,30 @@ fn drive_mode_keeps_the_shift_clock_and_the_output_torque() {
     for mode in [DriveMode::Reverse, DriveMode::Neutral, DriveMode::Forward] {
         car.set_drive_mode(&mut train, mode).unwrap();
         assert_eq!(kept(&train), before, "{mode:?}");
+    }
+}
+
+// Diagnostic only. Keep the ordinary test and all its assertions enabled.
+#[test]
+fn rolling_controls() {
+    use chrono_rs::math::{ROLLING_LOG, ROLLING_PROBE};
+    if std::env::var_os("CHRONO_ROLLING_PROBE").is_none() {
+        return;
+    }
+    let dir = std::path::PathBuf::from(std::env::var_os("CHRONO_PORTABILITY_DIR").unwrap());
+    for mode in [7, 0, 5, 1, 2, 3, 4, 6] {
+        ROLLING_PROBE.set(Some(mode));
+        let result = std::panic::catch_unwind(reverse_and_forward_match_the_compiled_vehicle);
+        ROLLING_PROBE.set(None);
+        let status = match &result {
+            Ok(_) => "pass",
+            Err(e) => e
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .unwrap_or("failed"),
+        };
+        let mut log = ROLLING_LOG.take();
+        log.push_str(&format!("reverse {mode} {status}"));
+        std::fs::write(dir.join(format!("reverse-{mode}.txt")), log).unwrap();
     }
 }

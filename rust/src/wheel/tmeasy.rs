@@ -284,8 +284,8 @@ impl TMeasyModel {
         // ChFunctionSineStep blends on signed forward speed.
         let u = ((vx - 1.) / 2.).clamp(0., 1.);
         let tau = std::f64::consts::TAU;
-        let wave = if cfg!(windows) {
-            crate::math::turn_sin_cos(tau * u).0
+        let wave = if cfg!(windows) || crate::math::ROLLING_PROBE.get().is_some() {
+            crate::math::rolling_record("wave", u, 0., crate::math::turn_sin_cos(tau * u).0)
         } else {
             (tau * u).sin()
         };
@@ -329,16 +329,16 @@ pub(super) fn reported_slip(vx: f64, omega: f64, previous_radius: f64) -> Option
 // coupled HMMWV solve that changes the BB iteration path before steering.
 // Preserve the existing Linux and Wasm arithmetic for their paired replays.
 fn camber_angle(z: f64, y: f64) -> f64 {
-    if cfg!(windows) {
-        crate::math::camber_atan2(z, y)
+    if cfg!(windows) || crate::math::ROLLING_PROBE.get().is_some() {
+        crate::math::rolling_record("camber", z, y, crate::math::camber_atan2(z, y))
     } else {
         z.atan2(y)
     }
 }
 
 fn rolling_factor(omega: f64) -> f64 {
-    if cfg!(windows) {
-        crate::math::rolling_tanh(omega)
+    if cfg!(windows) || crate::math::ROLLING_PROBE.get().is_some() {
+        crate::math::rolling_record("rolling", omega, 0., crate::math::rolling_tanh(omega))
     } else {
         omega.tanh()
     }
