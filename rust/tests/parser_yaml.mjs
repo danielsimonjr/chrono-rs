@@ -77,7 +77,7 @@ assert.equal(slider.step().time, 1e-4);
 const cylinder = parts[model].replace("type: BOX\n            material: slider_material",
     "type: CYLINDER\n            radius: 0.25\n            length: 0.3\n            axis: [0, 0, 1]\n            material: slider_material");
 await assert.rejects(parseMbsYaml(source, scene, { ...nsc, [model]: cylinder }),
-    { name: "RangeError", message: "contact 'slider': NSC contact supports spheres and boxes only" });
+    { name: "RangeError", message: "contact 'slider': NSC contact does not support cylinders" });
 await assert.rejects(parseMbsYaml(source, scene, { ...parts, [solver]: parts[solver].replace("Barzilai_Borwein", "MUMPS") }),
     { message: "solver 'MUMPS': the sparse direct solvers of external libraries are not supported" });
 // ChSolverBB reads neither factor.

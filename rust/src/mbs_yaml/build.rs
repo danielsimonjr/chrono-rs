@@ -44,6 +44,7 @@ use crate::tsda::{ForceLaw, Response};
 use std::collections::BTreeMap;
 use std::f64::consts::FRAC_PI_2;
 use std::fmt;
+use std::sync::Arc;
 
 /// The kind of description part that a [`BuildError`] refers to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -385,6 +386,8 @@ pub struct Model {
     /// Names of the FEA meshes and their indexes in the system.
     pub meshes: Vec<(String, usize)>,
     pub description: MbsDescription,
+    // Only referenced OBJ files are retained when a model is cloned for a trial.
+    collision_assets: BTreeMap<String, Arc<str>>,
     /// Reproduce the compiled C++ instead of the documented behaviour. Set when built
     /// ([`Model::build_with`]): the build then accepts the silent fallbacks of
     /// [`FALLBACKS`] and gives each body the initial velocities of its COM frame, as
@@ -704,6 +707,7 @@ impl Builder<'_> {
         name: &str,
         b: &super::description::Body,
         body: &mut Body,
+        assets: &BTreeMap<String, Arc<str>>,
     ) -> Result<(), BuildError> {
         let g = &b.geometry;
         let count = g.coll_spheres.len()
@@ -724,10 +728,6 @@ impl Builder<'_> {
         }
         use crate::collision::ModelDefaults;
         use crate::physics::contact_material::ContactMethod;
-        use crate::utils::body_geometry::BodyGeometry;
-        if !g.coll_meshes.is_empty() || !g.coll_hulls.is_empty() {
-            return refuse(Part::Contact, name, "mesh and hull files are unavailable");
-        }
         let method = match self.d.sim.contact_method {
             "SMC" => ContactMethod::Smc,
             "NSC" => {
@@ -735,7 +735,7 @@ impl Builder<'_> {
                     return refuse(
                         Part::Contact,
                         name,
-                        "NSC contact supports spheres and boxes only",
+                        "NSC contact does not support cylinders",
                     );
                 }
                 let solver = self.d.sim.solver.kind;
@@ -750,15 +750,26 @@ impl Builder<'_> {
             }
             _ => return refuse(Part::Contact, name, "unknown contact method"),
         };
-        // Body::set_collision_model takes shape frames in REF coordinates. Only
-        // collision primitives are needed here, even when visual assets exist.
-        let geometry = BodyGeometry {
-            materials: g.materials.clone(),
-            coll_spheres: g.coll_spheres.clone(),
-            coll_boxes: g.coll_boxes.clone(),
-            coll_cylinders: g.coll_cylinders.clone(),
-            ..BodyGeometry::default()
-        };
+        // Load only collision geometry. Visual filenames do not require OBJ contents.
+        // TrimeshShape applies the scale and local pose to vertices in REF.
+        let geometry = g
+            .load_collision(&mut |file| assets.get(file).map(|text| text.to_string()))
+            .ok_or_else(|| BuildError {
+                part: Part::Contact,
+                name: name.to_owned(),
+                reason: "missing or invalid collision OBJ".into(),
+            })?;
+        if geometry
+            .coll_hulls
+            .iter()
+            .any(|group| group.hulls.is_empty() || group.hulls.iter().any(Vec::is_empty))
+            || geometry
+                .coll_meshes
+                .iter()
+                .any(|shape| shape.mesh.mesh.faces().is_empty())
+        {
+            return refuse(Part::Contact, name, "empty collision OBJ");
+        }
         let mut model = ModelDefaults::for_system(method).model();
         if geometry
             .create_collision_shapes(&mut model, Frame::IDENTITY, 0, method)
@@ -775,6 +786,8 @@ impl Builder<'_> {
             .map(|s| s.material)
             .or_else(|| g.coll_boxes.first().map(|s| s.material))
             .or_else(|| g.coll_cylinders.first().map(|s| s.material))
+            .or_else(|| g.coll_hulls.first().map(|s| s.material))
+            .or_else(|| g.coll_meshes.first().map(|s| s.material))
             .unwrap_or(-1);
         let Some(m) = usize::try_from(material)
             .ok()
@@ -790,7 +803,7 @@ impl Builder<'_> {
         Ok(())
     }
 
-    fn bodies(&mut self) -> Result<Vec<String>, BuildError> {
+    fn bodies(&mut self, assets: &BTreeMap<String, Arc<str>>) -> Result<Vec<String>, BuildError> {
         let mut names = Vec::new();
         for (name, b) in &self.d.bodies {
             let invalid = |reason: &str| refuse::<Body>(Part::Body, name, reason);
@@ -838,7 +851,7 @@ impl Builder<'_> {
                 body.angular_velocity = w;
                 body.velocity = b.lin_vel + w.cross(com.position - reference.position);
             }
-            self.contact(name, b, &mut body)?;
+            self.contact(name, b, &mut body, assets)?;
             if body.validate().is_err() {
                 invalid("invalid mass, inertia or state")?;
             }
@@ -1398,7 +1411,9 @@ impl Model {
         let read = |name: &str| catalog.get(name).map(|text| (*text).to_owned());
         let exists = |name: &str| catalog.contains_key(name);
         let d = MbsDescription::load(scene, &read, ".", &exists)?;
-        Self::build_with(d, Frame::IDENTITY, "", compiled_quirks)
+        let mut model = Self::new_with_assets(d, compiled_quirks, catalog)?;
+        model.populate(Frame::IDENTITY, "")?;
+        Ok(model)
     }
 
     /// `CreateSystem` and `Populate(sys, model_frame, model_prefix)` for a description.
@@ -1423,6 +1438,30 @@ impl Model {
     /// instance of the model yet. Without a solver file that is a `ChSystemNSC` with its default settings, without
     /// gravity.
     pub fn new(d: MbsDescription, compiled_quirks: bool) -> Result<Self, BuildError> {
+        Self::new_with_assets(d, compiled_quirks, &BTreeMap::new())
+    }
+
+    /// Like [Self::new], with Wavefront collision files keyed by the resolved names in the
+    /// description. Each [Self::populate] builds the geometry in its own model frame.
+    /// Missing or malformed collision assets reject the instance before it is added.
+    pub fn new_with_assets(
+        d: MbsDescription,
+        compiled_quirks: bool,
+        catalog: &BTreeMap<&str, &str>,
+    ) -> Result<Self, BuildError> {
+        let mut collision_assets = BTreeMap::new();
+        for (_, body) in &d.bodies {
+            let g = &body.geometry;
+            let meshes = g.coll_meshes.iter().map(|m| &m.filename);
+            let hulls = g.coll_hulls.iter().map(|h| &h.filename);
+            for file in meshes.chain(hulls) {
+                if let Some(text) = catalog.get(file.as_str()) {
+                    collision_assets
+                        .entry(file.clone())
+                        .or_insert_with(|| Arc::from(*text));
+                }
+            }
+        }
         if !compiled_quirks {
             if let Some(note) = d
                 .notes
@@ -1471,6 +1510,7 @@ impl Model {
             iterations,
             parser: ParserYaml::of(&d, compiled_quirks),
             description: d,
+            collision_assets,
             curves: Vec::new(),
             system,
             starts: Vec::new(),
@@ -1528,7 +1568,7 @@ impl Model {
             first_meshes: &self.meshes,
         };
         b.check_implicit_model()?;
-        let body_names = b.bodies()?;
+        let body_names = b.bodies(&self.collision_assets)?;
         let (joints, bushings) = b.joints()?;
         let constraints = b.constraints()?;
         let tsdas = b.tsdas()?;
