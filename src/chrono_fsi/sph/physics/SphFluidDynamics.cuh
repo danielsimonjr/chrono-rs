@@ -93,8 +93,8 @@ class SphFluidDynamics {
     std::shared_ptr<SphForce> GetForceSystem() { return forceSystem; }
 
     /// Update activity of SPH particles.
-    /// SPH particles which are in an active domain (e.g., close to a solid) are set as active particles.
-    void UpdateActivity(std::shared_ptr<SphMarkerDataD> sphMarkersD, double time);
+    /// Return true when the sorted state must be refreshed before integration.
+    bool UpdateActivity(std::shared_ptr<SphMarkerDataD> sphMarkersD, double time);
 
     /// Check if arrays must be resized due to change in particle activity.
     bool CheckActivityArrayResize();

@@ -61,11 +61,8 @@ export async function replayContact(solve, solver) {
     }
     await replay(solve, `${solver}-contact`, 40, 8, inverse, free,
         row => ({ rows: coupledRows(row[7], row[6]), friction: [row[5]] }),
-        (result, rows, { warmStart }) => {
-            // PSOR applies the seed to the free velocity before the first sweep.
-            // PJacobi instead accumulates just the changes from that seed.
-            const subtract = warmStart && solver === "pjacobi";
-            const [joint, n, u, v] = result.lambda.map((x, k) => x - (subtract ? rows[k].lambda : 0));
+        result => {
+            const [joint, n, u, v] = result.lambda;
             const impulse = [joint + n, u, v, -n, joint - u, -v];
             result.velocity.forEach((x, k) => near(x, free[k] + inverse[k] * impulse[k]));
         });
@@ -86,8 +83,7 @@ export async function replayResistance(solve, solver) {
             const applied = k => (result.velocity[k] - free[k]) / inverse[k];
             for (let k = 0; k < 6; k++) {
                 near(applied(k), -applied(k + 6));
-                const seed = warmStart && solver === "pjacobi" ? seeds[k] : 0;
-                if (k !== 0) near(applied(k), result.lambda[k] - seed);
+                if (k !== 0) near(applied(k), result.lambda[k]);
             }
             // The angular projection can change the normal after its increment.
             if (result.iterations === 1 && !warmStart) {

@@ -10386,9 +10386,9 @@ function sphRunHandle(wasm, markers) {
             check(Number.isFinite(dt) && dt > 0 && typeof record === "boolean");
             check(wasm.sph_run_step(dt, record) === 1);
         },
-        // SetActiveDomain (m): the active box around every body and mesh node without its own; from the free-flow duration on, a
-        // particle outside every active box sleeps (keeps its place, loses its velocity) and one outside every box grown
-        // by 2 h_multiplier h takes no part in the step. Explicit schemes with a proximity search at every step only.
+        // SetActiveDomain (m): the default box for bodies and mesh nodes. After free flow, a change of
+        // activity or halo membership refreshes the search. Explicit steps hold sleeping markers still.
+        // Implicit steps include the halo and require every marker inside the extended boxes.
         setActiveDomain(boxSize) {
             check(wasm.sph_run_active_domain(...vector(boxSize)) === 1);
         },
@@ -10581,7 +10581,7 @@ function sphRunHandle(wasm, markers) {
             check([characteristicLength, ...vector(seconds)].every(Number.isFinite));
             return readText(wasm, wasm.sph_run_step_text(characteristicLength, ...seconds));
         },
-        // numActiveParticles and numExtendedParticles: the markers that moved and those that took part in the last step.
+        // numActiveParticles and numExtendedParticles: markers in the active and extended sets of the last step.
         activeCounts() {
             const [active, extended] = [0, 1].map(which => geometryResult(wasm, wasm.sph_run_markers(which))[0]);
             return { active, extended };
@@ -32548,7 +32548,7 @@ export async function readArchiveBinary(source, model, bytes, options = {}) {
 // rust/src/chrono_serialization/model_json.rs; text of at most 1 MiB), each of which stands
 // for a default-constructed class. Every instance has its own registry. A class that is not
 // registered throws a RangeError with its name, as the C++ exception. compiledQuirks keeps
-// and loses types as the compiled registry does when a name or a type is registered twice.
+// and loses types as the pre-#598 C++ registry did on repeated registrations.
 //
 // `format` is "json" (ChArchiveOutJSON text), "binary" (ChArchiveOutBinary, a Uint8Array)
 // or "ascii" (ChArchiveOutASCII text). A `document` is a JSON text, { xml: text } or a
@@ -33772,6 +33772,11 @@ async function systemArchive(source, text, checkpoint) {
         step(dt) {
             check(Number.isFinite(dt) && dt > 0);
             return snapshot(wasm.chrono_archive_step(dt));
+        },
+        // Explicit replay of pre-#596 projected Jacobi reaction histories.
+        stepLegacyPJacobi(dt) {
+            check(Number.isFinite(dt) && dt > 0);
+            return snapshot(wasm.chrono_archive_step_legacy_pjacobi(dt));
         },
     };
 }

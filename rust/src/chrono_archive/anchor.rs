@@ -274,7 +274,7 @@ impl Anchor {
     // EulerImplicitLinearized gathers the last constraint force multiplied by
     // the incoming dt. ArchiveIn resets these values. ADMM also needs the
     // incoming descriptor velocity for its first dual residual.
-    fn solve(
+    fn solve<const LEGACY_PJACOBI: bool>(
         anchors: &mut [Self],
         inv: &[f64],
         free: &[f64],
@@ -301,6 +301,12 @@ impl Anchor {
         }
         let velocity = match solver {
             SystemSolver::Psor(s) => s.solver.solve(inv, free, rows).ok()?.velocity,
+            SystemSolver::PJacobi(s) if LEGACY_PJACOBI => {
+                s.solver
+                    .solve_legacy_archive(inv, free, rows)
+                    .ok()?
+                    .velocity
+            }
             SystemSolver::PJacobi(s) => s.solver.solve(inv, free, rows).ok()?.velocity,
             SystemSolver::Bb(s) => {
                 let (solver, options) = s.configuration()?;
@@ -470,7 +476,7 @@ impl Anchor {
 
     /// Gather DOFs in body order and Jacobian rows in link order. The
     /// velocity blocks include free bodies even when there are no rows.
-    pub fn step_all(
+    pub fn step_all<const LEGACY_PJACOBI: bool>(
         anchors: &mut [Self],
         bodies: &mut [Body],
         gravity: Vec3,
@@ -515,7 +521,7 @@ impl Anchor {
         let solution = if rows.is_empty() {
             free
         } else {
-            Self::solve(anchors, &inv, &free, &previous, &mut rows, dt)?
+            Self::solve::<LEGACY_PJACOBI>(anchors, &inv, &free, &previous, &mut rows, dt)?
         };
         for ((rotor, u), old) in bodies
             .iter_mut()

@@ -9,6 +9,17 @@ const module = await WebAssembly.compile(await readFile(
 const solve = (...args) => solvePJacobi(module, ...args);
 const { inverse, coupled } = await replayScalar(solve, "pjacobi");
 
+{
+    const row = { jacobian: [[0, 1], [1, -1]], lambda: 0.25 };
+    for (const warmStart of [false, true, true]) {
+        const result = await solve([1, 1], [1, 0], [row], { omega: 1, maxIterations: 3, tolerance: 1e-10, warmStart });
+        assert.deepEqual([...result.velocity, ...result.lambda], [0.5, 0.5, -0.5]);
+        assert.equal(result.iterations, warmStart ? 1 : 2);
+        assert.equal(result.maxViolation, 0);
+        row.lambda = result.lambda[0];
+    }
+}
+
 const j = { jacobian: [[0, 1]] };
 {
     // Both constraints see the incoming zero velocity. Equality with the
@@ -48,7 +59,7 @@ const j = { jacobian: [[0, 1]] };
     assert.deepEqual([...upper.lambda, ...upper.velocity], [0.5, -0.5]);
     const release = await solve([1], [2], [{ ...j, unilateral: true, lambda: 0.5 }],
         { ...options, warmStart: true, sharpness: 0.5 });
-    assert.deepEqual([...release.lambda, ...release.velocity], [0.25, 1.75]);
+    assert.deepEqual([...release.lambda, ...release.velocity], [0.25, 2.25]);
     assert.equal(release.maxDelta, 0.25);
 }
 

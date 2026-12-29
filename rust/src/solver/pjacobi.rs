@@ -21,8 +21,8 @@ pub struct ProjectedSweep<const SEQUENTIAL: bool> {
     pub omega: f64,
     /// Weight of the projected multiplier in (0, 1].
     pub sharpness: f64,
-    /// Retain the incoming multipliers. PSOR adds their impulses to the
-    /// free velocity before solving. Jacobi applies only subsequent changes.
+    /// Apply the incoming multipliers to the free velocity once before
+    /// iterating. Both solvers then apply changes in the multipliers.
     pub warm_start: bool,
 }
 
@@ -35,6 +35,28 @@ impl<const SEQUENTIAL: bool> Default for ProjectedSweep<SEQUENTIAL> {
             sharpness: 1.,
             warm_start: false,
         }
+    }
+}
+
+impl PJacobi {
+    /// Pre-#596 scalar archive replay. Keep the initial reactions for the
+    /// row equations but skip their velocity impulse before the first sweep.
+    pub(crate) fn solve_legacy_archive(
+        &self,
+        inverse_mass: &[f64],
+        free_velocity: &[f64],
+        constraints: &mut [Constraint],
+    ) -> Result<JacobiSolution, SolveError> {
+        if !self.valid() {
+            return Err(SolveError::InvalidSettings);
+        }
+        let n = constraints.len();
+        let state = prepare_rows(inverse_mass, free_velocity, constraints, self.warm_start, n)?;
+        let sweep = Self {
+            warm_start: false,
+            ..*self
+        };
+        sweep.sweep(inverse_mass, constraints, n, &[], state, None)
     }
 }
 
@@ -255,7 +277,7 @@ impl<const SEQUENTIAL: bool> ProjectedSweep<SEQUENTIAL> {
             });
         }
         super::average_contact_diagonals(&mut rows, joint_rows)?;
-        if SEQUENTIAL && self.warm_start {
+        if self.warm_start {
             // Chrono applies the original guesses before the first projection.
             for (row, &(_, lambda)) in constraints.iter().zip(&rows) {
                 row.increment(&mut velocity, inverse_mass, lambda)?;

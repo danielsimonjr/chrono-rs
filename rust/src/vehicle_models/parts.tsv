@@ -28,7 +28,7 @@ citybus	CityBus_Chassis	Template	s	RigidChassis
 citybus	CityBus_Chassis	Components[]|Centroidal Frame|Location	v	-4,0,0.85999999999999999
 citybus	CityBus_Chassis	Components[]|Centroidal Frame|Orientation	v	1,0,0,0
 citybus	CityBus_Chassis	Components[]|Mass	n	13000
-citybus	CityBus_Chassis	Components[]|Moments of Inertia	v	13500,13500,115100
+citybus	CityBus_Chassis	Components[]|Moments of Inertia	v	13500,114800,115100
 citybus	CityBus_Chassis	Components[]|Products of Inertia	v	0,0,0
 citybus	CityBus_Chassis	Components[]|Void	b	false
 citybus	CityBus_Chassis	Driver Position|Location	v	0,0.5,1.2

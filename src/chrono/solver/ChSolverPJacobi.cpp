@@ -61,6 +61,7 @@ double ChSolverPJacobi::Solve(ChSystemDescriptor& sysd) {
     //    lagrangian reactions of constraints, if a warm start is desired.
     //    Otherwise, if no warm start, simply resets initial lagrangians to zero.
     if (m_warm_start) {
+        sysd.SchurComplementIncrementVariables();
     } else {
         for (unsigned int ic = 0; ic < constraints.size(); ic++)
             constraints[ic]->SetLagrangeMultiplier(0);
