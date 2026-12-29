@@ -33,23 +33,28 @@ assert.equal(s.writeOutput(7), true);
 assert.deepEqual(Array.from(s.finishOutput().slice(0, 4)), [137, 72, 68, 70]);
 
 // The output angle starts at zero despite the imposed offset, then crosses
-// full turns in both directions. Restore after the forward turns.
-{
+// full turns in both directions. The compact drive has a rotor mounted
+// at 0.7 rad instead of a command offset. Restore after the forward turns.
+for (const compact of [false, true]) {
     const world = await createSystem(await readFile(process.argv[2]), [0, 0, 0]);
     world.setNsc();
     world.setJointSolver("chrono-psor");
     world.setChronoPsorSettings({ maxIterations: 30, tolerance: 0 });
     const stator = world.addBody({ fixed: true }), rotor = world.addBody({});
     world.setInertia(rotor, [1, 1, 1]);
-    const motor = world.addRotationSpeedMotor(rotor, stator,
+    if (compact) world.setOrientation(rotor, [Math.cos(0.35), 0, 0, Math.sin(0.35)]);
+    const motor = compact ? world.addRotationMotor(stator, rotor, [0, 0, 1], 20)
+        : world.addRotationSpeedMotor(rotor, stator,
         { position: [0, 0, 0], rotation: [1, 0, 0, 0] }, { speed: 20, offset: 0.35 });
-    const csv = await readFile(new URL("system-output-motor.csv", import.meta.url), "utf8");
+    const path = compact ? "system-output-drive.csv" : "system-output-motor.csv";
+    const csv = await readFile(new URL(path, import.meta.url), "utf8");
     const rows = csv.trimEnd().split("\n");
     assert.equal(rows.length, 141);
     for (const [i, row] of rows.entries()) {
         if (i === 49) {
             world.restore(world.checkpoint());
-            world.setRotationSpeed(motor, -20);
+            if (compact) world.setMotorSpeed(motor, -20);
+            else world.setRotationSpeed(motor, -20);
         }
         if (i > 0) world.step(0.01);
         world.openOutput({ format: "ascii" });

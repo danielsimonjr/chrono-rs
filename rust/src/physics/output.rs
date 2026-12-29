@@ -12,9 +12,9 @@ impl System {
     /// Snapshot live components in assembly order. Bodies and shafts carry their object IDs. Compact links
     /// and loads have one-based IDs in their respective lists. Joint gaps use the solver's row convention
     /// (see [super::ConstraintRow]); reactions use marker axes when stored, the inward X axes of a rod,
-    /// and otherwise world axes at the anchors. Shaft accelerations are
-    /// zero when the train does not track motion. RotationSpeed reports the measured multi-turn angle.
-    /// Compact drives use the stored relative coordinate.
+    /// and otherwise world axes at the anchors. System steps retain shaft accelerations.
+    /// RotationSpeed and Drive::rotation report the measured multi-turn angle.
+    /// Linear drives and steering actuators use the stored relative coordinate.
     pub fn output_components(&self) -> Option<Components> {
         let mut out = Components::default();
         let bodies = self.bodies();

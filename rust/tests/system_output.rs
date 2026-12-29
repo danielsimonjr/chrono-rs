@@ -105,7 +105,22 @@ fn swapping_joints_cannot_mix_series_with_the_same_slot_names() {
 
 #[test]
 fn rotation_speed_output_tracks_measured_turns_across_restart() {
-    use chrono_rs::{joints::Solver, math::Frame, physics::Nsc, solver::ChronoPsor};
+    compare_motor_output(false);
+}
+
+#[test]
+fn drive_output_measures_turns_from_the_mount_orientation() {
+    compare_motor_output(true);
+}
+
+fn compare_motor_output(compact: bool) {
+    use chrono_rs::{
+        drive::Drive,
+        joints::Solver,
+        math::{Frame, Quat},
+        physics::Nsc,
+        solver::ChronoPsor,
+    };
 
     let mut s = System::new(Vec3::ZERO);
     assert!(s.set_nsc(Some(Nsc::default())));
@@ -120,18 +135,31 @@ fn rotation_speed_output_tracks_measured_turns_across_restart() {
     let a = s.add_body(stator);
     let mut rotor = Body::new(1., Vec3::ZERO).unwrap();
     rotor.inertia = Vec3::new(1., 1., 1.);
+    if compact {
+        rotor.orientation = Quat::from_axis_angle(Vec3::Z, 0.7);
+    }
     let b = s.add_body(rotor);
-    s.joints
-        .push(Joint::rotation_speed(b, a, Frame::IDENTITY, 20., 0.35, s.bodies()).unwrap());
-
-    let trace = include_str!("system-output-motor.csv");
+    let trace = if compact {
+        s.joints.push(Joint::Drive(
+            Drive::rotation(a, b, Vec3::Z, 20., None, s.bodies()).unwrap(),
+        ));
+        include_str!("system-output-drive.csv")
+    } else {
+        s.joints
+            .push(Joint::rotation_speed(b, a, Frame::IDENTITY, 20., 0.35, s.bodies()).unwrap());
+        include_str!("system-output-motor.csv")
+    };
     assert_eq!(trace.lines().count(), 141);
     let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
     for (i, row) in trace.lines().enumerate() {
         if i == 49 {
             // The saved angle exceeds a full turn. Reverse immediately after restoring.
             s = System::from_checkpoint(&s.checkpoint().unwrap()).unwrap();
-            assert!(s.joints[0].set_rotation_speed(-20.));
+            if let Joint::Drive(drive) = &mut s.joints[0] {
+                assert!(drive.set_speed(-20.));
+            } else {
+                assert!(s.joints[0].set_rotation_speed(-20.));
+            }
         }
         if i > 0 {
             s.step(0.01).unwrap();
@@ -152,8 +180,13 @@ fn rotation_speed_output_tracks_measured_turns_across_restart() {
     let ascii = String::from_utf8(db.finish().unwrap()).unwrap();
     assert_eq!(ascii.matches("  ANG/VEL: ").count(), 141);
     assert!(ascii.contains("  ANG/VEL: 0 0\n"));
-    assert!(ascii.contains("  ANG/VEL: 9.95 20\n"));
-    assert!(ascii.contains("  ANG/VEL: -8.45 -20\n"));
+    if compact {
+        assert!(ascii.contains("  ANG/VEL: 9.6 20\n"));
+        assert!(ascii.contains("  ANG/VEL: -8.8 -20\n"));
+    } else {
+        assert!(ascii.contains("  ANG/VEL: 9.95 20\n"));
+        assert!(ascii.contains("  ANG/VEL: -8.45 -20\n"));
+    }
 }
 
 #[test]

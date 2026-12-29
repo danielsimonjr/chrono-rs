@@ -1999,6 +1999,12 @@ The [C++ reference](tests/system-output-motor.csv) covers 140 steps of
 Checkpoints use joint tag 17 for a nonzero measured angle. Older tags 15
 and 16 remain readable and have no recorded turn history.
 
+For `Drive::rotation` and `addRotationMotor`, the angle is measured from
+the mounting orientation. The [free spindle reference](tests/system-output-drive.csv)
+uses a rotor mounted at 0.7 rad and a restart after 9.6 rad of forward travel.
+Drive checkpoint tag 29 preserves the initial orientation and measured angle.
+Legacy tag 0 has no stored mounting offset or turn history.
+
 Each System step records shaft acceleration before any speed clamping.
 The [geared shaft reference](tests/system-output-shafts.csv) compares both
 shaft states, their relative acceleration and gear reactions, including
@@ -2008,8 +2014,8 @@ optional motion tracking.
 This adapter has partial coverage. Compact links and loads use one-based
 indices. Joint gaps follow the solver row convention. Rod forces follow
 the inward X axes and stored pairs of joint markers supply the reaction
-axes. Joints without a stored marker pair use world axes. A compact `Joint::Drive` reports its stored relative
-coordinate, which can omit a motor offset or completed turns. See
+axes. Joints without a stored marker pair use world axes. Compact linear
+drives and steering actuators still report their stored coordinates. See
 `tests/system_output.rs` and `tests/system_output.mjs`.
 
 `exchange_povray::PovRay` writes the ChPovRay files: the main script, the

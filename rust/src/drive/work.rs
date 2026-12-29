@@ -56,7 +56,7 @@ impl Drive {
         let (a, b) = (bodies.get(self.a)?, bodies.get(self.b)?);
         let n = a.direction_to_world(self.axis_a);
         let (va, vb) = match self.kind {
-            Kind::Rotation => (a.angular_velocity, b.angular_velocity),
+            Kind::Rotation { .. } => (a.angular_velocity, b.angular_velocity),
             Kind::Linear { local_b }
             | Kind::TrackedLinear { local_b, .. }
             | Kind::PositionLinear { local_b, .. } => {
