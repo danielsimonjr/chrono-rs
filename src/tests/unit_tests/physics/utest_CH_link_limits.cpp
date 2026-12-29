@@ -10,9 +10,12 @@
 //
 // =============================================================================
 
+#include <memory>
 #include <sstream>
 
 #include "gtest/gtest.h"
+#include "chrono/input_output/ChOutputASCII.h"
+#include "chrono/physics/ChLinkDistance.h"
 #include "chrono/physics/ChLinkLockClearance.h"
 #include "chrono/physics/ChLinkLockPulley.h"
 #include "chrono/physics/ChSystemNSC.h"
@@ -43,6 +46,55 @@ struct Pair {
         sys.Update();
     }
 };
+
+TEST(LinkLimits, DistanceCopiesPreserveTheSignedGapBeforeUpdate) {
+    using Mode = ChLinkDistance::Mode;
+    EXPECT_EQ(ChLinkDistance().GetConstraintViolation()[0], 0);
+
+    for (auto mode : {Mode::BILATERAL, Mode::UNILATERAL_MAXDISTANCE, Mode::UNILATERAL_MINDISTANCE}) {
+        for (double length : {1.25, 0.75, 1.0}) {
+            SCOPED_TRACE(::testing::Message() << "mode=" << int(mode) << " length=" << length);
+            ChSystemNSC sys;
+            auto a = chrono_types::make_shared<ChBody>();
+            auto b = chrono_types::make_shared<ChBody>();
+            sys.AddBody(a);
+            sys.AddBody(b);
+            b->SetPos(length * VECT_X);
+            auto source = chrono_types::make_shared<ChLinkDistance>();
+            ASSERT_TRUE(source->Initialize(a, b, true, VNULL, VNULL, false, 1.0, mode));
+            const double gap = mode == Mode::UNILATERAL_MAXDISTANCE ? 1 - length : length - 1;
+            EXPECT_EQ(source->GetConstraintViolation()[0], gap);
+
+            ChLinkDistance copy(*source);
+            std::shared_ptr<ChLinkDistance> clone(source->Clone());
+            for (auto link : {&copy, clone.get()}) {
+                EXPECT_EQ(link->GetMode(), mode);
+                EXPECT_EQ(link->GetImposedDistance(), 1);
+                EXPECT_EQ(link->GetCurrentDistance(), length);
+                EXPECT_EQ(link->GetConstraintViolation()[0], gap);
+            }
+            sys.AddLink(source);
+            sys.AddLink(clone);
+            std::stringstream text;
+            ChOutputASCII db(text, ChOutput::Mode::FRAMES);
+            sys.WriteOutput(0, db);
+            std::string token;
+            int count = 0;
+            while (text >> token) {
+                if (token == "VIOLATIONS:") {
+                    double value;
+                    ASSERT_TRUE(text >> value);
+                    EXPECT_EQ(value, gap);
+                    ++count;
+                }
+            }
+            EXPECT_EQ(count, 2);
+            clone->SetImposedDistance(2);
+            EXPECT_EQ(source->GetImposedDistance(), 1);
+            EXPECT_EQ(source->GetConstraintViolation()[0], gap);
+        }
+    }
+}
 
 TEST(LinkLimits, PulleySpanAndPhaseSurviveUpdates) {
     for (double radius : {0.25, 0.4}) {
