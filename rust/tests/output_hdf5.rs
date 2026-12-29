@@ -556,3 +556,87 @@ fn series_rejects_duplicate_paths_before_buffering() {
     db.write(0, 0., &[set], &all[0].channels).unwrap();
     db.finish().unwrap();
 }
+
+#[test]
+fn selected_markers_preserve_absolute_state_and_component_order() {
+    let rows: Vec<Vec<f64>> = include_str!("output-markers.csv")
+        .lines()
+        .map(|line| line.split(',').map(|x| x.parse().unwrap()).collect())
+        .collect();
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|r| r.len() == 11));
+    let selected = |r: &[f64], name: &str| Components {
+        markers: vec![MarkerState {
+            id: r[1] as i32,
+            name: name.into(),
+            pos: v3(&r[2..]),
+            vel: v3(&r[5..]),
+            acc: v3(&r[8..]),
+        }],
+        ..Default::default()
+    };
+    let empty = Components::default();
+    let first = selected(&rows[0], "front");
+    let second = selected(&rows[1], "rear");
+    let over = Components {
+        markers: vec![first.markers[0].clone(); MAX_ITEMS],
+        ..Default::default()
+    };
+    for format in [OutputFormat::Ascii, OutputFormat::Hdf5] {
+        let mut db = OutputDatabase::new(format, OutputMode::Frames, false).unwrap();
+        db.write(0, 0., &[&empty], &[]).unwrap();
+        assert_eq!(db.write(1, 0.125, &[&over], &[]), Err(OutputError::Size));
+        db.write(1, 0.125, &[&first], &[]).unwrap();
+        db.write(2, 0.25, &[&second, &empty, &first], &[]).unwrap();
+        let bytes = db.finish().unwrap();
+        if format == OutputFormat::Ascii {
+            assert_eq!(
+                bytes,
+                include_bytes!("output-markers.FRAMES.txt").as_slice()
+            );
+            continue;
+        }
+        let f = File::parse(&bytes).unwrap();
+        assert!(f.dataset("Frames/Frame_000000/Markers").is_err());
+        for frame in [1, 2] {
+            let path = format!("Frames/Frame_{frame:06}/Markers");
+            let values = f.read(&f.dataset(&path).unwrap()).unwrap();
+            assert_eq!(values.shape, [frame]);
+            let Datatype::Compound { size, members } = &values.datatype else {
+                panic!("expected marker records");
+            };
+            assert_eq!(*size, 80);
+            let names = ["id", "x", "y", "z", "xd", "yd", "zd", "xdd", "ydd", "zdd"];
+            assert_eq!(members.len(), names.len());
+            for (i, member) in members.iter().enumerate() {
+                assert_eq!(member.name, names[i]);
+                assert_eq!(member.offset, 8 * i);
+                let ty = if i == 0 {
+                    Datatype::Integer {
+                        size: 4,
+                        signed: true,
+                        big_endian: false,
+                    }
+                } else {
+                    Datatype::Float {
+                        size: 8,
+                        big_endian: false,
+                    }
+                };
+                assert_eq!(member.datatype, ty);
+            }
+            for (record, r) in values
+                .bytes
+                .chunks_exact(80)
+                .zip(rows.iter().filter(|r| r[0] == frame as f64))
+            {
+                assert_eq!(&record[..4], &(r[1] as i32).to_le_bytes());
+                assert_eq!(&record[4..8], &[0; 4]);
+                for (field, value) in record[8..].chunks_exact(8).zip(&r[2..]) {
+                    assert_eq!(field, &value.to_le_bytes());
+                }
+            }
+        }
+        check_serialization(&bytes, include_bytes!("output-markers.FRAMES.h5"));
+    }
+}

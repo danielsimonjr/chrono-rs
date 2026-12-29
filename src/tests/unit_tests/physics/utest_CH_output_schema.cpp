@@ -29,6 +29,7 @@
 #include "chrono/physics/ChLinkMotorLinearPosition.h"
 #include "chrono/physics/ChLinkMotorRotationSpeed.h"
 #include "chrono/physics/ChLoadsBody.h"
+#include "chrono/physics/ChMarker.h"
 #include "chrono/physics/ChShaftsGear.h"
 #include "chrono/physics/ChSystemNSC.h"
 
@@ -223,6 +224,28 @@ TEST(OutputSchema, AsciiSeries) {
     std::remove("utest_output.SERIES.txt");
 }
 
+TEST(OutputSchema, SelectedMarkerFrames) {
+    auto body = chrono_types::make_shared<ChBody>();
+    body->SetPos({1, 2, 3});
+    body->SetPosDt({4, 5, 6});
+    body->SetPosDt2({7, 8, 9});
+    auto marker = chrono_types::make_shared<ChMarker>();
+    marker->SetName("probe");
+    body->AddMarker(marker);
+    marker->UpdateState();
+
+    Components set;
+    set.markers.push_back(marker);
+    std::ostringstream text;
+    ChOutputASCII db(text, Mode::FRAMES);
+    db.Write(1, 0.125, set);
+    db.Write(2, 0.25, std::vector<const Components*>{&set, &set});
+    std::string record = "Marker " + std::to_string(marker->GetIdentifier()) + " 'probe'\n";
+    record += "  POS: 1  2  3\n  VEL: 4  5  6\n  ACC: 7  8  9\n";
+    const std::string header = "=====================================\nTime: ";
+    EXPECT_EQ(text.str(), header + "0.125\n" + record + header + "0.25\n" + record + record);
+}
+
 TEST(OutputSchema, AsciiAllowsSharedMeshNames) {
     Components a, b;
     for (auto* set : {&a, &b}) {
@@ -385,6 +408,9 @@ TEST(OutputSchema, FrameSetsPreserveEveryRecord) {
                         return obj;
                     };
                     auto body = add(s.bodies, "Bodies", chrono_types::make_shared<ChBody>());
+                    auto marker = add(s.markers, "Markers", chrono_types::make_shared<ChMarker>());
+                    body->AddMarker(marker);
+                    marker->UpdateState();
                     auto shaft = add(s.shafts, "Shafts", chrono_types::make_shared<ChShaft>());
                     auto joint = add(s.joints, "Joints", chrono_types::make_shared<ChLinkLockRevolute>());
                     joint->Initialize(ground, body, ChFrame<>());

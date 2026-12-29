@@ -48,6 +48,7 @@ pub struct OutputHdf5 {
 
 const BODY: [&str; 8] = ["id", "x", "y", "z", "e0", "e1", "e2", "e3"];
 const REACTION: [&str; 7] = ["id", "Fx", "Fy", "Fz", "Tx", "Ty", "Tz"];
+const MARKER: [&str; 10] = ["id", "x", "y", "z", "xd", "yd", "zd", "xdd", "ydd", "zdd"];
 const SHAFT: [&str; 5] = ["id", "x", "xd", "xdd", "torque"];
 const COUPLE: [&str; 6] = ["id", "x", "xd", "xdd", "torque1", "torque2"];
 const FORCE: [&str; 4] = ["id", "x", "xd", "force"];
@@ -173,6 +174,19 @@ impl OutputHdf5 {
                     .map(|b| {
                         let (p, q) = (b.com.pos, b.com.rot);
                         (b.id, vec![p.x, p.y, p.z, q.w, q.x, q.y, q.z])
+                    })
+                    .collect(),
+            );
+        }
+        for c in sets {
+            add(
+                "Markers".into(),
+                &MARKER,
+                c.markers
+                    .iter()
+                    .map(|m| {
+                        let (p, v, a) = (m.pos, m.vel, m.acc);
+                        (m.id, vec![p.x, p.y, p.z, v.x, v.y, v.z, a.x, a.y, a.z])
                     })
                     .collect(),
             );
