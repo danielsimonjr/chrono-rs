@@ -97,6 +97,6 @@
     },
 
     "Visualization": {
-        "Mesh": "vehicle/M113/TrackShoeBandANCF.obj"
+        "Mesh": "M113/meshes/TrackShoeBand.obj"
     }
 }
