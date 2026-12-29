@@ -9,6 +9,8 @@ on:
       - 'rust/src/math.rs'
       - 'rust/src/math/**'
       - 'rust/src/geometry.rs'
+      - 'rust/src/vehicle_core/world_frame.rs'
+      - 'rust/tests/vehicle_chassis.rs'
       - 'rust/src/rotation.rs'
       - 'rust/src/quaternion_rate.rs'
       - 'rust/src/quaternion_rate/**'
