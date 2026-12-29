@@ -12891,7 +12891,9 @@ const { principal, directions, vonMises } = tensor.analyze(stress);
 ```
 
 - `basis::Basis3` constructs a frame along X, Y or Z. A `suggestion`
-  chooses the next cyclic axis. Chrono's fallback handles parallel inputs.
+  chooses the next cyclic axis. The #706 fallback retains the normalized primary
+  direction even when adding one to a large parallel hint would round away.
+  The raw matrix constructor shares the recovered transverse directions.
   The port rejects axes with squared length error or pairwise dot product
   magnitude above 1e-12. Use `transform(v)` and `inverseTransform(v)` to
   change coordinates.
