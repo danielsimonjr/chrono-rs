@@ -12,13 +12,12 @@ fn string_hash(s: &str) -> u64 {
     const M: u64 = 0xc6a4_a793_5bd1_e995;
     let mix = |x: u64| x ^ (x >> 47);
     let mut hash = 0xc70f_6907 ^ (s.len() as u64).wrapping_mul(M);
-    let mut words = s.as_bytes().chunks_exact(8);
-    for bytes in &mut words {
-        let word = u64::from_le_bytes(bytes.try_into().unwrap());
+    let (words, tail) = s.as_bytes().as_chunks::<8>();
+    for bytes in words {
+        let word = u64::from_le_bytes(*bytes);
         hash ^= mix(word.wrapping_mul(M)).wrapping_mul(M);
         hash = hash.wrapping_mul(M);
     }
-    let tail = words.remainder();
     if !tail.is_empty() {
         let mut word = [0; 8];
         word[..tail.len()].copy_from_slice(tail);
