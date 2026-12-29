@@ -3,12 +3,7 @@
 //! dynamic [Timestepper] advances; the settings and the step size of the stepper stay in the system between steps,
 //! as the timestepper object of a ChSystem does.
 use super::{applied::Applied, ConstraintRow, Error, System};
-use crate::{
-    joints::{Joint, Solver},
-    loads::LinkLoad,
-    math::Vec3,
-    solver::Constraint,
-};
+use crate::{joints::Solver, loads::LinkLoad, math::Vec3, solver::Constraint};
 use crate::{
     linear::{LinearError, SparseLu},
     timestepper::{
@@ -202,10 +197,13 @@ pub(crate) const JACOBIAN_UPDATES: [crate::constrained_hht::JacobianUpdate; 4] =
 pub const MAX_STEP_SOLVES: usize = 100_000;
 
 /// Extra mechanics admitted by the YAML builder after checking the model and solver selection.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 enum Scope {
     Rods,
-    Yaml { compiled: bool, warm_start: bool },
+    Yaml {
+        lock_masks: Vec<bool>,
+        warm_start: bool,
+    },
 }
 
 /// ChIntegrableIIorder of the rigid world: the bodies with quaternion positions, the rods as bilateral constraints
@@ -328,7 +326,7 @@ impl Integrable for RigidWorld<'_> {
                 self.error.set(Some(e));
                 LinearError::InvalidInput
             })?;
-            if matches!(self.scope, Scope::Yaml { compiled: true, .. }) {
+            if matches!(&self.scope, Scope::Yaml { lock_masks, .. } if !lock_masks.is_empty()) {
                 self.mask = rows.clone();
             }
             if sweep {
@@ -401,10 +399,13 @@ impl Integrable for RigidWorld<'_> {
         }
     }
     fn load_residual_cql(&self, r: &mut [f64], l: &[f64], c: f64) {
-        if self.mask.is_empty() {
-            self.record(self.system.load_residual_cql(r, l, c));
-            return;
-        }
+        let lock_masks = match &self.scope {
+            Scope::Yaml { lock_masks, .. } if !self.mask.is_empty() => lock_masks,
+            _ => {
+                self.record(self.system.load_residual_cql(r, l, c));
+                return;
+            }
+        };
         // ChLinkLock.cpp:956,1583 uses the mask from the previous setup for Cq' L.
         // ChLinkMotor updates its rows with the state, including on a modified Newton step.
         self.record(
@@ -412,7 +413,7 @@ impl Integrable for RigidWorld<'_> {
                 .load_constraint_jacobians()
                 .and_then(|mut rows| {
                     for (row, cached) in rows.iter_mut().zip(&self.mask) {
-                        if matches!(self.system.joints[row.joint], Joint::Anchored { .. }) {
+                        if lock_masks[row.joint] {
                             row.clone_from(cached);
                         }
                     }
@@ -488,7 +489,7 @@ impl System {
     pub(crate) fn advance_yaml_implicit(
         &mut self,
         dt: f64,
-        compiled: bool,
+        lock_masks: Vec<bool>,
         warm_start: bool,
         pending_loads: Vec<(usize, Vec3)>,
     ) -> Result<(), Error> {
@@ -498,7 +499,7 @@ impl System {
         self.advance_implicit_in(
             dt,
             Scope::Yaml {
-                compiled,
+                lock_masks,
                 warm_start,
             },
             pending_loads,
