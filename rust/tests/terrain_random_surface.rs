@@ -150,7 +150,9 @@ fn replays_the_compiled_random_surface_terrain() {
         let curves = t.curves().unwrap();
         // Knots 1 and 4 start constant-height strips. Their 5 cm lateral
         // chords are level even where a shoulder meets the track (#364).
-        for row in mesh.normals.chunks_exact(7) {
+        let (rows_of_normals, remainder) = mesh.normals.as_chunks::<7>();
+        assert!(remainder.is_empty());
+        for row in rows_of_normals {
             for j in [1, 4] {
                 assert_eq!(row[j].y, 0.0, "case {c}, knot {j}");
             }
