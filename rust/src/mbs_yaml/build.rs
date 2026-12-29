@@ -251,6 +251,45 @@ impl BuiltMotor {
         Some([value, rate])
     }
 
+    /// Apply this command at the start of one multibody step, including an FSI substep.
+    pub(crate) fn drive(&self, system: &mut System, compiled_quirks: bool) -> Option<()> {
+        let t = system.time();
+        let [mut value, rate] = self.sample(t)?;
+        // Analytic forces are evaluated at each trial time. ChFunctionSetpoint
+        // holds the controller command for all corrections of the outer step.
+        let law =
+            if system.implicit_stepper().is_some() && self.function != FunctionSpec::Controller {
+                modulation(&self.function)?
+            } else {
+                Modulation::Constant(value)
+            };
+        let mut joint = self.joint.map(|i| system.joints.get_mut(i));
+        let joint = joint.as_mut().and_then(Option::as_deref_mut);
+        let ok = match self.kind {
+            MotorKind::LinearPosition | MotorKind::RotationAngle => {
+                if compiled_quirks {
+                    value = self
+                        .previous
+                        .filter(|_| self.function == FunctionSpec::Controller)
+                        .unwrap_or(value);
+                }
+                if self.linear {
+                    joint?.set_z_position(MotorFunction::Ramp {
+                        intercept: value - rate * t,
+                        slope: rate,
+                    })
+                } else {
+                    joint?.set_rotation_angle(value, rate)
+                }
+            }
+            MotorKind::LinearSpeed => joint?.set_z_speed(value, t),
+            MotorKind::RotationSpeed => joint?.set_rotation_speed(value),
+            MotorKind::LinearForce => system.set_linear_motor_force(self.load?, law),
+            MotorKind::RotationTorque => system.set_motor_load(self.load?, law),
+        };
+        ok.then_some(())
+    }
+
     /// The motor frame 1 in the motor frame 2.
     fn relative(&self, bodies: &[Body]) -> Frame {
         let frame = |id: usize, side: usize| {
@@ -351,13 +390,12 @@ pub struct Model {
     /// [`FALLBACKS`] and gives each body the initial velocities of its COM frame, as
     /// `SetLinVel` and `SetAngVelLocal` on a `ChBodyAuxRef` do (ChParserMbsYAML.cpp:1266),
     /// where the schema documents the velocity of the reference frame and the angular
-    /// velocity in reference axes. At each step it also reproduces the load lag: in
-    /// `ChParserMbsYAML::DoStepDynamics` (ChParserMbsYAML.cpp:1814) a load controller sets
-    /// the force of a `ChLoadBodyForce` after the loads were last updated, and
-    /// `ChSystem::AdvanceDynamics` (ChSystem.cpp:1670) updates them again only for an
-    /// out-of-date system: the value set at the start of a step acts one step later. The
-    /// system is out of date before its first step, so the first value acts in the first
-    /// two steps. For implicit steps, compiled mode also uses the last assembled lock Jacobian in the
+    /// velocity in reference axes. A body load controller sets the force or torque
+    /// after the last update. The first step sees the new value because the system is
+    /// out of date. Later, linearized and projected Euler use the previous value,
+    /// implicit Euler scatters before evaluating forces, and HHT reads the previous
+    /// value for the initial residual and the new one after scattering. For implicit
+    /// steps, compiled mode also uses the last assembled lock Jacobian in the
     /// reaction residual. The separate [Self::set_legacy_psor_mass_factor] replays the pre-#580 solver.
     /// Failed Newton solves are refused in both modes.
     /// By default the value acts in the step that it was set for, as the parser
@@ -537,14 +575,15 @@ impl Builder<'_> {
             m.actuation != MotorActuation::Force
                 || !matches!(
                     m.function,
-                    FunctionSpec::Constant(_) | FunctionSpec::Sine { .. }
+                    FunctionSpec::Constant(_)
+                        | FunctionSpec::Sine { .. }
+                        | FunctionSpec::Controller
                 )
-        }) || !self.d.load_controllers.is_empty()
-        {
+        }) {
             return refuse(
                 Part::Integrator,
                 kind.name(),
-                "only constant or sinusoidal force or torque motors, without controllers",
+                "only constant, sinusoidal or controller force or torque motors",
             );
         }
         Ok(())
@@ -1637,13 +1676,17 @@ impl Model {
 
     /// Advance exactly one step (`ChParserMbsYAML::DoStepDynamics`). The attached controllers are synchronized and
     /// advanced and give their loads and actuations, and the motor functions are sampled at the start of the step. A
-    /// failed step leaves the system unchanged; an attached controller keeps its new state.
+    /// failed step leaves the system unchanged. For implicit corrections we also restore the
+    /// loads and motor setpoints and request that advanced controllers roll back their own state.
     pub fn step(&mut self) -> Option<()> {
         let t = self.system.time();
         if self.end_time >= 0. && t >= self.end_time {
             return None;
         }
-        self.run_controllers(t)?;
+        self.with_controllers(t, Self::step_driven)
+    }
+
+    fn step_driven(&mut self) -> Option<()> {
         let mut trial = self.system.clone();
         for c in &self.controllers {
             let value = match c.previous {
@@ -1684,39 +1727,7 @@ impl Model {
     pub(crate) fn drive(&self, system: &mut System) -> Option<()> {
         let t = system.time();
         for m in &self.motors {
-            let [mut value, rate] = m.sample(t)?;
-            // Implicit corrections evaluate forces at each trial time. A held
-            // sample would give every Newton iteration the previous step's load.
-            let law = if system.implicit_stepper().is_some() {
-                modulation(&m.function)?
-            } else {
-                Modulation::Constant(value)
-            };
-            let mut joint = m.joint.map(|i| system.joints.get_mut(i));
-            let joint = joint.as_mut().and_then(Option::as_deref_mut);
-            let ok = match m.kind {
-                MotorKind::LinearPosition | MotorKind::RotationAngle => {
-                    if self.compiled_quirks {
-                        value = m
-                            .previous
-                            .filter(|_| m.function == FunctionSpec::Controller)
-                            .unwrap_or(value);
-                    }
-                    if m.linear {
-                        joint?.set_z_position(MotorFunction::Ramp {
-                            intercept: value - rate * t,
-                            slope: rate,
-                        })
-                    } else {
-                        joint?.set_rotation_angle(value, rate)
-                    }
-                }
-                MotorKind::LinearSpeed => joint?.set_z_speed(value, t),
-                MotorKind::RotationSpeed => joint?.set_rotation_speed(value),
-                MotorKind::LinearForce => system.set_linear_motor_force(m.load?, law),
-                MotorKind::RotationTorque => system.set_motor_load(m.load?, law),
-            };
-            ok.then_some(())?;
+            m.drive(system, self.compiled_quirks)?;
         }
         for (id, free, law) in &self.curves {
             let [_, angle, rate] = system.torsion(*id)?.state(system.bodies())?;
@@ -1730,8 +1741,16 @@ impl Model {
     pub(crate) fn solve(&self, system: &mut System, dt: f64) -> Option<()> {
         let solver = &self.description.sim.solver;
         if system.implicit_stepper().is_some() {
+            // The trial starts with the previous body loads in compiled mode.
+            // Publish the new commands at the first scatter, once per outer step.
+            let pending = self
+                .controllers
+                .iter()
+                .filter(|c| self.compiled_quirks && c.previous.is_some())
+                .map(|c| (c.load, c.value))
+                .collect();
             return system
-                .advance_yaml_implicit(dt, self.compiled_quirks, solver.warm_start)
+                .advance_yaml_implicit(dt, self.compiled_quirks, solver.warm_start, pending)
                 .ok();
         }
         system
