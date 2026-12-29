@@ -62,6 +62,12 @@ for (const [id, c] of cases) {
 }
 assert.equal(cases.size, 110);
 
+// sph-run case 13. The eight-point outer ring retains distinct x and y at π/4.
+const wheel = sph.bceShape("cylinder", { radius: 0.06, height: 0.04, spacing: 0.04, layers: 4, exterior: false, polar: true });
+assert.equal(wheel.length, 26);
+assert.deepEqual(wheel[12], [0.042426406871192854, 0.04242640687119285, -0.02]);
+assert.deepEqual(wheel[13], [0.042426406871192854, 0.04242640687119285, 0.02]);
+
 // Rejections leave the last result in place; the largest accepted cloud and one above the limit.
 const throws = f => assert.throws(f);
 throws(() => sph.bceShape("plate", { size: [0.04, 1, 0], spacing: 0.1 }));
