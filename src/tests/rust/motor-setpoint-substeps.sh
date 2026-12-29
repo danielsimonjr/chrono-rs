@@ -21,6 +21,7 @@
 # rate of every call is the difference of the setpoints over the difference of the summed system times.
 # Headerless cpp.csv, one row per step: scene, step, time, held value and rate of the function after the step,
 # motor angle or position, body 1 rotation[wxyz], position[3], velocity[3], world angular velocity[3].
+# With --output, emit the ChSystem::WriteOutput frame instead (scene, step, coordinate, rate and torque or force).
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -36,6 +37,8 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/physics/ChLinkMotorLinearPosition.h"
 #include "chrono/physics/ChLinkMotorRotationAngle.h"
 #include "chrono/physics/ChSystemNSC.h"
+#include "chrono/input_output/ChOutputASCII.h"
+#include <sstream>
 #include <iomanip>
 #include <iostream>
 
@@ -52,7 +55,7 @@ double every_step(int k) {
     return 0.1 + 0.02 * n - 0.0003 * n * n;
 }
 
-void run(int scene) {
+void run(int scene, bool output) {
     constexpr double dt = 1e-3;
     ChSystemNSC sys;
     sys.SetGravitationalAcceleration(VNULL);
@@ -99,6 +102,21 @@ void run(int scene) {
         }
         if (!sys.DoStepDynamics(dt))
             throw std::runtime_error("integration failed");
+        if (output) {
+            std::stringstream text;
+            text << std::setprecision(17);
+            ChOutputASCII db(text, ChOutput::Mode::FRAMES);
+            sys.WriteOutput(k, db);
+            std::string label;
+            double position, rate, load;
+            const char* coordinate = linear ? "POS/VEL:" : "ANG/VEL:";
+            while (text >> label && label != coordinate) {
+            }
+            if (!(text >> position >> rate >> label >> load) || label != (linear ? "FORCE:" : "TORQUE:"))
+                throw std::runtime_error("missing setpoint motor in output frame");
+            std::cout << scene << ',' << k << ',' << position << ',' << rate << ',' << load << '\n';
+            continue;
+        }
         const ChQuaterniond q = body->GetRot();
         std::cout << scene << ',' << k << ',' << sys.GetChTime() << ',' << f->GetVal(0) << ',' << f->GetDer(0) << ','
                   << (scene != 1 ? angle->GetMotorAngle() : linear->GetMotorPos()) << ',' << q.e0() << ','
@@ -110,13 +128,13 @@ void run(int scene) {
     }
 }
 
-int main() {
+int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
     for (int i = 0; i < 4; i++)
-        run(i);
+        run(i, argc == 2 && std::string(argv[1]) == "--output");
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
-    -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
+    -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-"$tmp/reference" > "$out/cpp.csv"
+"$tmp/reference" "${@:3}" > "$out/cpp.csv"

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Usage: bash vehicle-cosim-tracked-steps.sh BUILD OUT [--json|--rollers|--double-pin|--double-pin-legacy]
+# Usage: bash vehicle-cosim-tracked-steps.sh BUILD OUT [--json|--rollers|--double-pin|--double-pin-legacy|--two-connectors]
 # --rollers runs one Marder JSON step with six support rollers and simple-map powertrain at Z=1 m,
 # above the terrain. The S rows in vehicle-cosim-tracked-rollers.csv carry this vehicle's shafts.
 # --double-pin places the JSON M113 and offsets each gear 8 mm forward and 30 mm outwards before one step.
 # State 0 is the installed vehicle, 1 the displaced vehicle and 2 the result in vehicle-cosim-tracked-double-pin.csv.
+# --two-connectors repeats that step with separate connector bodies and compliant pins.
 # --double-pin-legacy replays the archived C++ inertia and right-arc call in vehicle-cosim-tracked-double-pin-legacy.csv.
 # --box-cylinder runs four isolated #621 replays with identical step 0, changing
 # only body 89 orientation (rotate2) and enabling the test query from step 1 (face).
@@ -51,6 +52,8 @@ void EnableBoxCylinderFace(bool);
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <stdexcept>
+#include "chrono/solver/ChIterativeSolver.h"
 #include <string>
 #include "chrono_vehicle/ChVehicleDataPath.h"
 #include "chrono_vehicle/cosim/mbs/ChVehicleCosimTrackedVehicleNode.h"
@@ -153,6 +156,12 @@ int main(int argc, char** argv) {
         terrain->SetDimensions(20, 5);
         node = terrain;
     }
+    std::shared_ptr<ChSolver> selected;
+    if (car && argc == 12 && std::string(argv[11]) == "caller") {
+        auto sys = car->GetVehicle()->GetSystem();
+        sys->SetSolverType(ChSolver::Type::SPARSE_LU);
+        selected = sys->GetSolver();
+    }
     node->SetVerbose(false);
     node->SetStepSize(step);
     node->SetOutDir(out + "_dir", "");
@@ -160,6 +169,16 @@ int main(int argc, char** argv) {
     auto contacts = chrono_types::make_shared<Contacts>();
     if (car) {
         auto sys = car->GetVehicle()->GetSystem();
+        auto solver = sys->GetSolver();
+        if (selected) {
+            if (solver != selected)
+                throw std::runtime_error("The vehicle replaced the caller's solver");
+        } else if (car->GetVehicle()->HasBushings()) {
+            if (solver->GetType() != ChSolver::Type::SPARSE_LU)
+                throw std::runtime_error("Expected a direct solver for compliant pin joints");
+        } else if (solver->GetType() != ChSolver::Type::BARZILAIBORWEIN || solver->AsIterative()->GetMaxIterations() != 100) {
+            throw std::runtime_error("Unexpected rigid track solver or iteration budget");
+        }
         for (auto& b : sys->GetBodies())
             contacts->ids.insert({b.get(), (int)contacts->ids.size()});
         shoes[0] = car->GetVehicle()->GetNumTrackShoes(LEFT);
@@ -238,7 +257,7 @@ flags=(-std=c++17 -O2 -DNDEBUG -I"$root/src" -I"$root/src/chrono/collision/bulle
        -L"$build/lib" -Wl,-rpath,"$build/lib")
 mpi=(mpirun --oversubscribe)
 [ "$(id -u)" = 0 ] && mpi+=(--allow-run-as-root)
-if [[ ${3:-} == --json || ${3:-} == --rollers || ${3:-} == --double-pin || ${3:-} == --double-pin-legacy ]]; then
+if [[ ${3:-} == --json || ${3:-} == --rollers || ${3:-} == --double-pin || ${3:-} == --double-pin-legacy || ${3:-} == --two-connectors ]]; then
     vehicle=M113/vehicle/M113_Vehicle_SinglePin.json
     power=M113/powertrain/M113_
     type=Shafts
@@ -257,7 +276,14 @@ if [[ ${3:-} == --json || ${3:-} == --rollers || ${3:-} == --double-pin || ${3:-
         vehicle=M113/vehicle/M113_Vehicle_DoublePin.json
         steps=0
         name=${3#--}
-        if [[ $3 == --double-pin-legacy ]]; then
+        if [[ $3 == --two-connectors ]]; then
+            # Work on private copies. A two-connector shoe needs a bushing at every pin.
+            unlink "$tmp/vdata/M113"
+            cp -r "$root/data/vehicle/M113" "$tmp/vdata/"
+            sed -i 's/"One Connector"/"Two Connectors"/' "$tmp/vdata/M113/track_shoe/M113_TrackShoeDoublePin.json"
+            sed -i '/"Number Shoes"/a\      "Bushing Data": {"Stiffness Linear": 7e7, "Damping Linear": 3500, "Stiffness Rotational": 1e5, "Damping Rotational": 50},' \
+                "$tmp/vdata/M113/track_assembly/M113_TrackAssemblyDoublePin_"{Left,Right}.json
+        elif [[ $3 == --double-pin-legacy ]]; then
             source "$(dirname "$0")/legacy-double-pin.bash"
             legacy_double_pin "$root" "$tmp" --contacts
             callback=(-rdynamic -DCH_API_COMPILE_VEHICLE "$tmp/legacy-shoe.cpp" "$tmp/legacy-arc.cpp")
@@ -266,6 +292,11 @@ if [[ ${3:-} == --json || ${3:-} == --rollers || ${3:-} == --double-pin || ${3:-
     mpicxx "${flags[@]}" -DCH_TRACKED_JSON "$tmp/tracked.cpp" "${callback[@]}" -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_core -o "$tmp/tracked"
     (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" "$steps" "$tmp/json" "$root/data" "$tmp/vdata" 0 "$height" 0 \
         "$vehicle" "${power}Engine${type}.json" "${power}AutomaticTransmission${type}.json" > "$tmp/json.log")
+    if [[ $3 == --two-connectors ]]; then
+        (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" "$steps" "$tmp/caller" "$root/data" "$tmp/vdata" 0 "$height" 0 \
+            "$vehicle" "${power}Engine${type}.json" "${power}AutomaticTransmission${type}.json" caller > "$tmp/caller.log")
+        cmp "$tmp/json.csv" "$tmp/caller.csv"
+    fi
     cp "$tmp/json.csv" "$out/vehicle-cosim-tracked-$name.csv"
     exit 0
 fi
