@@ -159,8 +159,7 @@ impl ClassRegistration {
 
 /// `ChClassFactory`: the classes by name and by `typeid` name. Each factory is
 /// independent, where C++ has one per process (`GetGlobalClassFactory`): a new factory
-/// and one whose last class was unregistered are the same. The compiled factory is freed
-/// with its last class and then used again (ChClassFactory.cpp:29).
+/// and one whose last class was unregistered are the same.
 ///
 /// An operation on a class that is not registered is an error with its name, in the words
 /// of the C++ exception.
@@ -169,9 +168,8 @@ pub struct ClassFactory {
     classes: BTreeMap<String, ClassRegistration>,
     /// `class_map_typeids`: the `typeid` name and the name of its last registration.
     types: BTreeMap<String, String>,
-    /// Look up types as compiled. A name registered again for another type leaves the
-    /// first type registered for good, and unregistering one of two names of a type takes
-    /// the type from the other name (ChClassFactory.h:299 to 307). By default a type is
+    /// Reproduce pre-#598 RTTI lookups. Rebinding a name leaves its old type
+    /// behind and removing an alias drops the shared type. By default a type is
     /// registered exactly while a name is registered for it.
     pub compiled_quirks: bool,
 }
@@ -213,8 +211,8 @@ impl ClassFactory {
         Ok(replaced)
     }
 
-    /// `ClassUnregister(keyName)`. The compiled function reads through a null pointer for a
-    /// name that is not registered (ChClassFactory.h:305).
+    /// `ClassUnregister(keyName)`. An unknown name leaves the registry unchanged.
+    /// Rust reports an error and C++ silently returns.
     pub fn unregister(&mut self, name: &str) -> Result<ClassRegistration, String> {
         self.find(name, "ClassUnregister")?;
         let class = self.classes.remove(name).ok_or("no such class")?;
@@ -312,7 +310,7 @@ impl ClassFactory {
 
     /// `archive_out_constructor(name, archive_out, ptr)`: the constructor parameters of
     /// `object` that `ArchiveOutConstructor` writes; none for a class without that
-    /// function. The error names `archive_out()`, as compiled (ChClassFactory.h:377).
+    /// function. The error names `archive_out()`, as compiled (ChClassFactory.h:357).
     pub fn archive_out_constructor<'a>(
         &self,
         name: &str,

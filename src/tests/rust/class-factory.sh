@@ -375,10 +375,9 @@ int main() {
     klass<ReadOnly>("ReadOnly");
     klass<Holder>("Holder");
 
-    // The registry. The registration A of Late1 is not withdrawn: once A is unregistered,
-    // its destructor reads through a null pointer (ChClassFactory.h:305).
+    // Rebinding A leaves the original registration safe to destroy.
     ask("none", "", typeid(void));
-    enroll<Late1>("A");
+    std::unique_ptr<ChClassRegistration<Late1>> first(enroll<Late1>("A"));
     withdraw(enroll<Late2>("A"));
     auto* b = enroll<Late3>("B");
     auto* c = enroll<Late3>("C");

@@ -10,23 +10,88 @@
 //
 // =============================================================================
 
+#include <algorithm>
+
 #include "chrono/core/ChClassFactory.h"
 
 namespace chrono {
 
-/// Access the unique class factory here. It is unique even
-/// between dll boundaries. It is allocated the 1st time it is called, if null.
-
+// Created before the first registration finishes construction. The factory
+// remains available when empty and is destroyed after the registrations.
 ChClassFactory* ChClassFactory::GetGlobalClassFactory() {
-    static ChClassFactory* mfactory = 0;
-    if (!mfactory)
-        mfactory = new ChClassFactory;
-    return mfactory;
+    static ChClassFactory factory;
+    return &factory;
 }
 
-/// Delete the global class factory
-void ChClassFactory::DisposeGlobalClassFactory() {
-    delete ChClassFactory::GetGlobalClassFactory();
+void ChClassFactory::ClassRegister(const std::string& keyName, ChClassRegistrationBase* registration) {
+    GetGlobalClassFactory()->_ClassRegister(keyName, registration);
+}
+
+void ChClassFactory::ClassUnregister(const std::string& keyName) {
+    GetGlobalClassFactory()->_ClassUnregister(keyName);
+}
+
+void ChClassFactory::_ClassRegister(const std::string& keyName, ChClassRegistrationBase* registration) {
+    const auto type = registration->get_type_index();
+    const auto current = class_map.find(keyName);
+    if (current != class_map.end() && current->second != registration) {
+        if (current->second->get_type_index() == type)
+            shadowed[keyName].push_back(current->second);
+        else
+            _ClassUnregister(keyName);
+    }
+    class_map[keyName] = registration;
+    class_map_typeids[type] = registration;
+}
+
+void ChClassFactory::_ClassUnregister(const std::string& keyName, ChClassRegistrationBase* owner) {
+    auto named = class_map.find(keyName);
+    if (!owner && named == class_map.end())
+        return;
+    auto* removed = owner ? owner : named->second;
+    const auto type = removed->get_type_index();
+
+    // Explicit removal withdraws the entire tag. Destruction withdraws a
+    // single owner, including aliases and any shadowed copies of that owner.
+    if (!owner) {
+        shadowed.erase(keyName);
+        class_map.erase(named);
+    } else {
+        for (auto it = shadowed.begin(); it != shadowed.end();) {
+            auto& stack = it->second;
+            stack.erase(std::remove(stack.begin(), stack.end(), owner), stack.end());
+            auto& active = class_map.at(it->first);
+            if (active == owner && !stack.empty()) {
+                active = stack.back();
+                stack.pop_back();
+            }
+            if (stack.empty())
+                it = shadowed.erase(it);
+            else
+                ++it;
+        }
+        for (auto it = class_map.begin(); it != class_map.end();) {
+            if (it->second == owner)
+                it = class_map.erase(it);
+            else
+                ++it;
+        }
+    }
+
+    // Keep a newer type binding. If its owner disappeared, select a
+    // surviving name deterministically, as the portable registry does.
+    auto binding = class_map_typeids.find(type);
+    if (binding == class_map_typeids.end() || binding->second != removed)
+        return;
+    auto next = class_map.end();
+    for (auto it = class_map.begin(); it != class_map.end(); ++it) {
+        if (it->second->get_type_index() == type && (next == class_map.end() || it->first < next->first))
+            next = it;
+    }
+    if (next == class_map.end())
+        class_map_typeids.erase(binding);
+    else
+        binding->second = next->second;
 }
 
 /////////////// ChCastingMap ///////////////

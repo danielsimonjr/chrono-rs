@@ -169,7 +169,7 @@ int main(int argc, char** argv) {
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
-    -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" -isystem "$eigen" "$tmp/probe.cpp" \
+    -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -isystem "$eigen" "$tmp/probe.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/probe"
 "$tmp/probe" "$out/core-factory.json" "$out/sample.csv" "${3:-$out/core-factory.json}" > "$out/cpp.csv"
 sed 's/[[:space:]]*$//' "$out/core-factory.json" > "$tmp/clean"

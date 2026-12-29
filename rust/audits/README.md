@@ -30,7 +30,7 @@ A missing reason or an invalid name reopens the Rust column.
 
 | Named items only | Modules only | Mixed items and modules | Outside rust/src |
 | ---: | ---: | ---: | ---: |
-| 28110 | 2 | 0 | 3 |
+| 28109 | 2 | 0 | 3 |
 
 | Source | Line | Reference | Rationale |
 | --- | --- | --- | --- |
@@ -46,7 +46,7 @@ A missing reason or an invalid name reopens the Rust column.
 | src/chrono/collision | 25 | 425 | 0 | 34 | 391 | 100.0% |
 | src/chrono/collision/bullet | 3 | 109 | 0 | 42 | 67 | 100.0% |
 | src/chrono/collision/multicore | 8 | 274 | 0 | 7 | 267 | 100.0% |
-| src/chrono/core | 28 | 1011 | 0 | 98 | 913 | 100.0% |
+| src/chrono/core | 28 | 1010 | 0 | 98 | 912 | 100.0% |
 | src/chrono/fea | 88 | 3231 | 0 | 181 | 3050 | 100.0% |
 | src/chrono/fea/multiphysics | 38 | 937 | 0 | 60 | 877 | 100.0% |
 | src/chrono/functions | 33 | 625 | 0 | 93 | 532 | 100.0% |
@@ -223,7 +223,7 @@ A missing reason or an invalid name reopens the Rust column.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 0 | 0 | 53 | 100.0% |
 | src/chrono_vsg/utils | 4 | 85 | 0 | 62 | 23 | 100.0% |
-| **All folders** | 1607 | 33739 | 14 | 5611 | 28114 | 99.95% |
+| **All folders** | 1607 | 33738 | 14 | 5611 | 28113 | 99.95% |
 
 ## Entries by source
 
@@ -297,7 +297,7 @@ A missing reason or an invalid name reopens the Rust column.
 | [ChApiCE.h](ChApiCE.h.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
 | [ChBezierCurve.h](ChBezierCurve.h.tsv) | 25 | 0 | 0 | 25 | 0 / 0 / 25 | 0 / 0 / 25 | 0 / 0 / 25 | 100.0% | 100.0% | 100.0% |
 | [ChChrono.h](ChChrono.h.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
-| [ChClassFactory.h](ChClassFactory.h.tsv) | 116 | 0 | 2 | 114 | 0 / 2 / 114 | 0 / 2 / 114 | 0 / 2 / 114 | 100.0% | 100.0% | 100.0% |
+| [ChClassFactory.h](ChClassFactory.h.tsv) | 115 | 0 | 2 | 113 | 0 / 2 / 113 | 0 / 2 / 113 | 0 / 2 / 113 | 100.0% | 100.0% | 100.0% |
 | [ChCoordsys.h](ChCoordsys.h.tsv) | 49 | 0 | 0 | 49 | 0 / 0 / 49 | 0 / 0 / 49 | 0 / 0 / 49 | 100.0% | 100.0% | 100.0% |
 | [ChCubicSpline.h](ChCubicSpline.h.tsv) | 7 | 0 | 0 | 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 100.0% | 100.0% | 100.0% |
 | [ChDataPath.h](ChDataPath.h.tsv) | 9 | 0 | 0 | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 100.0% | 100.0% | 100.0% |
@@ -1836,7 +1836,7 @@ A missing reason or an invalid name reopens the Rust column.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
-| **All reviewed declarations** | 33739 | 14 | 5611 | 28114 | 8 / 5616 / 28115 | 8 / 5647 / 28084 | 14 / 5643 / 28082 | 99.97% | 99.97% | 99.95% |
+| **All reviewed declarations** | 33738 | 14 | 5611 | 28113 | 8 / 5616 / 28114 | 8 / 5647 / 28083 | 14 / 5643 / 28081 | 99.97% | 99.97% | 99.95% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
