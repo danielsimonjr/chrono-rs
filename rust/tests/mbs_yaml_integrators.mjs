@@ -11,7 +11,8 @@ const scene = "chrono-version: 11.0\ntype: MBS\nmodel: model\nsolver: solver\n" 
 const [head, ...parts] = (await read("mbs-yaml-kinds-models.yaml")).split(/^# case /m);
 const cases = ["joint_lock", "motor_rotation_force_constant", "motor_rotation_force_sine", "motor_linear_force_sine",
     "motor_rotation_force_controller", "motor_linear_force_controller",
-    "controller_force_true", "controller_force_false", "controller_torque_true", "controller_torque_false"];
+    "controller_force_true", "controller_force_false", "controller_torque_true", "controller_torque_false",
+    "joint_point_line", "joint_point_plane", "joint_cylindrical"];
 const methods = ["EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED", "HHT", "HHT", "EULER_IMPLICIT"];
 const settings = (s, m, r) => `chrono-version: 11.0
 contact_method: NSC
@@ -79,7 +80,7 @@ async function replay(rows, legacy) {
             checkMethod(sim, m);
             const drive = new Drive();
             let attached;
-            if (c >= 4) {
+            if (c >= 4 && c < 10) {
                 attached = await createMbsYamlParser(source, { model: modelText(name), solver: settings(s, m, r),
                     simulation: scene.slice(scene.indexOf("simulation:")) }, { compiledQuirks: true });
                 attached.populate();
@@ -146,7 +147,7 @@ async function replay(rows, legacy) {
                 reactions.forEach((x, i) => check(3, x, 42 + i));
             }
         }
-    assert.deepEqual([index, failures], legacy ? [208, 16] : [1500, 60]);
+    assert.deepEqual([index, failures], legacy ? [208, 16] : [1980, 72]);
     assert.equal(rows.length, index);
 }
 
@@ -195,10 +196,12 @@ for (const m of [1, 2, 3, 4]) {
 assert.ok(Number.isFinite(await firstY(settings(3, 1, 0).replace("warm_start: true", "warm_start: false"))));
 const psor = settings(1, 2, 0);
 assert.ok(Math.abs(await firstY(psor) - await firstY(psor.replace("iterations: 100", "iterations: 1"))) > 1e-9);
-for (const name of cases) {
-    const solve = async s => (await load(settings(s, 3, 0), name, false)).step().bodies.flatMap(b => [...b.velocity, ...b.angularVelocity]);
-    const direct = await solve(0);
-    (await solve(1)).forEach((v, i) => assert.ok(Math.abs(v - direct[i]) < bounds[1]));
+for (const [c, name] of cases.entries()) {
+    for (const m of c >= 10 ? [1, 2, 3, 4] : [3]) {
+        const solve = async s => (await load(settings(s, m, 0), name, false)).step().bodies.flatMap(b => [...b.velocity, ...b.angularVelocity]);
+        const direct = await solve(0);
+        (await solve(1)).forEach((v, i) => assert.ok(Math.abs(v - direct[i]) < bounds[1]));
+    }
 }
 for (const m of [1, 3]) for (const [from, to] of [
     ["1e-3", "0"], ["states: 1e-9", "states: 0"], ["multipliers: 1e-7", "multipliers: -1"],
@@ -206,6 +209,8 @@ for (const m of [1, 3]) for (const [from, to] of [
     ["iterations: 16", "iterations: 100001"], ["PSOR", "APGD"], ["PSOR", "APGD\n  warm_start: true"],
 ]) await assert.rejects(load(settings(1, m, 0).replace(from, to), cases[0], false), new RegExp(methods[m]));
 await assert.rejects(load(settings(2, 3, 0), cases[0], false), /HHT/);
+for (const name of ["joint_prismatic", "joint_universal"]) for (const m of [1, 2, 3])
+    await assert.rejects(load(settings(0, m, 0), name, false), new RegExp(methods[m]));
 for (const name of ["bushing_lock", "motor_rotation_speed_revolute", "motor_rotation_speed_controller", "motor_linear_position_controller", "motor_rotation_force_polynomial"])
     await assert.rejects(load(settings(0, 3, 0), name, false), /HHT/);
 console.log("MBS YAML integrators, pose, velocity, gap, multiplier errors", worst);

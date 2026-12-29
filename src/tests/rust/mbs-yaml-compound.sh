@@ -52,6 +52,65 @@ for i in 1 2 3 4 5; do
     } > "$i/model.yaml"
     cases+=("$PWD/$i/scene.yaml")
 done
+# Cases 5-9 (PSOR) and 10-14 (BB) use NSC. Exercise each child,
+# both contacts, then slide on the centered box with steel or rubber.
+for solver in PSOR Barzilai_Borwein; do
+    for i in 1 2 3 4 5; do
+        d="${solver}-$i"
+        mkdir "$d"
+        cp "$tests/mbs-yaml-compound.yaml" "$d/scene.yaml"
+        sed "s/SMC/NSC/;s/Barzilai_Borwein/$solver/" "$root/data/yaml/mbs/solver_nonstiff.yaml" > "$d/solver.yaml"
+        {
+            awk -v selected="$i" '
+                /- type: cylinder/ { exit }
+                selected >= 4 && /mass: 2/ { print "      initial_linear_velocity: [2, 0, 0]" }
+                selected == 5 && !changed && /material: steel/ {
+                    sub(/material: steel/, "material: rubber"); changed = 1
+                }
+                { print }
+            ' "$tests/mbs-build-compound-model.yaml"
+            awk -v selected="$i" '
+                /^# probe$/ { ++n; next }
+                !n { sub(/friction: 0.5/, "friction: 0.9"); print }
+                n == 1 && selected != 2 || n == 2 && (selected == 2 || selected == 3)
+            ' "$tests/mbs-yaml-compound-probes.yaml"
+        } > "$d/model.yaml"
+        cases+=("$PWD/$d/scene.yaml")
+    done
+done
 ./reference "$out/mbs-yaml-compound.csv" "${cases[@]}"
-awk -F, 'NF != 17 || /nan|inf/ || ($2 == 1 && $3 != ($1 >= 3 ? 3 : 1)) { exit 1 }
-         END { if (NR != 505) exit 1 }' "$out/mbs-yaml-compound.csv"
+awk -F, 'NF != 17 || /nan|inf/ { exit 1 }
+         $2 == 1 && $3 != ($1 < 5 ? ($1 >= 3 ? 3 : 1) : ($1 % 5 == 2 ? 2 : 1)) { exit 1 }
+         END { if (NR != 1515) exit 1 }' "$out/mbs-yaml-compound.csv"
+
+# Same columns for OBJ contacts. Load a triangle mesh, a convex hull,
+# a transformed mesh with a swept radius and a file with two hull groups.
+cases=()
+for method in SMC NSC; do
+    for solver in Barzilai_Borwein PSOR; do
+        if [[ $method == SMC && $solver == PSOR ]]; then continue; fi
+        for i in 0 1 2 3; do
+            d="obj-$method-$solver-$i"
+            mkdir -p "$d/shapes"
+            cp "$tests/mbs-yaml-compound.yaml" "$d/scene.yaml"
+            cp "$tests/mbs-yaml-slab.obj" "$d/shapes/slab.obj"
+            cp "$tests/mbs-yaml-hulls.obj" "$d/shapes/groups.obj"
+            sed "s/SMC/$method/;s/Barzilai_Borwein/$solver/" "$root/data/yaml/mbs/solver_nonstiff.yaml" > "$d/solver.yaml"
+            awk -v i="$i" '
+                i == 1 || i == 3 { sub(/type: MESH/, "type: HULL") }
+                i == 3 { sub(/slab.obj/, "groups.obj") }
+                { print }
+                i == 2 && /filename: slab.obj/ {
+                    print "            scale: 0.5"
+                    print "            location: [0.05, 0.03, 0.049]"
+                    print "            orientation: [0.7071067811865476, 0, 0, 0.7071067811865476]"
+                    print "            contact_radius: 0.001"
+                }
+            ' "$tests/mbs-yaml-obj-model.yaml" > "$d/model.yaml"
+            cases+=("$PWD/$d/scene.yaml")
+        done
+    done
+done
+./reference "$out/mbs-yaml-obj.csv" "${cases[@]}"
+awk -F, 'NF != 17 || /nan|inf/ || ($2 == 1 && $3 < 1) { exit 1 }
+         END { if (NR != 1212) exit 1 }' "$out/mbs-yaml-obj.csv"

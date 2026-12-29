@@ -53,4 +53,7 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$tmp/
 CHECK_CHASSIS=1 bash "$here/vehicle-cosim-tracked.sh" "$build" "$out"
 MATCH_ARCHIVE="${3:-}" OBJ="$tmp/models" bash "$here/vehicle-cosim-tracked-steps.sh" "$build" "$out"
 
+# Check the compliant default and an explicitly selected solver on the same two ranks.
+timeout 180 bash "$here/vehicle-cosim-tracked-steps.sh" "$build" "$out" --two-connectors
+
 python3 "$here/vehicle-cosim-regression.py" "$out" "$root/rust/tests"

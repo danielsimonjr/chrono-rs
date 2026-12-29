@@ -10,7 +10,7 @@
 #   group 0, case: element type, elements along and across, curvature flag, contact type (0 none, 1 nodes, 2 faces), the
 #     chassis pose (position, rotation), the location of the assembly in the chassis frame.
 #   group 1, layers: rubber and steel (density, E, nu, G), three angles, damping, contact material (mu, cr, kn, gn).
-#   group 2, counts: elements, nodes, element coordinates and constraints that Initialize prints.
+#   group 2, counts: elements, nodes, distinct mesh coordinates and constraints that Initialize prints.
 #   group 3, shoe s of the listed shoes: s, tread position and rotation, mass, COM and inertia (rows) in the tread frame.
 #   group 4, web nodes of shoe s: s, k, position, slope and curvature.
 #   group 5, elements of shoe s: s, k, the nodes in the numbering of the belt mesh, the two lengths, three layer
@@ -41,6 +41,8 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include <iostream>
 #include <map>
 #include <memory>
+#include <sstream>
+#include <string>
 #include <vector>
 #include "chrono/collision/ChCollisionShapeConnectedTriangle.h"
 #include "chrono/collision/ChCollisionShapePoint.h"
@@ -219,6 +221,37 @@ static std::shared_ptr<Assembly> Track(TrackedVehicle& v, VehicleSide side) {
     return std::static_pointer_cast<Assembly>(v.GetTrackAssembly(side));
 }
 
+// Read the actual diagnostic independently of the group 2 calculation.
+// The vehicle initializes the left belt first and the right belt second.
+static void InitializeAndCheck(TrackedVehicle& vehicle, const ChCoordsys<>& pose) {
+    std::ostringstream log;
+    auto* previous = std::cout.rdbuf(log.rdbuf());
+    try {
+        vehicle.Initialize(pose);
+    } catch (...) {
+        std::cout.rdbuf(previous);
+        throw;
+    }
+    std::cout.rdbuf(previous);
+    std::cout << log.str();
+    std::istringstream lines(log.str());
+    std::string line;
+    int belts = 0;
+    while (std::getline(lines, line)) {
+        const auto at = line.find("num. states:");
+        if (at == std::string::npos)
+            continue;
+        auto belt = Track(vehicle, belts == 0 ? LEFT : RIGHT);
+        const auto type = belt->m_shoes[0]->GetElementType();
+        const auto per_node = type == Shoe::ElementType::ANCF_4 ? 6u : 9u;
+        if (std::stoull(line.substr(at + std::string("num. states:").size())) != belt->GetMesh()->GetNumNodes() * per_node)
+            throw std::runtime_error("ANCF track summary does not count each mesh node once");
+        ++belts;
+    }
+    if (belts != 2)
+        throw std::runtime_error("expected two ANCF band summaries");
+}
+
 static void Vehicle(int which, VehicleSide side, Shoe::ElementType type, int nx, int ny, bool curvature, int contact,
                     const ChCoordsys<>& pose, bool angles) {
     ChSystemSMC sys;
@@ -238,7 +271,7 @@ static void Vehicle(int which, VehicleSide side, Shoe::ElementType type, int nx,
         t->m_num_elements_length = nx;
         t->m_num_elements_width = ny;
     }
-    v.Initialize(pose);
+    InitializeAndCheck(v, pose);
     Head(which, *track->m_shoes[0], contact, pose, track->m_rel_loc);
     Row(1, which); Put(track->m_rubber_rho); Vec(track->m_rubber_E); Vec(track->m_rubber_nu); Vec(track->m_rubber_G);
     Put(track->m_steel_rho); Vec(track->m_steel_E); Vec(track->m_steel_nu); Vec(track->m_steel_G);
@@ -249,9 +282,11 @@ static void Vehicle(int which, VehicleSide side, Shoe::ElementType type, int nx,
     for (auto& s : track->m_shoes)
         for (auto& c : s->m_connections)
             constraints += c->GetNumConstraints();
-    const double dof = type == Shoe::ElementType::ANCF_4 ? 24 : 72;
+    std::size_t coordinates = 0;
+    for (const auto& node : track->GetMesh()->GetNodes())
+        coordinates += node->GetNumCoordsPosLevel();
     Row(2, which); Put(track->GetMesh()->GetNumElements()); Put(track->GetMesh()->GetNumNodes());
-    Put(track->GetMesh()->GetNumElements() * dof); Put(constraints); End();
+    Put(coordinates); Put(constraints); End();
     Belt(which, track->m_shoes, {0, 1, 40, int(track->GetNumTrackShoes()) - 1});
     Contact(which, track->GetMesh());
     if (which == 0) {
