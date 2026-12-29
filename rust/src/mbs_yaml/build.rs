@@ -731,13 +731,6 @@ impl Builder<'_> {
         let method = match self.d.sim.contact_method {
             "SMC" => ContactMethod::Smc,
             "NSC" => {
-                if self.d.bodies.len() > 2 && !g.coll_cylinders.is_empty() {
-                    return refuse(
-                        Part::Contact,
-                        name,
-                        "NSC cylinder contact requires at most two bodies per model",
-                    );
-                }
                 let solver = self.d.sim.solver.kind;
                 if !matches!(
                     solver,
@@ -855,18 +848,6 @@ impl Builder<'_> {
                 body.velocity = b.lin_vel + w.cross(com.position - reference.position);
             }
             self.contact(name, b, &mut body, assets)?;
-            // Populate iterates an unordered_map. With exactly two keys
-            // libstdc++ visits the second insertion first, even in one bucket.
-            // Preserve YAML body IDs but bind the two shape lists in that order
-            // for NSC. Larger maps need the actual bucket and rehash order.
-            if self.d.bodies.len() == 2 && names.len() == 1 && self.system.nsc().is_some() {
-                if let (Some(previous), Some(current)) = (
-                    self.system.bodies().last().and_then(|b| b.shapes.as_ref()),
-                    body.shapes.as_mut(),
-                ) {
-                    Arc::make_mut(current).bind_before = Some(previous.id());
-                }
-            }
             if body.validate().is_err() {
                 invalid("invalid mass, inertia or state")?;
             }
@@ -876,6 +857,28 @@ impl Builder<'_> {
             }
             self.ids.insert(name.clone(), self.system.add_body(body));
             names.push(full);
+        }
+        // Populate visits the original, unprefixed keys of the C++ map.
+        // Keep all keys (even bodies without shapes) until after rehashing.
+        // Only the collision proxies take that order. Body IDs remain stable.
+        let start = self.system.bodies().len() - names.len();
+        if self.system.nsc().is_some()
+            && self.system.bodies()[start..]
+                .iter()
+                .filter(|b| b.collision_shape_count() > 0)
+                .nth(1)
+                .is_some()
+        {
+            let keys = self.d.bodies.iter().map(|(name, _)| name.as_str());
+            let registered = crate::gnu_order::string_order(keys)
+                .and_then(|order| self.system.bind_collision_models(&order));
+            if registered.is_none() {
+                return refuse(
+                    Part::Contact,
+                    self.prefix,
+                    "failed to bind NSC collision models",
+                );
+            }
         }
         Ok(names)
     }

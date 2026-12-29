@@ -331,10 +331,7 @@ struct HullMap {
     buckets: u32,
 }
 
-/// Bucket counts of the libstdc++ growth policy from an empty map.
-const BUCKETS: [u32; 15] = [
-    13, 29, 59, 127, 257, 541, 1109, 2357, 5087, 10273, 20753, 42043, 85229, 172_933, 351_061,
-];
+use crate::gnu_order::BUCKETS;
 
 impl HullMap {
     fn place(order: &mut Vec<u32>, buckets: u32, key: u32) {
