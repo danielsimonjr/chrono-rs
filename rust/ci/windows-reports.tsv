@@ -22,6 +22,7 @@ robot_viper_step	replays_the_rover_stepped_under_dc_motor_control	71b49d42d3	var
 scalar_cohesion	cohesive_sphere_against_box	71b49d42d3	assertion 'left == right' failed: slip,0.01,0.5,0.25,0.125,0.01,1,0.25,0,-0.24466666657511393,-24.466666657511393,-0.002666666
 sph_run	sphere_tank_implicit_moving_wheel	71b49d42d3	case 13 step 2 rates 51: -7.532089613917219 against -7.532089614013669
 terrain_random_surface	replays_the_compiled_random_surface_terrain	71b49d42d3	case 8 kind 2 index 8051: 0.000000000004393653581864929 vs -0.000000000008088683937943955
+track_rig_moving	four_steps_from_rest_match_the_real_rig	f47827c2c1	step 2: [9.229745671088267e-14, 4.8982151668042206e-11, 3.181885058113954e-10] above [1e-13, 4e-11, 3e-10]
 tire_fea	full_size_lug_links_match_cpp	71b49d42d3	assertion 'left == right' failed: tire 10 lug link 128 triangle
 vehicle_chassis	chassis_queries_match_cpp	71b49d42d3	assertion 'left == right' failed: motion [1.0, 1.0, 2.0, 0.0] field 42
 vehicle_cosim	bypass_tire_trace	71b49d42d3	assertion 'left == right' failed: bypass rank 1 call 9
