@@ -96,7 +96,7 @@ class ChMatrix33 : public Eigen::Matrix<Real, 3, 3, Eigen::RowMajor> {
 
     /// Fill this 3x3 matrix as a rotation matrix with the X axis along the provided direction.
     /// Uses the Gram-Schmidt orthonormalization. The optional argument \a y_sugg, together with \a x_dir, suggests the
-    /// XY plane (as long as \a y_sugg is not too close \a y_sugg, in which case a different direction is selected).
+    /// XY plane (as long as \a x_dir is not too close to \a y_sugg, in which case a different direction is selected).
     void SetFromAxisX(const ChVector3<Real>& x_dir,                             ///< X axis
                       const ChVector3<Real>& y_sugg = ChVector3<Real>(0, 1, 0)  ///< suggested Y axis
     );
