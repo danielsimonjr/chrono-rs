@@ -53,12 +53,17 @@ for (const id of [0, 1, 2]) {
 
 const text = await read("archive-pjacobi-1.json");
 const live = await loadSystemArchive(source, text);
-const warm = live.step(dt).torques[0];
+assert.ok(Math.abs(live.step(dt).torques[0] - 96) < 1e-10);
 const saved = live.checkpointJson();
 assert.throws(() => live.step(-dt));
 assert.equal(live.checkpointJson(), saved);
 const restored = await loadSystemCheckpoint(source, saved);
-assert.ok(Math.abs(live.step(2 * dt).torques[0] - restored.step(2 * dt).torques[0] - warm) < 1e-10);
+assert.ok(Math.abs(live.step(2 * dt).torques[0] - restored.step(2 * dt).torques[0]) < 1e-10);
+const legacy = await loadSystemArchive(source, text);
+for (const torque of [96, 72, 48, 24, 0, -24, -48, -72]) {
+    const old = legacy.stepLegacyPJacobi(dt).torques;
+    assert.ok(Math.abs(old[0] - torque) < 1e-10 && Math.abs(old[1] - 2 * torque) < 1e-10);
+}
 for (const patch of [{ m_omega: 2 }, { m_tolerance: .001 }, { m_max_iterations: 50001 }, { solver_type: "PSOR" }]) {
     const obj = JSON.parse(text);
     Object.assign(obj.sys.solver, patch);

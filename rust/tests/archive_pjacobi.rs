@@ -94,14 +94,28 @@ fn live_and_restarted_jacobi_against_cpp() {
 }
 
 #[test]
-fn warm_reactions_scale_with_incoming_step_and_survive_rollback() {
+fn pre_596_archive_replay_retains_historical_motor_reactions() {
+    let mut sim = SystemArchive::parse(INITIAL[1])
+        .unwrap()
+        .simulation()
+        .unwrap();
+    // Original warm C++ run, before the correction to the initial impulse.
+    for torque in [96., 72., 48., 24., 0., -24., -48., -72.] {
+        sim.step_legacy_pjacobi(DT).unwrap();
+        assert!((sim.torque(0).unwrap() - torque).abs() < 1e-10);
+        assert!((sim.torque(1).unwrap() - 2. * torque).abs() < 1e-10);
+    }
+}
+
+#[test]
+fn warm_reactions_survive_rollback_without_accumulating() {
     let mut sim = SystemArchive::parse(INITIAL[1])
         .unwrap()
         .simulation()
         .unwrap();
     sim.step(DT).unwrap();
     let saved = sim.checkpoint_json().unwrap();
-    let warm = sim.torque(0).unwrap();
+    assert!((sim.torque(0).unwrap() - 96.).abs() < 1e-10);
     assert!(sim.step(-DT).is_none());
     assert_eq!(sim.checkpoint_json().unwrap(), saved);
     let mut resumed = SystemArchive::from_checkpoint(&saved)
@@ -110,7 +124,7 @@ fn warm_reactions_scale_with_incoming_step_and_survive_rollback() {
         .unwrap();
     sim.step(2. * DT).unwrap();
     resumed.step(2. * DT).unwrap();
-    assert!((sim.torque(0).unwrap() - resumed.torque(0).unwrap() - warm).abs() < 1e-10);
+    assert!((sim.torque(0).unwrap() - resumed.torque(0).unwrap()).abs() < 1e-10);
 }
 
 #[test]

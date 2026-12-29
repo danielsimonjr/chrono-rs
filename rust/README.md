@@ -2983,9 +2983,12 @@ is optional. Use `solverJson` and `setSolver` to change settings while
 retaining aliases. The C++ reader requires explicit `CH_UPCASTING`
 registrations for the four non-PSOR classes, as shown in the
 [generator](../src/tests/rust/archive-settings.sh). The system archive simulator accepts projected Jacobi for independent
-centered speed motors with fixed sweeps and zero tolerance. Warm restart
-loses the stored multipliers as in Chrono, which changes the first torque
-after reload.
+centered speed motors with fixed sweeps and zero tolerance. Checkpoints
+omit reaction multipliers. Both live and restored simulations apply the
+available warm impulses once before the first Jacobi sweep. To reproduce
+the accumulated torques in archives from before #596, advance each step
+with Rust `Simulation::step_legacy_pjacobi(dt)` or JavaScript
+`stepLegacyPJacobi(dt)`. The archive format is unchanged.
 
 ### Newmark, trimmed surfaces and window input
 
@@ -3312,6 +3315,10 @@ increasing magnitude, with the natural frequency `|λ| / 2π`, the damped
 frequency `Im λ / 2π` (Hz) and the damping ratio `-Re λ / |λ|` of each
 mode. A vector holds the positions or, unless `positionsOnly` is set,
 the state `[u; λ u; μ]`, normalized.
+
+Standalone `PJacobi` and `solvePJacobi` take free velocity without any
+seed impulses. With warm starts enabled, each incoming multiplier contributes
+to velocity once. The simultaneous sweeps then add only multiplier changes.
 
 ### Shaft solver sweeps
 

@@ -391,7 +391,7 @@ fn initialize(
     Ok(state)
 }
 
-// ChSolverPJacobi starts from the free velocity even with seeded multipliers.
+// Prepare the free velocity and row seeds. The sweep applies their impulses.
 fn prepare_rows(
     inverse_mass: &[f64],
     free_velocity: &[f64],
