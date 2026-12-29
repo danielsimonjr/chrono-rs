@@ -11,8 +11,8 @@ impl System {
         Ok(self.model_bounds(id, false)?.map(|b| (b.min + b.max) * 0.5))
     }
 
-    /// Local REF bounds include every authored mesh vertex and omit collision
-    /// padding. World bounds reflect a newly populated Bullet model at the
+    /// Local REF bounds include every authored mesh vertex and the mesh sweep,
+    /// without the NSC envelope. World bounds reflect a newly populated Bullet model at the
     /// current REF pose, including mesh sweep and any active NSC envelope.
     /// A valid body without collision geometry, or with [super::Body::collide] off, returns None.
     pub fn model_bounds(&self, id: usize, local: bool) -> Result<Option<Aabb>, Error> {
@@ -36,7 +36,7 @@ impl System {
                 for &point in mesh.vertices() {
                     b.include(point);
                 }
-                b
+                b.with_mesh_sweep(body.mesh_sweep_radius)
             } else {
                 mesh.scalar_proxy_bounds(body.collision_frame(), env, body.mesh_sweep_radius as f32)
                     .ok_or(Error::InvalidBody)?

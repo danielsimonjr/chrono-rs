@@ -3626,8 +3626,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // (shoe: text of a TrackShoeBandBushing file), as the collision callback of ChSprocketBand finds them. gear
         // and tread are { position, rotation (w, x, y, z) }; lateral adds the guide pin. Each contact is { feature
         // ("tip", "arcPositive", "arcNegative" or "guidePin"), pointA (on the gear), pointB, normal (from the gear
-        // to the tread), distance }. The compiled callback places the tooth tip half the tread thickness above
-        // the tread centre in place of half the web thickness; compiledQuirks does so too.
+        // to the tread), distance }. The tooth tip is measured from the web. Set compiledQuirks to use
+        // the historical offset based on tread thickness before #719.
         bandSprocketContacts(sprocket, shoe, gear, tread, { lateral = true, compiledQuirks = false } = {}) {
             check(typeof sprocket === "string" && typeof shoe === "string" && typeof lateral === "boolean"
                 && typeof compiledQuirks === "boolean");
@@ -5574,7 +5574,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isFinite(value));
             return value;
         },
-        // Fresh proxy bounds at current poses. Local bounds omit padding.
+        // Fresh proxy bounds at current poses. Local bounds include mesh sweep and omit the NSC envelope.
         modelBounds(body, local = false) {
             check(typeof local === "boolean");
             const size = wasm.model_bounds(id(body), local);
@@ -40877,7 +40877,8 @@ export async function createCosimTrackedRank(source, trace, rank, vehicleJSON, f
 // For older port snapshots with a left shaft brake, swap indices 1 and 2 once before setState().
 // Set chassisFixed to hold the chassis at the initial pose under load.
 // Supply vehicleJSON, engineJSON, transmissionJSON and the part files together
-// to construct a vehicle with single-pin or one-connector double-pin tracks.
+// to construct a vehicle with matching single-pin or double-pin tracks. A double-pin
+// shoe with two connector bodies requires bushing data in each track assembly.
 // compiledQuirks replays the archived double-pin connector inertia and skipped right arc.
 export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0], yaw = 0, terrainHeight = 0, compiledQuirks = false, chassisFixed = false,
     vehicleJSON, engineJSON, transmissionJSON, files } = {}) {
@@ -44572,7 +44573,7 @@ export async function createShaftGearChain(source, options) {
 }
 
 // Build the world of a Chrono MBS wrapper and its model/solver pair (ChParserMbsYAML
-// CreateSystem and Populate). Resolve exact filenames in memory. Each step consumes the
+// CreateSystem and Populate). Resolve exact filenames, including Wavefront collision assets, in memory. Each step consumes the
 // configured fixed interval. A part that cannot be built throws a RangeError that
 // names it. `options.compiledQuirks` builds and steps as the compiled C++ does (initial
 // velocities of the COM frame, silent fallbacks, the load lag and cached lock Jacobians).
@@ -44583,7 +44584,7 @@ export async function parseMbsYaml(source, scene, catalog, options = {}) {
     const bounded = text => typeof text === "string" && text.length <= 1024 * 1024;
     check(bounded(scene) && catalog && typeof catalog === "object" && !Array.isArray(catalog));
     const parts = Object.entries(catalog);
-    check(parts.length === 2 && parts.every(([name, text]) => bounded(name) && bounded(text)));
+    check(parts.length >= 2 && parts.every(([name, text]) => bounded(name) && bounded(text)));
     const wasm = await instantiate(source);
     check(typeof wasm.parse_mbs_yaml === "function");
     writePartCatalog(wasm, scene, Object.fromEntries(parts));
@@ -44679,6 +44680,8 @@ export async function parseMbsYaml(source, scene, catalog, options = {}) {
             check(data.length === 1 + 2 * n);
             return { gaps: Array.from(data.subarray(1, 1 + n)), reactions: Array.from(data.subarray(1 + n)) };
         },
+        // ChSystem::GetNumContacts after the latest accepted step.
+        contactCount: () => wasm.mbs_yaml_contact_count(),
         state: () => snapshot(wasm.mbs_yaml_state()),
         step() {
             const size = wasm.mbs_yaml_step();
@@ -44692,7 +44695,8 @@ export async function parseMbsYaml(source, scene, catalog, options = {}) {
 }
 
 // ChParserMbsYAML with any number of instances of its model in one system. `files` holds the texts `simulation` (the
-// blocks simulation, output and visualization), `solver` and `model`; a missing one is not loaded. A name is that of the
+// blocks simulation, output and visualization), `solver` and `model`. Optional `assets` maps resolved OBJ names to text.
+// A missing YAML file is not loaded. A name is that of the
 // model file, without a prefix; a null instance is the current one, the last that populate made. A refused call throws a
 // RangeError with the reason and changes nothing. A lookup gives the index of the item: of a body in state().bodies, of a
 // mesh for meshNodes, of a motor among those of all instances. options.compiledQuirks gives the results of the compiled
@@ -44702,8 +44706,9 @@ export async function parseMbsYaml(source, scene, catalog, options = {}) {
 export async function createMbsYamlParser(source, files = {}, options = {}) {
     const quirks = options?.compiledQuirks ?? false;
     check(files && typeof files === "object" && typeof quirks === "boolean");
-    const { simulation = "", solver = "", model = "" } = files;
-    const texts = [simulation, solver, model];
+    const { simulation = "", solver = "", model = "", assets = {} } = files;
+    check(assets && typeof assets === "object" && !Array.isArray(assets));
+    const texts = [simulation, solver, model, ...Object.entries(assets).flat()];
     check(texts.every(t => typeof t === "string" && t.length <= 1024 * 1024 && !t.includes("\0")));
     const wasm = await instantiate(source);
     check(typeof wasm.mbs_parser_load === "function");
@@ -45962,6 +45967,8 @@ function ancfBelt(numbers) {
     const counts = take(4), lengths = take(2), thickness = take(3), angles = take(3);
     const material = () => ({ density: take(1)[0], young: take(3), poisson: take(3), shear: take(3) });
     return { counts: { elements: counts[0], nodes: counts[1], states: counts[2], constraints: counts[3] },
+        // ANCF4 has four 6-coordinate nodes per shell, ANCF8 has eight 9-coordinate nodes.
+        elementCoordinates: elements * (size === 4 ? 24 : 72),
         elementLengths: lengths, layers: thickness.map((t, i) => ({ thickness: t, angle: angles[i] })),
         rubber: material(), steel: material(), damping: take(1)[0],
         contactMaterial: (([friction, restitution, kn, gn]) => ({ friction, restitution, kn, gn }))(take(4)),

@@ -404,6 +404,9 @@ ChAABB ChBodyGeometry::CalculateAABB() {
 
     for (const auto& mesh : coll_meshes) {
         auto bbox = mesh.trimesh->GetBoundingBox();
+        // Vertices are already in body coordinates. Sweep only this mesh before taking the union.
+        if (mesh.radius > 0 && !bbox.IsInverted())
+            bbox = bbox.Inflate(ChVector3d(mesh.radius));
         amin = Vmin(amin, bbox.min);
         amax = Vmax(amax, bbox.max);
     }

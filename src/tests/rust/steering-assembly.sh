@@ -9,6 +9,8 @@
 #  1 body (not fixed, in system order: steering link, then the Pitman arm): mass, COM xyz, quaternion wxyz, Ixx Iyy Izz Ixy Ixz Iyz
 #  2 joint: code (0 revolute, 1 spherical, 2 universal, 5 prismatic, 12 revolute-spherical, 13 rotation-angle motor,
 #           14 linear actuator, 9 other), frame position xyz, frame z axis xyz
+#  Rack families also write steering-<family>-output.csv via ChSystem::WriteOutput:
+#  case, step, reaction forces 1 and 2, torques 1 and 2 (all in marker frames), constraint violation.
 #  5 sample: step, time, steering input, load (N), steering link (position, quaternion, velocity, angular velocity: 13 values),
 #           second body (same 13 values, zero when there is none), n, then n extras: for a shaft column the motor angle,
 #           the motor angle rate, four shaft angles (C, C1, A1, A) and four shaft speeds, the constraint violation count and values
@@ -46,6 +48,10 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/steering-assembly.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cat > "$tmp/reference.cpp" <<'CPP'
 #include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+#include "chrono/input_output/ChOutputASCII.h"
 #include <iomanip>
 #include <iostream>
 #include <memory>
@@ -98,7 +104,33 @@ static void abs_frame(const ChLink& link, ChVector3d& pos, ChVector3d& z) {
     z = body->GetRot().Rotate(f.GetRot().Rotate(ChVector3d(0, 0, 1)));
 }
 
+// Capture the actual joint list dispatched by ChSystem, before ASCII rounding.
+struct RackOutput : ChOutputASCII {
+    RackOutput(std::ostream& sink, std::ostream& data) : ChOutputASCII(sink, Mode::FRAMES), data(data) {}
+    std::ostream& data;
+    int count = 0;
+    void WriteJoints(const std::vector<std::shared_ptr<ChLink>>& joints) override {
+        for (const auto& j : joints) {
+            if (!std::dynamic_pointer_cast<ChLinkLockLinActuator>(j)) continue;
+            const auto a = j->GetReaction1();
+            const auto b = j->GetReaction2();
+            const auto gaps = j->GetConstraintViolation();
+            if (gaps.size() != 1) throw std::runtime_error("unexpected rack violations");
+            for (const auto& v : {a.force, b.force, a.torque, b.torque})
+                data << ',' << v.x() << ',' << v.y() << ',' << v.z();
+            data << ',' << gaps(0) << '\n';
+            ++count;
+        }
+    }
+};
+
 int main(int argc, char** argv) {
+    std::ofstream rack;
+    if (const auto file = std::getenv("RACK_REFERENCE")) {
+        rack.exceptions(std::ios::badbit | std::ios::failbit);
+        rack.open(file);
+        rack << std::setprecision(17);
+    }
     std::cout << std::setprecision(17) << std::unitbuf;
     const std::string mode = argv[1];
     const bool identity = mode.find("identity") != std::string::npos;
@@ -173,6 +205,13 @@ int main(int argc, char** argv) {
         auto push = std::make_shared<ChLoadBodyForce>(link, VNULL, false, ChVector3d(0.05, 0.1, 0.02), true);
         container->Add(push);
         auto sample = [&](int step, double input, double load) {
+            if (rack.is_open()) {
+                std::ostringstream sink;
+                RackOutput db(sink, rack);
+                rack << id << ',' << step;
+                sys.WriteOutput(step, db);
+                if (db.count != 1) throw std::runtime_error("expected exactly one rack actuator joint");
+            }
             std::cout << id << ",5," << step << ',' << sys.GetChTime() << ',' << input << ',' << load;
             body_state(link);
             body_state(bodies.size() > 1 ? bodies[1] : nullptr);
@@ -216,10 +255,11 @@ int main(int argc, char** argv) {
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$root/src/tests/rust" -I"$root/src/chrono/collision/bullet" -I"$build" \
-    -isystem "$eigen" "$tmp/reference.cpp" "$root/src/chrono_vehicle/ChVehicle.cpp" \
+    -I"$root/src/chrono_thirdparty/yaml-cpp/include" -isystem "$eigen" "$tmp/reference.cpp" "$root/src/chrono_vehicle/ChVehicle.cpp" \
     "$root/src/chrono_models/vehicle/hmmwv/steering/HMMWV_PitmanArmShafts.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/reference"
 for family in $families; do
+    unset RACK_REFERENCE
     [[ -n ${FILES[$family]:-} ]] || { echo "unknown family: $family" >&2; exit 2; }
     files=()
     for f in ${FILES[$family]}; do
@@ -231,6 +271,9 @@ for family in $families; do
             "$tmp/reference" "$mode" "$data/generic/chassis/Chassis.json" "${files[@]}" > "$tmp/$mode.csv"
         done
         cmp "$tmp/identity.csv" "$tmp/legacy-identity.csv"
+    fi
+    if [[ $family == rack || $family == rack-stale ]]; then
+        export RACK_REFERENCE="$out/steering-$family-output.csv"
     fi
     flag=update
     [[ $family == *-stale ]] && flag=stale

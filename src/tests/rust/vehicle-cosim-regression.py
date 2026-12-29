@@ -65,3 +65,17 @@ if before.is_file():
             assert all(math.isclose(l, r, rel_tol=tol, abs_tol=tol) for l, r in zip(x, y)), (i, kind)
     assert contacts > 0
     print(f"Compared {i} M113 reference rows, including {contacts} contacts")
+
+
+# The two solver selections have already produced byte-identical output on this build.
+# Compare identities with the checked-in run, allowing contact enumeration to vary.
+case = "vehicle-cosim-tracked-two-connectors.csv"
+for i, (a, b) in enumerate(zip(history(fixtures / case), history(out / case), strict=True), 1):
+    kind = a[0]
+    prefix, width = {"B": (3, 16), "C": (4, 17), "S": (2, 10), "D": (2, 9)}[kind]
+    assert a[:prefix] == b[:prefix], (case, i, a[:prefix], b[:prefix])
+    assert len(b) == width and all(map(math.isfinite, map(float, b[prefix:]))), (case, i)
+    if kind == "D":
+        assert float(b[2]) == float(a[2]), (case, i, "time", a[2], b[2])
+assert i == 3 * (408 + 2) + 109, (case, i)
+print("Verified 408 bodies in each state, shafts, time and 109 contact pairs for two connectors")

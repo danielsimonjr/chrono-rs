@@ -164,7 +164,7 @@ impl TrackedDrive {
 
     /// Initialize a JSON TrackedVehicle without a powertrain, as in the file
     /// constructor. The vehicle owns neither the system nor its contact method.
-    /// A nonzero speed is applied to the chassis only. ANCF tracks are unsupported.
+    /// A nonzero speed is applied to the chassis only. For ANCF track limits see [InstalledTracked::install].
     pub fn install_json(
         json: &str,
         mut read: impl FnMut(&str) -> Option<String>,

@@ -2,6 +2,7 @@ set(TESTS
     utest_COLL_bullet_utils
     utest_COLL_bullet_rayhit
     utest_COLL_rounded_shapes
+    utest_COLL_swept_mesh_bounds
 )
 
 if (CHRONO_THRUST_FOUND)

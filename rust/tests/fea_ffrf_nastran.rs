@@ -80,7 +80,8 @@ fn nodes(mass: bool) -> Mat {
                             0.
                         }
                     } else {
-                        (0.3 * i as f64 * j as f64).cos() + if i == j { 40. } else { 0. }
+                        let (_, cos) = chrono_rs::math::turn_sin_cos(0.3 * i as f64 * j as f64);
+                        cos + if i == j { 40. } else { 0. }
                     }
                 })
                 .collect()

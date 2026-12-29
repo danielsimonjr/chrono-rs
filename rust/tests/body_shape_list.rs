@@ -834,6 +834,9 @@ fn a_triangle_soup_is_a_mesh_without_archive() {
     let shape = shape(&row);
     assert_eq!(shape.kind(), CollisionShapeType::TriangleMesh);
     assert_eq!(shape.radius(), Some(0.02));
-    assert_eq!(shape.bounding_box().max, Vec3::new(0.2, 0.15, 0.1));
+    assert_eq!(
+        shape.bounding_box().max,
+        Vec3::new(0.2, 0.15, 0.1) + Vec3::new(0.02, 0.02, 0.02)
+    );
     assert!(shape.to_archive(false).is_none());
 }

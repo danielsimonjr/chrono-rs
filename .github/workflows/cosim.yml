@@ -19,6 +19,7 @@ on:
       - 'rust/src/vehicle_cosim/tracked_vehicle.rs'
       - 'rust/web/chrono.mjs'
       - 'rust/src/wasm/vehicle_cosim_tracked.rs'
+      - 'rust/tests/vehicle-cosim-tracked-two-connectors.csv'
       - 'rust/tests/vehicle_cosim_tracked*'
   workflow_dispatch:
 

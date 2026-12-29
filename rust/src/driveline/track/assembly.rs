@@ -1,7 +1,7 @@
 use super::{
     damper::{RateLaw, Shock, SuspensionForce},
     idler::Tensioner,
-    BandShoe, BandWeb, BushingData, DoublePinJoint, DoublePinShoeSpec, DoublePinTopology,
+    AncfBelt, BandShoe, BandWeb, BushingData, DoublePinJoint, DoublePinShoeSpec, DoublePinTopology,
     ShoeContact, SinglePinLayout, TrackAssemblyParts, TrackShoe,
 };
 use crate::{
@@ -89,6 +89,8 @@ pub struct TrackAssembly {
     pub rollers: Vec<usize>,
     /// Shoe bodies in assembly order (empty without a track).
     pub shoes: Vec<usize>,
+    /// Mesh index and initial belt geometry for ANCF webs joined to the treads.
+    pub ancf: Option<(usize, std::sync::Arc<AncfBelt>)>,
     /// Connector bodies of each shoe: none for a single-pin shoe, one, or left and right. For
     /// a band shoe, its web segments from the tread on.
     pub connectors: Vec<Vec<usize>>,
@@ -232,6 +234,24 @@ pub(super) fn float(m: Material) -> Material {
 }
 
 impl TrackAssembly {
+    pub(crate) fn attach_belt(
+        &mut self,
+        world: &mut System,
+        belt: AncfBelt,
+        compiled_quirks: bool,
+    ) -> Option<()> {
+        let shoe = belt.shoe();
+        for &frame in belt.treads() {
+            self.shoes
+                .push(body(world, shoe.tread_mass, frame, shoe.tread_inertia)?);
+            self.connectors.push(Vec::new());
+            self.pins.push(Vec::new());
+        }
+        let mesh = belt.install_mesh(world, &self.shoes, compiled_quirks)?;
+        self.ancf = Some((mesh, std::sync::Arc::new(belt)));
+        Some(())
+    }
+
     /// The contact materials of the parts on the bodies, in the single precision of Chrono: the
     /// gear, the road wheels, the idler wheel, the rollers, and the shoes with their connectors.
     /// A shoe has the material of its first contact shape (a band shoe that of its body); the
@@ -504,6 +524,7 @@ impl TrackAssembly {
             idler_wheel,
             rollers,
             shoes: chain.shoes,
+            ancf: None,
             connectors: chain.connectors,
             pins: chain.pins,
             tensioner,
