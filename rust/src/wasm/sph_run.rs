@@ -428,6 +428,9 @@ fn fsi_mut<R>(f: impl FnOnce(&mut Option<SphFsi>) -> R) -> R {
 // Controller names are UTF-8 in INPUT. A clock callback may re-enter the module
 // during a staged step. Refuse a command then without cancelling the step.
 fn yaml_command(apply: impl FnOnce(&mut SphFsi, &str) -> Option<()>) -> i32 {
+    if FSI.with_borrow(Option::is_none) {
+        return -1;
+    }
     if FSI_STEP.with_borrow(Option::is_some) {
         return 0;
     }
@@ -458,7 +461,7 @@ pub extern "C" fn sph_fsi_compiled_quirks(on: bool) -> i32 {
     }
     FSI.with_borrow_mut(|slot| {
         let Some(s) = slot else {
-            return 0;
+            return -1;
         };
         s.fsi.set_compiled_quirks(on);
         1
