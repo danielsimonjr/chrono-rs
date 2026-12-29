@@ -71,82 +71,26 @@ impl ShaftPowertrainSpec {
         if !self.valid() || train.shafts.len() > usize::MAX - 6 {
             return None;
         }
-        let first = train.shafts.len();
-        let [engine_motor, engine_block, motor, drive, block, input] =
-            std::array::from_fn(|i| first + i);
-        let [engine_motor_inertia, motor_inertia] = self.motor_inertias;
-        let [engine_block_inertia, block_inertia] = self.block_inertias;
-        let mut shafts = train.shafts.clone();
-        let mut links = couplings.links.clone();
-        for inertia in [
-            engine_motor_inertia,
-            engine_block_inertia,
-            motor_inertia,
-            self.drive_inertia,
-            block_inertia,
-            self.input_inertia,
-        ] {
-            shafts.push(Shaft {
-                inertia,
-                ..Shaft::default()
-            });
-        }
-        let ids = [links.len(), links.len() + 1];
-        for shaft in [engine_block, block] {
-            links.push(Coupling::Rotation {
-                shaft,
-                body: chassis,
-                axis: self.block_axis,
-            });
-        }
-        let engine = train.engines.len();
-        let transmission = train.transmissions.len();
-        let (downshift, upshift, latency) = self.shifts();
-        let gearbox = Automatic {
-            shafts: [input, drive, block],
-            forward: self.forward.clone(),
-            reverse: self.reverse,
-            downshift,
-            upshift,
-            latency,
-            gear: 1,
-            automatic: true,
-            elapsed: 0.,
-            output_torque: 0.,
-        };
-        let (converter, clutch) = match &self.connection {
-            Connection::Automatic { .. } => (Some(train.converters.len()), None),
-            Connection::Manual { .. } => (None, Some(train.links.len())),
-        };
-        train.shafts = shafts;
-        couplings.links = links;
-        train.engines.push(Engine {
-            shafts: [engine_motor, engine_block],
+        let engine_spec = super::json::ShaftEngine {
+            motor: self.motor_inertias[0],
+            block: self.block_inertias[0],
             torque: self.torque.clone(),
             losses: self.losses.clone(),
-            throttle: 0.,
-        });
-        match &self.connection {
-            Connection::Automatic {
-                capacity,
-                torque_ratio,
-                ..
-            } => train.converters.push(Converter {
-                shafts: [motor, input, block],
-                capacity: capacity.clone(),
-                torque_ratio: torque_ratio.clone(),
-            }),
-            Connection::Manual { limit } => train.links.push(Link::Clutch {
-                a: motor,
-                b: input,
-                capacity: *limit,
-                modulation: 1.,
-            }),
-        }
-        train.transmissions.push(Automatic {
-            automatic: converter.is_some(),
-            ..gearbox
-        });
+        };
+        let transmission_spec = super::json::ShaftTransmission {
+            motor: self.motor_inertias[1],
+            block: self.block_inertias[1],
+            input: self.input_inertia,
+            drive: self.drive_inertia,
+            forward: self.forward.clone(),
+            reverse: self.reverse,
+            connection: self.connection.clone(),
+        };
+        let ids = [couplings.links.len(), couplings.links.len() + 1];
+        let (engine, [engine_motor, engine_block]) =
+            engine_spec.append(train, couplings, chassis, self.block_axis);
+        let (transmission, [motor, drive, block, input], converter, clutch) =
+            transmission_spec.append(train, couplings, chassis, self.block_axis);
         Some(ShaftPowertrainAssembly {
             engine_motor,
             engine_block,
@@ -418,5 +362,106 @@ impl ShaftPowertrainAssembly {
         trial.shafts[self.drive].speed = driveshaft_speed;
         *train = trial;
         Some(())
+    }
+}
+
+impl super::json::ShaftEngine {
+    pub(super) fn append(
+        self,
+        train: &mut Train,
+        links: &mut Couplings,
+        body: usize,
+        axis: crate::math::Vec3,
+    ) -> (usize, [usize; 2]) {
+        let motor = train.shafts.len();
+        for inertia in [self.motor, self.block] {
+            train.shafts.push(Shaft {
+                inertia,
+                ..Shaft::default()
+            });
+        }
+        let shafts = [motor, motor + 1];
+        links.links.push(Coupling::Rotation {
+            shaft: motor + 1,
+            body,
+            axis,
+        });
+        let index = train.engines.len();
+        train.engines.push(Engine {
+            shafts,
+            torque: self.torque,
+            losses: self.losses,
+            throttle: 0.,
+        });
+        (index, shafts)
+    }
+}
+
+impl super::json::ShaftTransmission {
+    pub(super) fn append(
+        self,
+        train: &mut Train,
+        links: &mut Couplings,
+        body: usize,
+        axis: crate::math::Vec3,
+    ) -> (usize, [usize; 4], Option<usize>, Option<usize>) {
+        let first = train.shafts.len();
+        let [motor, drive, block, input] = std::array::from_fn(|i| first + i);
+        for inertia in [self.motor, self.drive, self.block, self.input] {
+            train.shafts.push(Shaft {
+                inertia,
+                ..Shaft::default()
+            });
+        }
+        links.links.push(Coupling::Rotation {
+            shaft: block,
+            body,
+            axis,
+        });
+        let transmission = train.transmissions.len();
+        let (downshift, upshift, latency) = self.connection.shifts();
+        let gearbox = Automatic {
+            shafts: [input, drive, block],
+            forward: self.forward,
+            reverse: self.reverse,
+            downshift,
+            upshift,
+            latency,
+            gear: 1,
+            automatic: true,
+            elapsed: 0.,
+            output_torque: 0.,
+        };
+        let (converter, clutch) = match self.connection {
+            Connection::Automatic { .. } => (Some(train.converters.len()), None),
+            Connection::Manual { .. } => (None, Some(train.links.len())),
+        };
+        match self.connection {
+            Connection::Automatic {
+                capacity,
+                torque_ratio,
+                ..
+            } => train.converters.push(Converter {
+                shafts: [motor, input, block],
+                capacity,
+                torque_ratio,
+            }),
+            Connection::Manual { limit } => train.links.push(Link::Clutch {
+                a: motor,
+                b: input,
+                capacity: limit,
+                modulation: 1.,
+            }),
+        }
+        train.transmissions.push(Automatic {
+            automatic: converter.is_some(),
+            ..gearbox
+        });
+        (
+            transmission,
+            [motor, drive, block, input],
+            converter,
+            clutch,
+        )
     }
 }

@@ -243,8 +243,8 @@ impl CarSpec {
 
     /// `Initialize`, then `InitializePowertrain` with the engine and transmission descriptions: the vehicle that
     /// [WheeledVehicle] steps, started as [WheeledVehicle::install_spinning] starts it. It takes a shaft driveline with
-    /// simple brakes, and the powertrains of [WheeledVehicle]: a shaft engine with a shaft transmission, or a simple
-    /// engine with a transmission on maps. None, with the three systems unchanged, for any other parts.
+    /// simple brakes, and the powertrains of [WheeledVehicle]: the engine and transmission may use
+    /// different representations, including all Generic combinations. None, with the three systems unchanged, for any other parts.
     pub fn install_powered(
         &self,
         [engine, transmission]: [&str; 2],
@@ -266,7 +266,7 @@ impl CarSpec {
         let shafts = ShaftPowertrainSpec::from_json(engine, transmission);
         let simple = match shafts {
             Some(_) => None,
-            None => Some(ConfiguredPowertrain::from_json(engine, transmission)?),
+            None => ConfiguredPowertrain::from_json(engine, transmission),
         };
         let (mut scene, mut line, mut links) = (world.clone(), train.clone(), couplings.clone());
         let mut car = WheeledVehicle::install_spinning(
@@ -280,6 +280,8 @@ impl CarSpec {
         )?;
         if let Some(power) = simple {
             car.initialize_simple_powertrain(power)?;
+        } else if shafts.is_none() {
+            car.initialize_mixed(engine, transmission, &mut line, &mut links)?;
         }
         if self.fixed {
             scene.body_mut(car.car.chassis.body)?.fixed = true;

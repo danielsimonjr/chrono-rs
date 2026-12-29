@@ -15,10 +15,56 @@ impl ShaftPowertrainSpec {
     /// component its own shafts. Convert engine speeds and shift thresholds from RPM to rad/s.
     /// The torque converter maps use speed ratios and require no rescaling.
     pub fn from_json(engine: &str, transmission: &str) -> Option<Self> {
+        let e = ShaftEngine::parse(engine)?;
+        let t = ShaftTransmission::parse(transmission)?;
+        let spec = Self {
+            motor_inertias: [e.motor, t.motor],
+            block_inertias: [e.block, t.block],
+            input_inertia: t.input,
+            drive_inertia: t.drive,
+            torque: e.torque,
+            losses: e.losses,
+            forward: t.forward,
+            reverse: t.reverse,
+            connection: t.connection,
+            block_axis: crate::math::Vec3::X,
+        };
+        spec.valid().then_some(spec)
+    }
+}
+
+pub(super) struct ShaftEngine {
+    pub motor: f64,
+    pub block: f64,
+    pub torque: Vec<[f64; 2]>,
+    pub losses: Vec<[f64; 2]>,
+}
+impl ShaftEngine {
+    pub fn parse(engine: &str) -> Option<Self> {
         let engine = Object::parse_tabulated(engine)?;
         if engine.part()? != ("Engine", "EngineShafts") {
             return None;
         }
+        Some(Self {
+            motor: inertia(&engine, "Motorshaft Inertia")?,
+            block: inertia(&engine, "Motor Block Inertia")?,
+            torque: curve(engine.pairs("Torque Map")?)?,
+            losses: curve(engine.pairs("Losses Map")?)?,
+        })
+    }
+}
+
+pub(super) struct ShaftTransmission {
+    pub motor: f64,
+    pub block: f64,
+    pub input: f64,
+    pub drive: f64,
+    pub forward: Vec<f64>,
+    pub reverse: f64,
+    pub connection: Connection,
+}
+impl ShaftTransmission {
+    pub fn parse(transmission: &str) -> Option<Self> {
         let transmission = Object::parse_tabulated(transmission)?;
         let gearbox = transmission.object("Gear Box")?;
         let connection = match transmission.part()? {
@@ -37,25 +83,16 @@ impl ShaftPowertrainSpec {
             },
             _ => return None,
         };
-        let spec = Self {
-            motor_inertias: [
-                inertia(&engine, "Motorshaft Inertia")?,
-                inertia(&transmission, "Motorshaft Inertia")?,
-            ],
-            block_inertias: [
-                inertia(&engine, "Motor Block Inertia")?,
-                inertia(&transmission, "Transmission Block Inertia")?,
-            ],
-            input_inertia: inertia(&transmission, "Input Shaft Inertia")?,
-            drive_inertia: inertia(&transmission, "Driveshaft Inertia")?,
-            torque: curve(engine.pairs("Torque Map")?)?,
-            losses: curve(engine.pairs("Losses Map")?)?,
+        let t = Self {
+            motor: inertia(&transmission, "Motorshaft Inertia")?,
+            block: inertia(&transmission, "Transmission Block Inertia")?,
+            input: inertia(&transmission, "Input Shaft Inertia")?,
+            drive: inertia(&transmission, "Driveshaft Inertia")?,
             forward: gearbox.numbers("Forward Gear Ratios")?.to_vec(),
             reverse: gearbox.number("Reverse Gear Ratio")?,
             connection,
-            block_axis: crate::math::Vec3::X,
         };
-        spec.valid().then_some(spec)
+        t.connection.valid(&t.forward, t.reverse).then_some(t)
     }
 }
 

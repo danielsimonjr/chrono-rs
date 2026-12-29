@@ -14,11 +14,13 @@ use crate::{
 
 mod assembly;
 mod json;
+mod mixed;
 use super::{
     engine::RPM_TO_RAD_S,
     queries::{push_map, push_ratios, EngineTemplate, TransmissionTemplate},
 };
 pub use assembly::{ShaftPowertrainAssembly, ShaftTorques};
+pub(crate) use mixed::Mixed;
 
 /// Validated vehicle component files. [ShaftPowertrainSpec::install] puts
 /// the two motor inertias and the two housing inertias each on a common shaft
@@ -189,19 +191,6 @@ impl ShaftPowertrainSpec {
         }
     }
 
-    fn shifts(&self) -> (f64, f64, f64) {
-        match self.connection {
-            Connection::Automatic {
-                downshift,
-                upshift,
-                latency,
-                ..
-            } => (downshift, upshift, latency),
-            // Manual selection uses the same gearbox row with shifting disabled.
-            Connection::Manual { .. } => (0., f64::MAX, 0.),
-        }
-    }
-
     /// Convert the axis of the blocks from the reference frame of the vehicle to the principal axes of its body.
     pub(crate) fn in_chassis_frame(mut self, rotation: crate::math::Quat) -> Self {
         self.block_axis = rotation.rotate(Vec3::X);
@@ -211,18 +200,9 @@ impl ShaftPowertrainSpec {
     // The parser has already validated the engine curves and each individual
     // inertia. Adding two positive inertias can still overflow.
     fn valid(&self) -> bool {
-        let (down, up, latency) = self.shifts();
         (self.motor_inertias[0] + self.motor_inertias[1]).is_finite()
             && (self.block_inertias[0] + self.block_inertias[1]).is_finite()
-            && valid_parameters(&self.forward, self.reverse, down, up, latency)
-            && match &self.connection {
-                Connection::Automatic {
-                    capacity,
-                    torque_ratio,
-                    ..
-                } => valid_map(capacity, true) && valid_map(torque_ratio, false),
-                Connection::Manual { limit } => *limit > 0.,
-            }
+            && self.connection.valid(&self.forward, self.reverse)
     }
 
     /// Attach to an existing output shaft, adding the transmission's
@@ -310,7 +290,7 @@ impl ShaftPowertrainSpec {
                 (None, Some(id))
             }
         };
-        let (downshift, upshift, latency) = self.shifts();
+        let (downshift, upshift, latency) = self.connection.shifts();
         let transmission = train.transmissions.len();
         train.transmissions.push(Automatic {
             shafts: [input, drive, block],
@@ -414,4 +394,32 @@ pub(crate) fn shaft_controls(
     }
     engine.throttle = throttle;
     true
+}
+
+impl Connection {
+    fn shifts(&self) -> (f64, f64, f64) {
+        match *self {
+            Connection::Automatic {
+                downshift,
+                upshift,
+                latency,
+                ..
+            } => (downshift, upshift, latency),
+            // Manual selection uses the same gearbox row with shifting disabled.
+            Connection::Manual { .. } => (0., f64::MAX, 0.),
+        }
+    }
+
+    fn valid(&self, forward: &[f64], reverse: f64) -> bool {
+        let (down, up, latency) = self.shifts();
+        valid_parameters(forward, reverse, down, up, latency)
+            && match self {
+                Connection::Automatic {
+                    capacity,
+                    torque_ratio,
+                    ..
+                } => valid_map(capacity, true) && valid_map(torque_ratio, false),
+                Connection::Manual { limit } => *limit > 0.,
+            }
+    }
 }

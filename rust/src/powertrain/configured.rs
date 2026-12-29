@@ -97,7 +97,7 @@ impl TransmissionModel {
 
     /// The gear box in first gear: the map ratios, or the single forward
     /// ratio 1 and reverse ratio -1 of `ChAutomaticTransmissionSimpleCVT`.
-    fn gear_box(&self) -> GearBox {
+    pub(super) fn gear_box(&self) -> GearBox {
         match &self.0 {
             Transmission::Map { gears, .. } => gears.clone(),
             Transmission::Cvt(_) => GearBox::new(TransmissionKind::Automatic, &[1.], -1.)
@@ -109,7 +109,7 @@ impl TransmissionModel {
     /// `ChAutomaticTransmissionSimpleMap::Synchronize` on the motorshaft speed
     /// of the previous update: at most one gear per update, strict thresholds.
     /// Returns the ratio of the selected gear.
-    fn select(
+    pub(super) fn select(
         &self,
         gears: &mut GearBox,
         mode: DriveMode,

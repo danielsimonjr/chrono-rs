@@ -168,6 +168,7 @@ enum Power {
     Shafts(ShaftPowertrainSpec),
     /// ChEngineSimple or ChEngineSimpleMap with a simple transmission.
     Simple(ConfiguredPowertrain),
+    Mixed(String, String),
 }
 
 /// The vehicle file of [wheeled_sync_add].
@@ -191,7 +192,10 @@ fn read_any_vehicle() -> Option<(AnyVehicle, Option<Power>)> {
             (true, true) => None,
             (false, false) => Some(match ShaftPowertrainSpec::from_json(engine, transmission) {
                 Some(spec) => Power::Shafts(spec),
-                None => Power::Simple(ConfiguredPowertrain::from_json(engine, transmission)?),
+                None => match ConfiguredPowertrain::from_json(engine, transmission) {
+                    Some(p) => Power::Simple(p),
+                    None => Power::Mixed(engine.to_owned(), transmission.to_owned()),
+                },
             }),
             _ => return None,
         };
@@ -214,10 +218,9 @@ pub(super) fn read_vehicle() -> Option<(VehicleSpec, Option<ShaftPowertrainSpec>
 
 /// Install a vehicle from the NUL-separated input: manifest, engine file,
 /// transmission file (both empty for no powertrain), then name/text pairs
-/// of the part catalog. The engine and transmission are shaft files
-/// (ChEngineShafts and a shaft transmission) or simple files
-/// (ChEngineSimple or ChEngineSimpleMap with ChAutomaticTransmissionSimpleMap
-/// or ChAutomaticTransmissionSimpleCVT). The reference frame is placed at the pose, moving
+/// of the part catalog. A shaft or simple engine can use a shaft transmission
+/// or ChAutomaticTransmissionSimpleMap. Simple engines can also use
+/// ChAutomaticTransmissionSimpleCVT. The reference frame is placed at the pose, moving
 /// forward at `speed` m/s, with the wheel angular velocities `omega_*` in
 /// rad/s and `compiled_quirks` 0 or 1 ([WheeledVehicle::install_spinning]:
 /// `SetInitWheelAngVel`). `create` 1, 2 or 3 creates the powertrain
@@ -259,10 +262,11 @@ pub extern "C" fn wheeled_sync_add(
         let systems = (&mut w, &mut t, &mut c);
         let car = if create == 0 {
             let (spec, power) = read_any_vehicle()?;
-            let (shafts, simple) = match power {
-                Some(Power::Shafts(spec)) => (Some(spec), None),
-                Some(Power::Simple(p)) => (None, Some(p)),
-                None => (None, None),
+            let (shafts, simple, mixed) = match power {
+                Some(Power::Shafts(spec)) => (Some(spec), None, None),
+                Some(Power::Simple(p)) => (None, Some(p), None),
+                Some(Power::Mixed(e, t)) => (None, None, Some((e, t))),
+                None => (None, None, None),
             };
             let shafts = shafts.as_ref();
             let mut car = match &spec {
@@ -275,6 +279,8 @@ pub extern "C" fn wheeled_sync_add(
             };
             if let Some(p) = simple {
                 car.initialize_simple_powertrain(p)?;
+            } else if let Some((e, tr)) = mixed {
+                car.initialize_mixed(&e, &tr, &mut t, &mut c)?;
             }
             car
         } else {
@@ -330,7 +336,7 @@ pub(super) fn install(
         data.extend(car.car.wheels.map(|id| id as f64));
         data.extend(car.car.brakes.map(part));
         data.push(part(car.car.steering.actuator()));
-        let power = car.power.is_some() || car.simple_powertrain().is_some();
+        let power = car.power.is_some() || car.simple_powertrain().is_some() || car.mixed.is_some();
         data.push(f64::from(u8::from(power)));
         data.push(part(car.car.line.drive));
         let axles = car.axle_count();
@@ -910,6 +916,10 @@ pub extern "C" fn wheeled_sync_state() -> usize {
                     (None, Some(p)) => {
                         let q = p.queries();
                         (f64::from(p.gear()), q.motor_speed, q.motorshaft_speed)
+                    }
+                    (None, None) if car.mixed.is_some() => {
+                        let (engine, motor) = car.mixed.as_ref()?.speeds(train)?;
+                        (f64::from(car.gear(train)?), engine, motor)
                     }
                     (None, None) => (0., 0., 0.),
                 };
