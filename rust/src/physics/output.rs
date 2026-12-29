@@ -13,8 +13,8 @@ impl System {
     /// and default name on first use. The hierarchy and subsequent frames reuse them. Joint gaps use the solver's row convention
     /// (see [super::ConstraintRow]); reactions use marker axes when stored, the inward X axes of a rod,
     /// and otherwise world axes at the anchors. System steps retain shaft accelerations.
-    /// RotationSpeed and Drive::rotation report the measured multi-turn angle.
-    /// Linear drives and steering actuators use the stored relative coordinate.
+    /// RotationSpeed, Drive::rotation and angular steering report the measured multi-turn angle.
+    /// Steering torque uses the updated frame projection. Linear drives use the stored relative coordinate.
     pub fn output_components(&self) -> Option<Components> {
         let mut out = Components::default();
         let bodies = self.bodies();
@@ -123,7 +123,12 @@ impl System {
                                 .unwrap_or_default(),
                         )),
                         Joint::Drive(d) => d.output_motor(bodies).map(|(linear, pos, vel)| {
-                            (linear, pos, vel, self.drive_reaction(i).unwrap_or_default())
+                            (
+                                linear,
+                                pos,
+                                vel,
+                                d.output_load(self.drive_reaction(i).unwrap_or_default()),
+                            )
                         }),
                         _ => None,
                     };
