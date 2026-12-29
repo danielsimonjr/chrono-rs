@@ -1,5 +1,7 @@
-// Two MPI ranks exercise the production MBS and terrain protocols without any model assets.
+// Two or four MPI ranks exercise the production MBS and terrain protocols without any model assets.
 // A single free chassis supplies deterministic poses for 63 left and 64 right shoe records.
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <numeric>
@@ -8,6 +10,7 @@
 #include "chrono_vehicle/cosim/ChVehicleCosimTerrainNode.h"
 #include "chrono_vehicle/cosim/ChVehicleCosimTrackedMBSNode.h"
 #include "chrono_vehicle/cosim/ChVehicleCosimWheeledMBSNode.h"
+#include "chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeBypass.h"
 
 using namespace chrono;
 using namespace chrono::vehicle;
@@ -102,6 +105,9 @@ class Terrain : public ChVehicleCosimTerrainNode {
     ChSystem* GetSystemPostprocess() const override { return nullptr; }
     void OnInitialize(unsigned int count) override {
         check(count == 127 && m_init_loc.size() == count, "wrong shoe count");
+        check(m_geometry.size() == 1 && m_aabb.size() == 1 && m_load_mass.size() == 1 && m_obj_map.size() == count &&
+                  std::all_of(m_obj_map.begin(), m_obj_map.end(), [](int shape) { return shape == 0; }),
+              "tracked exchange must use one shared shape");
         for (unsigned int i = 0; i < count; ++i)
             check(m_init_loc[i].x() == i && m_init_loc[i].y() == (i >= 63), "corrupt shoe location");
     }
@@ -116,6 +122,97 @@ class Terrain : public ChVehicleCosimTerrainNode {
     }
     int states = 0;
 };
+
+// One MBS, one terrain and two tire ranks. Use exactly representable offsets and dimensions.
+using TirePair = std::array<bool, 2>;
+
+static utils::ChBodyGeometry geometry(bool large) {
+    utils::ChBodyGeometry shape;
+    shape.materials.emplace_back();
+    if (large)
+        shape.coll_boxes.emplace_back(ChVector3d(0.25, -0.125, 0.5), QUNIT, ChVector3d(2, 0.5, 2), 0);
+    else
+        shape.coll_spheres.emplace_back(ChVector3d(-0.25, 0, 0), 0.5, 0);
+    return shape;
+}
+
+class Tire : public ChVehicleCosimTireNodeBypass {
+  public:
+    Tire(int i, bool large) : ChVehicleCosimTireNodeBypass(i, 10 + i, large ? 1 : 0.5, 0.5) {
+        SetVerbose(false);
+        m_geometry = geometry(large);
+    }
+};
+
+class TireChassis : public Wheeled {
+  public:
+    unsigned int GetNumSpindles() const override { return 2; }
+    BodyState GetSpindleState(unsigned int i) const override {
+        BodyState state{};
+        state.pos = ChVector3d(i, 0, 1);
+        state.rot = QUNIT;
+        state.lin_vel = ChVector3d(0, 2 + i, 0);
+        state.ang_vel = ChVector3d(0, 0, 4 + i);
+        return state;
+    }
+    void ApplySpindleForce(unsigned int i, const TerrainForce& force) override {
+        check(i == forces && force.force.x() == i && force.moment.z() == -1, "corrupt spindle force");
+        ++forces;
+    }
+    unsigned int forces = 0;
+};
+
+class TireTerrain : public Terrain {
+  public:
+    explicit TireTerrain(TirePair pair) : large(pair) {}
+    void OnInitialize(unsigned int count) override {
+        check(count == 2 && m_init_loc.size() == count && m_obj_map.size() == count && m_aabb.size() == count &&
+                  m_geometry.size() == count && m_load_mass.size() == count,
+              "wrong tire packet count");
+        double max_extent = 0;
+        for (unsigned int i = 0; i < count; ++i) {
+            check(m_init_loc[i].x() == i && m_load_mass[i] == 11 + i && m_obj_map[i] == static_cast<int>(i), "wrong tire order");
+            const auto& box = m_aabb[m_obj_map[i]];
+            const auto expected = geometry(large[i]).CalculateAABB();
+            // SCM takes the mapped center and dimensions. SPH accumulates the largest diagonal.
+            check(box.Center() == expected.Center() && box.Size() == expected.Size(), "wrong tire active domain");
+            max_extent = std::max(max_extent, box.Size().Length());
+        }
+        check(max_extent == geometry(large[0] || large[1]).CalculateAABB().Size().Length(), "wrong maximum extent");
+    }
+    void UpdateRigidProxy(unsigned int i, BodyState& state) override {
+        check(i == static_cast<unsigned int>(states) && state.pos.x() == i && state.rot.e0() == 1 && state.lin_vel.y() == 2 + i &&
+                  state.ang_vel.z() == 4 + i,
+              "corrupt spindle state");
+        ++states;
+    }
+    TirePair large;
+};
+
+static void wheeled_exchange(int rank) {
+    check(cosim::InitializeFramework(2) == MPI_SUCCESS, "MPI framework initialization failed");
+    // Each homogeneous control changes only the first geometry from the preceding mixed pair.
+    for (auto pair : {TirePair{false, true}, TirePair{true, true}, TirePair{true, false}, TirePair{false, false}}) {
+        if (rank == MBS_NODE_RANK) {
+            TireChassis node;
+            node.Initialize();
+            node.Synchronize(1, 0);
+            check(node.forces == 2, "missing spindle forces");
+        } else if (rank == TERRAIN_NODE_RANK) {
+            TireTerrain node(pair);
+            node.Initialize();
+            node.Synchronize(1, 0);
+            check(node.states == 2, "missing spindle states");
+        } else {
+            int i = rank - TIRE_NODE_RANK(0);
+            Tire node(i, pair[i]);
+            node.Initialize();
+            node.Synchronize(1, 0);
+        }
+    }
+    if (rank == MBS_NODE_RANK)
+        std::cout << "Mixed and homogeneous tire bounds, state order and force order passed" << std::endl;
+}
 
 template <class Node>
 static void substeps(bool attach) {
@@ -146,6 +243,12 @@ int main(int argc, char** argv) {
     int rank, size;
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
     MPI_Comm_size(MPI_COMM_WORLD, &size);
+    if (argc == 2 && std::string(argv[1]) == "--wheeled") {
+        check(size == 4, "four ranks required");
+        wheeled_exchange(rank);
+        MPI_Finalize();
+        return 0;
+    }
     check(size == 2, "two ranks required");
     check(cosim::InitializeFramework(0) == MPI_SUCCESS, "MPI framework initialization failed");
     if (rank == MBS_NODE_RANK) {

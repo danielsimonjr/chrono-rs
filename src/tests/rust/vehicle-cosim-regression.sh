@@ -20,6 +20,7 @@ mpi=(mpirun --oversubscribe)
 
 mpicxx "${flags[@]}" "$here/vehicle-cosim-exchange.cpp" "${libs[@]}" -o "$tmp/exchange"
 timeout 90 "${mpi[@]}" -n 2 "$tmp/exchange"
+timeout 90 "${mpi[@]}" -n 4 "$tmp/exchange" --wheeled
 status=0
 timeout 30 "${mpi[@]}" -n 2 "$tmp/exchange" --overflow >"$tmp/rejected.log" 2>&1 || status=$?
 if [[ $status == 0 || $status == 124 ]] || ! grep -q 'Invalid co-simulation object count' "$tmp/rejected.log"; then
