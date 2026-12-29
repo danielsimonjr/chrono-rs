@@ -49,6 +49,10 @@ fn write_live_assembly() {
     })
     .unwrap();
     let c = s.output_components().unwrap();
+    let hierarchy = s.show_hierarchy(0);
+    assert!(hierarchy.contains(&format!("LINK:       {} elastic ", c.tsdas[0].id)));
+    assert!(hierarchy.contains(&format!("LINK:       {} rod ", c.joints[0].id)));
+    assert_ne!(c.tsdas[0].id, c.joints[0].id);
     assert_eq!(c.bodies.len(), 2);
     assert_eq!(c.joints[0].violations, [0.5]);
     assert_eq!(c.tsdas[0].length, 2.);
@@ -305,4 +309,55 @@ fn linear_output_measures_displacement_between_off_center_anchors() {
     }
     let ascii = String::from_utf8(db.finish().unwrap()).unwrap();
     assert!(ascii.contains("  POS/VEL: 0.625 -1\n"));
+}
+
+#[test]
+fn rotated_mate_reports_registered_link_id_and_marker_reactions() {
+    use chrono_rs::{
+        joints::Solver,
+        math::{Frame, Quat},
+        physics::Nsc,
+        solver::ChronoPsor,
+    };
+    let mut s = System::new(Vec3::new(-1., -3., -5.));
+    assert!(s.set_nsc(Some(Nsc::default())));
+    s.joint_solver = Solver::ChronoPsor;
+    assert!(s.set_chrono_psor_settings(ChronoPsor {
+        max_iterations: 30,
+        tolerance: 0.,
+        ..Default::default()
+    }));
+    let mut part = Body::new(1., Vec3::ZERO).unwrap();
+    part.velocity = Vec3::new(1., 2., 3.);
+    part.angular_velocity = Vec3::new(4., 5., 6.);
+    part.inertia = Vec3::new(1., 1., 1.);
+    let a = s.add_body(part);
+    let mut base = Body::new(1., Vec3::ZERO).unwrap();
+    base.fixed = true;
+    let b = s.add_body(base);
+    let frame = Frame::new(Vec3::ZERO, Quat::new(0.5, 0.5, 0.5, 0.5));
+    s.joints
+        .push(Joint::mate(a, b, frame, frame, [true; 6], s.bodies()).unwrap());
+    assert!(s.set_item_name(Item::Joint(0), "coupler"));
+    let hierarchy = s.show_hierarchy(0);
+    let trace = include_str!("system-output-mate.csv");
+    assert_eq!(trace.lines().count(), 3);
+    let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
+    for (i, row) in trace.lines().enumerate() {
+        s.step(0.125).unwrap();
+        let frame = s.output_components().unwrap();
+        let mate = &frame.joints[0];
+        let registered = hierarchy.contains(&format!("LINK:       {} coupler ", mate.id));
+        let mut actual = vec![(i + 1) as f64, f64::from(registered)];
+        for v in [mate.force1, mate.force2, mate.torque1, mate.torque2] {
+            actual.extend([v.x, v.y, v.z]);
+        }
+        actual.extend(&mate.violations);
+        let expected: Vec<f64> = row.split(',').map(|v| v.parse().unwrap()).collect();
+        assert_eq!(expected.len(), 20);
+        assert_eq!(actual, expected);
+        s.write_output((i + 1) as i32, &mut db).unwrap();
+    }
+    let text = String::from_utf8(db.finish().unwrap()).unwrap();
+    assert_eq!(text.matches("'coupler'").count(), 3);
 }

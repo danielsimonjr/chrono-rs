@@ -9,8 +9,8 @@ use crate::{
 };
 
 impl System {
-    /// Snapshot live components in assembly order. Bodies and shafts carry their object IDs. Compact links
-    /// and loads have one-based IDs in their respective lists. Joint gaps use the solver's row convention
+    /// Snapshot live components in assembly order. Bodies, shafts and registered links carry their object IDs.
+    /// Unregistered links and loads have one-based IDs in their respective lists. Joint gaps use the solver's row convention
     /// (see [super::ConstraintRow]); reactions use marker axes when stored, the inward X axes of a rod,
     /// and otherwise world axes at the anchors. System steps retain shaft accelerations.
     /// RotationSpeed and Drive::rotation report the measured multi-turn angle.
@@ -81,13 +81,18 @@ impl System {
             }
         }
         for item in self.links() {
+            let link_id = |i| {
+                self.registered_link_id(item)
+                    .map(|uid| uid as i32)
+                    .or_else(|| id(i))
+            };
             let name = self.item_name(item).unwrap_or_default().into_owned();
             match item {
                 Item::Spring(i) => {
                     let spring = self.spring(i)?;
                     let state = self.spring_state(i)?;
                     out.tsdas.push(TsdaState {
-                        id: id(i)?,
+                        id: link_id(i)?,
                         name,
                         point1: self.body(spring.a)?.point_to_world(spring.local_a),
                         point2: self.body(spring.b)?.point_to_world(spring.local_b),
@@ -99,7 +104,7 @@ impl System {
                 Item::Torsion(i) => {
                     let [torque, angle, velocity] = self.torsion(i)?.state(bodies)?;
                     out.rsdas.push(RsdaState {
-                        id: id(i)?,
+                        id: link_id(i)?,
                         name,
                         angle,
                         velocity,
@@ -131,7 +136,7 @@ impl System {
                             &mut out.rot_motors
                         };
                         list.push(MotorState {
-                            id: id(i)?,
+                            id: link_id(i)?,
                             name,
                             pos,
                             vel,
@@ -144,6 +149,7 @@ impl System {
                         .or_else(|| self.prismatic_reactions(i))
                         .or_else(|| self.universal_reactions(i));
                     let markers = match *joint {
+                        Joint::MotionImposed(link) => link.static_mate_axes(bodies),
                         Joint::Anchored {
                             a,
                             b,
@@ -173,7 +179,7 @@ impl System {
                     let [force2, torque2] = part(1);
                     out.joints.push(JointState {
                         source: Some(Box::new(*joint)),
-                        id: id(i)?,
+                        id: link_id(i)?,
                         name,
                         force1,
                         torque1,

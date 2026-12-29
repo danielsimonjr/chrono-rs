@@ -260,6 +260,11 @@ impl System {
         }
     }
 
+    /// Links take an identity on first use by set_item_name or show_hierarchy.
+    pub(super) fn registered_link_id(&self, item: Item) -> Option<u32> {
+        self.items.info.get(&item).map(ObjectInfo::identifier)
+    }
+
     /// `ChObj::GetName` of an item. None for an item that the system does not hold, and for a link or an external item that
     /// has no identity yet: it takes one with [Self::set_item_name] or [Self::show_hierarchy].
     pub fn item_name(&self, item: Item) -> Option<Cow<'_, str>> {

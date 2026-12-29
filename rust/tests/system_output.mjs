@@ -20,6 +20,12 @@ assert.throws(() => s.writeOutput(2 ** 31), RangeError);
 assert.equal(s.writeOutput(7), true);
 const text = s.finishOutput();
 assert.equal(text.match(/^Body /gm).length, 2);
+const hierarchy = s.showHierarchy();
+const springId = /TSDA (\d+) 'elastic'/.exec(text)[1];
+const rodId = /Joint (\d+) 'rod'/.exec(text)[1];
+assert.notEqual(springId, rodId);
+assert.ok(hierarchy.includes(`LINK:       ${springId} elastic `));
+assert.ok(hierarchy.includes(`LINK:       ${rodId} rod `));
 for (const expected of ["Time: 0.25\n", "'base'", "'elastic'", "'rod'", "'rotor'", "POS/VEL/ACC: 3 2 0"])
     assert.ok(text.includes(expected), text);
 s.openOutput({ format: "ascii", mode: "series" });
@@ -125,5 +131,40 @@ for (const compact of [false, true]) {
         for (let k = 1; k <= 3; ++k)
             assert.ok(Math.abs(Number(values[k]) - expected[k]) < 1e-12,
                 `step ${i} field ${k}: ${values[k]} vs ${expected[k]}`);
+    }
+}
+
+// The marker frame cyclically permutes the world axes. Compare process-local
+// IDs to the hierarchy of the same process, as in the C++ reference.
+{
+    const world = await createSystem(await readFile(process.argv[2]), [-1, -3, -5]);
+    world.setNsc();
+    world.setJointSolver("chrono-psor");
+    world.setChronoPsorSettings({ maxIterations: 30, tolerance: 0 });
+    const part = world.addBody({}), base = world.addBody({ fixed: true });
+    world.setInertia(part, [1, 1, 1]);
+    world.setVelocity(part, [1, 2, 3]);
+    world.setAngularVelocity(part, [4, 5, 6]);
+    const frame = { position: [0, 0, 0], rotation: [0.5, 0.5, 0.5, 0.5] };
+    const index = world.addMate(part, base, frame, frame, Array(6).fill(true));
+    world.setItemName({ kind: "joint", index }, "coupler");
+    const id = /LINK:\s+(\d+) coupler /.exec(world.showHierarchy())[1];
+    const csv = await readFile(new URL("system-output-mate.csv", import.meta.url), "utf8");
+    const rows = csv.trimEnd().split("\n");
+    assert.equal(rows.length, 3);
+    for (const [i, row] of rows.entries()) {
+        world.step(0.125);
+        world.openOutput({ format: "ascii" });
+        assert.equal(world.writeOutput(i + 1), true);
+        const text = world.finishOutput();
+        const outputId = /Joint (\d+) 'coupler'/.exec(text)[1];
+        const actual = [i + 1, Number(id === outputId)];
+        for (const label of ["REACTION FORCE 1/2:", "REACTION TORQUE 1/2:", "VIOLATIONS:"]) {
+            const line = text.split(label)[1].split("\n")[0];
+            actual.push(...line.trim().split(/\s+/).filter(v => v !== "|").map(Number));
+        }
+        const expected = row.split(",").map(Number);
+        assert.equal(actual.length, 20);
+        for (const [k, value] of actual.entries()) assert.ok(value === expected[k], `step ${i + 1} field ${k}`);
     }
 }
