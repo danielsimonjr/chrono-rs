@@ -433,6 +433,21 @@ impl BodyGeometry {
         &self,
         read: &mut dyn FnMut(&str) -> Option<String>,
     ) -> Option<crate::utils::body_geometry::BodyGeometry> {
+        self.load_shapes(read, true)
+    }
+
+    pub(super) fn load_collision(
+        &self,
+        read: &mut dyn FnMut(&str) -> Option<String>,
+    ) -> Option<crate::utils::body_geometry::BodyGeometry> {
+        self.load_shapes(read, false)
+    }
+
+    fn load_shapes(
+        &self,
+        read: &mut dyn FnMut(&str) -> Option<String>,
+        visual: bool,
+    ) -> Option<crate::utils::body_geometry::BodyGeometry> {
         use crate::utils::body_geometry::{self as full, ConvexHullsShape, TrimeshShape};
         let mut meshes = |list: &[MeshShape]| {
             list.iter()
@@ -459,7 +474,11 @@ impl BodyGeometry {
             coll_spheres: self.coll_spheres.clone(),
             coll_cylinders: self.coll_cylinders.clone(),
             coll_meshes: meshes(&self.coll_meshes)?,
-            vis_meshes: meshes(&self.vis_meshes)?,
+            vis_meshes: if visual {
+                meshes(&self.vis_meshes)?
+            } else {
+                Vec::new()
+            },
             coll_hulls: self
                 .coll_hulls
                 .iter()

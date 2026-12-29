@@ -165,3 +165,38 @@ fn initialize_json_at_speed() {
     );
     assert!(world.smc().is_some());
 }
+
+#[test]
+fn coarse_ancf_requires_nsc_before_installation() {
+    use chrono_rs::{
+        coupled::Couplings, joints::Solver, physics::System, shaft::checkpoint::Train,
+        vehicle_models::tracked_sync::TrackedDrive,
+    };
+    let read = |path: &str| {
+        let text = data(path)?;
+        Some(
+            text.replace("Number Elements Length\": 3", "Number Elements Length\": 1")
+                .replace("Number Elements Width\": 4", "Number Elements Width\": 1"),
+        )
+    };
+    let mut world = System::new(Vec3::ZERO);
+    world.joint_solver = Solver::Psor;
+    let mut train = Train::default();
+    let mut links = Couplings::default();
+    let mut install = |world: &mut System| {
+        TrackedDrive::install_json(
+            &file("BandANCF"),
+            read,
+            Frame::IDENTITY,
+            0.,
+            (world, &mut train, &mut links),
+        )
+    };
+    assert!(world.set_nsc(None));
+    assert!(install(&mut world).is_err());
+    assert!(world.bodies().is_empty() && world.mesh_count() == 0);
+    assert!(world.set_nsc(Some(Default::default())));
+    let car = install(&mut world).unwrap();
+    assert_eq!(car.installed.chassis.body, 0);
+    assert_eq!(world.mesh_count(), 2);
+}

@@ -918,19 +918,34 @@ impl Default for TrackedVisualization {
 impl InstalledTracked {
     /// `Initialize` of the tracked vehicle of `vehicle`, whose classes are
     /// `parts`: the bodies and joints in the system, the two axle shafts and
-    /// their couplings, which all stay unchanged when the call fails. An ANCF
-    /// band track is `Unsupported`.
+    /// their couplings, which all stay unchanged when the call fails.
+    /// ANCF belts require NSC, a direct solve, zero initial speed and one or two
+    /// four-node shells per web, split along either axis. These meshes have no collision surface.
     pub fn install(
         parts: TrackedParts,
         vehicle: TrackedVehicleParts,
         placement: TrackedPlacement,
         systems: (&mut System, &mut Train, &mut Couplings),
     ) -> Result<Self, TrackedModelError> {
-        let mut chains = vehicle.tracks.iter().map(|t| t.description.chain);
-        if chains.any(|c| c == ChainKind::BandAncf) {
-            return Err(TrackedModelError::Unsupported(
-                "ANCF band track in a system",
-            ));
+        for track in &vehicle.tracks {
+            if track.description.chain != ChainKind::BandAncf {
+                continue;
+            }
+            let TrackShoe::Band(shoe) = &track.shoe else {
+                return Err(TrackedModelError::Invalid);
+            };
+            let web = shoe.ancf().ok_or(TrackedModelError::Invalid)?;
+            if !placement.create_track
+                || placement.speed != 0.
+                || systems.0.nsc().is_none()
+                || systems.0.joint_solver != Solver::Psor
+                || web.element != AncfElementType::Ancf4
+                || !matches!(web.elements, [1..=2, 1] | [1, 2])
+            {
+                return Err(TrackedModelError::Unsupported(
+                    "ANCF band tracks require 1x1, 2x1 or 1x2 ANCF4 webs, zero initial speed, NSC and a direct solver",
+                ));
+            }
         }
         if !placement.speed.is_finite() || !placement.position.position.is_finite() {
             return Err(TrackedModelError::Invalid);
@@ -966,15 +981,29 @@ impl InstalledTracked {
                 ..Shaft::default()
             });
             let location = Vec3::new(0., vehicle.description.offsets[side], 0.);
-            let installed = TrackAssembly::install(
+            let ancf = track.description.chain == ChainKind::BandAncf;
+            let mut installed = TrackAssembly::install(
                 &mut w,
                 track,
                 chassis.body,
                 com.transform_point(location),
-                p.create_track,
+                p.create_track && !ancf,
                 shaft,
             )
             .ok_or(invalid)?;
+            if ancf {
+                let belt = AncfBelt::assemble(
+                    track,
+                    p.position,
+                    location,
+                    AncfContact::None,
+                    p.compiled_quirks,
+                )
+                .ok_or(invalid)?;
+                installed
+                    .attach_belt(&mut w, belt, p.compiled_quirks)
+                    .ok_or(invalid)?;
+            }
             match method {
                 ContactMethod::Nsc => installed.set_materials(&mut w, track),
                 ContactMethod::Smc => {

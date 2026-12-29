@@ -240,6 +240,8 @@ pub struct CollisionShape {
     geometry: ShapeGeometry,
     material: Option<ContactMaterial>,
     mutable: bool,
+    // Preserve the pre-#693 URDF replay when its compiled quirks are requested.
+    legacy_mesh_bounds: bool,
     parent: Option<usize>,
 }
 
@@ -257,6 +259,7 @@ impl CollisionShape {
             geometry,
             material,
             mutable: false,
+            legacy_mesh_bounds: false,
             parent: None,
         }
     }
@@ -594,11 +597,16 @@ impl CollisionShape {
         })
     }
 
+    pub(crate) fn with_legacy_mesh_bounds(mut self) -> Self {
+        self.legacy_mesh_bounds = true;
+        self
+    }
+
     /// `GetBoundingBox` in the shape frame. Shapes whose class does not
     /// override it (bare shapes, segments, 2D paths, segments and arcs) and
     /// empty hulls return the inverted `ChAABB()`; the zero-size default
-    /// geometry returns the origin. C++ dereferences the missing mesh of a
-    /// default triangle mesh shape; the inverted box here.
+    /// geometry returns the origin. Meshes include their outward sweep except
+    /// in legacy URDF replays. A missing mesh gives the inverted box.
     pub fn bounding_box(&self) -> Aabb {
         use ShapeGeometry as G;
         let points = |points: &[Vec3]| {
@@ -614,10 +622,19 @@ impl CollisionShape {
         match &self.geometry {
             G::ConvexHull(p) => points(p),
             G::ConnectedTriangle(t) => points(&t.vertices),
-            G::TriangleSoup { soup, .. } => soup.bounds().unwrap_or_default(),
-            G::TriangleMesh { mesh, .. } => mesh
-                .as_ref()
-                .map_or_else(Aabb::default, TriangleMesh::bounds),
+            G::TriangleSoup { soup, radius, .. } => {
+                soup.bounds().unwrap_or_default().with_mesh_sweep(*radius)
+            }
+            G::TriangleMesh { mesh, radius, .. } => {
+                let raw = mesh
+                    .as_ref()
+                    .map_or_else(Aabb::default, TriangleMesh::bounds);
+                if self.legacy_mesh_bounds {
+                    raw
+                } else {
+                    raw.with_mesh_sweep(*radius)
+                }
+            }
             G::Point { point, radius } => {
                 let r = Vec3::new(*radius, *radius, *radius);
                 Aabb {

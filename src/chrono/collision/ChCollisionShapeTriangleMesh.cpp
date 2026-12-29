@@ -33,6 +33,22 @@ ChCollisionShapeTriangleMesh::ChCollisionShapeTriangleMesh(std::shared_ptr<ChCon
     this->radius = radius;
 }
 
+ChAABB ChCollisionShapeTriangleMesh::GetBoundingBox() const {
+    if (!trimesh)
+        return ChAABB();
+    ChAABB box;
+    if (trimesh->GetType() == ChGeometry::Type::TRIANGLEMESH_SOUP) {
+        // The base mesh query uses ChGeometry::InflateBoundingBox, which
+        // takes the minimum for both corners. Union the triangles directly.
+        for (unsigned int i = 0; i < trimesh->GetNumTriangles(); ++i)
+            box += trimesh->GetTriangle(i).GetBoundingBox();
+    } else {
+        box = trimesh->GetBoundingBox();
+    }
+
+    return radius > 0 && !box.IsInverted() ? box.Inflate(ChVector3d(radius)) : box;
+}
+
 void ChCollisionShapeTriangleMesh::ArchiveOut(ChArchiveOut& archive_out) {
     // version number
     archive_out.VersionWrite<ChCollisionShapeTriangleMesh>();

@@ -1,7 +1,7 @@
 //! The vehicles of a YAML file (`VehicleParser`) against the real ChParserVehicleYAML of src/tests/rust/vehicle-yaml.sh:
 //! CreateVehicle, GetVehicle, GetTerrain, HasModelData and PrintOutputFileInfo in eight cases.
 use chrono_rs::math::{Quat, Vec3};
-use chrono_rs::mbs_yaml::car::{ParsedVehicle, VehicleParser};
+use chrono_rs::mbs_yaml::car::{CreatedVehicle, ParsedVehicle, VehicleParser};
 use chrono_rs::mbs_yaml::description::{SolverSettings, SolverType};
 use chrono_rs::mbs_yaml::utils::VisualizationType;
 use chrono_rs::mbs_yaml::vehicle::VehicleDescription;
@@ -55,6 +55,10 @@ fn data(case: usize) -> BTreeMap<String, String> {
         "polaris", "hmmwv", "marder", "m113", "axles", "polaris", "hmmwv", "hills",
     ];
     let model = scenes[format!("{}.yaml", names[case]).as_str()].clone();
+    model_files(model)
+}
+
+fn model_files(model: String) -> BTreeMap<String, String> {
     let mut files = BTreeMap::new();
     let mut open = vec![(String::new(), model)];
     while let Some((prefix, text)) = open.pop() {
@@ -200,12 +204,31 @@ fn replay(case: usize) {
     ];
     assert_eq!(counts.map(|n| n as f64), rows(5., case)[0][2..6]);
     let (heads, parts) = (rows(1., case), rows(2., case));
+    let worst = compare(c, &heads, &parts, STEPS[case], head[7], |n| driver(case, n));
+    let list = worst.map(|w| format!("{w:.1e}"));
+    println!(
+        "case {case}: {}, terrain {worst_terrain:.1e}",
+        list.join(", ")
+    );
+    for (i, (w, t)) in worst.iter().zip(&TOLERANCES[case]).enumerate() {
+        assert!(w <= t, "case {case} error {i}: {w:e} above {t:e}");
+    }
+}
+
+fn compare(
+    c: &mut CreatedVehicle,
+    heads: &[Vec<f64>],
+    parts: &[Vec<f64>],
+    steps: usize,
+    dt: f64,
+    driver: impl Fn(usize) -> DriverCommands,
+) -> [f64; 5] {
     let mut worst = [0f64; 5];
     let mut seen = [0; 2];
-    for n in 0..=STEPS[case] {
+    for n in 0..=steps {
         if n > 0 {
-            assert!(c.synchronize(&driver(case, n - 1)), "step {n}");
-            c.advance(head[7]).unwrap();
+            assert!(c.synchronize(&driver(n - 1)), "step {n}");
+            c.advance(dt).unwrap();
         }
         for r in heads.iter().filter(|r| r[2] == n as f64) {
             seen[0] += 1;
@@ -244,14 +267,7 @@ fn replay(case: usize) {
         }
     }
     assert_eq!(seen, [heads.len(), parts.len()]);
-    let list = worst.map(|w| format!("{w:.1e}"));
-    println!(
-        "case {case}: {}, terrain {worst_terrain:.1e}",
-        list.join(", ")
-    );
-    for (i, (w, t)) in worst.iter().zip(&TOLERANCES[case]).enumerate() {
-        assert!(w <= t, "case {case} error {i}: {w:e} above {t:e}");
-    }
+    worst
 }
 
 #[test]
@@ -533,26 +549,15 @@ fn invalid_height_maps_are_refused() {
     assert_eq!(height(&p), before);
 }
 
-/// The band tracks of data/vehicle: the port steps the shoes with bushings and has no system for the web of ANCF shells.
+/// The full 3×4 ANCF web exceeds the shared solver limits.
 #[test]
-fn a_band_track_of_ancf_shells_is_refused() {
+fn full_size_ancf_track_is_refused() {
     for (kind, ok) in [("Bushing", true), ("ANCF", false)] {
-        let mut files = data(3);
-        let mut p = parser(3, &files, true);
-        let name = &format!("vehicle/M113/vehicle/M113_Vehicle_Band{kind}.json");
-        let mut open = vec![(name.clone(), read(name).unwrap())];
-        while let Some((name, text)) = open.pop() {
-            for name in text
-                .split('"')
-                .skip(1)
-                .step_by(2)
-                .filter(|n| n.ends_with(".json"))
-            {
-                open.extend(read(&format!("vehicle/{name}")).map(|t| (name.to_owned(), t)));
-            }
-            files.insert(name, text);
-        }
-        p.description.model.vehicle_json.clone_from(name);
+        let mut p = parser(3, &data(3), true);
+        let model = sections(SCENES)["m113.yaml"].replace("SinglePin_BDS", &format!("Band{kind}"));
+        let files = model_files(model);
+        p.description.model.vehicle_json =
+            format!("vehicle/M113/vehicle/M113_Vehicle_Band{kind}.json");
         assert_eq!(p.create_vehicle(&view(&files)).is_ok(), ok, "{kind}");
         assert_eq!(p.vehicle().is_some(), ok);
     }
@@ -608,4 +613,87 @@ fn the_loader_refuses_open_comments_and_too_many_iterations() {
     }
     let reason = refused(&|s| s.enable_diagonal_preconditioner = false);
     assert_eq!(reason, "a vehicle needs the diagonal preconditioner");
+}
+
+// Same order as TOLERANCES. On the second step the nearly unloaded transmission
+// delivers about -0.0041 N m. Its output torque differs by 5.7e-9 N m.
+const BAND_BOUNDS: [f64; 5] = [1e-12, 1e-12, 1e-9, 5e-9, 1e-8];
+
+#[test]
+fn both_ancf_tracks_and_the_vehicle_share_one_step() {
+    for (length, width) in [(1, 1), (2, 1), (1, 2)] {
+        band_step(length, width);
+    }
+}
+
+fn band_step(length: usize, width: usize) {
+    let mut scenes = sections(SCENES);
+    let model = scenes["m113.yaml"].replace("SinglePin_BDS", "BandANCF");
+    let mut files = model_files(model.clone());
+    scenes.insert("m113.yaml", model);
+    // C++ requires SMC in debug builds. The collision-disabled Release NSC run
+    // matched the SMC rows byte for byte, so the replay keeps NSC.
+    scenes.insert("lu_nsc.yaml", scenes["lu_nsc.yaml"].replace("1e-3", "1e-5"));
+    let get = |name: &str| scenes.get(name).or_else(|| files.get(name)).cloned();
+    let d = VehicleDescription::load(&scenes["3.yaml"], &get, "", &|name| {
+        files.contains_key(name)
+    })
+    .unwrap();
+    let mut p = VehicleParser::new(d, true).unwrap();
+    let shoe = "M113/track_shoe/M113_TrackShoeBandANCF.json";
+    let full = files[shoe].clone();
+    let web = |length: usize, width: usize| {
+        full.replace(
+            "Number Elements Length\": 3",
+            &format!("Number Elements Length\": {length}"),
+        )
+        .replace(
+            "Number Elements Width\": 4",
+            &format!("Number Elements Width\": {width}"),
+        )
+    };
+    files.insert(shoe.into(), web(length, width));
+    assert_eq!(p.timestep(), 1e-5);
+    p.create_vehicle(&view(&files)).unwrap();
+    let c = p.created_mut().unwrap();
+    assert_eq!(c.world.mesh_count(), 2);
+    // Both end sections of each web have position and slope links.
+    let links = 4 * (width + 1);
+    assert_eq!(c.world.mesh_link_count(), 211 * links);
+    assert_eq!(c.world.bodies().len(), 238);
+    for (id, count) in [105, 106].into_iter().enumerate() {
+        let mesh = c.world.mesh(id).unwrap();
+        assert_eq!(mesh.element_count(), length * width * count);
+        assert_eq!(mesh.node_count(), (length + 1) * (width + 1) * count);
+    }
+    let case = (10 * length + width) as f64;
+    let rows = |kind| {
+        include_str!("vehicle-yaml-band.csv")
+            .lines()
+            .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
+            .filter(|r: &Vec<f64>| r[0] == kind && r[1] == case)
+            .collect::<Vec<_>>()
+    };
+    let (heads, parts) = (rows(1.), rows(2.));
+    assert_eq!([heads.len(), parts.len()], [3, 180]);
+    let worst = compare(c, &heads, &parts, 2, 1e-5, |_| DriverCommands::default());
+    println!("ANCF {length}x{width} {worst:?}");
+    for (error, bound) in worst.into_iter().zip(BAND_BOUNDS) {
+        assert!(error <= bound, "{length}x{width} {worst:?}");
+    }
+    // Each web is attached to both treads, with actual force transfer on both tracks.
+    for side in [0..105 * links, 105 * links..211 * links] {
+        assert!(side.step_by(2).any(|id| c
+            .world
+            .mesh_link_reaction(id)
+            .unwrap()
+            .iter()
+            .any(|&force| force != 0.)));
+    }
+    // Splitting both directions or using three elements on either axis is unsupported.
+    for unsupported in [web(2, 2), web(3, 1), web(1, 3), full] {
+        files.insert(shoe.into(), unsupported);
+        assert!(p.create_vehicle(&view(&files)).is_err());
+        assert_eq!(p.created().unwrap().world.time(), 2e-5);
+    }
 }

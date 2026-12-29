@@ -647,8 +647,18 @@ fn hmmwv_deformable_surfaces() {
         .lines()
         .map(|line| line.split(',').map(|n| n.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), 28);
-    for group in rows.as_chunks::<4>().0 {
+    // For each tire and surface the generator runs Full then Reduced.
+    assert_eq!(rows.len(), 3 * 3 * 2 * 4);
+    for (case, group) in rows.as_chunks::<4>().0.iter().enumerate() {
+        let key = [
+            (case % 2) as f64,
+            (case / 6) as f64,
+            (case / 2 % 3) as f64 - 1.,
+        ];
+        for row in group {
+            assert_eq!(row.len(), 14);
+            assert_eq!(row[..3], key);
+        }
         let first = &group[0];
         let name = if first[0] == 0. {
             "HMMWV_Full"
