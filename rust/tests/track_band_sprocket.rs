@@ -1,5 +1,5 @@
 //! Contacts of the band sprocket with a tread, replayed from the callback that ChSprocketBand
-//! registers (src/tests/rust/track-band-sprocket.sh): 600 poses of the M113 gear and tread.
+//! registers (src/tests/rust/track-band-sprocket.sh): 600 poses of the M113 gear and tread, plus a controlled 1 mm contact.
 //! Tolerance: closed-form arithmetic on coordinates up to 3 m, so 1e-12 m for points, distances and
 //! 1e-12 for normals, except that a normal is the difference of two points over their distance of 0.05 m
 //! or more, which stays inside that bound.
@@ -43,11 +43,21 @@ fn numbers(hit: &BandHit) -> [f64; 10] {
 
 #[test]
 fn contacts_match_the_real_callback() {
-    let rows: Vec<Vec<f64>> = include_str!("track-band-sprocket.csv")
+    let (gear, shoe) = parts();
+    let profiles = BandContacts::new(&gear, &shoe).unwrap();
+    check_table(include_str!("track-band-sprocket.csv"), &profiles, 601);
+    check_table(
+        include_str!("track-band-sprocket-legacy.csv"),
+        &compiled(),
+        600,
+    );
+}
+
+fn check_table(table: &str, profiles: &BandContacts, expected: usize) {
+    let rows: Vec<Vec<f64>> = table
         .lines()
         .map(|l| l.split(',').map(|s| s.parse().unwrap()).collect())
         .collect();
-    let profiles = compiled();
     let mut kinds = [0; 4];
     let mut worst = 0f64;
     let mut cases = 0;
@@ -68,14 +78,15 @@ fn contacts_match_the_real_callback() {
         cases += 1;
     }
     eprintln!("{kinds:?} worst {worst:e}");
-    assert_eq!(cases, 600);
+    assert_eq!(cases, expected);
+    assert_eq!(cases + kinds.iter().sum::<usize>(), rows.len());
     // Every part of the profile takes part.
     assert!(kinds.iter().all(|&n| n > 50), "{kinds:?}");
 }
 
 // The tip of the belt tooth joins its two arcs at half the web thickness plus the tooth height
 // (ChTrackShoeBand::ProfilePoints). A tread with its tip 1 mm inside the outer circle between two gear
-// teeth penetrates by 1 mm. The callback measures from half the tread thickness, 1.612 mm lower.
+// teeth penetrates by 1 mm. The historical callback measured from half the tread thickness, 1.612 mm lower.
 #[test]
 fn the_tooth_tip_starts_at_the_web() {
     let (gear, shoe) = parts();
@@ -101,7 +112,7 @@ fn the_tooth_tip_starts_at_the_web() {
     profiles.compiled_quirks = true;
     let error = (shoe.web_thickness - shoe.tread_thickness) / 2.;
     assert!((error - 1.612e-3).abs() < 1e-12);
-    // The compiled tip lies outside the circle: no contact.
+    // The archived tip lies outside the circle: no contact.
     assert_eq!(depth(&profiles), None);
 }
 

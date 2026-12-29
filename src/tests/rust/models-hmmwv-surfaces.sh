@@ -59,10 +59,11 @@ void run(int kind, int surface, bool reduced) {
 }
 int main(int, char** argv) {
     SetVehicleDataPath(std::string(argv[1]) + "/data/vehicle/");
-    run<hmmwv::HMMWV_Full>(1, -1, false);
     for (int kind = 0; kind < 3; ++kind) {
-        run<hmmwv::HMMWV_Full>(kind, 0, false);
-        run<hmmwv::HMMWV_Reduced>(kind, 1, true);
+        for (int surface : {-1, 0, 1}) {
+            run<hmmwv::HMMWV_Full>(kind, surface, false);
+            run<hmmwv::HMMWV_Reduced>(kind, surface, true);
+        }
     }
 }
 CPP
@@ -75,3 +76,4 @@ done
     -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$tmp/main.cpp" "${sources[@]}" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/run"
 OMP_NUM_THREADS=1 "$tmp/run" "$root" | grep -E '^[01],' > "$out/models-hmmwv-surfaces.csv"
+test "$(wc -l < "$out/models-hmmwv-surfaces.csv")" = 72

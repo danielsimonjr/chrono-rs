@@ -248,19 +248,34 @@ impl CsrMatrix {
                 .iter()
                 .map(move |&j| (i, j))
         });
-        let (mut position, _) = order::order_and_fill(n, entries, &self.deferred_rows())?;
-        let mut sequence: Vec<_> = (0..n).collect();
-        sequence.sort_unstable_by_key(|&i| {
-            if group[i] == n {
-                (n, false, i)
-            } else {
-                (group[i], i >= mesh.end, position[i])
+        let (degree, _) = order::order_and_fill(n, entries, &self.deferred_rows())?;
+        let factor = |keep_node_order: bool| {
+            let mut sequence: Vec<_> = (0..n).collect();
+            sequence.sort_unstable_by_key(|&i| {
+                if group[i] == n {
+                    (n, false, i)
+                } else {
+                    let original = keep_node_order && mesh.contains(&i);
+                    (
+                        group[i],
+                        i >= mesh.end,
+                        if original { i } else { degree[i] },
+                    )
+                }
+            });
+            let mut position = vec![0; n];
+            for (k, i) in sequence.into_iter().enumerate() {
+                position[i] = k;
             }
-        });
-        for (k, i) in sequence.into_iter().enumerate() {
-            position[i] = k;
+            self.factor_in_order((position, 0), max_entries)
+        };
+        // On a structured web the input node order follows adjacent sections.
+        // Keep that order if minimum degree creates too much fill at the
+        // interior nodes. The attachments and rigid system stay in place.
+        match factor(false) {
+            Err(LinearError::StorageLimit) => factor(true),
+            result => result,
         }
-        self.factor_in_order((position, 0), max_entries)
     }
 
     /// [Self::factor_lu_ordered] in the order `position` (the new place of each variable) with the expected
@@ -337,6 +352,58 @@ mod tests {
         }
         assert!(matches!(
             a.factor_lu_joined(2..6, cap - 1),
+            Err(LinearError::StorageLimit)
+        ));
+    }
+
+    #[test]
+    fn coupled_mesh_preserves_node_order_when_degree_order_exceeds_storage() {
+        // Two 3×2 grids with two coordinates per node join the same rigid pair.
+        // The end nodes are constrained in a rotated basis.
+        let mut entries: Vec<_> = (0..4).map(|i| (i, i, 1.)).collect();
+        for web in 0..2 {
+            for node in 0..6 {
+                let q = 4 + 12 * web + 2 * node;
+                for i in 0..2 {
+                    for j in 0..2 {
+                        let k = if i == j { 1e-5 } else { 5e-6 };
+                        entries.push((q + i, q + j, 5. * k));
+                        if node < 4 {
+                            entries.extend([(q + i, q + 4 + j, -k), (q + 4 + j, q + i, -k)]);
+                        }
+                        if node % 2 == 0 {
+                            entries.extend([(q + i, q + 2 + j, -k), (q + 2 + j, q + i, -k)]);
+                        }
+                    }
+                }
+            }
+            // Attach the first and last pair of nodes to opposite bodies.
+            for (end, first) in [4, 12].into_iter().enumerate() {
+                let body = 2 * ((web + end) % 2);
+                for coordinate in 0..4 {
+                    let row = 28 + 8 * web + 4 * end + coordinate;
+                    let q = first + 12 * web + coordinate;
+                    entries.extend([(q, row, 1.), (row, q, 1.)]);
+                    let rotation = [[0.8, 0.6], [-0.6, 0.8]];
+                    for (j, v) in rotation[coordinate % 2].into_iter().enumerate() {
+                        entries.extend([(body + j, row, v), (row, body + j, v)]);
+                    }
+                }
+            }
+        }
+        let mut rhs = [0.; 44];
+        for &(i, j, v) in &entries {
+            rhs[i] += v * (j + 1) as f64;
+        }
+        let a = CsrMatrix::from_triplets(44, entries).unwrap();
+        // The component ordering by degree needs 393 entries.
+        let lu = a.factor_lu_joined(4..28, 386).unwrap();
+        assert_eq!(lu.stored_entries(), 386);
+        for (j, v) in lu.solve(&rhs).unwrap().iter().enumerate() {
+            assert!((v - (j + 1) as f64).abs() < 1e-8);
+        }
+        assert!(matches!(
+            a.factor_lu_joined(4..28, 385),
             Err(LinearError::StorageLimit)
         ));
     }
