@@ -12,7 +12,11 @@ const [head, ...parts] = (await read("mbs-yaml-kinds-models.yaml")).split(/^# ca
 const cases = ["joint_lock", "motor_rotation_force_constant", "motor_rotation_force_sine", "motor_linear_force_sine",
     "motor_rotation_force_controller", "motor_linear_force_controller",
     "controller_force_true", "controller_force_false", "controller_torque_true", "controller_torque_false",
-    "joint_point_line", "joint_point_plane", "joint_cylindrical", "joint_prismatic", "joint_universal"];
+    "joint_point_line", "joint_point_plane", "joint_cylindrical", "joint_prismatic", "joint_universal",
+    "motor_rotation_force_polynomial", "motor_linear_force_polynomial",
+    "motor_rotation_force_data", "motor_linear_force_data",
+    "motor_rotation_force_repeat", "motor_linear_force_repeat",
+    "motor_rotation_force_ramp", "motor_linear_force_ramp"];
 const methods = ["EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED", "HHT", "HHT", "EULER_IMPLICIT"];
 const settings = (s, m, r) => `chrono-version: 11.0
 contact_method: NSC
@@ -29,7 +33,9 @@ solver:
   type: ${s ? "PSOR" : "SPARSE_LU"}
   max_iterations: ${[100, 100, 15, 5][s]}${s >= 2 ? "\n  warm_start: true" : ""}
 `;
-const section = name => parts.find(p => p.startsWith(`${name}\n`)).slice(name.length + 1);
+const section = name => name.endsWith("_ramp")
+    ? section(name.replace(/_ramp$/, "_repeat")).split("        repeat:")[0]
+    : parts.find(p => p.startsWith(`${name}\n`)).slice(name.length + 1);
 const modelText = name => head + (name.startsWith("controller_") ? section("joint_lock") : "") + section(name);
 function load(solver, name, compiledQuirks = true) {
     const model = modelText(name);
@@ -79,7 +85,7 @@ async function replay(rows, legacy) {
             const sim = await load(settings(s, m, r), name);
             if (legacy) sim.setLegacyPsorMassFactor(true);
             checkMethod(sim, m);
-            const reported = c >= 13 ? await createMbsYamlParser(source, { model: modelText(name), solver: settings(s, m, r),
+            const reported = (c === 13 || c === 14) ? await createMbsYamlParser(source, { model: modelText(name), solver: settings(s, m, r),
                 simulation: scene.slice(scene.indexOf("simulation:")) }, { compiledQuirks: true }) : null;
             reported?.populate();
             const drive = new Drive();
@@ -162,7 +168,7 @@ async function replay(rows, legacy) {
                 }
             }
         }
-    assert.deepEqual([index, failures], legacy ? [208, 16] : [2280, 84]);
+    assert.deepEqual([index, failures], legacy ? [208, 16] : [3480, 132]);
     assert.equal(rows.length, index);
     if (!legacy) assert.equal(output, wrenches.length);
 }
@@ -201,6 +207,20 @@ for (const [m, current, compiled] of [[0, 0.31, 0.28], [1, 0.31, 0.31], [2, 0.31
         assert.ok(Math.abs(force - expected) < 1e-10, [m, mode, force]);
     }
 
+// A finite initial force can have a non-finite slope on the next segment.
+{
+    const model = modelText("motor_linear_force_data")
+        .replace("[0.0055, 6]", "[0.0005, 6]")
+        .replace("[0.03, 0.02]", "[0.0015, 1e308]");
+    const sim = await parseMbsYaml(source, scene, { model, solver: settings(0, 1, 0) }, { compiledQuirks: false });
+    const state = sim.state(), constraints = sim.constraintState();
+    for (let attempt = 0; attempt < 2; ++attempt) {
+        assert.throws(() => sim.step(), /EULER_IMPLICIT/);
+        assert.deepEqual(sim.state(), state);
+        assert.deepEqual(sim.constraintState(), constraints);
+    }
+}
+
 // A substituted linearized step must fail each nonlinear method's position bound.
 const firstY = async solver => (await load(solver, cases[0])).step().bodies[1].position[1];
 const linear = await firstY(settings(0, 0, 0));
@@ -225,6 +245,6 @@ for (const m of [1, 3]) for (const [from, to] of [
     ["iterations: 16", "iterations: 100001"], ["PSOR", "APGD"], ["PSOR", "APGD\n  warm_start: true"],
 ]) await assert.rejects(load(settings(1, m, 0).replace(from, to), cases[0], false), new RegExp(methods[m]));
 await assert.rejects(load(settings(2, 3, 0), cases[0], false), /HHT/);
-for (const name of ["bushing_lock", "motor_rotation_speed_revolute", "motor_rotation_speed_controller", "motor_linear_position_controller", "motor_rotation_force_polynomial"])
+for (const name of ["bushing_lock", "motor_rotation_speed_revolute", "motor_rotation_speed_controller", "motor_linear_position_controller"])
     await assert.rejects(load(settings(0, 3, 0), name, false), /HHT/);
 console.log("MBS YAML integrators, pose, velocity, gap, multiplier errors", worst);

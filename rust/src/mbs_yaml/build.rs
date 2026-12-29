@@ -260,7 +260,9 @@ impl BuiltMotor {
         // holds the controller command for all corrections of the outer step.
         let law =
             if system.implicit_stepper().is_some() && self.function != FunctionSpec::Controller {
-                modulation(&self.function)?
+                // Start general laws at the current sample. The implicit
+                // view resamples these at each subsequent trial time.
+                modulation(&self.function).unwrap_or(Modulation::Constant(value))
             } else {
                 Modulation::Constant(value)
             };
@@ -569,20 +571,13 @@ impl Builder<'_> {
                 "requires rigid joints without bushings or finite elements",
             );
         }
-        if self.d.motors.iter().any(|(_, m)| {
-            m.actuation != MotorActuation::Force
-                || !matches!(
-                    m.function,
-                    FunctionSpec::Constant(_)
-                        | FunctionSpec::Sine { .. }
-                        | FunctionSpec::Controller
-                )
-        }) {
-            return refuse(
-                Part::Integrator,
-                kind.name(),
-                "only constant, sinusoidal or controller force or torque motors",
-            );
+        if self
+            .d
+            .motors
+            .iter()
+            .any(|(_, m)| m.actuation != MotorActuation::Force)
+        {
+            return refuse(Part::Integrator, kind.name(), "only force or torque motors");
         }
         Ok(())
     }
@@ -1833,8 +1828,20 @@ impl Model {
                     );
                 }
             }
+            // The compact modulation handles constants, ramps and sines directly.
+            // The remaining prescribed functions live only for this trial solve.
+            let mut motor_functions = Vec::new();
+            for motor in &self.motors {
+                if motor.function != FunctionSpec::Controller
+                    && modulation(&motor.function).is_none()
+                {
+                    let spec = motor.function.clone();
+                    let value = move |t| sample_function(&spec, t).map_or(f64::NAN, |s| s[0]);
+                    motor_functions.push((motor.load?, LoadFunction::new(value)));
+                }
+            }
             return system
-                .advance_yaml_implicit(dt, lock_masks, solver.warm_start, pending)
+                .advance_yaml_implicit(dt, lock_masks, solver.warm_start, pending, motor_functions)
                 .ok();
         }
         system

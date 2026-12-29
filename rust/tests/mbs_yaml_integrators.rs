@@ -20,7 +20,7 @@ const METHODS: [&str; 6] = [
     "HHT",
     "EULER_IMPLICIT",
 ];
-const CASES: [&str; 15] = [
+const CASES: [&str; 23] = [
     "joint_lock",
     "motor_rotation_force_constant",
     "motor_rotation_force_sine",
@@ -36,6 +36,14 @@ const CASES: [&str; 15] = [
     "joint_cylindrical",
     "joint_prismatic",
     "joint_universal",
+    "motor_rotation_force_polynomial",
+    "motor_linear_force_polynomial",
+    "motor_rotation_force_data",
+    "motor_linear_force_data",
+    "motor_rotation_force_repeat",
+    "motor_linear_force_repeat",
+    "motor_rotation_force_ramp",
+    "motor_linear_force_ramp",
 ];
 
 #[derive(Default)]
@@ -97,6 +105,12 @@ fn settings(s: usize, m: usize, r: usize) -> String {
 }
 
 fn section(case: &str) -> &'static str {
+    if let Some(prefix) = case.strip_suffix("_ramp") {
+        return section(&format!("{prefix}_repeat"))
+            .split_once("        repeat:")
+            .unwrap()
+            .0;
+    }
     let marker = format!("\n# case {case}\n");
     let tail = MODELS.split_once(&marker).unwrap().1;
     tail.split("# case ").next().unwrap()
@@ -161,6 +175,27 @@ fn check_integrator(model: &Model, m: usize) {
 const BOUNDS: [f64; 4] = [2e-12, 2e-9, 3e-13, 2e-6];
 
 #[test]
+fn nonfinite_trial_motor_sample_leaves_state_unchanged() {
+    // The first segment has a finite slope. The second overflows at the
+    // implicit trial time, after accepting the sample at t = 0.
+    let (head, _) = MODELS.split_once("\n# case ").unwrap();
+    let data = section("motor_linear_force_data")
+        .replace("[0.0055, 6]", "[0.0005, 6]")
+        .replace("[0.03, 0.02]", "[0.0015, 1e308]");
+    let model = format!("{head}\n{data}");
+    let solver = settings(0, 1, 0);
+    let files = BTreeMap::from([("model", model.as_str()), ("solver", solver.as_str())]);
+    let mut sim = Model::parse_with(SCENE, &files, false).unwrap();
+    let before = sim.system().state_gather().unwrap();
+    let reactions = sim.system().state_gather_reactions().unwrap();
+    for _ in 0..2 {
+        assert_eq!(sim.try_step().unwrap_err().part, Part::Integrator);
+        assert_eq!(sim.system().state_gather().unwrap(), before);
+        assert_eq!(sim.system().state_gather_reactions().unwrap(), reactions);
+    }
+}
+
+#[test]
 fn constrained_integrators_match_cpp() {
     replay(REFERENCE, false);
     replay(ARCHIVE, true);
@@ -171,7 +206,7 @@ fn replay(reference: &str, legacy: bool) {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), if legacy { 208 } else { 2280 });
+    assert_eq!(rows.len(), if legacy { 208 } else { 3480 });
     let mut wrenches = include_str!("mbs-yaml-joint-wrenches.csv").lines();
     let mut worst = [0f64; 4];
     let mut failures = 0;
@@ -295,7 +330,7 @@ fn replay(reference: &str, legacy: bool) {
                             check(2, *gap, 36 + i);
                             check(3, reaction, 42 + i);
                         }
-                        if c >= 13 {
+                        if matches!(c, 13 | 14) {
                             let expected: Vec<f64> = wrenches
                                 .next()
                                 .unwrap()
@@ -333,7 +368,7 @@ fn replay(reference: &str, legacy: bool) {
     }
     assert_eq!(
         (index, failures),
-        (rows.len(), if legacy { 16 } else { 84 })
+        (rows.len(), if legacy { 16 } else { 132 })
     );
     if !legacy {
         assert!(wrenches.next().is_none());
@@ -440,7 +475,6 @@ fn reject_invalid_settings_and_unsupported_models_by_method() {
         "motor_rotation_speed_revolute",
         "motor_rotation_speed_controller",
         "motor_linear_position_controller",
-        "motor_rotation_force_polynomial",
     ] {
         let err = build(&settings(0, 3, 0), case, false).unwrap_err();
         assert_eq!(err.part, Part::Integrator);

@@ -54,6 +54,11 @@ int main(int, char** argv) {
         else
             (name.empty() ? head : texts[name]) += line + "\n";
     }
+    // Also check the ramp without the repeat operator.
+    for (auto prefix : {std::string("motor_rotation_force_"), std::string("motor_linear_force_")}) {
+        const auto& repeated = texts.at(prefix + "repeat");
+        texts[prefix + "ramp"] = repeated.substr(0, repeated.find("        repeat:"));
+    }
     const std::vector<std::string> solvers = {"SPARSE_LU", "PSOR", "PSOR", "PSOR"};
     const std::vector<std::string> methods = {"EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT",
                                                "EULER_IMPLICIT_PROJECTED", "HHT", "HHT", "EULER_IMPLICIT"};
@@ -62,8 +67,12 @@ int main(int, char** argv) {
                                             "controller_force_true", "controller_force_false",
                                             "controller_torque_true", "controller_torque_false",
                                             "joint_point_line", "joint_point_plane", "joint_cylindrical",
-                                            "joint_prismatic", "joint_universal"};
-    const std::vector<int> rows = {6, 5, 5, 5, 5, 5, 6, 6, 6, 6, 2, 1, 4, 5, 4};
+                                            "joint_prismatic", "joint_universal",
+                                            "motor_rotation_force_polynomial", "motor_linear_force_polynomial",
+                                            "motor_rotation_force_data", "motor_linear_force_data",
+                                            "motor_rotation_force_repeat", "motor_linear_force_repeat",
+                                            "motor_rotation_force_ramp", "motor_linear_force_ramp"};
+    const std::vector<int> rows = {6, 5, 5, 5, 5, 5, 6, 6, 6, 6, 2, 1, 4, 5, 4, 5, 5, 5, 5, 5, 5, 5, 5};
     for (size_t s = 0; s < solvers.size(); ++s)
     for (size_t m = 0; m < methods.size(); ++m)
     for (size_t c = 0; c < cases.size(); ++c)
@@ -127,7 +136,7 @@ int main(int, char** argv) {
                     << w.x() << ',' << w.y() << ',' << w.z();
             }
             auto link = sys->GetLinks().at(0);
-            if (c >= 13) {
+            if (c == 13 || c == 14) {
                 wrenches << s << ',' << m << ',' << c << ',' << r << ',' << step;
                 std::stringstream text;
                 text << std::setprecision(17);
@@ -179,5 +188,5 @@ int main(int, char** argv) {
 CPP
 mbs_yaml_build
 ./reference "$out/mbs-yaml-integrators.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-joint-wrenches.csv"
-awk -F, 'NF != 48 || /nan|inf/ { exit 1 }' "$out/mbs-yaml-integrators.csv"
+awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 3480) exit 1 }' "$out/mbs-yaml-integrators.csv"
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 288) exit 1 }' "$out/mbs-yaml-joint-wrenches.csv"

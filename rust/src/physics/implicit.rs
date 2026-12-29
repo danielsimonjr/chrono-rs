@@ -5,7 +5,7 @@
 use super::{applied::Applied, ConstraintRow, Error, System};
 use crate::{
     joints::{AnchorReaction, Joint, Rotation, Solver},
-    loads::LinkLoad,
+    loads::{LinkLoad, LoadFunction, Modulation},
     math::Vec3,
     solver::Constraint,
 };
@@ -227,6 +227,8 @@ pub(super) struct RigidWorld<'a> {
     // ChLoadBodyForce and ChLoadBodyTorque retain the previous update's
     // generalized force until the first state scatter of a compiled YAML step.
     pending_loads: Vec<(usize, Vec3)>,
+    // Nonlinear prescribed motor loads, evaluated on every trial-state scatter.
+    motor_functions: Vec<(usize, LoadFunction)>,
 }
 
 impl RigidWorld<'_> {
@@ -241,6 +243,7 @@ impl RigidWorld<'_> {
             system,
             solves: 0,
             pending_loads: Vec::new(),
+            motor_functions: Vec::new(),
         })
     }
 
@@ -276,6 +279,24 @@ impl Integrable for RigidWorld<'_> {
     fn state_scatter(&mut self, x: &[f64], v: &[f64], time: f64, _full: bool) {
         for (id, vector) in self.pending_loads.drain(..) {
             self.system.loads[id].vector = vector;
+        }
+        for (id, function) in &self.motor_functions {
+            let Some(value) = function.value(time) else {
+                self.record(Err::<(), _>(Error::ConstraintFailure));
+                return;
+            };
+            match self.system.link_loads.get_mut(*id) {
+                Some(
+                    LinkLoad::MotorTorque { modulation, .. }
+                    | LinkLoad::MotorForce { modulation, .. },
+                ) => {
+                    *modulation = Modulation::Constant(value);
+                }
+                _ => {
+                    self.record(Err::<(), _>(Error::InvalidBody));
+                    return;
+                }
+            }
         }
         let result = self.system.state_scatter(x, v, time);
         self.record(result);
@@ -495,7 +516,7 @@ impl System {
     /// more than [MAX_STEP_SOLVES] correction solves fails with [Error::InvalidStep]. A failed step leaves the state,
     /// the stepper and the queued loads unchanged.
     pub(super) fn advance_implicit(&mut self, dt: f64) -> Result<(), Error> {
-        self.advance_implicit_in(dt, Scope::Rods, Vec::new())
+        self.advance_implicit_in(dt, Scope::Rods, Vec::new(), Vec::new())
     }
 
     /// The YAML parser checks the supported bilateral links and non-stiff motors before publishing the model.
@@ -505,6 +526,7 @@ impl System {
         lock_masks: Vec<bool>,
         warm_start: bool,
         pending_loads: Vec<(usize, Vec3)>,
+        motor_functions: Vec<(usize, LoadFunction)>,
     ) -> Result<(), Error> {
         if pending_loads.iter().any(|(id, _)| *id >= self.loads.len()) {
             return Err(Error::InvalidBody);
@@ -516,6 +538,7 @@ impl System {
                 warm_start,
             },
             pending_loads,
+            motor_functions,
         )?;
         // ChTimestepperEulerImplicitProjected scatters the reactions before
         // stabilizing positions. Its last state_scatter swaps the old pose
@@ -575,6 +598,7 @@ impl System {
         dt: f64,
         scope: Scope,
         pending_loads: Vec<(usize, Vec3)>,
+        motor_functions: Vec<(usize, LoadFunction)>,
     ) -> Result<(), Error> {
         let mut stepper = self.implicit.ok_or(Error::InvalidEnvironment)?;
         let end = self.time + dt;
@@ -607,6 +631,7 @@ impl System {
         let applied = Applied::start(&previous, self.gravity, self.nsc.is_none());
         let mut world = RigidWorld::new(self, scope)?;
         world.pending_loads = pending_loads;
+        world.motor_functions = motor_functions;
         // The settings were checked when they were set: the stepper accepts them.
         let mut timestepper =
             Timestepper::new(stepper.kind, world).map_err(|_| Error::InvalidStep)?;
