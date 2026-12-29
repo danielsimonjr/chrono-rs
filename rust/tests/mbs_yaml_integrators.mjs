@@ -28,7 +28,8 @@ const cases = ["joint_lock", "motor_rotation_force_constant", "motor_rotation_fo
     "motor_linear_position_polynomial", "motor_rotation_position_polynomial",
     "motor_linear_position_data", "motor_rotation_position_data",
     "motor_linear_position_repeat", "motor_rotation_position_repeat",
-    "motor_linear_position_prismatic", "motor_rotation_position_revolute"];
+    "motor_linear_position_prismatic", "motor_rotation_position_revolute",
+    "motor_linear_position_controller", "motor_rotation_position_controller"];
 const methods = ["EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED", "HHT", "HHT", "EULER_IMPLICIT"];
 const settings = (s, m, r) => `chrono-version: 11.0
 contact_method: NSC
@@ -94,6 +95,26 @@ async function replay(rows, legacy) {
     for (const s of legacy ? [0, 1] : [0, 1, 2, 3]) for (const [m, method] of methods.entries())
         for (const [c, name] of (legacy ? cases.slice(0, 2) : cases).entries()) for (const r of [0, 1]) {
             if ((s === 2 && m !== 1 && m !== 2) || (s === 3 && m !== 1)) continue;
+            // #582. Check the explicit refusal in both modes. The C++
+            // generator still captures the complete adaptive trajectory.
+            if (s === 0 && m === 4 && name === "motor_rotation_position_controller") {
+                const solver = settings(s, m, r);
+                for (const compiled of [false, true])
+                    await assert.rejects(load(solver, name, compiled), /HHT.*SPARSE_LU.*angular position controller/);
+                for (const key of ["use_stepsize_control", "use_modified_newton"])
+                    await load(solver.replace(`${key}: true`, `${key}: false`), name);
+                for (let step = 1; step <= (4 << r); ++step) {
+                    const row = rows[index++];
+                    assert.equal(row.length, 48);
+                    assert.ok(row.every(Number.isFinite));
+                    assert.deepEqual(row.slice(0, 5), [s, m, c, r, step]);
+                    assert.equal(row[5], step * (r ? 5e-4 : 1e-3));
+                    assert.ok(row[6] >= row[7] && row[7] > 0);
+                    assert.equal(row[6], row[8]);
+                    assert.equal(row[35], 6);
+                }
+                continue;
+            }
             const sim = await load(settings(s, m, r), name);
             if (legacy) sim.setLegacyPsorMassFactor(true);
             checkMethod(sim, m);
@@ -122,7 +143,8 @@ async function replay(rows, legacy) {
                 if (row[4] < 0) {
                     assert.ok(s === 3 || m === 5 || (legacy && s === 1 && (m === 3 || m === 4)) ||
                         (c === 23 && [1, 3, 4].includes(m)) || (c === 24 && [3, 4].includes(m)) ||
-                        (c === 25 && m === 4));
+                        (c === 25 && m === 4) || (c === 49 && [1, 3, 4].includes(m)) ||
+                        (c === 50 && r === 1 && [1, 3].includes(m)));
                     assert.equal(row[4], m === 4 ? -1 : -2);
                     const state = sim.state(), constraints = sim.constraintState();
                     assert.throws(() => sim.step(), new RegExp(method));
@@ -131,9 +153,12 @@ async function replay(rows, legacy) {
                     assert.deepEqual(sim.constraintState(), constraints);
                     if (attached) {
                         const before = attached.state();
-                        assert.throws(() => attached.step(), RangeError);
-                        assert.deepEqual(attached.state(), before);
-                        assert.deepEqual([drive.calls, drive.elapsed], [0, 0]);
+                        const history = [drive.start, drive.elapsed, drive.calls];
+                        for (let attempt = 0; attempt < 2; ++attempt) {
+                            assert.throws(() => attached.step(), RangeError);
+                            assert.deepEqual(attached.state(), before);
+                            assert.deepEqual([drive.start, drive.elapsed, drive.calls], history);
+                        }
                     }
                     ++failures;
                     break;
@@ -183,7 +208,7 @@ async function replay(rows, legacy) {
                 }
             }
         }
-    assert.deepEqual([index, failures], legacy ? [208, 16] : [7260, 312]);
+    assert.deepEqual([index, failures], legacy ? [208, 16] : [7477, 343]);
     assert.equal(rows.length, index);
     if (!legacy) assert.equal(output, wrenches.length);
 }
@@ -250,7 +275,7 @@ const psor = settings(1, 2, 0);
 assert.ok(Math.abs(await firstY(psor) - await firstY(psor.replace("iterations: 100", "iterations: 1"))) > 1e-9);
 for (const [c, name] of cases.entries()) {
     // Only compare when both solvers accept the C++ step.
-    const accepted = { 23: [2], 24: [1, 2], 25: [1, 2, 3] };
+    const accepted = { 23: [2], 24: [1, 2], 25: [1, 2, 3], 50: [1, 2, 3] };
     for (const m of accepted[c] ?? (c >= 10 ? [1, 2, 3, 4] : [3])) {
         const solve = async s => (await load(settings(s, m, 0), name, false)).step().bodies.flatMap(b => [...b.velocity, ...b.angularVelocity]);
         const direct = await solve(0);
@@ -263,6 +288,5 @@ for (const m of [1, 3]) for (const [from, to] of [
     ["iterations: 16", "iterations: 100001"], ["PSOR", "APGD"], ["PSOR", "APGD\n  warm_start: true"],
 ]) await assert.rejects(load(settings(1, m, 0).replace(from, to), cases[0], false), new RegExp(methods[m]));
 await assert.rejects(load(settings(2, 3, 0), cases[0], false), /HHT/);
-for (const name of ["bushing_lock", "motor_linear_position_controller", "motor_rotation_position_controller"])
-    await assert.rejects(load(settings(0, 3, 0), name, false), /HHT/);
+await assert.rejects(load(settings(0, 3, 0), "bushing_lock", false), /HHT/);
 console.log("MBS YAML integrators, pose, velocity, gap, multiplier errors", worst);

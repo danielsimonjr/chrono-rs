@@ -328,7 +328,9 @@ impl BuiltMotor {
                         .filter(|_| self.function == FunctionSpec::Controller)
                         .unwrap_or(value);
                 }
-                if self.linear {
+                if self.linear && self.function == FunctionSpec::Controller {
+                    joint?.set_z_position(position_setpoint(value, rate))
+                } else if self.linear {
                     let command =
                         self.sine_command()
                             .filter(|_| implicit)
@@ -628,12 +630,25 @@ impl Builder<'_> {
             );
         }
         for (_, motor) in &self.d.motors {
-            let supported = match motor.actuation {
-                MotorActuation::Force | MotorActuation::Speed => true,
-                MotorActuation::Position => motor.function != FunctionSpec::Controller,
-                MotorActuation::None => false,
-            };
-            if !supported {
+            // #582: the adaptive, modified Newton trajectory can amplify
+            // roundoff in a controller's angular reversal beyond the C++
+            // velocity and multiplier limits. Refuse this combination at
+            // construction, before attaching or advancing a controller.
+            if !motor.linear
+                && motor.actuation == MotorActuation::Position
+                && motor.function == FunctionSpec::Controller
+                && kind == Type::Hht
+                && self.d.sim.integrator.use_modified_newton
+                && self.d.sim.integrator.use_stepsize_control
+                && self.d.sim.solver.kind == SolverType::SparseLu
+            {
+                return refuse(
+                    Part::Integrator,
+                    kind.name(),
+                    "SPARSE_LU with modified Newton and step control does not support an angular position controller",
+                );
+            }
+            if motor.actuation == MotorActuation::None {
                 return refuse(
                     Part::Integrator,
                     kind.name(),
@@ -1957,11 +1972,11 @@ impl Model {
             if matches!(
                 motor.kind,
                 MotorKind::LinearPosition | MotorKind::RotationAngle
-            ) && !matches!(
-                motor.function,
-                FunctionSpec::Constant(_) | FunctionSpec::Controller
-            ) {
-                motor.drive(system, self.compiled_quirks)?;
+            ) && !matches!(motor.function, FunctionSpec::Constant(_))
+            {
+                // The velocity solve may have used the preceding position.
+                // Publish the current setpoint, as on an implicit scatter.
+                motor.drive(system, false)?;
             }
         }
         Some(Vec::new())

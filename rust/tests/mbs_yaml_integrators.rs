@@ -20,7 +20,7 @@ const METHODS: [&str; 6] = [
     "HHT",
     "EULER_IMPLICIT",
 ];
-const CASES: [&str; 49] = [
+const CASES: [&str; 51] = [
     "joint_lock",
     "motor_rotation_force_constant",
     "motor_rotation_force_sine",
@@ -70,6 +70,8 @@ const CASES: [&str; 49] = [
     "motor_rotation_position_repeat",
     "motor_linear_position_prismatic",
     "motor_rotation_position_revolute",
+    "motor_linear_position_controller",
+    "motor_rotation_position_controller",
 ];
 
 #[derive(Default)]
@@ -240,7 +242,7 @@ fn replay(reference: &str, legacy: bool) {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), if legacy { 208 } else { 7260 });
+    assert_eq!(rows.len(), if legacy { 208 } else { 7477 });
     let mut wrenches = include_str!("mbs-yaml-joint-wrenches.csv").lines();
     let mut worst = [0f64; 4];
     let mut failures = 0;
@@ -255,6 +257,38 @@ fn replay(reference: &str, legacy: bool) {
                 .enumerate()
             {
                 for r in 0..2 {
+                    // #582. Retain the complete C++ history for this
+                    // unsupported drive, including the adaptive solve counts.
+                    if (s, m, *case) == (0, 4, "motor_rotation_position_controller") {
+                        let solver = settings(s, m, r);
+                        for compiled in [false, true] {
+                            let err = build(&solver, case, compiled).unwrap_err();
+                            assert_eq!(err.part, Part::Integrator);
+                            assert_eq!(err.name, "HHT");
+                            assert!(err.reason.contains("SPARSE_LU"));
+                            assert!(err.reason.contains("angular position controller"));
+                        }
+                        for setting in ["use_stepsize_control", "use_modified_newton"] {
+                            let supported = solver
+                                .replace(&format!("{setting}: true"), &format!("{setting}: false"));
+                            build(&supported, case, true).unwrap();
+                        }
+                        for step in 1..=(4 << r) {
+                            let row = &rows[index];
+                            index += 1;
+                            assert_eq!(row.len(), 48);
+                            assert!(row.iter().all(|x| x.is_finite()));
+                            assert_eq!(
+                                &row[..5],
+                                [s as f64, m as f64, c as f64, r as f64, step as f64]
+                            );
+                            assert_eq!(row[5], step as f64 * [1e-3, 5e-4][r]);
+                            assert!(row[6] >= row[7] && row[7] > 0.);
+                            assert_eq!(row[6], row[8]);
+                            assert_eq!(row[35], 6.);
+                        }
+                        continue;
+                    }
                     let mut model = build(&settings(s, m, r), case, true).unwrap();
                     if legacy {
                         model.set_legacy_psor_mass_factor(true);
@@ -280,9 +314,21 @@ fn replay(reference: &str, legacy: bool) {
                                 s == 3
                                     || m == 5
                                     || legacy && s == 1 && matches!(m, 3 | 4)
-                                    || matches!((c, m), (23, 1 | 3 | 4) | (24, 3 | 4) | (25, 4))
+                                    || matches!(
+                                        (c, m),
+                                        (23, 1 | 3 | 4) | (24, 3 | 4) | (25, 4) | (49, 1 | 3 | 4)
+                                    )
+                                    || c == 50 && r == 1 && matches!(m, 1 | 3)
                             );
                             assert_eq!(row[4], if m == 4 { -1. } else { -2. });
+                            let command =
+                                |model: &Model| model.motor("m").and_then(|m| model.command(m, 0.));
+                            let prior = command(&model);
+                            let callback = || {
+                                let d = drive.borrow();
+                                (d.start, d.elapsed, d.calls)
+                            };
+                            let previous = callback();
                             let before = model.system().state_gather().unwrap();
                             let reactions = model.system().state_gather_reactions().unwrap();
                             let gaps = model.constraint_state().unwrap().0;
@@ -296,16 +342,8 @@ fn replay(reference: &str, legacy: bool) {
                             assert_eq!(before, model.system().state_gather().unwrap());
                             assert_eq!(reactions, model.system().state_gather_reactions().unwrap());
                             assert_eq!(gaps, model.constraint_state().unwrap().0);
-                            if controller {
-                                let d = drive.borrow();
-                                assert_eq!((d.calls, d.elapsed), (0, 0.));
-                                if !body_controller {
-                                    assert_eq!(
-                                        model.command(model.motor("m").unwrap(), 0.),
-                                        Some(0.)
-                                    );
-                                }
-                            }
+                            assert_eq!(callback(), previous);
+                            assert_eq!(command(&model), prior);
                             failures += 1;
                             break;
                         }
@@ -414,7 +452,7 @@ fn replay(reference: &str, legacy: bool) {
     }
     assert_eq!(
         (index, failures),
-        (rows.len(), if legacy { 16 } else { 312 })
+        (rows.len(), if legacy { 16 } else { 343 })
     );
     if !legacy {
         assert!(wrenches.next().is_none());
@@ -483,7 +521,7 @@ fn substitution_and_settings_are_observable() {
         let methods: &[usize] = match c {
             23 => &[2],
             24 => &[1, 2],
-            25 => &[1, 2, 3],
+            25 | 50 => &[1, 2, 3],
             10.. => &[1, 2, 3, 4],
             _ => &[3],
         };
@@ -523,13 +561,7 @@ fn reject_invalid_settings_and_unsupported_models_by_method() {
         build(&settings(2, 3, 0), CASES[0], false).unwrap_err().part,
         Part::Integrator
     );
-    for case in [
-        "bushing_lock",
-        "motor_linear_position_controller",
-        "motor_rotation_position_controller",
-    ] {
-        let err = build(&settings(0, 3, 0), case, false).unwrap_err();
-        assert_eq!(err.part, Part::Integrator);
-        assert_eq!(err.name, "HHT");
-    }
+    let err = build(&settings(0, 3, 0), "bushing_lock", false).unwrap_err();
+    assert_eq!(err.part, Part::Integrator);
+    assert_eq!(err.name, "HHT");
 }
