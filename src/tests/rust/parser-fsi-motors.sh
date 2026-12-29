@@ -139,7 +139,21 @@ awk -F, 'NF != 8 || /nan|inf/ {exit 1} END {if (NR != 40) exit 1}' "$out/parser-
 
 OMP_NUM_THREADS=1 ./actual mesh > "$out/parser-fsi-mesh.csv"
 awk -F, 'NF != 4 || /nan|inf/ {exit 1} END {if (NR != 725) exit 1}' "$out/parser-fsi-mesh.csv"
-sed 's/check_embedded: false/check_embedded: true/' cable.yaml > cable_checked.yaml
-OMP_NUM_THREADS=1 ./actual cable > "$out/parser-fsi-cable.csv"
-OMP_NUM_THREADS=1 ./actual checked >> "$out/parser-fsi-cable.csv"
-awk -F, 'NF != 14 || /nan|inf/ {exit 1} END {if (NR != 36) exit 1}' "$out/parser-fsi-cable.csv"
+# Cable rows are grouped by pattern (STAR then FULL), center removal, then embedded check.
+cp cable.yaml cable.template
+for pattern in STAR FULL; do
+    for remove in false true; do
+        sed "s/: STAR/: $pattern/;s/remove_center: false/remove_center: $remove/" cable.template > cable.yaml
+        sed 's/check_embedded: false/check_embedded: true/' cable.yaml > cable_checked.yaml
+        OMP_NUM_THREADS=1 ./actual cable
+        OMP_NUM_THREADS=1 ./actual checked > checked.csv
+        cat checked.csv
+        if [[ $pattern == FULL && $remove == false ]]; then
+            # Independently exercise the compiled parser's defaults without writing duplicate rows.
+            sed '/bce_pattern_1D:/d; /remove_center:/d; /check_embedded:/d' cable.template > cable_checked.yaml
+            OMP_NUM_THREADS=1 ./actual checked > defaults.csv
+            cmp checked.csv defaults.csv
+        fi
+    done
+done > "$out/parser-fsi-cable.csv"
+awk -F, 'NF != 14 || /nan|inf/ {exit 1} END {if (NR != 144) exit 1}' "$out/parser-fsi-cable.csv"

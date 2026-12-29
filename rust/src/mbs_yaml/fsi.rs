@@ -435,7 +435,7 @@ impl FsiDescription {
     /// `m_sysCFD->SetGravitationalAcceleration`), each body of the multibody model whose name
     /// is an FSI body (`FindBodiesByName`) with its spheres, boxes, cylinders, closed OBJ meshes and
     /// the embedded check, and the coupling of [`crate::sph::problem::Problem::build_fsi`] with
-    /// the fluid step of the SPH file. A single ANCF cable supports STAR with its center,
+    /// the fluid step of the SPH file. A single ANCF cable supports FULL or STAR with optional center removal,
     /// optional embedded checks and no node directions. Refused: a TDPF fluid, other FSI meshes,
     /// and hull shapes of an FSI body. The untransformed mesh origin must lie inside the solid. Set external commands on the returned [`SphFsi`].
     /// Prescribed motors follow their functions at the beginning of every multibody substep.
@@ -453,19 +453,8 @@ impl FsiDescription {
         };
         let cable = match self.meshes.as_slice() {
             [] => None,
-            [mesh]
-                if mesh.bce_pattern_1d == "STAR"
-                    && !mesh.remove_center
-                    && self.node_directions == NodeDirections::None =>
-            {
-                Some(mesh)
-            }
-            _ => {
-                return fluid_refusal(
-                    f,
-                    "FSI meshes require one STAR cable with center and NONE node directions",
-                );
-            }
+            [mesh] if self.node_directions == NodeDirections::None => Some(mesh),
+            _ => return fluid_refusal(f, "FSI meshes require one cable and NONE node directions"),
         };
         if !(self.step.is_finite() && self.step > 0.) {
             return fluid_refusal(f, "the co-simulation step must be positive");
@@ -592,6 +581,7 @@ impl FsiDescription {
             }
         }
         let binding = if let Some(mesh) = cable {
+            use crate::bce::CablePattern;
             use crate::fsi::{FsiMesh1D, FsiSystem};
             use crate::sph::problem::FeaSurface;
 
@@ -603,24 +593,34 @@ impl FsiDescription {
             else {
                 return fluid_refusal(&mesh.name, "FSI meshes require a matching ANCF cable");
             };
+            let pattern = match mesh.bce_pattern_1d.as_str() {
+                "FULL" => CablePattern::Full,
+                "STAR" => CablePattern::Star,
+                _ => return fluid_refusal(name, "unknown 1-D BCE pattern"),
+            };
+            // ProcessFeaMesh1D includes the central markers for pruning, even if
+            // the live FSI surface omits them.
             if mesh.check_embedded {
                 problem.checked_cable = Some(Box::new(FeaSurface::from_segments(
                     &FsiMesh1D::segments(&surface),
-                    crate::bce::CablePattern::Star,
+                    pattern,
                     false,
                 )));
             }
-            Some((name, *id, surface))
+            Some((mesh, *id, surface, pattern))
         } else {
             None
         };
         let mut s = problem
             .build_fsi(&mut system, &rigid, &props, config, d.time_step)
             .map_err(problem_error)?;
-        if let Some((name, id, surface)) = binding {
+        if let Some((mesh, id, surface, pattern)) = binding {
+            s.fsi
+                .fluid_mut()
+                .set_bce_pattern_1d(pattern, mesh.remove_center);
             if s.fsi.bind_cable(&mut system, id, &surface).is_none() {
                 return fluid_refusal(
-                    name,
+                    &mesh.name,
                     "FSI meshes require an ANCF cable within the SPH marker limits",
                 );
             }

@@ -1714,29 +1714,49 @@ fn rigid_mesh_markers_and_pruning() {
 #[test]
 fn cable_exchange() {
     let mut rows = include_str!("parser-fsi-cable.csv").lines();
-    for checked in [false, true] {
-        let yaml = scene("cable.yaml").unwrap().replace(
-            "check_embedded: false",
-            &format!("check_embedded: {checked}"),
-        );
-        let mut parser = FsiParser::load(&yaml, &scene, "scenes", &|_| true, DOCUMENTED).unwrap();
-        replay_cable(&mut parser, checked, &mut rows);
+    let base = scene("cable.yaml").unwrap();
+    assert!(FsiParser::load(
+        &base.replace("STAR", "UNKNOWN"),
+        &scene,
+        "scenes",
+        &|_| true,
+        DOCUMENTED,
+    )
+    .is_err());
+    let load = |yaml: &str| FsiParser::load(yaml, &scene, "scenes", &|_| true, DOCUMENTED).unwrap();
+    for pattern in ["STAR", "FULL"] {
+        for remove in [false, true] {
+            for checked in [false, true] {
+                if pattern == "FULL" && !remove && checked {
+                    // The C++ generator checks these defaults against the explicit settings.
+                    let defaults = base
+                        .lines()
+                        .filter(|line| {
+                            !["bce_pattern_1D:", "remove_center:", "check_embedded:"]
+                                .iter()
+                                .any(|key| line.contains(key))
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    replay_cable(&mut load(&defaults), checked, &mut rows.clone());
+                }
+                let yaml = base
+                    .replace("STAR", pattern)
+                    .replace("remove_center: false", &format!("remove_center: {remove}"))
+                    .replace(
+                        "check_embedded: false",
+                        &format!("check_embedded: {checked}"),
+                    );
+                replay_cable(&mut load(&yaml), checked, &mut rows);
+            }
+        }
     }
     assert!(rows.next().is_none());
     for (from, to) in [
-        ("remove_center: false", "remove_center: true"),
         ("node_directions: NONE", "node_directions: AVERAGE"),
-        ("STAR", "FULL"),
         ("name: cable", "name: missing"),
     ] {
-        let mut parser = FsiParser::load(
-            &scene("cable.yaml").unwrap().replace(from, to),
-            &scene,
-            "scenes",
-            &|_| true,
-            DOCUMENTED,
-        )
-        .unwrap();
+        let mut parser = load(&base.replace(from, to));
         let error = parser.create_fsi_system(&|_| None).unwrap_err();
         assert!(error.reason.contains("FSI meshes"), "{error}");
     }

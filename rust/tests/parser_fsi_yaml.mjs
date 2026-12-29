@@ -659,9 +659,9 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
 // Host ChParserFsiYAML cable, same absolute SI limits as cable_exchange.
 {
     const rows = (await text("parser-fsi-cable.csv")).trim().split("\n").map(line => line.split(",").map(Number));
-    assert.equal(rows.length, 36);
-    for (const checked of [false, true]) {
-        const yaml = scenes["cable.yaml"].replace("check_embedded: false", `check_embedded: ${checked}`);
+    assert.equal(rows.length, 144);
+    let start = 0;
+    async function replay(yaml, checked) {
         const parser = await createFsiYamlParser(source, yaml, scenes, "scenes");
         const system = parser.createFsiSystem();
         for (let step = 0; step <= 5; ++step) {
@@ -671,7 +671,7 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
             const nodes = system.nodes();
             assert.equal(nodes.length, 3);
             nodes.forEach(({ position, velocity, force }, j) => {
-                const row = rows[18 * Number(checked) + 3 * step + j];
+                const row = rows[start + 3 * step + j];
                 assert.deepEqual(row.slice(0, 5), [Number(checked), step, j, count, fluid]);
                 [position, velocity, force].forEach((v, k) => v.forEach((got, i) => {
                     const expected = row[5 + 3 * k + i];
@@ -683,13 +683,29 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
         assert.throws(() => system.step(1e9));
         assert.deepEqual(system.nodes(), before);
     }
+    const base = scenes["cable.yaml"];
+    await assert.rejects(createFsiYamlParser(source, base.replace("STAR", "UNKNOWN"), scenes, "scenes"));
+    for (const pattern of ["STAR", "FULL"]) {
+        for (const remove of [false, true]) {
+            for (const checked of [false, true]) {
+                if (pattern === "FULL" && !remove && checked) {
+                    const defaults = base.split("\n").filter(line => !/bce_pattern_1D:|remove_center:|check_embedded:/.test(line));
+                    await replay(defaults.join("\n"), checked);
+                }
+                const yaml = base.replace("STAR", pattern)
+                    .replace("remove_center: false", `remove_center: ${remove}`)
+                    .replace("check_embedded: false", `check_embedded: ${checked}`);
+                await replay(yaml, checked);
+                start += 18;
+            }
+        }
+    }
+    assert.equal(start, rows.length);
     for (const [from, to] of [
-        ["remove_center: false", "remove_center: true"],
         ["node_directions: NONE", "node_directions: AVERAGE"],
-        ["STAR", "FULL"],
         ["name: cable", "name: missing"],
     ]) {
-        const yaml = scenes["cable.yaml"].replace(from, to);
+        const yaml = base.replace(from, to);
         const broken = await createFsiYamlParser(source, yaml, scenes, "scenes");
         assert.throws(() => broken.createFsiSystem(), /FSI meshes/);
     }

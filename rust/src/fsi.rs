@@ -416,8 +416,6 @@ impl FsiSystem {
             return None;
         }
         let slots = system.mesh_mut(id)?.add_accumulators().ok()?.into();
-        self.fluid
-            .set_bce_pattern_1d(crate::bce::CablePattern::Star, false);
         self.add_fea_mesh_1d(system, surface).ok()??;
         self.yaml_cable = Some(Cable { mesh: id, slots });
         Some(())
