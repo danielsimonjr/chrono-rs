@@ -25,8 +25,7 @@ jobs:
           persist-credentials: false
       - name: Configure Chrono headers
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libeigen3-dev
+          bash "$GITHUB_WORKSPACE/.github/scripts/install-apt.sh" libeigen3-dev
           cmake -S . -B "$RUNNER_TEMP/cpp" -DBUILD_DEMOS=OFF -DBUILD_TESTING=OFF \
             -DCH_ENABLE_MODULE_VEHICLE=ON -DCH_USE_SIMD=OFF -DEIGEN3_INCLUDE_DIR=/usr/include/eigen3
       - name: Check routes with and without assertions

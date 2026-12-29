@@ -37,8 +37,7 @@ jobs:
         run: python3 -m unittest test_lifecycle
       - name: Record the runner, loader and selected software driver
         run: |
-          sudo apt-get update
-          sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+          bash "$GITHUB_WORKSPACE/.github/scripts/install-apt.sh" mesa-vulkan-drivers libvulkan1
           mkdir -p results "$RUNNER_TEMP/runtime"
           chmod 700 "$RUNNER_TEMP/runtime"
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)

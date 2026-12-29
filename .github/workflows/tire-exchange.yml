@@ -31,8 +31,7 @@ jobs:
           sh rust/package.sh --runtime
       - name: Configure the C++ reference from the same revision
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libeigen3-dev libgtest-dev ninja-build
+          bash "$GITHUB_WORKSPACE/.github/scripts/install-apt.sh" libeigen3-dev libgtest-dev ninja-build
           git worktree add --detach "$RUNNER_TEMP/reference" HEAD
           cmake -S "$RUNNER_TEMP/reference" -B "$RUNNER_TEMP/cpp" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O0 -DNDEBUG" \
