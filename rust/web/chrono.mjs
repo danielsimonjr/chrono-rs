@@ -44680,6 +44680,8 @@ export async function parseMbsYaml(source, scene, catalog, options = {}) {
             check(data.length === 1 + 2 * n);
             return { gaps: Array.from(data.subarray(1, 1 + n)), reactions: Array.from(data.subarray(1 + n)) };
         },
+        // ChSystem::GetNumContacts after the latest accepted step.
+        contactCount: () => wasm.mbs_yaml_contact_count(),
         state: () => snapshot(wasm.mbs_yaml_state()),
         step() {
             const size = wasm.mbs_yaml_step();

@@ -722,19 +722,34 @@ impl Builder<'_> {
                 "collision geometry requires linearized Euler",
             );
         }
-        if self.d.sim.contact_method != "SMC" {
-            return refuse(
-                Part::Contact,
-                name,
-                "collision shapes need the SMC contact method",
-            );
-        }
         use crate::collision::ModelDefaults;
         use crate::physics::contact_material::ContactMethod;
         use crate::utils::body_geometry::BodyGeometry;
         if !g.coll_meshes.is_empty() || !g.coll_hulls.is_empty() {
             return refuse(Part::Contact, name, "mesh and hull files are unavailable");
         }
+        let method = match self.d.sim.contact_method {
+            "SMC" => ContactMethod::Smc,
+            "NSC" => {
+                if !g.coll_cylinders.is_empty() {
+                    return refuse(
+                        Part::Contact,
+                        name,
+                        "NSC contact supports spheres and boxes only",
+                    );
+                }
+                let solver = self.d.sim.solver.kind;
+                if !matches!(solver, SolverType::Psor | SolverType::BarzilaiBorwein) {
+                    return refuse(
+                        Part::Solver,
+                        solver.name(),
+                        "NSC contact requires PSOR or BARZILAI_BORWEIN",
+                    );
+                }
+                ContactMethod::Nsc
+            }
+            _ => return refuse(Part::Contact, name, "unknown contact method"),
+        };
         // Body::set_collision_model takes shape frames in REF coordinates. Only
         // collision primitives are needed here, even when visual assets exist.
         let geometry = BodyGeometry {
@@ -744,7 +759,6 @@ impl Builder<'_> {
             coll_cylinders: g.coll_cylinders.clone(),
             ..BodyGeometry::default()
         };
-        let method = ContactMethod::Smc;
         let mut model = ModelDefaults::for_system(method).model();
         if geometry
             .create_collision_shapes(&mut model, Frame::IDENTITY, 0, method)

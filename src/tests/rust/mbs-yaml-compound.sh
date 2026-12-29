@@ -52,6 +52,33 @@ for i in 1 2 3 4 5; do
     } > "$i/model.yaml"
     cases+=("$PWD/$i/scene.yaml")
 done
+# Cases 5-9 (PSOR) and 10-14 (BB) use NSC. Exercise each child,
+# both contacts, then slide on the centered box with steel or rubber.
+for solver in PSOR Barzilai_Borwein; do
+    for i in 1 2 3 4 5; do
+        d="${solver}-$i"
+        mkdir "$d"
+        cp "$tests/mbs-yaml-compound.yaml" "$d/scene.yaml"
+        sed "s/SMC/NSC/;s/Barzilai_Borwein/$solver/" "$root/data/yaml/mbs/solver_nonstiff.yaml" > "$d/solver.yaml"
+        {
+            awk -v selected="$i" '
+                /- type: cylinder/ { exit }
+                selected >= 4 && /mass: 2/ { print "      initial_linear_velocity: [2, 0, 0]" }
+                selected == 5 && !changed && /material: steel/ {
+                    sub(/material: steel/, "material: rubber"); changed = 1
+                }
+                { print }
+            ' "$tests/mbs-build-compound-model.yaml"
+            awk -v selected="$i" '
+                /^# probe$/ { ++n; next }
+                !n { sub(/friction: 0.5/, "friction: 0.9"); print }
+                n == 1 && selected != 2 || n == 2 && (selected == 2 || selected == 3)
+            ' "$tests/mbs-yaml-compound-probes.yaml"
+        } > "$d/model.yaml"
+        cases+=("$PWD/$d/scene.yaml")
+    done
+done
 ./reference "$out/mbs-yaml-compound.csv" "${cases[@]}"
-awk -F, 'NF != 17 || /nan|inf/ || ($2 == 1 && $3 != ($1 >= 3 ? 3 : 1)) { exit 1 }
-         END { if (NR != 505) exit 1 }' "$out/mbs-yaml-compound.csv"
+awk -F, 'NF != 17 || /nan|inf/ { exit 1 }
+         $2 == 1 && $3 != ($1 < 5 ? ($1 >= 3 ? 3 : 1) : ($1 % 5 == 2 ? 2 : 1)) { exit 1 }
+         END { if (NR != 1515) exit 1 }' "$out/mbs-yaml-compound.csv"

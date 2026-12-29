@@ -259,6 +259,15 @@ pub extern "C" fn mbs_yaml_constraint_state() -> usize {
         .unwrap_or_default()
 }
 
+/// Contacts in the latest accepted step of the YAML system.
+#[no_mangle]
+pub extern "C" fn mbs_yaml_contact_count() -> usize {
+    MODEL.with_borrow(|slot| {
+        slot.as_ref()
+            .map_or(0, |model| model.system().contact_reports().len())
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn mbs_yaml_state() -> usize {
     snapshot(false).unwrap_or_default()
