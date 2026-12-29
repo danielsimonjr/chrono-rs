@@ -46318,6 +46318,34 @@ export async function createVehicleModels(source) {
             return JSON.parse(pathString(wasm, n));
         },
         tir(file) { return get(2, file); },
+        // HMMWV::Initialize through the creation of four deformable tires on the initial spindle frames.
+        // The result is an initial mesh snapshot. No coupled vehicle advance is provided for these tires.
+        initializeDeformableTires(name, { tireContactSurface, ...options } = {}) {
+            let type = -1, size = 0.01, family = 13;
+            if (tireContactSurface !== undefined) {
+                check(tireContactSurface && typeof tireContactSurface === "object");
+                type = ["nodeCloud", "triangleMesh"].indexOf(tireContactSurface.type);
+                size = tireContactSurface.size ?? size;
+                family = tireContactSurface.family ?? family;
+                check(type >= 0 && Number.isFinite(size) && size >= 0 && Number.isInteger(family) && family >= 0 && family <= 15);
+            }
+            writeText(wasm, wrapperText(name, options));
+            const n = wasm.vehicle_model_deformable(type, size, family);
+            check(n > 0);
+            const data = geometryResult(wasm, n);
+            let at = 0;
+            const take = k => Array.from(data.subarray(at, at += k));
+            const tires = Array.from({ length: 4 }, () => {
+                const [surface, radius, requested, pressure, nodes, elements, rim, faces] = take(8);
+                return {
+                    contact: { type: ["nodeCloud", "triangleMesh"][surface], size: radius, family: requested },
+                    pressure, elements, nodes: Array.from({ length: nodes }, () => ({ position: take(3), velocity: take(3) })),
+                    rim: take(rim), faces: Array.from({ length: faces }, () => take(3)),
+                };
+            });
+            check(at === n);
+            return tires;
+        },
         // The classes that the wrapper `name` of addVehicleModel builds with its options, without an installation:
         // vehicle, engine and transmission (null without the type), tire, maxTireSpeed (m/s, mrole::GetMaxTireSpeed;
         // null for the other wrappers) and the options in force, those of the wrapper's constructor where none is

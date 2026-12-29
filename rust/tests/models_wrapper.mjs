@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { measurements, paired } from "./support/pitman.mjs";
 import { readFile } from "node:fs/promises";
-import { createShaftCoupledSystem } from "../web/chrono.mjs";
+import { createShaftCoupledSystem, createVehicleModels } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -233,3 +233,31 @@ async function replayColumns(legacy, file) {
 }
 await replayColumns(false, "models-wrapper-column.csv");
 await replayColumns(true, "models-wrapper-column-legacy.csv");
+
+// HMMWV::SetTireContactSurfaceType, initial FEA meshes only.
+{
+    const models = await createVehicleModels(module);
+    const rows = (await readFile(new URL("models-hmmwv-surfaces.csv", import.meta.url), "utf8"))
+        .trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(rows.length, 28);
+    for (let start = 0; start < rows.length; start += 4) {
+        const [reduced, code, surface] = rows[start];
+        const name = reduced ? "HMMWV_Reduced" : "HMMWV_Full";
+        const options = { tire: ["ancf", "ancfLumped", "reissner"][code], contactMethod: "smc" };
+        if (surface >= 0) options.tireContactSurface = { type: surface ? "triangleMesh" : "nodeCloud", size: 0.006, family: 7 };
+        const tires = models.initializeDeformableTires(name, options);
+        assert.equal(tires.length, 4);
+        for (const [i, tire] of tires.entries()) {
+            const row = rows[start + i];
+            assert.deepEqual([i, Number(tire.contact.type === "triangleMesh"), tire.contact.size, tire.contact.family,
+                tire.nodes.length, tire.elements, tire.rim.length, tire.faces.length || tire.nodes.length], row.slice(3, 11));
+            assert.ok(tire.nodes[0].position.every((v, j) => Math.abs(v - row[11 + j]) < 1e-12));
+            assert.ok(tire.pressure > 0 && tire.rim.every(index => index < tire.nodes.length));
+        }
+    }
+    for (const invalid of [{ type: "invalid" }, { type: "nodeCloud", family: 16 }, { type: "triangleMesh", size: -1 }])
+        assert.throws(() => models.initializeDeformableTires("HMMWV_Full",
+            { tire: "ancf", contactMethod: "smc", tireContactSurface: invalid }), RangeError);
+    assert.throws(() => models.initializeDeformableTires("HMMWV_Full", { tire: "ancf" }), RangeError);
+    assert.throws(() => models.initializeDeformableTires("FEDA", { tire: "ancf", contactMethod: "smc" }), RangeError);
+}

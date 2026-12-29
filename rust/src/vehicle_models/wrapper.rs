@@ -54,6 +54,8 @@ use std::collections::BTreeMap;
 pub use super::{car_wrappers::ArtcarOptions, trucks::TireOperation, BrakeType};
 
 mod contact;
+mod deformable;
+pub use deformable::MountedTire;
 mod visual;
 pub use visual::{VehiclePart, VehicleShape, VehicleShapes, VehicleVisualization};
 
@@ -235,6 +237,9 @@ const HMMWV_TIRES: &[(TireKind, &str)] = &[
     (TireKind::TMsimple, "HMMWV_TMsimpleTire"),
     (TireKind::Pac89, "HMMWV_Pac89Tire"),
     (TireKind::Pac02, "HMMWV_Pac02Tire"),
+    (TireKind::Ancf, "HMMWV_ANCFTire"),
+    (TireKind::Ancf4Lumped, "HMMWV_ANCF4LumpedTire"),
+    (TireKind::Reissner, "HMMWV_ReissnerTire"),
 ];
 
 /// The HMMWV wrapper classes (`hmmwv::HMMWV_Full`, `hmmwv::HMMWV_Reduced`).
@@ -419,6 +424,7 @@ pub enum ModelError {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VehicleModel {
     classes: &'static ModelClasses,
+    tire_surface: crate::tire_fea::links::ContactSettings,
     options: ModelOptions,
     /// The initial wheel speeds of the third and the fourth axle.
     further_omegas: [f64; 4],
@@ -444,6 +450,7 @@ impl VehicleModel {
         Some(Self {
             classes,
             options: classes.defaults,
+            tire_surface: Default::default(),
             further_omegas: [0.; 4],
             omegas_set: 0,
             compiled_quirks: false,
@@ -830,6 +837,20 @@ impl VehicleModel {
         files: &dyn Fn(&str) -> Option<String>,
         geometry: Option<&crate::utils::body_geometry::BodyGeometry>,
     ) -> Result<WheeledVehicle, ModelError> {
+        self.initialize_components((world, train, links), files, geometry, false)
+    }
+
+    // HMMWV FEA tires attach to the spindles after the bare wheels are installed.
+    fn initialize_components(
+        &self,
+        (world, train, links): (&mut System, &mut Train, &mut Couplings),
+        files: &dyn Fn(&str) -> Option<String>,
+        geometry: Option<&crate::utils::body_geometry::BodyGeometry>,
+        bare_wheels: bool,
+    ) -> Result<WheeledVehicle, ModelError> {
+        if !bare_wheels && self.deformable_spec().is_some() {
+            return Err(ModelError::NoTireClass);
+        }
         let o = &self.options;
         let parts = self.parts()?;
         if geometry.is_none() {
@@ -860,12 +881,6 @@ impl VehicleModel {
             }
             _ => None,
         };
-        // The front axle and the others: a wrapper may put another class on the rear axle.
-        let tires = [parts.tire, super::car_wrappers::rear_tire(parts.tire)];
-        let tires = [
-            self.fitted_tire(tires[0], files)?,
-            self.fitted_tire(tires[1], files)?,
-        ];
         let manifest = self.manifest(parts.vehicle).ok_or(ModelError::Invalid)?;
         let (mut w, mut t, mut l) = (world.clone(), train.clone(), links.clone());
         let systems = (&mut w, &mut t, &mut l);
@@ -886,19 +901,27 @@ impl VehicleModel {
             car.initialize_simple_powertrain(p)
                 .ok_or(ModelError::Invalid)?;
         }
-        let twins = car.car.outer_wheels[0].iter().flatten().copied();
-        let front: Vec<usize> = car.wheels().take(2).chain(twins).collect();
         let mut wheels: Vec<usize> = car.wheels().chain(car.outer_wheels()).collect();
-        let others: Vec<usize> = wheels
-            .iter()
-            .copied()
-            .filter(|id| !front.contains(id))
-            .collect();
-        if car.outer_wheels().next().is_some() && template(&tires[1])? == "RigidTire" {
-            return Err(ModelError::Unsupported("two rigid tires on one spindle"));
-        }
-        for (wheels, tire) in [&front, &others].into_iter().zip(&tires) {
-            super::cars::fit_tires(&mut w, wheels, tire, files).ok_or(ModelError::Invalid)?;
+        if !bare_wheels {
+            // A wrapper may put another class on the rear axle.
+            let tires = [parts.tire, super::car_wrappers::rear_tire(parts.tire)];
+            let tires = [
+                self.fitted_tire(tires[0], files)?,
+                self.fitted_tire(tires[1], files)?,
+            ];
+            let twins = car.car.outer_wheels[0].iter().flatten().copied();
+            let front: Vec<usize> = car.wheels().take(2).chain(twins).collect();
+            let others: Vec<usize> = wheels
+                .iter()
+                .copied()
+                .filter(|id| !front.contains(id))
+                .collect();
+            if car.outer_wheels().next().is_some() && template(&tires[1])? == "RigidTire" {
+                return Err(ModelError::Unsupported("two rigid tires on one spindle"));
+            }
+            for (wheels, tire) in [&front, &others].into_iter().zip(&tires) {
+                super::cars::fit_tires(&mut w, wheels, tire, files).ok_or(ModelError::Invalid)?;
+            }
         }
         if let Some((class, tire)) = super::trucks::trailer(self.name()) {
             let spec = super::truck_vehicle::spec(class, TrailerSpec::from_json);
@@ -924,7 +947,7 @@ impl VehicleModel {
             } else {
                 o.tire_collision
             };
-        for wheel in wheels {
+        for wheel in wheels.into_iter().filter(|_| !bare_wheels) {
             let step = match o.tire_step_size {
                 h if h > 0. => Some(h),
                 _ => self.compiled_quirks.then_some(CHRONO_TIRE_STEP),
@@ -1326,8 +1349,17 @@ mod tests {
             let names = model.vehicles.iter().map(|v| v.1);
             let names = names.chain(model.engines.iter().map(|e| e.1));
             let names = names.chain(model.transmissions.iter().map(|t| t.1));
-            for name in names.chain(model.tires.iter().map(|t| t.1)) {
+            for name in names {
                 assert!(super::super::json(name).is_some(), "{name}");
+            }
+            for &(kind, name) in model.tires {
+                let mut wrapper = VehicleModel::new(model.name).unwrap();
+                wrapper.set_tire_type(kind);
+                // HMMWV FEA classes provide a typed description instead of JSON.
+                assert!(
+                    super::super::json(name).is_some() || wrapper.deformable_spec().is_some(),
+                    "{name}"
+                );
             }
         }
     }

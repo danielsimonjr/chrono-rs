@@ -1416,3 +1416,70 @@ fn tracked_numbers(v: &crate::vehicle_models::tracked_model::TrackedVehicle) -> 
     }
     Some(out)
 }
+
+/// Initialize the HMMWV's four FEA tires. INPUT is the wrapper and its files.
+/// DATA per tire: surface, size, requested family, pressure, node/element/rim/face
+/// counts, each node's position and velocity, rim node indices, triangle indices.
+#[no_mangle]
+pub extern "C" fn vehicle_model_deformable(surface: i32, size: f64, family: i32) -> usize {
+    use crate::tire_fea::links::{ContactSettings, ContactSurface, ContactSurfaceType};
+    let tires = INPUT.with_borrow(|bytes| {
+        let (mut model, files) = read_model_files(std::str::from_utf8(bytes).ok()?)?;
+        if surface != -1 {
+            let settings = ContactSettings {
+                surface: match surface {
+                    0 => ContactSurfaceType::NodeCloud,
+                    1 => ContactSurfaceType::TriangleMesh,
+                    _ => return None,
+                },
+                size,
+                family: family.try_into().ok()?,
+            };
+            model
+                .set_tire_contact_surface_type(settings)
+                .then_some(())?;
+        }
+        model
+            .initialize_deformable_tires(&|file| files.get(file).map(|t| (*t).to_owned()))
+            .ok()
+    });
+    let Some(tires) = tires else { return 0 };
+    let faces = |i: usize| match &tires[i].assembly.contact {
+        Some(ContactSurface::Faces(triangles, _)) => triangles.as_slice(),
+        _ => &[],
+    };
+    let count = tires
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            8 + 6 * t.assembly.mesh.nodes.len() + t.assembly.rim.len() + 3 * faces(i).len()
+        })
+        .sum();
+    contact_output(count, |out| {
+        for (i, tire) in tires.iter().enumerate() {
+            let a = &tire.assembly;
+            let triangles = faces(i);
+            let (surface, radius) = match a.contact.as_ref()? {
+                ContactSurface::Nodes(r) => (0., *r),
+                ContactSurface::Faces(_, r) => (1., *r),
+            };
+            out.extend([
+                surface,
+                radius,
+                tire.contact.family as f64,
+                a.pressure?,
+                a.mesh.nodes.len() as f64,
+                a.mesh.elements.len() as f64,
+                a.rim.len() as f64,
+                triangles.len() as f64,
+            ]);
+            for node in &a.mesh.nodes {
+                let (p, v) = (node.position, node.velocity);
+                out.extend([p.x, p.y, p.z, v.x, v.y, v.z]);
+            }
+            out.extend(a.rim.iter().map(|c| c.node as f64));
+            out.extend(triangles.iter().flatten().map(|&n| n as f64));
+        }
+        Some(())
+    })
+}

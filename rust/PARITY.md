@@ -19,7 +19,7 @@ measure inventory status and cannot be converted to a completion percentage.
 
 <!-- progress:start -->
 **Declaration coverage is 99.96%** (28,116 of 28,127 applicable entries).
-Rust covers **99.98%** of its applicable items and JavaScript covers **99.98%**.
+Rust covers **99.99%** of its applicable items and JavaScript covers **99.99%**.
 The audit has 11 open and 5,611 inapplicable entries.
 [Rust references](audits/README.md#rust-references) include 2 module-only and 0 mixed entries. Each declaration counts once.
 <!-- progress:end -->
@@ -259,8 +259,8 @@ without an open entry.
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
 | Entries | 11 | 5611 | 28116 | 99.96% |
-| Rust items | 5 | 5616 | 28117 | 99.98% |
-| JavaScript items | 5 | 5647 | 28086 | 99.98% |
+| Rust items | 4 | 5616 | 28118 | 99.99% |
+| JavaScript items | 4 | 5647 | 28087 | 99.99% |
 | Tests | 11 | 5643 | 28084 | 99.96% |
 
 The 1607 audits have 33738 entries.
@@ -817,6 +817,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [models-truck-wrappers-run](tests/models-truck-wrappers-run.csv) | 39 × 21 | `mrole::mrole_Reduced` with TMeasy tires for 0.4 s with throttle, steering and braking, then for 0.16 s from 20 m/s with aerodynamic drag, the front and the central differential locked, and for 0.16 s with a fixed chassis, restarted from every row of [models-truck-wrappers-states](tests/models-truck-wrappers-states.csv) and compared 20 steps later with 4096 solver sweeps on both sides: position 1.2e-13 m, rotation 1.6e-14, speed 3.1e-12 m/s, spindle omegas 5.5e-10 rad/s, output torque 1.9e-7 N·m. The compiled `Initialize` of this wrapper puts tires on the axles 2 and 3 (mrole.cpp:158, 202, 228 and 254) of a vehicle with two (mrole_VehicleReduced.cpp:75) and crashes: the generator with the argument `crash` ends with signal 11. So the generator takes its steps with tires on the two real axles, and removes the contact boxes that `mrole_Chassis` adds for `CollisionType::NONE`. The compiled rack and drag are one step late: the test feeds the steering of the step before, the generator updates the drag load after `Synchronize` | [Rust](tests/models_truck_wrappers.rs) · [Wasm](tests/models_truck_wrappers.mjs) | [Generator](../src/tests/rust/models-truck-wrappers.sh) |
 | [models-truck-wrappers-states](tests/models-truck-wrappers-states.csv) | 42 × 29/30/190/203 | The bodies, shafts, tire bristles and forces, brake torques and shift clock of the runs above, from which the replay restarts | [Rust](tests/models_truck_wrappers.rs) · [Wasm](tests/models_truck_wrappers.mjs) | [Generator](../src/tests/rust/models-truck-wrappers.sh) |
 | [hmmwv-motion](tests/hmmwv-motion.csv) | 80 × 11 | Full and Reduced HMMWV with custom mixed-material chassis spheres, NSC and SMC. Ten 0.1 ms steps per impact and separated control. Compare contact count, chassis reference pose and speed. [Generator](../src/tests/rust/hmmwv-motion.sh) · [Rust](tests/hmmwv_motion.rs) · [Wasm](tests/hmmwv_motion.mjs) |
+| [models-hmmwv-surfaces](tests/models-hmmwv-surfaces.csv) | 28 × 14 | HMMWV_Full and HMMWV_Reduced with ANCF, ANCF lumped and Reissner tires. All four mounted meshes, requested family, contact primitive counts and first node positions (1e-12 m). Initialization only. | [Rust](tests/models_wrapper.rs) · [Wasm](tests/models_wrapper.mjs) | [Generator](../src/tests/rust/models-hmmwv-surfaces.sh) |
 | [models-wrapper-column](tests/models-wrapper-column.csv) | 12 × 11 | Fixed HMMWV_Full with the spring and rigid Pitman columns, six steps of 1 ms each, 2000 solver iterations, C++ motor command within 1e-14 rad and four shaft angles and speeds within 5e-8 rad and 5e-5 rad/s | [Rust](tests/models_wrapper.rs) · [Wasm](tests/models_wrapper.mjs) | [Generator](../src/tests/rust/models-wrapper.sh) |
 | [models-wrapper-column-legacy](tests/models-wrapper-column-legacy.csv) | 12 × 11 | Archived pre-#648 world-axis coupling for models-wrapper-column with the original comparison limits | [Rust](tests/models_wrapper.rs) · [Wasm](tests/models_wrapper.mjs) | [Generator](../src/tests/rust/models-wrapper.sh) |
 | [models-wrapper](tests/models-wrapper.csv) | 304 × 19 | `hmmwv::HMMWV_Full` (variant 0) and `hmmwv::HMMWV_Reduced` (variant 2) with TMeasy tires built by the shared wrapper `vehicle_models::wrapper::VehicleModel` from the model class descriptions, settled, under throttle from 0.2 s and steering from 0.4 s for 1.5 s; variants 1 and 3 are the compiled wrappers with 2000 solver iterations. HMMWV_Full with the compiled Pitman row and update timing reaches peak position errors of 3.83e-5 m in Linux Rust and 9.86e-6 m in WebAssembly. Peak rear-left spindle error rises to 0.488 rad/s in Rust and 0.292 rad/s in WebAssembly. [Paired measurements and controls](tests/wheeled-jacobian.md) document the 150-iteration smoke limits. HMMWV_Reduced: until 0.4 s position 2.2e-7 m, rotation 1.1e-6; after 1.5 s y 7.5e-4 m, z 1.2e-5 m, rotation 1.6e-4, spindle omegas 0.013 rad/s. Gear on every row, mass to 1e-12 relative; the same in Wasm | [Rust](tests/models_wrapper.rs) · [Wasm](tests/models_wrapper.mjs) | [Generator](../src/tests/rust/models-wrapper.sh) |
