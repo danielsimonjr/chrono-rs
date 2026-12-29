@@ -20,6 +20,8 @@ on:
       - 'rust/tests/vehicle_cosim_granular_rig.rs'
       - 'rust/tests/parser_mbs_yaml.rs'
       - 'rust/tests/blender_maps.rs'
+      - 'rust/src/physics/external_dynamics/models.rs'
+      - 'rust/tests/external_dynamics.rs'
       - 'rust/tests/output_hdf5.rs'
       - 'rust/src/chrono_io/output*.rs'
   workflow_dispatch:

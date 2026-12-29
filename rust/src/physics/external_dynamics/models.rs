@@ -56,8 +56,10 @@ impl OdeModel for VanDerPolOde {
     }
     fn rhs(&mut self, t: f64, y: &[f64], rhs: &mut [f64]) -> Option<()> {
         rhs[0] = y[1];
-        rhs[1] =
-            self.mu * (1. - y[0] * y[0]) * y[1] - y[0] + self.amplitude * (self.omega * t).sin();
+        // The finite-difference Jacobian amplifies a one-ulp change in
+        // the drive. Use the same forcing for all three oscillator modes.
+        let forcing = self.amplitude * crate::math::turn_sin_cos(self.omega * t).0;
+        rhs[1] = self.mu * (1. - y[0] * y[0]) * y[1] - y[0] + forcing;
         Some(())
     }
     fn jacobian(&mut self, _t: f64, y: &[f64], _rhs: &[f64], j: &mut [f64]) -> Option<bool> {

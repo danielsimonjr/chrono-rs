@@ -1,6 +1,6 @@
 // Wasm replay of external-dynamics.csv (src/tests/rust/external-dynamics.sh): ExternalOde and ExternalDae in the
 // world next to a free body, five steppers, and the hooks of both classes. Tolerances as in external_dynamics.rs:
-// 1e-11 relative to max(1, |value|), and the bounds WASM_FD for the models with finite differences (1: Jacobian; 5:
+// 1e-11 relative to max(1, |value|), and the bounds WASM_FD for the pendulum (5: finite-difference
 // Jacobian and Ct): the sine of the Wasm libm differs from the one of glibc in the last bit, and the forward
 // differences amplify it (twice for model 5 with the explicit steppers, whose bias differences Ct over dt/100). The
 // native test measures the spread of one ulp of the time function for each bound.
@@ -13,8 +13,8 @@ const module = await WebAssembly.compile(await readFile(
 const csv = await readFile(new URL("external-dynamics.csv", import.meta.url), "utf8");
 const lines = csv.trim().split("\n").map(l => l.split(","));
 const TOL = 1e-11;
-// WASM_FD of external_dynamics.rs: (model, stepper) -> bound, each above the spread of one ulp of the time function.
-const WASM_FD = new Map([["1,0", 3e-8], ["5,0", 3e-6], ["5,1", 1e-4], ["5,2", 1e-4], ["5,3", 1e-4], ["5,4", 1e-4]]);
+// Model 5 of SPREAD_BOUNDS in external_dynamics.rs: (model, stepper) -> bound, each above the spread of one ulp of the time function.
+const WASM_FD = new Map([["5,0", 3e-6], ["5,1", 1e-4], ["5,2", 1e-4], ["5,3", 1e-4], ["5,4", 1e-4]]);
 const TYPES = ["EULER_IMPLICIT_LINEARIZED", "EULER_EXPLICIT_II", "RUNGE_KUTTA", "HEUN", "LEAPFROG"];
 
 const vdp = (mu, stiff, analytic) => ({ type: "vanDerPol", mu, forcing: [0.8, 1.3],
@@ -77,7 +77,7 @@ for (const f of lines.filter(f => f[0] === "0")) {
     count++;
 }
 assert.equal(count, 8 * 5 * 81);
-console.log(`external dynamics (Wasm): ${count} rows, largest relative error ${worst}, models 1 and 5 ${worstFd}`);
+console.log(`external dynamics (Wasm): ${count} rows, largest relative error ${worst}, model 5 ${worstFd}`);
 
 // Information rows: counts, flags and initial states through the item state and its terms.
 for (const f of lines.filter(f => f[0] === "1")) {
