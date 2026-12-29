@@ -627,12 +627,14 @@ fn selected_markers_preserve_absolute_state_and_component_order() {
             }
             for (record, r) in values
                 .bytes
-                .chunks_exact(80)
+                .as_chunks::<80>()
+                .0
+                .iter()
                 .zip(rows.iter().filter(|r| r[0] == frame as f64))
             {
                 assert_eq!(&record[..4], &(r[1] as i32).to_le_bytes());
                 assert_eq!(&record[4..8], &[0; 4]);
-                for (field, value) in record[8..].chunks_exact(8).zip(&r[2..]) {
+                for (field, value) in record[8..].as_chunks::<8>().0.iter().zip(&r[2..]) {
                     assert_eq!(field, &value.to_le_bytes());
                 }
             }
