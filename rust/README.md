@@ -6385,6 +6385,14 @@ The compiled reports have these defects, which the port does not repeat:
 - Assembly: body count, total mass, each body's center, rotation and inertia tensor, and each joint's type, anchor and axis. The Pitman and rotary hinge is a rotation motor in Chrono; the linear actuator of the rack is the drive of the Rust rack.
 - 160 steps of 1 ms: the steering input ramps to 0.5, holds, ramps to full lock and returns, while 0, 400, −250 and 600 N act at a body point of the steering link. The tables hold the position, rotation, velocity and angular velocity of the link and of the Pitman arm at steps 1, 10 and 40 of each phase.
 
+The rack actuator appears in the joint list of `System::output_components` and `writeOutput`, as in
+`ChSystem::WriteOutput`. Consumers that previously read the linear motor list should use this joint for forces
+and the signed distance error, or `steering_state` for displacement and speed. The chassis marker keeps the
+mounting Y axis. The moving marker points its X axis back toward the chassis. The #702 reference uses the
+corrected initial marker alignment for all seven racks. Each schedule covers the initial frame and 12 loaded
+samples. The previous residual can govern the step while the reported gap uses the current target. Bounds are
+2e-6 N, 1e-10 N m and 1e-12 m, with an additional 5e-6 relative allowance for six significant digits in ASCII.
+
 The rack, the Pitman arms and the rotary arms follow Chrono to 5e-13 m, 5e-13 rad, 2e-10 m/s and 5e-10 rad/s. The position rows of an arm hinge turn with the arm, as in ChLinkMotorRotationAngle.
 
 A Pitman or rotary steering follows a `ChFunctionSetpoint`: in each step the arm holds the setpoint of the step plus its rate times the step, the rate being the difference over the difference of the summed system times since the previous command (held through steps without a command), the setpoint in radians as ChPitmanArm::Synchronize gives it (maximum angle times the input), and the residual is removed at no more than 0.6 per second (`ChLinkMotorRotationAngle`). A rack follows a constant displacement, so its target is the position at the end of the step, and the correction is clamped by `set_rack_speed_limit(…, Some(0.6))`. Run the generator with `bash ref.sh src/tests/rust/steering-assembly.sh OUT [family]`.

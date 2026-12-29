@@ -4,7 +4,7 @@
 // also checks the joints and the inertia; the browser API reports the body states, which this file compares.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createShaftCoupledSystem } from "../web/chrono.mjs";
+import { createShaftCoupledSystem, createSystem } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -66,12 +66,13 @@ function inputAt(phase, k) {
     return [0.5 * f, 0.5, 0.5 - 1.5 * f, -1 + f][phase];
 }
 
-async function stand(family, file) {
+async function stand(family, file, standalone) {
     const column = family.startsWith("shafts");
     const path = column ? "hmmwv/steering/HMMWV_PitmanArm.json" : file;
     let json = await readFile(new URL("../../data/vehicle/" + path, import.meta.url), "utf8");
-    const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
-    const { world } = system;
+    const create = standalone ? createSystem : createShaftCoupledSystem;
+    const system = await create(module, [0, 0, -9.81]);
+    const world = standalone ? system : system.world;
     world.setJointSolver("bb");
     const chassis = world.addBody({ mass: 2000, position, fixed: true });
     world.setOrientation(chassis, orientation);
@@ -121,7 +122,34 @@ function compareSample(row, { system, world, steering, ids, offsets, column }, p
     check("shaft motor violation", Math.abs(motor.violation - row[44]), position_tolerance);
 }
 
-async function replay(family, files) {
+function compareRack(world, row, step) {
+    assert.equal(row.length, 15);
+    assert.equal(row[1], step);
+    world.openOutput({ format: "ascii" });
+    assert.equal(world.writeOutput(step), true);
+    const text = world.finishOutput();
+    assert.equal(text.match(/^Joint /gm)?.length, 2);
+    const joint = text.split(/Joint \d+ 'rack actuator'/);
+    assert.equal(joint.length, 2);
+    const values = [];
+    for (const label of ["REACTION FORCE 1/2:", "REACTION TORQUE 1/2:", "VIOLATIONS:"]) {
+        const line = joint[1].split(label)[1].split("\n")[0];
+        values.push(...line.trim().split(/\s+/).filter(v => v !== "|").map(Number));
+    }
+    assert.equal(values.length, 13);
+    for (const [i, actual] of values.entries()) {
+        const expected = row[i + 2];
+        // Six significant digits in the ASCII database. The compiled CSV keeps seventeen.
+        const bound = i < 6 ? 2e-6 : i < 12 ? 1e-10 : 1e-12;
+        check(i < 6 ? "rack force" : i < 12 ? "rack torque" : "rack violation",
+            Math.abs(actual - expected), bound + 5e-6 * Math.abs(expected));
+    }
+}
+
+async function replay(family, files, outputFile) {
+    const output = outputFile ? (await readFile(new URL(outputFile, import.meta.url), "utf8"))
+        .trim().split("\n").map(line => line.split(",").map(Number)) : null;
+    if (output) assert.equal(output.length, files.length * 13);
     const table = (await readFile(new URL(tables[family], import.meta.url), "utf8"))
         .trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(table.at(-1)[0] + 1, files.length);
@@ -130,13 +158,16 @@ async function replay(family, files) {
         if (family === "shafts" || family === "shafts-stale") {
             for (const row of rows.filter(r => r[1] === 5)) assert.ok(Math.abs(row[42] - row.at(-1)) < 1e-9);
         }
-        const s = await stand(family, file);
+        const s = await stand(family, file, !!output);
+        const records = output?.filter(r => r[0] === index)[Symbol.iterator]();
+        if (records) s.world.setItemName({ kind: "joint", index: s.steering.actuator }, "rack actuator");
         context = file;
         const summary = rows.find(r => r[1] === 0);
         assert.equal(s.ids.length, summary[2], `${file}: bodies`);
         const samples = rows.filter(r => r[1] === 5)[Symbol.iterator]();
         context = `${file} step 0`;
         compareSample(samples.next().value, s, ASSEMBLY);
+        if (records) compareRack(s.world, records.next().value, 0);
         let previous = 0;
         for (const [phase, load] of LOADS.entries()) {
             for (let k = 1; k <= 40; k++) {
@@ -161,14 +192,19 @@ async function replay(family, files) {
                 assert.equal(row[5], load);
                 context = `${file} step ${row[2]} load ${load}`;
                 compareSample(row, s, bounds.position);
+                if (records) compareRack(s.world, records.next().value, row[2]);
             }
         }
         assert.ok(samples.next().done);
+        if (records) assert.ok(records.next().done);
     }
-    return table.length;
+    return output?.length ?? table.length;
 }
 
 let total = 0;
 for (const [family, files] of Object.entries(families)) total += await replay(family, files);
+// WriteOutput is a standalone system method. Keep the coupled replays above as separate controls.
+total += await replay("rack", families.rack, "steering-rack-output.csv");
+total += await replay("rack-stale", families["rack-stale"], "steering-rack-stale-output.csv");
 console.log(`Replayed ${total} rows of ${Object.keys(families).length} steering families`);
 for (const [name, error] of Object.entries(worst)) console.log(`  ${name}: largest error ${error.toExponential(2)}`);
