@@ -150,6 +150,10 @@ std::shared_ptr<FsiBody> ChFsiSystem::AddRigidBody(std::shared_ptr<ChBody> body,
 
 void ChFsiSystem::UseNodeDirections(NodeDirectionsMode mode) {
     ChAssertAlways(m_fsi_interface);
+    // Neither interface transfers element directions yet. Reject before changing either side of the coupling.
+    if (mode == NodeDirectionsMode::EXACT)
+        throw std::invalid_argument("EXACT FEA node directions are not supported. Use NONE or AVERAGE.");
+
     ChDebugLog("uses direction data? " << (mode != NodeDirectionsMode::NONE));
     m_fsi_interface->UseNodeDirections(mode);
     if (m_sysCFD)
