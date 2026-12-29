@@ -35,8 +35,7 @@ class ChApi ChVisualShapeTriangleMesh : public ChVisualShape {
     ChVisualShapeTriangleMesh(std::shared_ptr<ChTriangleMeshConnected> mesh, bool load_materials = true);
     ~ChVisualShapeTriangleMesh() {}
 
-    /// Associate the mesh asset with a triangle mesh geometry.
-    /// A null pointer leaves the current mesh and its materials unchanged.
+    /// Set the triangle mesh. A null pointer leaves the current mesh and its materials unchanged.
     /// Optionally, if `load_materials` is set to `true` and if the provided trimesh was loaded from a Wavefront OBJ
     /// file, associated material files are searched for and visualization materials loaded.
     void SetMesh(std::shared_ptr<ChTriangleMeshConnected> mesh, bool load_materials = true);
