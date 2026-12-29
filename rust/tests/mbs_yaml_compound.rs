@@ -23,6 +23,8 @@ fn input(case: usize) -> (String, String) {
         solver = solver.replace("SMC", "NSC");
         if case < 10 {
             solver = solver.replace("Barzilai_Borwein", "PSOR");
+        } else if case >= 15 {
+            solver = solver.replace("Barzilai_Borwein", "APGD");
         }
         let (block, _) = BLOCK.split_once("          - type: cylinder").unwrap();
         let mut text = block.to_owned();
@@ -61,11 +63,11 @@ fn build(model: &str, solver: &str) -> Result<Model, chrono_rs::mbs_yaml::BuildE
 fn nsc_rejects_unverified_shapes_and_solvers() {
     let (block, solver) = input(5);
     assert_eq!(build(BLOCK, &solver).unwrap_err().part, Part::Contact);
-    for name in ["SPARSE_LU", "APGD"] {
-        let err = build(&block, &solver.replace("PSOR", name)).unwrap_err();
-        assert_eq!(err.part, Part::Solver);
-        assert_eq!(err.name, name);
-    }
+    let err = build(&block, &solver.replace("PSOR", "SPARSE_LU")).unwrap_err();
+    assert_eq!(err.part, Part::Solver);
+    assert_eq!(err.name, "SPARSE_LU");
+    let apgd = solver.replace("PSOR", "APGD");
+    assert_eq!(build(BLOCK, &apgd).unwrap_err().part, Part::Contact);
     let err = build(&block, &solver.replace("Euler_implicit_linearized", "HHT")).unwrap_err();
     assert_eq!(err.part, Part::Integrator);
     assert_eq!(err.name, "HHT");
@@ -74,7 +76,7 @@ fn nsc_rejects_unverified_shapes_and_solvers() {
 #[test]
 fn compound_contacts_follow_the_compiled_parser() {
     let mut rows = REFERENCE.lines();
-    for case in 0..15 {
+    for case in 0..20 {
         let (text, solver) = input(case);
         let mut model = build(&text, &solver).unwrap();
         let nsc = case >= 5;
@@ -82,10 +84,10 @@ fn compound_contacts_follow_the_compiled_parser() {
             assert!(model.system().nsc().is_some());
             assert_eq!(
                 model.system().joint_solver,
-                if case < 10 {
-                    Solver::ChronoPsor
-                } else {
-                    Solver::ChronoBb
+                match case {
+                    5..=9 => Solver::ChronoPsor,
+                    10..=14 => Solver::ChronoBb,
+                    _ => Solver::Apgd,
                 }
             );
         } else {
@@ -98,7 +100,7 @@ fn compound_contacts_follow_the_compiled_parser() {
             bodies[1].collision_shape_count(),
             match case {
                 3 | 4 => 3,
-                7 | 12 => 2,
+                7 | 12 | 17 => 2,
                 _ => 1,
             }
         );

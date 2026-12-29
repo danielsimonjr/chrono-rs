@@ -751,11 +751,14 @@ impl Builder<'_> {
                     );
                 }
                 let solver = self.d.sim.solver.kind;
-                if !matches!(solver, SolverType::Psor | SolverType::BarzilaiBorwein) {
+                if !matches!(
+                    solver,
+                    SolverType::Psor | SolverType::BarzilaiBorwein | SolverType::Apgd
+                ) {
                     return refuse(
                         Part::Solver,
                         solver.name(),
-                        "NSC contact requires PSOR or BARZILAI_BORWEIN",
+                        "NSC contact requires PSOR, BARZILAI_BORWEIN or APGD",
                     );
                 }
                 ContactMethod::Nsc

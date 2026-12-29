@@ -22,9 +22,10 @@ const geometry = [
     model.replace("type: MESH", "type: HULL").replace("slab.obj", "groups.obj"),
 ];
 let index = 0;
-for (let i = 0; i < 12; ++i) {
+for (let i = 0; i < 16; ++i) {
     let settings = i >= 4 ? solver.replace("SMC", "NSC") : solver;
-    if (i >= 8) settings = settings.replace("Barzilai_Borwein", "PSOR");
+    if (i >= 12) settings = settings.replace("Barzilai_Borwein", "APGD");
+    else if (i >= 8) settings = settings.replace("Barzilai_Borwein", "PSOR");
     const sim = await parseMbsYaml(source, scene, { "model.yaml": geometry[i % 4], "solver.yaml": settings, ...assets });
     for (let step = 0; step <= 100; ++step) {
         const state = step ? sim.step() : sim.state();
