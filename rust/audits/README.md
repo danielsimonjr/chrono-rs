@@ -30,7 +30,7 @@ A missing reason or an invalid name reopens the Rust column.
 
 | Named items only | Modules only | Mixed items and modules | Outside rust/src |
 | ---: | ---: | ---: | ---: |
-| 28112 | 2 | 0 | 3 |
+| 28113 | 2 | 0 | 3 |
 
 | Source | Line | Reference | Rationale |
 | --- | --- | --- | --- |
@@ -96,7 +96,7 @@ A missing reason or an invalid name reopens the Rust column.
 | src/chrono_models/vehicle/feda | 16 | 211 | 0 | 16 | 195 | 100.0% |
 | src/chrono_models/vehicle/gator | 17 | 157 | 0 | 17 | 140 | 100.0% |
 | src/chrono_models/vehicle/gclass | 14 | 134 | 0 | 16 | 118 | 100.0% |
-| src/chrono_models/vehicle/generic | 4 | 34 | 1 | 4 | 29 | 96.7% |
+| src/chrono_models/vehicle/generic | 4 | 34 | 0 | 4 | 30 | 100.0% |
 | src/chrono_models/vehicle/generic/brake | 2 | 7 | 0 | 2 | 5 | 100.0% |
 | src/chrono_models/vehicle/generic/driveline | 3 | 25 | 0 | 3 | 22 | 100.0% |
 | src/chrono_models/vehicle/generic/powertrain | 6 | 38 | 0 | 3 | 35 | 100.0% |
@@ -223,7 +223,7 @@ A missing reason or an invalid name reopens the Rust column.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 0 | 0 | 53 | 100.0% |
 | src/chrono_vsg/utils | 4 | 85 | 0 | 62 | 23 | 100.0% |
-| **All folders** | 1607 | 33739 | 12 | 5611 | 28116 | 99.96% |
+| **All folders** | 1607 | 33739 | 11 | 5611 | 28117 | 99.96% |
 
 ## Entries by source
 
@@ -968,7 +968,7 @@ A missing reason or an invalid name reopens the Rust column.
 | [G500_Wheel.h](G500_Wheel.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
 | [Generic_AntirollBarRSD.h](Generic_AntirollBarRSD.h.tsv) | 11 | 0 | 1 | 10 | 0 / 1 / 10 | 0 / 1 / 10 | 0 / 1 / 10 | 100.0% | 100.0% | 100.0% |
 | [Generic_Chassis.h](Generic_Chassis.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
-| [Generic_Vehicle.h](Generic_Vehicle.h.tsv) | 12 | 1 | 1 | 10 | 1 / 1 / 10 | 1 / 1 / 10 | 1 / 1 / 10 | 90.9% | 90.9% | 90.9% |
+| [Generic_Vehicle.h](Generic_Vehicle.h.tsv) | 12 | 0 | 1 | 11 | 0 / 1 / 11 | 0 / 1 / 11 | 0 / 1 / 11 | 100.0% | 100.0% | 100.0% |
 | [Generic_Wheel.h](Generic_Wheel.h.tsv) | 7 | 0 | 1 | 6 | 0 / 1 / 6 | 0 / 1 / 6 | 0 / 1 / 6 | 100.0% | 100.0% | 100.0% |
 | [Generic_BrakeShafts.h](Generic_BrakeShafts.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
 | [Generic_BrakeSimple.h](Generic_BrakeSimple.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
@@ -1836,7 +1836,7 @@ A missing reason or an invalid name reopens the Rust column.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
-| **All reviewed declarations** | 33739 | 12 | 5611 | 28116 | 6 / 5616 / 28117 | 6 / 5647 / 28086 | 12 / 5643 / 28084 | 99.98% | 99.98% | 99.96% |
+| **All reviewed declarations** | 33739 | 11 | 5611 | 28117 | 5 / 5616 / 28118 | 5 / 5647 / 28087 | 11 / 5643 / 28085 | 99.98% | 99.98% | 99.96% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
