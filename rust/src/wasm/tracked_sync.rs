@@ -76,6 +76,36 @@ pub extern "C" fn tracked_sync_add(mx: f64, my: f64, mz: f64, ax: f64, ay: f64, 
         let car = TrackedDrive::install_along(&model, world, train, links, directions).ok()?;
         Some((car, world.bodies().len()))
     });
+    publish(installed)
+}
+
+/// Install a JSON vehicle with the same catalog as track_vehicle. DATA
+/// supplies reference position, scalar-first quaternion and speed (m/s).
+#[no_mangle]
+pub extern "C" fn tracked_sync_add_json() -> usize {
+    if with_vehicle(|_, _, _, _| Some(())).is_some() {
+        return 0;
+    }
+    let Ok([x, y, z, w, i, j, k, speed]) = DATA.with_borrow(|d| <[f64; 8]>::try_from(d.as_slice()))
+    else {
+        return 0;
+    };
+    let position = crate::math::Frame {
+        position: Vec3::new(x, y, z),
+        rotation: crate::math::Quat::new(w, i, j, k),
+    };
+    let installed = super::track_parts::with_vehicle_files(|json, read| {
+        with_parts(|world, train, links| {
+            let car =
+                TrackedDrive::install_json(json, read, position, speed, (world, train, links))
+                    .ok()?;
+            Some((car, world.bodies().len()))
+        })
+    });
+    publish(installed)
+}
+
+fn publish(installed: Option<(TrackedDrive, usize)>) -> usize {
     let Some((car, bodies)) = installed else {
         return 0;
     };

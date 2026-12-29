@@ -8,6 +8,8 @@
 #   driveline kind (0 simple, 1 BDS) followed by the bias, or the driveshaft inertia, differential box inertia,
 #   conical gear ratio and locking limit,
 #   then per side (left, right): shoe count, sprocket gear position xyz, idler wheel position xyz.
+# speed.csv: file index, initial forward speed, chassis COM position and velocity,
+# then left and right shoe count and the first shoe velocity (rigid track files only).
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -37,10 +39,27 @@ int main(int argc, char** argv) {
     csv << std::setprecision(17);
     SetVehicleDataPath(std::string(argv[2]) + "/vehicle/");
     const std::vector<std::string> files = {"SinglePin", "DoublePin", "DoublePin_BDS", "BandBushing", "BandANCF"};
+    const bool moving = argc > 3;
     for (size_t f = 0; f < files.size(); f++) {
+        if (moving && files[f] == "BandANCF")
+            continue;
         TrackedVehicle v(GetVehicleDataFile("M113/vehicle/M113_Vehicle_" + files[f] + ".json"));
         v.GetSystem()->SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
-        v.Initialize(ChCoordsys<>(ChVector3d(1.5, -0.7, 0.9), QuatFromAngleZ(0.4) * QuatFromAngleX(0.05)));
+        const double speed = moving ? (f % 2 ? -1.75 : 3.25) : 0;
+        v.Initialize(ChCoordsys<>(ChVector3d(1.5, -0.7, 0.9), QuatFromAngleZ(0.4) * QuatFromAngleX(0.05)), speed);
+        if (moving) {
+            csv << f << ',' << speed;
+            auto vec = [&](const ChVector3d& p) { csv << ',' << p.x() << ',' << p.y() << ',' << p.z(); };
+            vec(v.GetChassisBody()->GetPos());
+            vec(v.GetChassisBody()->GetPosDt());
+            for (auto side : {LEFT, RIGHT}) {
+                auto track = v.GetTrackAssembly(side);
+                csv << ',' << track->GetNumTrackShoes();
+                vec(track->GetTrackShoeLinVel(0));
+            }
+            csv << '\n';
+            continue;
+        }
         const auto& ref = v.GetChassisBody()->GetFrameRefToAbs();
         csv << f << ',' << v.m_track_offset[0] << ',' << v.m_track_offset[1] << ',' << v.GetChassis()->GetBodyMass();
         csv << ',' << ref.GetPos().x() << ',' << ref.GetPos().y() << ',' << ref.GetPos().z();
@@ -65,7 +84,8 @@ int main(int argc, char** argv) {
     }
 }
 CPP
-"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG $abi -fno-access-control -I"$root/src" -I"$here" -I"$build" \
+"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG $abi -fno-access-control -I"$root/src" -I"$here" -I"$build" -I"$root/src/chrono_thirdparty/yaml-cpp/include" \
     -I"$root/src/chrono/collision/bullet" -isystem "$eigen" "$out/vehicle.cpp" -L"$build/lib" \
     -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$out/vehicle"
 "$out/vehicle" "$out/cpp.csv" "$repo/data" > "$out/log.txt"
+"$out/vehicle" "$out/speed.csv" "$repo/data" moving >> "$out/log.txt"

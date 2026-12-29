@@ -95,3 +95,73 @@ fn rejections() {
     );
     assert!(TrackDriveline::from_json(&text).is_none());
 }
+
+#[test]
+fn initialize_json_at_speed() {
+    use chrono_rs::{
+        coupled::Couplings, physics::System, shaft::checkpoint::Train,
+        vehicle_models::tracked_sync::TrackedDrive,
+    };
+    let pose = Frame::new(
+        Vec3::new(1.5, -0.7, 0.9),
+        Quat::from_axis_angle(Vec3::Z, 0.4) * Quat::from_axis_angle(Vec3::X, 0.05),
+    );
+    let mut count = 0;
+    for line in include_str!("track-vehicle-speed.csv").lines() {
+        let r: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
+        let json = file(FILES[count]);
+        assert_eq!(r[0], count as f64);
+        let mut world = System::new(Vec3::ZERO);
+        let mut train = Train::default();
+        let mut links = Couplings::default();
+        let car = TrackedDrive::install_json(
+            &json,
+            data,
+            pose,
+            r[1],
+            (&mut world, &mut train, &mut links),
+        )
+        .unwrap();
+        let chassis = world.body(car.installed.chassis.body).unwrap();
+        let (p, v) = (chassis.position, chassis.velocity);
+        let mut values = vec![p.x, p.y, p.z, v.x, v.y, v.z];
+        for t in &car.installed.tracks {
+            let v = world.body(t.shoes[0]).unwrap().velocity;
+            values.extend([t.shoes.len() as f64, v.x, v.y, v.z]);
+        }
+        assert_eq!(values.len(), r.len() - 2);
+        for (a, b) in values.iter().zip(&r[2..]) {
+            assert!((a - b).abs() <= TOLERANCE, "{}: {a} vs {b}", FILES[count]);
+        }
+        count += 1;
+    }
+    assert_eq!(count, 4);
+    let mut world = System::new(Vec3::ZERO);
+    let mut train = Train::default();
+    let mut links = Couplings::default();
+    for (name, speed) in [("SinglePin", f64::NAN), ("BandANCF", 1.)] {
+        assert!(TrackedDrive::install_json(
+            &file(name),
+            data,
+            pose,
+            speed,
+            (&mut world, &mut train, &mut links)
+        )
+        .is_err());
+        assert!(world.bodies().is_empty() && train.shafts.is_empty());
+    }
+    assert!(world.set_smc(Some(chrono_rs::physics::Smc::default())));
+    let smc = TrackedDrive::install_json(
+        &file("SinglePin"),
+        data,
+        pose,
+        0.,
+        (&mut world, &mut train, &mut links),
+    )
+    .unwrap();
+    assert_eq!(
+        world.body(smc.installed.chassis.body).unwrap().velocity,
+        Vec3::ZERO
+    );
+    assert!(world.smc().is_some());
+}

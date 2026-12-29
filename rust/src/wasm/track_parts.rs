@@ -922,16 +922,24 @@ pub extern "C" fn track_vehicle() -> usize {
 
 // The vehicle file and its part files in the text input, as for [track_vehicle].
 fn vehicle_parts() -> Option<track::TrackedVehicleParts> {
+    with_vehicle_files(|json, read| track::TrackedVehicleDescription::from_json(json)?.load(read))
+}
+
+pub(super) fn with_vehicle_files<T>(
+    f: impl FnOnce(&str, &mut dyn FnMut(&str) -> Option<String>) -> Option<T>,
+) -> Option<T> {
     parse(|text| {
         let mut fields = text.split('\0');
-        let description = track::TrackedVehicleDescription::from_json(fields.next()?)?;
+        let json = fields.next()?;
         let rest: Vec<&str> = fields.collect();
         let (pairs, odd) = rest.as_chunks::<2>();
         let files: BTreeMap<&str, &str> = pairs.iter().map(|&[name, text]| (name, text)).collect();
         if !odd.is_empty() || files.len() != pairs.len() {
             return None;
         }
-        description.load(|name| files.get(name).map(|&text| text.to_owned()))
+        f(json, &mut |name| {
+            files.get(name).map(|&text| text.to_owned())
+        })
     })
 }
 

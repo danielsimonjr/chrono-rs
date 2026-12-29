@@ -7394,9 +7394,18 @@ reader, as for a track assembly, and returns `TrackedVehicleParts` with the
 chassis, both assemblies and a `TrackDriveline` (`SimpleTrackDriveline` or
 `TrackDrivelineBDS`). `placed` gives the world positions of each sprocket gear and
 idler wheel for a chassis reference frame, as `TrackedVehicle::Initialize` places
-them. The ANCF band assembly is not read. In JavaScript call
+them. In JavaScript call
 `world.trackedVehicle(json, parts, chassis)`. `src/tests/rust/track-vehicle.sh`
 loads the M113 files with the real file constructor.
+
+To install a vehicle from JSON in a running system, call
+`TrackedDrive::install_json(json, read, pose, speed, (world, train, links))`
+or `system.addTrackedVehicle(json, parts, { position, rotation, speed })` on
+a JS shaft-coupled system. The pose is the chassis reference frame and the
+speed in m/s may be negative. Only the chassis receives the initial velocity.
+This installs the two track assemblies, brakes and driveline without a
+powertrain. The system supplies the contact method. The ANCF band can be
+read and placed, but installation in the coupled system is unsupported.
 
 ### Track contact managers
 
