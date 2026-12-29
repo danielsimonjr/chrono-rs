@@ -1622,6 +1622,15 @@ impl System {
                         .frame
                         .is_multiple_of(u64::from(c.proximity_search_steps)) =>
             {
+                // UpdateActivityD zeroes the unsorted array. With no search,
+                // listed markers retain their sorted velocities and the BCE
+                // updates restore prescribed motion even for sleeping solids.
+                if track {
+                    for &id in &nb.order[..listed] {
+                        let i = id as usize;
+                        base.velocity[i] = self.state.velocity[i];
+                    }
+                }
                 nb.clone()
             }
             _ => {
