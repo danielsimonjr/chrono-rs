@@ -160,6 +160,13 @@ impl Network {
 }
 
 impl StepControl {
+    /// Lost low bits of a positive duration sum (Neumaier summation).
+    /// Account for accepted steps only. For 32 steps of 1 ms / 32, using
+    /// the rounded sum alone would shorten the last solve by 92 ulps.
+    pub(crate) fn duration_error(elapsed: f64, h: f64, next: f64) -> f64 {
+        (elapsed.max(h) - next) + elapsed.min(h)
+    }
+
     /// Limit the solve itself, retaining the proposal for the next call.
     /// Absorb roundoff at an exact division without skipping a short step.
     pub(crate) fn trial_step(step: f64, remaining: f64, min_step: f64) -> (f64, bool) {
@@ -259,14 +266,15 @@ impl StepControl {
         }
         let mut report = StepReport::default();
         let mut elapsed = 0.;
+        let mut correction = 0.;
         for _ in 0..max_attempts {
-            let remaining = dt - elapsed;
+            let remaining = (dt - elapsed) - correction;
             let (h, last) = Self::trial_step(step, remaining, min_step);
             let target = elapsed + h;
             if !target.is_finite() || target <= elapsed {
                 return Err(LinearError::NumericalBreakdown);
             }
-            match trial(h, target, last) {
+            match trial(h, if last { dt } else { target }, last) {
                 Ok(None) => {
                     report.rejected += 1;
                     report.iterations += max_iterations;
@@ -282,6 +290,7 @@ impl StepControl {
                     } else {
                         0
                     };
+                    correction += Self::duration_error(elapsed, h, target);
                     elapsed = target;
                     if last || elapsed >= dt {
                         self.step_size = step;
@@ -302,5 +311,41 @@ impl StepControl {
             }
         }
         Err(LinearError::NoConvergence)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StepControl;
+
+    #[test]
+    fn final_duration_retains_exact_subdivisions_and_real_tails() {
+        let interval = 0.001;
+        let h = interval / 32.;
+        for dt in [interval, interval - 1e-13, interval + 1e-13] {
+            let mut control = StepControl {
+                step_size: h,
+                ..StepControl::default()
+            };
+            let mut calls = 0;
+            let report = control
+                .advance(dt, 1, None, |step, target, last| {
+                    calls += 1;
+                    if calls == 7 {
+                        // Refresh the Jacobian and retry without consuming time.
+                        return Ok(None);
+                    }
+                    if last {
+                        assert_eq!(calls, 33);
+                        assert_eq!(target, dt);
+                        assert_eq!(step, h + (dt - interval));
+                    } else {
+                        assert_eq!(step, h);
+                    }
+                    Ok(Some((1, false)))
+                })
+                .unwrap();
+            assert_eq!((report.accepted, report.rejected), (32, 1));
+        }
     }
 }
