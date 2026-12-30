@@ -10142,7 +10142,7 @@ export async function createFluidYamlParser(source, text, files = {}, reference 
 
 // ChParserFsiYAML: the parser of an FSI wrapper. `wrapper` is the text of that file and `files` maps the names of the multibody and
 // fluid files, their dependencies and rigid SPH OBJ files (resolved names) to their texts. `reference` and `options` as for createFluidYamlParser. A wrapper
-// with a potential-flow fluid takes moving wet and dry bodies, LOCK, REVOLUTE and PRISMATIC joints, TSDA springs,
+// with a potential-flow fluid takes moving wet and dry bodies, all eight rigid joints, TSDA springs,
 // body loads and linear or rotary motors. Use setLoad(name, vector) for load controllers and
 // setActuation(name, value) for motor controllers on the returned floating system.
 export async function createFsiYamlParser(source, wrapper, files = {}, reference = ".", options = {}) {
@@ -42379,7 +42379,7 @@ function tdpfFloatingHandle(wasm, bodies) {
             const frame = f => [...f.position, ...f.rotation];
             const input = list.flatMap(l => l.kind === "spring"
                 ? [3, body(l.body1), body(l.body2), ...l.point1, ...l.point2, l.stiffness, l.damping, 0, 0, 0, 0, 0, 0]
-                : [["lock", "revolute", "prismatic"].indexOf(l.kind), body(l.body1), body(l.body2),
+                : [["lock", "revolute", "prismatic", "spring", "spherical", "cylindrical", "pointLine", "pointPlane", "universal"].indexOf(l.kind), body(l.body1), body(l.body2),
                     ...frame(l.frame1), ...frame(l.frame2)]);
             check(input.length === 17 * list.length && input.every(v => typeof v === "number"));
             writeVectors(wasm, wasm.mesh_values, input);

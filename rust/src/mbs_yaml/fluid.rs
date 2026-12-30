@@ -583,8 +583,8 @@ impl FsiParser {
     ///
     /// Dry moving bodies participate in the multibody solve without direct fluid loading.
     /// Refused for a potential-flow fluid: FSI meshes and a frame acceleration, as in C++, a
-    /// fixed FSI body, a body whose mass centre or principal axes are not its reference frame, and any part but the joints of
-    /// [`LockKind`], validated TSDA laws, body loads and linear or rotary motors. Loads and motors can be prescribed
+    /// fixed FSI body, a body whose mass centre or principal axes are not its reference frame, and any part but the eight rigid
+    /// joint types, validated TSDA laws, body loads and linear or rotary motors. Loads and motors can be prescribed
     /// or controlled. The steps take the linearized implicit Euler
     /// integrator and a direct solve, whatever the solver file of the multibody model names.
     pub fn create_fsi_system(&mut self, files: &Files) -> Result<CoupledSystem, BuildError> {
@@ -695,22 +695,33 @@ impl FsiParser {
         };
         let mut links = Vec::new();
         for (name, j) in &m.joints {
+            if j.bushing.is_some() {
+                return refuse(Part::Joint, name, "a bushing is not supported");
+            }
+            let body1 = end(Part::Joint, name, &j.body1)?;
+            let body2 = end(Part::Joint, name, &j.body2)?;
             let kind = match j.kind {
                 JointType::Lock => LockKind::Lock,
                 JointType::Revolute => LockKind::Revolute,
                 JointType::Prismatic => LockKind::Prismatic,
-                _ => {
-                    let reason = "only LOCK, REVOLUTE and PRISMATIC joints are supported";
-                    return refuse(Part::Joint, name, reason);
+                JointType::Spherical => LockKind::Spherical,
+                JointType::Cylindrical => LockKind::Cylindrical,
+                JointType::PointLine => LockKind::PointLine,
+                JointType::PointPlane => LockKind::PointPlane,
+                JointType::Universal => {
+                    links.push(FloatingLink::Universal {
+                        body1,
+                        body2,
+                        frame1: j.frame,
+                        frame2: j.frame,
+                    });
+                    continue;
                 }
             };
-            if j.bushing.is_some() {
-                return refuse(Part::Joint, name, "a bushing is not supported");
-            }
             links.push(FloatingLink::Lock {
                 kind,
-                body1: end(Part::Joint, name, &j.body1)?,
-                body2: end(Part::Joint, name, &j.body2)?,
+                body1,
+                body2,
                 frame1: j.frame,
                 frame2: j.frame,
             });

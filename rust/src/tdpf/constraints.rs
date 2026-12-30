@@ -1,13 +1,14 @@
 //! Links between the bodies of a TDPF floating system, as `ChFsiSystemTDPF` couples them
 //! with the added mass of `ChLoadHydrodynamics` in the Euler implicit linearized step:
 //!
-//! * the bilateral rows of `ChLinkLockLock`, `ChLinkLockRevolute` and `ChLinkLockPrismatic`
+//! * the bilateral rows of the seven `ChLinkLock` types in [LockKind]
 //!   (`ChLinkLock::UpdateState`: the Jacobians of the marker coordinates X, Y, Z and of the
 //!   quaternion components E1, E2, E3 of the relative marker rotation in the seven state
 //!   coordinates of each body, mapped to the velocity coordinates by `Transform_Cq_to_Cqw`),
 //!   with the stabilization term `C / h` that `ChLinkLock::IntLoadConstraint_C` clamps at
 //!   the recovery speed of the system (`ChSystem::SetMaxPenetrationRecoverySpeed`, 0.6 m/s
 //!   by default);
+//! * the three point coordinates and axis dot product of `ChLinkUniversal`, via [DirectLink];
 //! * the force of `ChLinkTSDA` with a linear spring and damper
 //!   (`F = P − k (l − l0) − c l̇ + stops(l)` along the line from point 2 to point 1, `ChLinkTSDA::ComputeQ`),
 //!   or its registered YAML law (including tabulated curves and degressive damping),
@@ -20,6 +21,7 @@
 //! a signed preload `P` (zero by default) and the default bump and rebound curves of
 //! `SpringForce::enable_stops`. Units: m, s, N, N/m, N·s/m.
 use super::floating::FloatingBody;
+use crate::joints::{DirectLink, DirectType};
 use crate::math::{Frame, Quat, Vec3};
 use crate::mbd_matrix::{gl, gl_times_q, star33, star44, Matrix, Matrix33};
 use crate::rotation::raw_quat_matrix;
@@ -37,6 +39,14 @@ pub enum LockKind {
     Revolute,
     /// `ChLinkLockPrismatic`: X, Y, E1, E2, E3 (free along marker Z).
     Prismatic,
+    /// `ChLinkLockSpherical`: X, Y, Z.
+    Spherical,
+    /// `ChLinkLockCylindrical`: X, Y, E1, E2.
+    Cylindrical,
+    /// `ChLinkLockPointLine`: Y, Z (free along marker X).
+    PointLine,
+    /// `ChLinkLockPointPlane`: Z (free in the marker XY plane).
+    PointPlane,
 }
 
 impl LockKind {
@@ -46,6 +56,10 @@ impl LockKind {
             Self::Lock => [true, true, true, false, true, true, true],
             Self::Revolute => [true, true, true, false, true, true, false],
             Self::Prismatic => [true, true, false, false, true, true, true],
+            Self::Spherical => [true, true, true, false, false, false, false],
+            Self::Cylindrical => [true, true, false, false, true, true, false],
+            Self::PointLine => [false, true, true, false, false, false, false],
+            Self::PointPlane => [false, false, true, false, false, false, false],
         }
     }
 }
@@ -56,6 +70,13 @@ pub enum FloatingLink {
     /// `ChLinkLock::Initialize(body1, body2, false, frame1, frame2)`.
     Lock {
         kind: LockKind,
+        body1: Option<usize>,
+        body2: Option<usize>,
+        frame1: Frame,
+        frame2: Frame,
+    },
+    /// `ChLinkUniversal::Initialize`. Frame 1 X and frame 2 Y are perpendicular.
+    Universal {
         body1: Option<usize>,
         body2: Option<usize>,
         frame1: Frame,
@@ -76,6 +97,10 @@ pub enum FloatingLink {
 /// A link with its markers in body coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Compiled {
+    Universal {
+        bodies: [Option<usize>; 2],
+        link: Box<DirectLink>,
+    },
     Lock {
         mask: [bool; 7],
         bodies: [Option<usize>; 2],
@@ -114,6 +139,13 @@ fn pose(bodies: &[FloatingBody], index: Option<usize>) -> Pose {
             w: Vec3::ZERO,
         },
     }
+}
+
+fn body_frames(bodies: &[FloatingBody], ends: [Option<usize>; 2]) -> [Frame; 2] {
+    ends.map(|i| {
+        let b = pose(bodies, i);
+        Frame::new(b.p, b.q)
+    })
 }
 
 /// The rotation matrix of `q` (`ChMatrix33(q)`).
@@ -208,6 +240,25 @@ pub(super) fn compile(
                     rotations,
                 })
             }
+            FloatingLink::Universal {
+                body1,
+                body2,
+                frame1,
+                frame2,
+            } => {
+                let ends = check(k, body1, body2)?;
+                let link = DirectLink::from_frames(
+                    DirectType::Universal,
+                    body_frames(bodies, ends),
+                    false,
+                    [frame1, frame2],
+                )
+                .ok_or_else(|| format!("link {k}: invalid universal joint frame"))?;
+                Ok(Compiled::Universal {
+                    bodies: ends,
+                    link: Box::new(link),
+                })
+            }
             FloatingLink::Spring {
                 body1,
                 body2,
@@ -252,10 +303,31 @@ pub(super) fn rows(
     bodies: &[FloatingBody],
     h: f64,
     recovery: f64,
-) -> (Vec<Vec<f64>>, Vec<f64>) {
+) -> Option<(Vec<Vec<f64>>, Vec<f64>)> {
     let n6 = 6 * bodies.len();
     let (mut cq, mut rhs) = (Vec::new(), Vec::new());
     for link in links {
+        if let Compiled::Universal { bodies: ends, link } = link {
+            // Reuse ChLinkUniversal's world translation rows and axis dot product.
+            let mut joint = link.as_ref().clone();
+            joint.update(body_frames(bodies, *ends))?;
+            for blocks in joint.jacobians() {
+                let mut row = vec![0.; n6];
+                for (end, block) in ends.iter().zip(blocks.chunks_exact(6)) {
+                    if let Some(i) = *end {
+                        row[6 * i..6 * i + 6].copy_from_slice(block);
+                    }
+                }
+                cq.push(row);
+            }
+            rhs.extend(
+                joint
+                    .int_load_constraint_c(1. / h, true, recovery)
+                    .into_iter()
+                    .map(|c| -c),
+            );
+            continue;
+        }
         let Compiled::Lock {
             mask,
             bodies: [i1, i2],
@@ -305,7 +377,7 @@ pub(super) fn rows(
             rhs.push(-((1. / h) * c[k]).clamp(-recovery, recovery));
         }
     }
-    (cq, rhs)
+    Some((cq, rhs))
 }
 
 /// Adds the forces of the springs at the states of `bodies` to `f` (`6 N`: force, then

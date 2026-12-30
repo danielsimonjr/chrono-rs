@@ -572,7 +572,8 @@ pub extern "C" fn tdpf_floating_init(refs: usize) -> bool {
 const LINK_VALUES: usize = 17;
 
 /// Input: `count` links (at most [MAX_LINKS]) of 17 values each: kind (0 `ChLinkLockLock`, 1
-/// `ChLinkLockRevolute`, 2 `ChLinkLockPrismatic`, 3 `ChLinkTSDA`), body 1 and body 2 (index
+/// `ChLinkLockRevolute`, 2 `ChLinkLockPrismatic`, 3 `ChLinkTSDA`, 4 spherical, 5 cylindrical,
+/// 6 point-line, 7 point-plane, 8 universal), body 1 and body 2 (index
 /// in the floating system, -1 for the fixed ground), then for a lock frame 1 and frame 2
 /// (position, quaternion), for a spring point 1, point 2, stiffness, damping and six zeros
 /// (absolute, at the current poses). Sets the links of the floating system of
@@ -608,6 +609,18 @@ pub extern "C" fn tdpf_floating_links(count: usize, recovery: f64) -> bool {
                     0 => LockKind::Lock,
                     1 => LockKind::Revolute,
                     2 => LockKind::Prismatic,
+                    4 => LockKind::Spherical,
+                    5 => LockKind::Cylindrical,
+                    6 => LockKind::PointLine,
+                    7 => LockKind::PointPlane,
+                    8 => {
+                        return Some(FloatingLink::Universal {
+                            body1,
+                            body2,
+                            frame1: frame(&r[3..10]),
+                            frame2: frame(&r[10..17]),
+                        })
+                    }
                     3 => {
                         return r[11..]
                             .iter()

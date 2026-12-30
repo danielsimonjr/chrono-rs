@@ -82,7 +82,7 @@ pub struct FloatingSystem {
     pub(crate) yaml_loads: crate::mbs_yaml::fluid::FloatingLoads,
     pub(crate) motors: Option<Box<FloatingMotors>>,
     initial_motors: Option<Box<FloatingMotors>>,
-    // Active lock rows in link order. Springs do not contribute rows.
+    // Active joint rows in link order. Springs do not contribute rows.
     multipliers: Vec<f64>,
     /// Clamp of `C / h` in the constraint rows (m/s), `ChSystem::SetMaxPenetrationRecoverySpeed`.
     recovery: f64,
@@ -404,7 +404,7 @@ impl FloatingSystem {
         constraints::spring_forces(&self.links, &self.bodies, &mut applied);
         self.yaml_loads
             .add_to(&self.bodies, self.time, &mut applied)?;
-        let (mut cq, mut qc) = constraints::rows(&self.links, &self.bodies, h, self.recovery);
+        let (mut cq, mut qc) = constraints::rows(&self.links, &self.bodies, h, self.recovery)?;
         let lock_count = cq.len();
         let mut motors = self.motors.clone();
         if let Some(state) = motors.as_mut() {

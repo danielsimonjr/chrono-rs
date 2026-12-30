@@ -625,47 +625,74 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
 
     // Compare ChOutputASCII reaction frames to the independent C++ solve
     // in parser-fsi-reactions.sh. The same loads drive both multibody systems.
-    const rows = (await text("parser-fsi-reactions.csv")).trim().split("\n");
-    const loads = (await text("parser-fsi-loads.txt")).trim().split("\n").slice(1);
-    assert.equal(rows.length, 120);
-    assert.equal(loads.length, 120);
-    for (let test = 0; test < 6; ++test) {
-        const kind = ["LOCK", "REVOLUTE", "PRISMATIC"][test % 3];
-        const [a, b] = test < 3 ? ["ball", "floor"] : ["floor", "ball"];
-        const block = `  joints:\n    - name: guide\n      type: ${kind}\n      body1: ${a}\n      body2: ${b}\n` +
-            "      location: [0.1, 0, 0.3]\n      axis: [0, 0, 1]\n  bodies:\n";
-        const wrapper = await changed("fluid_only.yaml", [
-            ["mbs_model.yaml", "  bodies:\n", block], ["fluid_only.yaml", "mbs_quiet.yaml", "mbs.yaml"],
-            ["mbs.yaml", "fps: 25", "fps: 500"],
-        ]);
-        wrapper.setOutputDir("run");
-        const system = wrapper.createFsiSystem();
-        assert.deepEqual(wrapper.output(0), { mbs: 0, fluid: 0 });
-        for (let step = 1; step <= 20; ++step) {
-            const { force, torque } = system.step(0.002).loads[0];
-            const expected = loads[20 * test + step - 1].split(" ").map(Number);
-            [...force, ...torque].forEach((value, i) => assert.ok(Math.abs(value - expected[i]) < 1e-9));
-            if (step === 1) assert.throws(() => system.step(0));
-            assert.equal(wrapper.output(step / 500).mbs, step);
-        }
-        system.reset();
-        assert.equal(wrapper.output(21 / 500).mbs, 21);
-        const file = new TextDecoder().decode(wrapper.outputFiles().mbs.bytes);
-        const frames = file.split("Joint 1 'guide'\n").slice(1);
-        assert.equal(frames.length, 22);
-        frames.forEach((frame, step) => {
-            const actual = frame.split("\n").slice(0, 3).flatMap(l => l.split(":")[1].trim().split(/\s+/))
-                .filter(x => x !== "|").map(Number);
-            assert.equal(actual.length, kind === "LOCK" ? 18 : 17);
-            if (!step || step === 21) return assert.ok(actual.slice(0, 12).every(x => x === 0));
-            const row = rows[20 * test + step - 1].split(",").map(Number);
-            assert.equal(row.length, 20);
-            assert.deepEqual(row.slice(0, 2), [test, step]);
-            actual.forEach((x, k) => {
-                const y = row[k + 2], bound = (k < 12 ? 1e-9 : 1e-12) + 5e-6 * Math.abs(y);
-                assert.ok(Math.abs(x - y) <= bound, `case ${test} step ${step} col ${k}: ${x} vs ${y}`);
+    for (const [kinds, counts, extra] of [
+        [["LOCK", "REVOLUTE", "PRISMATIC"], [6, 5, 5], false],
+        [["SPHERICAL", "CYLINDRICAL", "POINT_LINE", "POINT_PLANE", "UNIVERSAL"], [3, 4, 2, 1, 4], true],
+    ]) {
+        const rows = (await text(extra ? "parser-fsi-joints.csv" : "parser-fsi-reactions.csv")).trim().split("\n");
+        const loads = (await text(extra ? "parser-fsi-joint-loads.txt" : "parser-fsi-loads.txt"))
+            .trim().split("\n").slice(extra ? 0 : 1);
+        assert.equal(rows.length, kinds.length * 40);
+        assert.equal(loads.length, rows.length);
+        for (let test = 0; test < kinds.length * 2; ++test) {
+            const kind = kinds[test % kinds.length];
+            const [a, b] = test < kinds.length ? ["ball", "floor"] : ["floor", "ball"];
+            const axes = kind === "UNIVERSAL" ? "axis1: [1, 0, 0]\n      axis2: [0, 1, 0]" : "axis: [0, 0, 1]";
+            const block = `  joints:\n    - name: guide\n      type: ${kind}\n      body1: ${a}\n      body2: ${b}\n` +
+                `      location: [0.1, 0, 0.3]\n      ${axes}\n  bodies:\n`;
+            const wrapper = await changed("fluid_only.yaml", [
+                ["mbs_model.yaml", "  bodies:\n", block], ["fluid_only.yaml", "mbs_quiet.yaml", "mbs.yaml"],
+                ["mbs.yaml", "fps: 25", "fps: 500"],
+            ]);
+            wrapper.setOutputDir("run");
+            const system = wrapper.createFsiSystem();
+            assert.deepEqual(wrapper.output(0), { mbs: 0, fluid: 0 });
+            for (let step = 1; step <= 20; ++step) {
+                const { loads: fluid, bodies } = system.step(0.002);
+                const { force, torque } = fluid[0];
+                const row = rows[20 * test + step - 1].split(",").map(Number);
+                assert.equal(row.length, extra ? 33 : 20);
+                assert.deepEqual(row.slice(0, 2), [test, step]);
+                if (extra) {
+                    const [b] = bodies;
+                    [...b.position, ...b.velocity, ...b.rotation, ...b.angularVelocity].forEach((x, j) => {
+                        const y = row[20 + j], tolerance = (j >= 3 && j < 6) || j >= 10 ? 1e-9 : 1e-12;
+                        assert.ok(Math.abs(x - y) < tolerance, `${kind} case ${test} step ${step} field ${j}: ${x} vs ${y}`);
+                    });
+                }
+                const expected = loads[20 * test + step - 1].split(" ").map(Number);
+                [...force, ...torque].forEach((value, i) => assert.ok(Math.abs(value - expected[i]) < 1e-9));
+                if (step === 1) assert.throws(() => system.step(0));
+                assert.equal(wrapper.output(step / 500).mbs, step);
+            }
+            system.reset();
+            assert.equal(wrapper.output(21 / 500).mbs, 21);
+            const file = new TextDecoder().decode(wrapper.outputFiles().mbs.bytes);
+            if (extra) {
+                // Replace the wrapper links after reset to exercise the direct Wasm link codes as well.
+                const frame = { position: [0.1, 0, 0.3], rotation: [1, 0, 0, 0] };
+                const direct = ["spherical", "cylindrical", "pointLine", "pointPlane", "universal"][test % kinds.length];
+                system.links([{ kind: direct, body1: a === "ball" ? 0 : null, body2: b === "ball" ? 0 : null,
+                    frame1: frame, frame2: frame }]);
+                const [ball] = system.step(0.002).bodies;
+                const row = rows[20 * test].split(",").map(Number);
+                [...ball.position, ...ball.velocity, ...ball.rotation, ...ball.angularVelocity].forEach((x, j) =>
+                    assert.ok(Math.abs(x - row[20 + j]) < 1e-9));
+            }
+            const frames = file.split("Joint 1 'guide'\n").slice(1);
+            assert.equal(frames.length, 22);
+            frames.forEach((frame, step) => {
+                const actual = frame.split("\n").slice(0, 3).flatMap(l => l.split(":")[1].trim().split(/\s+/))
+                    .filter(x => x !== "|").map(Number);
+                assert.equal(actual.length, 12 + counts[test % kinds.length]);
+                if (!step || step === 21) return assert.ok(actual.slice(0, 12).every(x => x === 0));
+                const row = rows[20 * test + step - 1].split(",").map(Number);
+                actual.forEach((x, k) => {
+                    const y = row[k + 2], bound = (k < 12 ? 1e-9 : 1e-12) + 5e-6 * Math.abs(y);
+                    assert.ok(Math.abs(x - y) <= bound, `case ${test} step ${step} col ${k}: ${x} vs ${y}`);
+                });
             });
-        });
+        }
     }
 
     // Off-axis ChLinkTSDA under compression or tension, including signed preload.
@@ -820,7 +847,8 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
         ["fluid_only.yaml", [["mbs_model.yaml", mass, `${mass}      com:\n        location: [0.1, 0, 0]\n`]], /mass centre/],
         ["fluid_only.yaml", [["mbs_model.yaml", "      fixed: true\n", "      com:\n        location: [0, 0.1, 0]\n"]], /mass centre/],
         ["fluid_only.yaml", [["fluid_only.yaml", "time_step: 2e-3", "time_step: 0"]], /step must be positive/],
-        ["fluid_only.yaml", [["mbs_model.yaml", "  bodies:\n", joint("SPHERICAL")]], /only LOCK, REVOLUTE and PRISMATIC/],
+        ["fluid_only.yaml", [["mbs_model.yaml", "  bodies:\n", joint("SPHERICAL")
+            .replace("axis: [0, 0, 1]", "bushing_data:\n        stiffness_linear: 100\n        damping_linear: 1\n        stiffness_rotational: 20\n        damping_rotational: 1")]], /bushing/],
     ]) {
         const p = await changed(name, edits);
         assert.throws(() => p.createFsiSystem(), reason, name);

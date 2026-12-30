@@ -13,6 +13,9 @@
 # payload is uncoupled, so applying commands to it leaves the first 20
 # free-flight sphere loads unchanged. The two loaded sphere cases use
 # only the initial fluid sample, before their different trajectories begin.
+# parser-fsi-joint-loads.txt supplies 20 world force and torque samples
+# per joint in each body order. Extra lock rows append the sphere pose and
+# velocities in dry-row order to the six padded constraint violations.
 # Motor rows use the same free-flight fluid input. Cases 0-5 drive a dry payload
 # with a ramp, cases 6-11 with a held setpoint. Cases 12-17 drive the wet
 # sphere on the first step. Each group contains linear position, speed, force
@@ -42,6 +45,7 @@ cat > reference.cpp <<'CPP'
 #include "chrono/physics/ChLinkTSDA.h"
 #include "chrono/utils/ChForceFunctors.h"
 #include "chrono/physics/ChLinkLock.h"
+#include "chrono/physics/ChLinkUniversal.h"
 #include "chrono/physics/ChLoadHydrodynamics.h"
 #include "chrono/physics/ChSystemNSC.h"
 #include "chrono/solver/ChDirectSolverLS.h"
@@ -51,13 +55,14 @@ int main(int argc, char** argv) {
     const bool applied = argc > 1 && std::string(argv[1]) == "applied";
     const bool driven = argc > 1 && std::string(argv[1]) == "motors";
     const bool dry = driven || applied || (argc > 1 && std::string(argv[1]) == "dry");
-    const bool springs = argc > 1 && !dry;
+    const bool extra = argc > 1 && std::string(argv[1]) == "extra-locks";
+    const bool springs = argc > 1 && !dry && !extra;
     ChMatrixDynamic<> am(6, 6);
     for (int i = 0; i < 6; i++)
         for (int j = 0; j < 6; j++)
             std::cin >> am(i, j);
     std::cout << std::setprecision(17);
-    for (int test = 0; test < (driven ? 18 : applied ? 10 : dry ? 5 : springs ? 17 : 6); test++) {
+    for (int test = 0; test < (driven ? 18 : applied ? 10 : dry ? 5 : springs ? 17 : extra ? 10 : 6); test++) {
         ChSystemNSC sys;
         sys.SetSolver(chrono_types::make_shared<ChSolverSparseLU>());
         sys.SetGravitationalAcceleration({0, 0, -9.8});
@@ -79,6 +84,7 @@ int main(int argc, char** argv) {
         sys.AddBody(floor);
         auto index = ball->AddAccumulator();
         std::shared_ptr<ChLinkLock> joint;
+        std::shared_ptr<ChLinkUniversal> universal;
         std::shared_ptr<ChLinkTSDA> spring;
         std::shared_ptr<ChLoadBodyForce> force;
         std::shared_ptr<ChLoadBodyTorque> torque;
@@ -239,6 +245,19 @@ int main(int argc, char** argv) {
                 }
             }
             sys.AddLink(spring);
+        } else if (extra && test % 5 == 4) {
+            universal = chrono_types::make_shared<ChLinkUniversal>();
+            universal->Initialize(test < 5 ? ball : floor, test < 5 ? floor : ball, ChFramed({0.1, 0, 0.3}, QUNIT));
+            sys.AddLink(universal);
+        } else if (extra) {
+            switch (test % 5) {
+                case 0: joint = chrono_types::make_shared<ChLinkLockSpherical>(); break;
+                case 1: joint = chrono_types::make_shared<ChLinkLockCylindrical>(); break;
+                case 2: joint = chrono_types::make_shared<ChLinkLockPointLine>(); break;
+                case 3: joint = chrono_types::make_shared<ChLinkLockPointPlane>(); break;
+            }
+            joint->Initialize(test < 5 ? ball : floor, test < 5 ? floor : ball, ChFramed({0.1, 0, 0.3}, QUNIT));
+            sys.AddLink(joint);
         } else {
             switch (test % 3) {
                 case 0: joint = chrono_types::make_shared<ChLinkLockLock>(); break;
@@ -293,15 +312,15 @@ int main(int argc, char** argv) {
                 sys.Update(sys.GetChTime(), UpdateFlags::UPDATE_ALL);
             }
             sys.DoStepDynamics(h);
+            auto write_body = [](const ChBody& body) {
+                auto p = body.GetPos(), v = body.GetPosDt(), w = body.GetAngVelLocal();
+                auto q = body.GetRot();
+                std::cout << ',' << p.x() << ',' << p.y() << ',' << p.z() << ','
+                          << v.x() << ',' << v.y() << ',' << v.z() << ',' << q.e0() << ',' << q.e1() << ','
+                          << q.e2() << ',' << q.e3() << ',' << w.x() << ',' << w.y() << ',' << w.z();
+            };
             if (springs || dry) {
                 std::cout << test << ',' << step;
-                auto write_body = [](const ChBody& body) {
-                    auto p = body.GetPos(), v = body.GetPosDt(), w = body.GetAngVelLocal();
-                    auto q = body.GetRot();
-                    std::cout << ',' << p.x() << ',' << p.y() << ',' << p.z() << ','
-                              << v.x() << ',' << v.y() << ',' << v.z() << ',' << q.e0() << ',' << q.e1() << ','
-                              << q.e2() << ',' << q.e3() << ',' << w.x() << ',' << w.y() << ',' << w.z();
-                };
                 write_body(*ball);
                 if (dry)
                     write_body(*floor);
@@ -315,13 +334,16 @@ int main(int argc, char** argv) {
                 std::cout << '\n';
                 continue;
             }
-            auto a = joint->GetReaction1(), b = joint->GetReaction2();
+            const ChLink& link = universal ? static_cast<const ChLink&>(*universal) : *joint;
+            auto a = link.GetReaction1(), b = link.GetReaction2();
             std::cout << test << ',' << step;
             for (auto v : {a.force, b.force, a.torque, b.torque})
                 std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
-            auto c = joint->GetConstraintViolation();
+            auto c = link.GetConstraintViolation();
             for (int i = 0; i < 6; ++i)
                 std::cout << ',' << (i < c.size() ? c(i) : 0.);
+            if (extra)
+                write_body(*ball);
             std::cout << '\n';
         }
     }
@@ -353,3 +375,7 @@ awk -F, 'NF != 28 || /nan|inf/ { exit 1 } END { if (NR != 162) exit 1 }' "$out/p
     for i in {1..6}; do head -n 1 "$root/rust/tests/parser-fsi-dry-loads.txt"; done
 } | ./reference motors > "$out/parser-fsi-tdpf-motors.csv"
 awk -F, 'NF != 31 || /nan|inf/ { exit 1 } END { if (NR != 246) exit 1 }' "$out/parser-fsi-tdpf-motors.csv"
+
+{ head -n 1 "$root/rust/tests/parser-fsi-loads.txt"; cat "$root/rust/tests/parser-fsi-joint-loads.txt"; } |
+    ./reference extra-locks > "$out/parser-fsi-joints.csv"
+awk -F, 'NF != 33 || /nan|inf/ { exit 1 } END { if (NR != 200) exit 1 }' "$out/parser-fsi-joints.csv"

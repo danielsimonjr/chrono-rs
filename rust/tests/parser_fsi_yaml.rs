@@ -1071,6 +1071,10 @@ fn links_of_a_floating_body_are_those_of_a_system_made_by_hand() {
         (joint("LOCK"), lock(LockKind::Lock)),
         (joint("REVOLUTE"), lock(LockKind::Revolute)),
         (joint("PRISMATIC"), lock(LockKind::Prismatic)),
+        (joint("SPHERICAL"), lock(LockKind::Spherical)),
+        (joint("CYLINDRICAL"), lock(LockKind::Cylindrical)),
+        (joint("POINT_LINE"), lock(LockKind::PointLine)),
+        (joint("POINT_PLANE"), lock(LockKind::PointPlane)),
         (spring(&format!("{rest}{k}")), made_spring(900., 0.)),
         (spring(c), made_spring(0., 40.)),
         (spring(&format!("{rest}{k}{c}")), made_spring(900., 40.)),
@@ -1877,11 +1881,11 @@ fn refusals_keep_the_state() {
              location: [0.05, 0, 0.3]\n      axis: [0, 0, 1]\n  bodies:\n"
         )
     };
-    let spherical = joint("SPHERICAL");
+    let bushing = joint("SPHERICAL").replace("axis: [0, 0, 1]", "bushing_data:\n        stiffness_linear: 100\n        damping_linear: 1\n        stiffness_rotational: 20\n        damping_rotational: 1");
     refused(
         "fluid_only.yaml",
-        &[("mbs_model.yaml", "  bodies:\n", &spherical)],
-        "only LOCK, REVOLUTE and PRISMATIC",
+        &[("mbs_model.yaml", "  bodies:\n", &bushing)],
+        "bushing",
     );
     // A guided ball moves along its axis only. Both phases can still write after stepping.
     let prismatic = joint("PRISMATIC");
@@ -1958,16 +1962,53 @@ fn a_phase_with_visualization_is_drawn() {
 fn floating_joint_output() {
     const REACTIONS: &str = include_str!("parser-fsi-reactions.csv");
     const INPUTS: &str = include_str!("parser-fsi-loads.txt");
-    let mut rows = REACTIONS.lines();
-    let mut inputs = INPUTS.split_whitespace().map(|x| x.parse::<f64>().unwrap());
-    for case in 0..6 {
-        let kind = ["LOCK", "REVOLUTE", "PRISMATIC"][case % 3];
-        let (a, b) = if case < 3 {
+    let extra = include_str!("parser-fsi-joints.csv");
+    let loads = include_str!("parser-fsi-joint-loads.txt");
+    compare_joint_output(
+        REACTIONS,
+        INPUTS,
+        &["LOCK", "REVOLUTE", "PRISMATIC"],
+        &[6, 5, 5],
+        false,
+    );
+    compare_joint_output(
+        extra,
+        loads,
+        &[
+            "SPHERICAL",
+            "CYLINDRICAL",
+            "POINT_LINE",
+            "POINT_PLANE",
+            "UNIVERSAL",
+        ],
+        &[3, 4, 2, 1, 4],
+        true,
+    );
+}
+
+fn compare_joint_output(
+    records: &str,
+    loads: &str,
+    kinds: &[&str],
+    counts: &[usize],
+    compare_state: bool,
+) {
+    let mut rows = records.lines();
+    let mut inputs = loads.split_whitespace().map(|x| x.parse::<f64>().unwrap());
+    for case in 0..2 * kinds.len() {
+        let kind = kinds[case % kinds.len()];
+        let count = counts[case % kinds.len()];
+        let (a, b) = if case < kinds.len() {
             ("ball", "floor")
         } else {
             ("floor", "ball")
         };
-        let block = format!("  joints:\n    - name: guide\n      type: {kind}\n      body1: {a}\n      body2: {b}\n      location: [0.1, 0, 0.3]\n      axis: [0, 0, 1]\n  bodies:\n");
+        let axes = if kind == "UNIVERSAL" {
+            "axis1: [1, 0, 0]\n      axis2: [0, 1, 0]"
+        } else {
+            "axis: [0, 0, 1]"
+        };
+        let block = format!("  joints:\n    - name: guide\n      type: {kind}\n      body1: {a}\n      body2: {b}\n      location: [0.1, 0, 0.3]\n      {axes}\n  bodies:\n");
         let mut p = changed(
             "fluid_only.yaml",
             &[
@@ -1980,12 +2021,13 @@ fn floating_joint_output() {
         p.set_output_dir("run", |_| true).unwrap();
         let mut s = p.create_fsi_system(&sphere).unwrap();
         assert_eq!(p.output(0., s.get()).unwrap(), [Some(0), Some(0)]);
+        let mut samples = Vec::new();
         for step in 1..=20 {
             let CoupledSystem::Tdpf(tdpf) = &mut s else {
                 panic!("a TDPF system")
             };
             let system = &mut tdpf.system;
-            if case == 0 && step == 1 {
+            if !compare_state && case == 0 && step == 1 {
                 for &m in system.model().added_mass_row(0).unwrap() {
                     assert!((m - inputs.next().unwrap()).abs() < 1e-12);
                 }
@@ -1995,6 +2037,33 @@ fn floating_joint_output() {
             for x in [f.x, f.y, f.z, t.x, t.y, t.z] {
                 assert!((x - inputs.next().unwrap()).abs() < 1e-9);
             }
+            let row: Vec<f64> = rows
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|v| v.parse().unwrap())
+                .collect();
+            assert_eq!(row[..2], [case as f64, f64::from(step)]);
+            assert_eq!(row.len(), if compare_state { 33 } else { 20 });
+            if compare_state {
+                let b = &system.bodies()[0];
+                let (p, v, q, w) = (b.position, b.velocity, b.rotation, b.angular_velocity);
+                let state = [
+                    p.x, p.y, p.z, v.x, v.y, v.z, q.w, q.x, q.y, q.z, w.x, w.y, w.z,
+                ];
+                for (j, (x, &y)) in state.into_iter().zip(&row[20..]).enumerate() {
+                    let tol = if matches!(j, 3..=5 | 10..=12) {
+                        1e-9
+                    } else {
+                        1e-12
+                    };
+                    assert!(
+                        (x - y).abs() < tol,
+                        "{kind} order {case} step {step} field {j}: {x} vs {y}"
+                    );
+                }
+            }
+            samples.push(row);
             if step == 1 {
                 assert!(system.step(0.).is_none());
             }
@@ -2020,19 +2089,12 @@ fn floating_joint_output() {
                 .filter(|x| *x != "|")
                 .map(|x| x.parse().unwrap())
                 .collect();
-            assert_eq!(actual.len(), if kind == "LOCK" { 18 } else { 17 });
+            assert_eq!(actual.len(), 12 + count);
             if step == 0 || step == 21 {
                 assert_eq!(actual[..12], [0.; 12]);
                 continue;
             }
-            let row: Vec<f64> = rows
-                .next()
-                .unwrap()
-                .split(',')
-                .map(|v| v.parse().unwrap())
-                .collect();
-            assert_eq!(row.len(), 20);
-            assert_eq!(row[..2], [case as f64, step as f64]);
+            let row = &samples[step - 1];
             for (k, (&x, &y)) in actual.iter().zip(&row[2..]).enumerate() {
                 // ChOutputASCII prints six significant digits.
                 let bound = if k < 12 {
