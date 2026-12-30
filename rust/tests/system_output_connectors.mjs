@@ -65,8 +65,13 @@ function checkJoint(text, sample, name, expected) {
     // The C++ generator records 17 digits. Public ASCII output writes six.
     if (name === "gear" || name === "clearance" || name === "screw") expected = expected.map(x => Number(x.toPrecision(6)));
     const tolerance = ["spline", "actuator", "pulley", "gear", "clearance"].includes(name) ? 1e-13 : 0;
-    for (const [i, value] of actual.entries())
-        assert.ok(Math.abs(value - expected[i]) <= tolerance, `sample ${sample} ${name} field ${i}: ${value} vs ${expected[i]}`);
+    for (const [i, value] of actual.entries()) {
+        // Rotating a tilted screw load back to the marker can leave roundoff
+        // on a zero component. Keep the aligned frames and nonzero loads exact.
+        const nearZero = name === "screw" && sample >= 13 && Math.abs(expected[i]) < 1e-13;
+        const limit = nearZero ? 1e-13 : tolerance;
+        assert.ok(Math.abs(value - expected[i]) <= limit, `sample ${sample} ${name} field ${i}: ${value} vs ${expected[i]}`);
+    }
 }
 
 const path = await createSystem(wasm, [0, 0, 0]);
