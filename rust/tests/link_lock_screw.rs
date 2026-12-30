@@ -45,8 +45,82 @@ fn compiled_screw_rows() {
                 peak = peak.max(error);
             }
         }
+        // The sixth motion has nonzero position, speed and acceleration offsets.
+        if sample % 6 == 5 {
+            check_packing(&mut link, &moving, &fixed);
+        }
     }
     println!("108 screw samples, peak error {peak:e}");
+}
+
+// #817: compare every packed subset against the five rows just checked with
+// the compiled fixture. Keep both tilt rows to catch a misplaced Z equation.
+fn check_packing(link: &mut LinkLockScrew, moving: &LockBodyState, fixed: &LockBodyState) {
+    let full = link.link().lock_state().clone();
+    for bits in 0..8 {
+        let [x, y, z] = [1, 2, 4].map(|bit| bits & bit != 0);
+        link.link_mut()
+            .build_link_mask([x, y, z, false, true, true, false]);
+        link.link_mut().set_disabled(true);
+        link.update(0., moving, fixed).unwrap();
+        assert!(link.link().lock_state().c.is_empty());
+        link.link_mut().set_disabled(false);
+        link.update(0., moving, fixed).unwrap();
+        let packed = link.link().lock_state();
+        let mut k = 0;
+        for (i, active) in [x, y, z, true, true].into_iter().enumerate() {
+            if !active {
+                continue;
+            }
+            assert_eq!(packed.c[k], full.c[i]);
+            assert_eq!(packed.c_dt[k], full.c_dt[i]);
+            assert_eq!(packed.c_dtdt[k], full.c_dtdt[i]);
+            assert_eq!(packed.ct[k], full.ct[i]);
+            assert_eq!(packed.qc[k], full.qc[i]);
+            assert_eq!(packed.cq1[k], full.cq1[i]);
+            assert_eq!(packed.cq2[k], full.cq2[i]);
+            assert_eq!(packed.cqw1[k], full.cqw1[i]);
+            assert_eq!(packed.cqw2[k], full.cqw2[i]);
+            k += 1;
+        }
+        assert_eq!(packed.c.len(), k);
+    }
+}
+
+#[test]
+fn packed_thread_and_tilt_reactions() {
+    let fixed = LockBodyState::at_rest(Frame::IDENTITY);
+    for tau in [-0.1, 0.1] {
+        let mut screw = LinkLockScrew::new();
+        assert!(screw.set_transmission_ratio(tau));
+        assert!(screw.link_mut().initialize(&fixed, &fixed, Frame::IDENTITY));
+        for bits in (0..8).rev() {
+            let [x, y, z] = [1, 2, 4].map(|bit| bits & bit != 0);
+            screw
+                .link_mut()
+                .build_link_mask([x, y, z, false, true, true, false]);
+            screw.update(0., &fixed, &fixed).unwrap();
+            let link = screw.link_mut();
+            let axial = if z { 20. } else { 0. };
+            // The final two active rows are always the independent tilts.
+            for [fz, rx, ry] in [[axial, 0., 0.], [0., 20., 0.], [0., 0., 20.], [0.; 3]] {
+                let mut l = vec![0.; usize::from(x) + usize::from(y)];
+                if z {
+                    l.push(fz);
+                }
+                l.extend([rx, ry]);
+                let f = -fz * Vec3::Z;
+                let t = Vec3::new(-0.5 * rx, -0.5 * ry, tau * fz);
+                assert!(link.int_state_scatter_reactions(&l));
+                assert_eq!(link.reaction2(), (f, t));
+                assert_eq!(link.reaction1(), (-f, -t));
+                // Half multipliers scaled by two must recover the same wrench.
+                l.iter_mut().for_each(|x| *x *= 0.5);
+                let load = link.int_load_residual_cql(&l, 2., &fixed, &fixed).unwrap();
+                assert_eq!(load[1], [f.x, f.y, f.z, t.x, t.y, t.z]);
+            }
+        }
+    }
 }
 
 #[test]

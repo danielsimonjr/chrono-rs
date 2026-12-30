@@ -40,6 +40,20 @@ for (const [sample, v] of table.entries()) {
             peak = Math.max(peak, error);
         });
     }
+    // #817: exercise every translational subset on each offset motion. Keep
+    // both tilt rows and finish by restoring the full five-row mask.
+    if (sample % 6 === 5) {
+        for (let bits = 0; bits < 8; ++bits) {
+            const xyz = [1, 2, 4].map(bit => Boolean(bits & bit));
+            link.buildLinkMask([...xyz, false, true, true, false]);
+            link.setDisabled(true);
+            link.update(0);
+            assert.deepEqual(link.rows(), []);
+            link.setDisabled(false);
+            link.update(0);
+            assert.deepEqual(link.rows(), rows.filter((_, i) => i >= 3 || xyz[i]));
+        }
+    }
 }
 console.log("108 screw samples, peak error", peak);
 
@@ -106,3 +120,30 @@ for (const [sample, v] of loads.entries()) {
     }
 }
 console.log("60 screw reaction samples, peak error", wrenchPeak);
+
+// Isolate the axial and tilt rows, then release all loads. With no Z row
+// the two remaining tilt multipliers must never produce a screw couple.
+screw.setBodies(fixed, fixed);
+screw.initialize(fixed);
+for (const tau of [-0.1, 0.1]) {
+    screw.setTransmissionRatio(tau);
+    for (let bits = 7; bits >= 0; --bits) {
+        const xyz = [1, 2, 4].map(bit => Boolean(bits & bit));
+        screw.buildLinkMask([...xyz, false, true, true, false]);
+        screw.update(0);
+        const [x, y, z] = xyz;
+        const axial = z ? 20 : 0;
+        for (const [fz, rx, ry] of [[axial, 0, 0], [0, 20, 0], [0, 0, 20], [0, 0, 0]]) {
+            const l = Array(Number(x) + Number(y)).fill(0);
+            if (z) l.push(fz);
+            l.push(rx, ry);
+            const out = screw.loads(l);
+            const first = screw.reaction1();
+            const expected = [0, 0, -fz, -rx / 2, -ry / 2, tau * fz].map(n => n + 0);
+            assert.deepEqual([...out.reactionForce, ...out.reactionTorque].map(x => x + 0), expected);
+            assert.deepEqual([...first.force, ...first.torque].map(x => -x + 0), expected);
+            const scaled = screw.loads(l.map(n => 0.5 * n), { cCqL: 2 });
+            assert.deepEqual(scaled.residualCqL.slice(6).map(n => n + 0), expected);
+        }
+    }
+}
