@@ -44,6 +44,8 @@ int main(int argc, char** argv) {
     const bool warm_hht = argc == 5 && std::string(argv[4]) == "--warm-hht";
     const bool linearized_bicgstab = argc == 5 && std::string(argv[4]) == "--linearized-bicgstab";
     const bool projected_gmres = argc == 5 && std::string(argv[4]) == "--projected-gmres";
+    const bool linearized_gmres = argc == 5 && std::string(argv[4]) == "--linearized-gmres";
+    const bool gmres = projected_gmres || linearized_gmres;
     const bool linearized_minres = argc == 5 && std::string(argv[4]) == "--linearized-minres";
     const bool projected_minres = argc == 5 && std::string(argv[4]) == "--projected-minres";
     const bool minres = projected_minres || linearized_minres;
@@ -127,11 +129,11 @@ int main(int argc, char** argv) {
         const auto& solver = solvers[s];
         if (apgd != (solver.name == "APGD") || bb != (solver.name == "BARZILAI_BORWEIN"))
             continue;
-        if (minres != (solver.name == "MINRES") || projected_gmres != (solver.name == "GMRES"))
+        if (minres != (solver.name == "MINRES") || gmres != (solver.name == "GMRES"))
             continue;
         if (linearized_bicgstab != (solver.name == "BICGSTAB"))
             continue;
-        if (linearized_bicgstab || linearized_minres) {
+        if (linearized_bicgstab || linearized_minres || linearized_gmres) {
             if (m != 0)
                 continue;
         } else if (projected_minres || projected_gmres) {
@@ -160,7 +162,7 @@ int main(int argc, char** argv) {
             "  use_stepsize_control: " + toggle + "\n  use_modified_newton: " + toggle +
             "\nsolver:\n  type: " + solver.name + "\n  max_iterations: " +
             std::to_string(solver.iterations) + (solver.warm ? "\n  warm_start: true\n" : "\n") +
-            ((minres && s != 13) || (projected_gmres && s != 17) ||
+            ((minres && s != 13) || (gmres && s != 17) ||
                      (linearized_bicgstab && s != 24) ? "  tolerance: 1e-13\n" : "") +
             (solver.diagonal ? "" : "  enable_diagonal_preconditioner: false\n")));
         // Body controller cases include a lock so a change of frame or timing
@@ -172,7 +174,7 @@ int main(int argc, char** argv) {
         auto sys = parser.CreateSystem();
         if (minres && sys->GetSolver()->GetType() != ChSolver::Type::MINRES)
             throw std::runtime_error("MINRES solver substitution");
-        if (projected_gmres && sys->GetSolver()->GetType() != ChSolver::Type::GMRES)
+        if (gmres && sys->GetSolver()->GetType() != ChSolver::Type::GMRES)
             throw std::runtime_error("GMRES solver substitution");
         if (linearized_bicgstab && sys->GetSolver()->GetType() != ChSolver::Type::BICGSTAB)
             throw std::runtime_error("BICGSTAB solver substitution");
@@ -322,3 +324,6 @@ awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 76) exit 1 }' "$out/mb
 ./reference "$out/mbs-yaml-linearized-minres.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-linearized-minres-wrenches.csv" --linearized-minres
 awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 2448) exit 1 }' "$out/mbs-yaml-linearized-minres.csv"
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 96) exit 1 }' "$out/mbs-yaml-linearized-minres-wrenches.csv"
+./reference "$out/mbs-yaml-linearized-gmres.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-linearized-gmres-wrenches.csv" --linearized-gmres
+awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 4284) exit 1 }' "$out/mbs-yaml-linearized-gmres.csv"
+awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 168) exit 1 }' "$out/mbs-yaml-linearized-gmres-wrenches.csv"

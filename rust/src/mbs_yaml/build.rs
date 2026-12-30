@@ -540,7 +540,9 @@ fn rigid_krylov(integrator: Type, kind: SolverType) -> Option<crate::linear::Ite
         (Type::EulerImplicitProjected | Type::EulerImplicitLinearized, SolverType::Minres) => {
             Some(IterativeLsMethod::Minres)
         }
-        (Type::EulerImplicitProjected, SolverType::Gmres) => Some(IterativeLsMethod::Gmres),
+        (Type::EulerImplicitProjected | Type::EulerImplicitLinearized, SolverType::Gmres) => {
+            Some(IterativeLsMethod::Gmres)
+        }
         _ => None,
     }
 }
@@ -656,11 +658,12 @@ impl Builder<'_> {
             SolverType::Psor | SolverType::Apgd | SolverType::BarzilaiBorwein => {}
             SolverType::SparseLu | SolverType::SparseQr if !solver.warm_start => {}
             _ if krylov.is_some() => {}
-            SolverType::Minres => {
-                return refuse(Part::Integrator, kind.name(), "MINRES requires linearized or projected Euler with a cold start");
-            }
-            SolverType::Gmres => {
-                return refuse(Part::Integrator, kind.name(), "GMRES requires projected Euler with a cold start");
+            SolverType::Minres | SolverType::Gmres => {
+                return refuse(
+                    Part::Integrator,
+                    kind.name(),
+                    format!("{} requires linearized or projected Euler with a cold start", solver.kind.name()),
+                );
             }
             _ => {
                 return refuse(
@@ -737,7 +740,7 @@ impl Builder<'_> {
             return Ok((i.time_step, Some(v.max_iterations as usize)));
         }
         match v.kind {
-            SolverType::SparseLu | SolverType::SparseQr | SolverType::Gmres => {
+            SolverType::SparseLu | SolverType::SparseQr => {
                 self.system.joint_solver = Solver::Psor;
                 return Ok((i.time_step, None));
             }
@@ -1388,6 +1391,14 @@ impl Builder<'_> {
                     let force_guide = self.quirks
                         && linearized_krylov(&self.system)
                         && matches!(kind, MotorKind::LinearForce | MotorKind::RotationTorque);
+                    if kind == MotorKind::RotationSpeed
+                        && self.quirks
+                        && linearized_krylov(&self.system)
+                    {
+                        if let Joint::RotationSpeed(link) = &mut joint {
+                            link.set_marker_frame(bodies, frame);
+                        }
+                    }
                     if force_guide || kind == MotorKind::LinearSpeed && self.uses_rigid_krylov() {
                         if let Joint::MotionImposed(link) = &mut joint {
                             link.set_marker_frame(bodies, frame);

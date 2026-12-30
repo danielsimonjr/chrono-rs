@@ -57,7 +57,11 @@ impl MotionImposedLink {
         (self.p2, self.q2) = local(self.b);
     }
 
-    fn guide_markers(&self, bodies: &[crate::physics::Body]) -> [(Vec3, Quat); 2] {
+    fn guide_markers(
+        &self,
+        bodies: &[crate::physics::Body],
+        angle: Option<f64>,
+    ) -> [(Vec3, Quat); 2] {
         use crate::{joints::lock::cross_q, mbd_matrix::Matrix, rotation::raw_quat_matrix};
         let world = |index: usize, point: Vec3, axis: Quat| {
             let b = &bodies[index];
@@ -67,10 +71,13 @@ impl MotionImposedLink {
                 cross_q(b.raw_quaternion().unwrap_or(b.orientation), axis),
             )
         };
-        [
-            world(self.a, self.p1, self.q1),
-            world(self.b, self.p2, self.q2),
-        ]
+        let mut first = world(self.a, self.p1, self.q1);
+        if let Some(angle) = angle {
+            // ChLinkMotorRotationSpeed::Update rotates the world marker
+            // before expressing the shadow frame relative to marker 2.
+            first.1 = cross_q(first.1, Quat::from_axis_angle(Vec3::Z, angle).conjugate());
+        }
+        [first, world(self.b, self.p2, self.q2)]
     }
 
     /// ChLinkMateGeneric::Update for a motor guide. Use the
@@ -80,6 +87,7 @@ impl MotionImposedLink {
         &self,
         bodies: &[crate::physics::Body],
         rows: &mut [crate::physics::ConstraintRow],
+        angle: Option<f64>,
     ) {
         use crate::{
             joints::lock::cross_q,
@@ -88,7 +96,7 @@ impl MotionImposedLink {
         };
         let a = &bodies[self.a];
         let b = &bodies[self.b];
-        let [(p1, q1), (p2, q2)] = self.guide_markers(bodies);
+        let [(p1, q1), (p2, q2)] = self.guide_markers(bodies, angle);
         let ra = Matrix(raw_quat_matrix(a.raw_quaternion().unwrap_or(a.orientation)));
         let rb = Matrix(raw_quat_matrix(b.raw_quaternion().unwrap_or(b.orientation)));
         let x = Matrix(raw_quat_matrix(q2)).transpose();
@@ -136,9 +144,10 @@ impl MotionImposedLink {
         &self,
         bodies: &[crate::physics::Body],
         aux: f64,
+        angle: Option<f64>,
     ) -> impl Iterator<Item = f64> {
         use crate::{joints::lock::cross_q, mbd_matrix::Matrix, rotation::raw_quat_matrix};
-        let [(p1, q1), (p2, q2)] = self.guide_markers(bodies);
+        let [(p1, q1), (p2, q2)] = self.guide_markers(bodies, angle);
         let dp = Matrix(raw_quat_matrix(q2)).transpose() * (p1 - p2);
         let dq = cross_q(q2.conjugate(), q1);
         [dp.x, dp.y, dp.z - aux, dq.x, dq.y, dq.z]

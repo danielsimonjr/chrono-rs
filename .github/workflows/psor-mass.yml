@@ -33,6 +33,7 @@ on:
       - 'rust/tests/mbs-yaml-projected-minres*.csv'
       - 'rust/tests/mbs-yaml-linearized-minres*.csv'
       - 'rust/tests/mbs-yaml-projected-gmres*.csv'
+      - 'rust/tests/mbs-yaml-linearized-gmres*.csv'
       - 'rust/tests/mbs-yaml-linearized-bicgstab*.csv'
       - 'rust/tests/mbs-yaml-implicit-bb*.csv'
       - 'rust/tests/mbs-yaml-hht-bb*.csv'
@@ -170,6 +171,7 @@ jobs:
           compare('mbs-yaml-projected-minres.csv', bounds)
           compare('mbs-yaml-linearized-minres.csv', bounds)
           compare('mbs-yaml-projected-gmres.csv', bounds)
+          compare('mbs-yaml-linearized-gmres.csv', bounds)
           compare('mbs-yaml-linearized-bicgstab.csv', bounds)
           compare('mbs-yaml-implicit-bb.csv', bounds)
           compare('mbs-yaml-hht-bb.csv', bounds)
@@ -180,6 +182,7 @@ jobs:
           compare('mbs-yaml-projected-minres-wrenches.csv', [0] * 5 + [2e-6] * 12)
           compare('mbs-yaml-linearized-minres-wrenches.csv', [0] * 5 + [2e-6] * 12)
           compare('mbs-yaml-projected-gmres-wrenches.csv', [0] * 5 + [2e-6] * 12)
+          compare('mbs-yaml-linearized-gmres-wrenches.csv', [0] * 5 + [2e-6] * 12)
           compare('mbs-yaml-linearized-bicgstab-wrenches.csv', [0] * 5 + [2e-6] * 12)
           compare('mbs-yaml-implicit-bb-wrenches.csv', [0] * 5 + [2e-6] * 12)
           compare('mbs-yaml-hht-bb-wrenches.csv', [0] * 5 + [2e-6] * 12)

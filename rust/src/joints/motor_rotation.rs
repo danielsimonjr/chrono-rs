@@ -71,6 +71,18 @@ impl RotationSpeedLink {
         Some(crate::robot::motor::unwrap_turns(self.measured, z))
     }
 
+    pub(crate) fn set_marker_frame(&mut self, bodies: &[Body], frame: Frame) {
+        self.mate.set_marker_frame(bodies, frame);
+    }
+
+    /// The speed motor retains the translational rows and replaces the
+    /// spindle rotation rows using the shadow angle, always including rz.
+    pub(crate) fn guide(&self) -> (MotionImposedLink, f64) {
+        let mut mate = self.mate;
+        mate.mask[3..].copy_from_slice(&self.rotation_mask());
+        (mate, self.target)
+    }
+
     /// The position rows of the spindle, which the mate carries.
     fn position_mask(&self) -> [bool; 6] {
         let m = self.spindle.mask();
