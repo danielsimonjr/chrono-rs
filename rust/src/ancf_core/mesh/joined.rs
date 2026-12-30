@@ -106,8 +106,6 @@ impl<E: Element> Mesh<E> {
             return Err(Error::InvalidInput);
         }
         let (offsets, size) = self.offsets();
-        let mut mass = self.system(&offsets, size, &[], true)?;
-        self.assemble(&offsets, [0., 0., 1.], &mut mass)?;
         let part = JoinedStep {
             offsets,
             size,
@@ -115,7 +113,16 @@ impl<E: Element> Mesh<E> {
             pending: None,
             rhs: vec![0.; size],
         };
-        Ok((part, mass.into_csr()?))
+        Ok((part, self.joined_tangent([0., 0., 1.])?))
+    }
+
+    /// Dry cables have no internal constraints or mesh surface loads.
+    /// Use the same element assembly for the mass and each Newton tangent.
+    pub(crate) fn joined_tangent(&self, factors: [f64; 3]) -> Result<CsrMatrix, Error> {
+        let (offsets, size) = self.offsets();
+        let mut matrix = self.system(&offsets, size, &[], true)?;
+        self.assemble(&offsets, factors, &mut matrix)?;
+        matrix.into_csr().map_err(Into::into)
     }
 
     /// Move the mesh to the end of the step with its part `v` of the solution.

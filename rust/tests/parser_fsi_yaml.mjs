@@ -723,13 +723,17 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
         .filter(x => x !== "|").map(Number);
     const cableBounds = ["FREE", "FLOOR", "BALL", "JOINT", "MOTOR", "ROD", "BUSHING", "LEGACY"].map(name => list("CABLE_" + name));
     const reactionLimit = constant("CABLE_REACTION");
-    for (const projected of [false, true]) {
-        const cableRows = (await text(projected ? "parser-fsi-dry-cable-projected.csv" : "parser-fsi-dry-cable.csv")).trim().split("\n").map(line => line.split(",").map(Number));
+    for (const [integrator, files] of [
+        ["EULER_IMPLICIT_LINEARIZED", ["parser-fsi-dry-cable.csv", "parser-fsi-cable-links.csv", "parser-fsi-cable-links-legacy.csv"]],
+        ["EULER_IMPLICIT_PROJECTED", ["parser-fsi-dry-cable-projected.csv", "parser-fsi-cable-links-projected.csv", "parser-fsi-cable-links-projected-legacy.csv"]],
+        ["EULER_IMPLICIT", ["parser-fsi-dry-cable-implicit.csv", "parser-fsi-cable-links-implicit.csv", "parser-fsi-cable-links-implicit-legacy.csv"]],
+    ]) {
+        const cableRows = (await text(files[0])).trim().split("\n").map(line => line.split(",").map(Number));
         assert.equal(attachments.length, 8);
         assert.equal(cableRows.length, 160);
-        const linkedRows = (await text(projected ? "parser-fsi-cable-links-projected.csv" : "parser-fsi-cable-links.csv")).trim().split("\n").map(line => line.split(",").map(Number));
+        const linkedRows = (await text(files[1])).trim().split("\n").map(line => line.split(",").map(Number));
         assert.equal(linkedRows.length, 560);
-        const legacyLinked = (await text(projected ? "parser-fsi-cable-links-projected-legacy.csv" : "parser-fsi-cable-links-legacy.csv")).trim().split("\n").map(line => line.split(",").map(Number));
+        const legacyLinked = (await text(files[2])).trim().split("\n").map(line => line.split(",").map(Number));
         assert.equal(legacyLinked.length, 180);
         const compiledLinked = [...linkedRows.slice(0, 380), ...legacyLinked];
         let cablePeak = 0;
@@ -750,7 +754,7 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
                     ["solver.yaml", "BARZILAI_BORWEIN", solver],
                     ["solver.yaml", "1e-3", "2e-3"],
                 ];
-                if (projected) edits.push(["solver.yaml", "EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT_PROJECTED"]);
+                if (integrator !== "EULER_IMPLICIT_LINEARIZED") edits.push(["solver.yaml", "EULER_IMPLICIT_LINEARIZED", integrator]);
                 if (guide) edits.push(["fluid_only.yaml", "mbs_quiet.yaml", "mbs.yaml"], ["mbs.yaml", "fps: 25", "fps: 500"]);
                 const parser = await changed("fluid_only.yaml", edits, compiledQuirks);
                 if (guide) parser.setOutputDir("run");
@@ -820,7 +824,7 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
             const bad = await changed("fluid_only.yaml", [["mbs_model.yaml", modelText, modelText + rope]], compiledQuirks);
             assert.throws(() => bad.createFsiSystem());
         }
-        console.log(projected ? "projected" : "linearized", "720 dry cable records per solver across both modes, peak error", cablePeak);
+        console.log(integrator, "720 dry cable records per solver across both modes, peak error", cablePeak);
     }
 
     // A duplicate lock distinguishes full-rank QR from the regularized LU path.

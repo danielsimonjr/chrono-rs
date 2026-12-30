@@ -525,6 +525,13 @@ impl FloatingSystem {
             .collect();
         let (mut loads, pending) = self.model.prepare(&states, self.time, Some(h))?;
         loads.resize(self.bodies.len(), BodyForce::default());
+        if let Some(controls) = self.implicit {
+            self.step_implicit(h, &loads, controls)?;
+            self.yaml_loads.commit();
+            self.model.commit(pending);
+            self.time += h;
+            return Some(loads);
+        }
         if let Some(coupled) = self.assembly.as_ref().filter(|a| a.has_cables()) {
             let mut trial = coupled.clone();
             let mut bodies = self.bodies.clone();
@@ -539,13 +546,6 @@ impl FloatingSystem {
             self.yaml_loads.commit();
             self.assembly = Some(trial);
             self.bodies = bodies;
-            self.model.commit(pending);
-            self.time += h;
-            return Some(loads);
-        }
-        if let Some(controls) = self.implicit {
-            self.step_implicit(h, &loads, controls)?;
-            self.yaml_loads.commit();
             self.model.commit(pending);
             self.time += h;
             return Some(loads);

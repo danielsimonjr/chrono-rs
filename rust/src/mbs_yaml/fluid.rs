@@ -248,6 +248,98 @@ impl FloatingAssembly {
         !self.cable_bodies.is_empty()
     }
 
+    /// Cable nodes carry Cartesian position and slope. Neither needs
+    /// the quaternion increment used by the rigid part of the state.
+    pub(crate) fn cable_state(&self) -> Option<(Vec<f64>, Vec<f64>)> {
+        let mut x = Vec::new();
+        let mut v = Vec::new();
+        for id in self.system.mesh_ids() {
+            let (q, u) = self.system.mesh(id)?.state();
+            if q.len() != u.len() {
+                return None;
+            }
+            x.extend(q);
+            v.extend(u);
+        }
+        Some((x, v))
+    }
+
+    pub(crate) fn cable_trial(
+        &mut self,
+        mut x: &[f64],
+        mut v: &[f64],
+        rows: &mut Vec<Vec<f64>>,
+        gaps: &mut Vec<f64>,
+    ) -> Option<crate::joints::implicit::Block> {
+        use crate::ancf_core::MAX_MATRIX_ENTRIES;
+        let n = 6 * self.cable_bodies.len();
+        let width = n + v.len();
+        for id in self.system.mesh_ids() {
+            let mesh = self.system.mesh_mut(id)?;
+            let (nx, nv) = mesh.coordinate_counts();
+            let (q, x_tail) = x.split_at_checked(nx)?;
+            let (u, v_tail) = v.split_at_checked(nv)?;
+            mesh.set_state(q, u).ok()?;
+            (x, v) = (x_tail, v_tail);
+        }
+        let mut block = self.system.floating_mesh_block()?;
+        if !x.is_empty()
+            || !v.is_empty()
+            || n + block.rhs.len() != width
+            || width.checked_mul(rows.len() + block.rows.len())? > MAX_MATRIX_ENTRIES
+        {
+            return None;
+        }
+        for row in rows.iter_mut() {
+            row.resize(width, 0.);
+        }
+        for link in block.rows.drain(..) {
+            let mut row = vec![0.; width];
+            for (j, a) in link.world {
+                let id = j / 6;
+                if !self.system.body(id)?.fixed {
+                    let i = self.cable_bodies.iter().position(|&b| b == id)?;
+                    row[6 * i + j % 6] += a;
+                }
+            }
+            for (slot, &axes) in row[..n]
+                .as_chunks_mut::<6>()
+                .0
+                .iter_mut()
+                .zip(&self.principal_to_com)
+            {
+                rotate_triplet(axes, &mut slot[3..]);
+            }
+            for (j, a) in link.block {
+                *row.get_mut(n + j)? += a;
+            }
+            rows.push(row);
+            gaps.push(-link.bias);
+        }
+        Some(block)
+    }
+
+    pub(crate) fn cable_tangent(
+        &self,
+        block: &mut crate::joints::implicit::Block,
+        factors: [f64; 3],
+    ) -> Option<()> {
+        for ((_, matrix), id) in block.matrices.iter_mut().zip(self.system.mesh_ids()) {
+            *matrix = self.system.mesh(id)?.joined_tangent(factors).ok()?;
+        }
+        Some(())
+    }
+
+    pub(crate) fn finish_cables(&mut self, mut acc: &[f64], lambda: &[f64]) -> Option<()> {
+        for id in self.system.mesh_ids() {
+            let mesh = self.system.mesh_mut(id)?;
+            let (a, tail) = acc.split_at_checked(mesh.coordinate_counts().1)?;
+            mesh.set_accelerations(a).ok()?;
+            acc = tail;
+        }
+        self.system.scatter_floating_mesh_reactions(lambda)
+    }
+
     // Use the existing joined rigid/FEA solve, including the off-diagonal
     // added mass and the cable's reactions on the moving bodies. The caller
     // stages both the fluid history and this mechanical state until success.
@@ -814,7 +906,7 @@ impl FsiParser {
     /// Both wet and dry bodies may use an offset or rotated COM frame, with a positive-definite inertia tensor in its axes.
     /// Fixed wet bodies retain their state and receive fluid loads without a mechanical equation.
     /// Dry ANCF cables may connect to the bodies through FEA constraints with SPARSE_LU or SPARSE_QR
-    /// and linearized or projected Euler. Dry cables support rigid joints, distance constraints, motors,
+    /// and any of the three Euler steppers. Dry cables support rigid joints, distance constraints, motors,
     /// elastic bushings, translational and rotational springs and body loads.
     /// Refused for a potential-flow fluid: FSI meshes, frame acceleration,
     /// and any part but the eight rigid joint types, lock, spherical, revolute or universal bushings, distance constraints, validated TSDA and RSDA
@@ -880,12 +972,14 @@ impl FsiParser {
                 SolverType::SparseLu | SolverType::SparseQr
             ) || !matches!(
                 m.sim.integrator.kind,
-                IntegratorType::EulerImplicitLinearized | IntegratorType::EulerImplicitProjected
+                IntegratorType::EulerImplicitLinearized
+                    | IntegratorType::EulerImplicitProjected
+                    | IntegratorType::EulerImplicit
             ))
         {
             return fluid_refusal(
                 f,
-                "dry cables require linearized or projected Euler and SPARSE_LU or SPARSE_QR",
+                "dry cables require an Euler stepper and SPARSE_LU or SPARSE_QR",
             );
         }
         // The hydrodynamic bodies are those of `fsi_bodies`, in this order.
@@ -1189,7 +1283,11 @@ impl FsiParser {
                         .as_deref()
                         .is_some_and(FloatingAssembly::has_cables) =>
                 {
-                    (None, true)
+                    if s.implicit.is_some() {
+                        (s.joint_multipliers(), false)
+                    } else {
+                        (None, true)
+                    }
                 }
                 CoupledRef::Tdpf(s) => (s.joint_multipliers(), false),
                 CoupledRef::Sph(_) => (None, false),

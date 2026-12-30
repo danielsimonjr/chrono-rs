@@ -1492,31 +1492,39 @@ const CABLE_REACTION: f64 = 5e-6;
 /// hydrodynamic file. An attachment to the ball must feed back into its motion.
 #[test]
 fn floating_dry_cable() {
-    compare_floating_cable("SPARSE_LU", false);
+    compare_floating_cable("SPARSE_LU", "EULER_IMPLICIT_LINEARIZED");
 }
 
 #[test]
 fn floating_dry_cable_qr() {
-    compare_floating_cable("SPARSE_QR", false);
+    compare_floating_cable("SPARSE_QR", "EULER_IMPLICIT_LINEARIZED");
 }
 
 #[test]
 fn floating_dry_cable_projected() {
     for solver in ["SPARSE_LU", "SPARSE_QR"] {
-        compare_floating_cable(solver, true);
+        compare_floating_cable(solver, "EULER_IMPLICIT_PROJECTED");
     }
 }
 
-fn compare_floating_cable(solver: &str, projected: bool) {
+#[test]
+fn floating_dry_cable_implicit() {
+    for solver in ["SPARSE_LU", "SPARSE_QR"] {
+        compare_floating_cable(solver, "EULER_IMPLICIT");
+    }
+}
+
+fn compare_floating_cable(solver: &str, integrator: &str) {
     use chrono_rs::mbs_yaml::fluid::CoupledRef;
     let model = scene("mbs_model.yaml").unwrap();
     let mut cases = include_str!("parser-fsi-dry-cable.yaml").split("# case ");
     let rope = cases.next().unwrap();
     assert_eq!(cases.clone().count(), 8);
-    let rows = if projected {
-        include_str!("parser-fsi-dry-cable-projected.csv")
-    } else {
-        include_str!("parser-fsi-dry-cable.csv")
+    let rows = match integrator {
+        "EULER_IMPLICIT_PROJECTED" => include_str!("parser-fsi-dry-cable-projected.csv"),
+        "EULER_IMPLICIT" => include_str!("parser-fsi-dry-cable-implicit.csv"),
+        "EULER_IMPLICIT_LINEARIZED" => include_str!("parser-fsi-dry-cable.csv"),
+        _ => unreachable!(),
     }
     .lines()
     .collect::<Vec<_>>();
@@ -1539,19 +1547,21 @@ fn compare_floating_cable(solver: &str, projected: bool) {
         .chain(&sea[28..36])
         .copied()
         .chain(std::iter::once(mixed.as_str()));
-    let linked = if projected {
-        include_str!("parser-fsi-cable-links-projected.csv")
-    } else {
-        include_str!("parser-fsi-cable-links.csv")
+    let linked = match integrator {
+        "EULER_IMPLICIT_PROJECTED" => include_str!("parser-fsi-cable-links-projected.csv"),
+        "EULER_IMPLICIT" => include_str!("parser-fsi-cable-links-implicit.csv"),
+        "EULER_IMPLICIT_LINEARIZED" => include_str!("parser-fsi-cable-links.csv"),
+        _ => unreachable!(),
     }
     .lines()
     .collect::<Vec<_>>();
     assert_eq!(guides.clone().count(), 28);
     assert_eq!(linked.len(), 560);
-    let legacy = if projected {
-        include_str!("parser-fsi-cable-links-projected-legacy.csv")
-    } else {
-        include_str!("parser-fsi-cable-links-legacy.csv")
+    let legacy = match integrator {
+        "EULER_IMPLICIT_PROJECTED" => include_str!("parser-fsi-cable-links-projected-legacy.csv"),
+        "EULER_IMPLICIT" => include_str!("parser-fsi-cable-links-implicit-legacy.csv"),
+        "EULER_IMPLICIT_LINEARIZED" => include_str!("parser-fsi-cable-links-legacy.csv"),
+        _ => unreachable!(),
     }
     .lines()
     .collect::<Vec<_>>();
@@ -1593,12 +1603,8 @@ fn compare_floating_cable(solver: &str, projected: bool) {
                 ("solver.yaml", "BARZILAI_BORWEIN", solver),
                 ("solver.yaml", "1e-3", "2e-3"),
             ];
-            if projected {
-                edits.push((
-                    "solver.yaml",
-                    "EULER_IMPLICIT_LINEARIZED",
-                    "EULER_IMPLICIT_PROJECTED",
-                ));
+            if integrator != "EULER_IMPLICIT_LINEARIZED" {
+                edits.push(("solver.yaml", "EULER_IMPLICIT_LINEARIZED", integrator));
             }
             let guide = has_link && (case < 8 || case == 27);
             if guide {
@@ -1762,7 +1768,9 @@ fn compare_floating_cable(solver: &str, projected: bool) {
         .unwrap();
         assert!(parser.create_fsi_system(&sphere).is_err());
     }
-    eprintln!("{solver} projected={projected}, 720 dry cable records across both modes, peak error {peak:e}");
+    eprintln!(
+        "{solver} {integrator}, 720 dry cable records across both modes, peak error {peak:e}"
+    );
 }
 
 // Two identical locks are consistent but have dependent rows. LU can

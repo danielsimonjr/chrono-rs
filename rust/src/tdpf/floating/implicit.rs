@@ -4,6 +4,7 @@ use super::{
     constraints, solve_saddle, BodyForce, FloatingAssembly, FloatingBody, FloatingSystem, Quat,
     Vec3,
 };
+use crate::joints::implicit::{Block, CableCorrection};
 use crate::linear::LinearError;
 use crate::timestepper::{
     Correction, ImplicitControls, Integrable, StateLayout, Timestepper, TimestepperKind,
@@ -17,11 +18,13 @@ pub(super) struct History {
 }
 
 struct Tangent {
+    cables: Option<CableCorrection>,
     matrix: Vec<f64>,
     rows: Vec<Vec<f64>>,
 }
 
 struct Trial {
+    cables: Option<Block>,
     bodies: Vec<FloatingBody>,
     assembly: Option<Box<FloatingAssembly>>,
     mass: Vec<f64>,
@@ -33,6 +36,8 @@ struct Trial {
 struct RigidStep<'a> {
     source: &'a FloatingSystem,
     loads: &'a [BodyForce],
+    cable_x: Vec<f64>,
+    cable_v: Vec<f64>,
     layout: StateLayout,
     tangent: Option<Tangent>,
     constraints: usize,
@@ -80,8 +85,21 @@ impl FloatingSystem {
             .assembly
             .as_deref()
             .map_or(0, FloatingAssembly::speed_count);
-        let layout = StateLayout::new(n + aux, &(0..n).step_by(6).collect::<Vec<_>>()).ok()?;
+        let rigid_rows = rows.len();
+        let (cable_x, cable_v) =
+            if let Some(state) = self.assembly.as_deref().filter(|a| a.has_cables()) {
+                let (x, v) = state.cable_state()?;
+                state.clone().cable_trial(&x, &v, &mut rows, &mut gaps)?;
+                (x, v)
+            } else {
+                (Vec::new(), Vec::new())
+            };
+        let size = cable_v.len();
+        let layout =
+            StateLayout::new(n + size + aux, &(0..n).step_by(6).collect::<Vec<_>>()).ok()?;
         let mut step = RigidStep {
+            cable_x,
+            cable_v,
             layout,
             tangent: None,
             source: self,
@@ -116,6 +134,7 @@ impl FloatingSystem {
             reactions: lambda.clone(),
             adaptive: Some(method.internal_state()),
         });
+        let acc = method.state_acc().get(n..n + size)?.to_vec();
         let Trial {
             bodies,
             mut assembly,
@@ -124,7 +143,10 @@ impl FloatingSystem {
         // Reactions, angle history and controller state belong only to the
         // accepted step. Even reaction recovery may reject the final state.
         if let Some(state) = &mut assembly {
-            state.finish_trial(&lambda)?;
+            state.finish_trial(&lambda[..rigid_rows])?;
+            if state.has_cables() {
+                state.finish_cables(&acc, &lambda[rigid_rows..])?;
+            }
         }
         lambda.truncate(link_rows);
         self.multipliers = lambda;
@@ -162,12 +184,23 @@ impl RigidStep<'_> {
         let (mut rows, mut negative_gaps) =
             constraints::rows(&s.links, &bodies, 1., f64::INFINITY)?;
         let mut assembly = s.assembly.clone();
+        let mut cables = None;
         let mut speeds = Vec::new();
         let n = 6 * bodies.len();
         if let Some(state) = &mut assembly {
-            speeds = state.scatter_implicit(&bodies, time - s.time, &v[n..])?;
+            let end = n + self.cable_v.len();
+            speeds = state.scatter_implicit(&bodies, time - s.time, &v[end..])?;
             state.apply_forces(&mut applied)?;
             state.append_rows(n, None, &mut rows, &mut negative_gaps)?;
+            if state.has_cables() {
+                let start = 7 * bodies.len();
+                cables = Some(state.cable_trial(
+                    &x[start..start + self.cable_x.len()],
+                    &v[n..end],
+                    &mut rows,
+                    &mut negative_gaps,
+                )?);
+            }
         }
         if rows.len() != self.constraints {
             return None;
@@ -176,6 +209,9 @@ impl RigidStep<'_> {
             *f += extra;
         }
         s.hold_fixed(&mut mass, &mut force, &mut rows);
+        if let Some(block) = &cables {
+            force.extend_from_slice(&block.rhs);
+        }
         force.extend(speeds);
         if !force
             .iter()
@@ -186,6 +222,7 @@ impl RigidStep<'_> {
             return None;
         }
         Some(Trial {
+            cables,
             bodies,
             assembly,
             mass,
@@ -219,6 +256,10 @@ impl Integrable for RigidStep<'_> {
                 v[6 * i..6 * i + 6].copy_from_slice(&[u.x, u.y, u.z, w.x, w.y, w.z]);
             }
         }
+        let nx = 7 * self.source.bodies.len();
+        let nv = 6 * self.source.bodies.len();
+        x[nx..nx + self.cable_x.len()].copy_from_slice(&self.cable_x);
+        v[nv..nv + self.cable_v.len()].copy_from_slice(&self.cable_v);
         self.source.time
     }
     fn state_scatter(&mut self, x: &[f64], v: &[f64], time: f64, _full: bool) {
@@ -270,7 +311,18 @@ impl Integrable for RigidStep<'_> {
             for (out, row) in r[..n].iter_mut().zip(t.mass.chunks_exact(n)) {
                 *out += c * row.iter().zip(w).map(|(m, x)| m * x).sum::<f64>();
             }
-            for (out, x) in r[n..].iter_mut().zip(&w[n..]) {
+            let end = n + self.cable_v.len();
+            if let Some(block) = &t.cables {
+                let mut product = vec![0.; end - n];
+                for (i, (start, matrix)) in block.matrices.iter().enumerate() {
+                    let upto = block.matrices.get(i + 1).map_or(product.len(), |p| p.0);
+                    matrix.multiply(&w[n + start..n + upto], &mut product[*start..upto]);
+                }
+                for (out, x) in r[n..end].iter_mut().zip(product) {
+                    *out += c * x;
+                }
+            }
+            for (out, x) in r[end..].iter_mut().zip(&w[end..]) {
                 *out += c * x;
             }
         }
@@ -320,22 +372,42 @@ impl Integrable for RigidStep<'_> {
                     .add_bushing_blocks([-cv, -cx], n, &mut matrix)
                     .ok_or(err)?;
             }
+            let cables = if let Some(block) = &mut t.cables {
+                t.assembly
+                    .as_deref()
+                    .ok_or(err)?
+                    .cable_tangent(block, [-cx, -cv, cm])
+                    .ok_or(err)?;
+                Some(CableCorrection::new(&matrix, n, block, &t.rows).ok_or(err)?)
+            } else {
+                None
+            };
             self.tangent = Some(Tangent {
+                cables,
                 matrix,
                 rows: t.rows.clone(),
             });
         }
         let tangent = self.tangent.as_ref().ok_or(err)?;
-        let target = system.constraints.iter().map(|x| -x).collect::<Vec<_>>();
-        let (du, impulse) = solve_saddle(
-            &tangent.matrix,
-            &system.residual[..n],
-            &tangent.rows,
-            &target,
-        )
-        .ok_or(err)?;
-        dv[..n].copy_from_slice(&du);
-        for (out, rhs) in dv[n..].iter_mut().zip(&system.residual[n..]) {
+        let end = n + self.cable_v.len();
+        let (du, impulse) = if let Some(cables) = &tangent.cables {
+            let mut result = cables
+                .solve(&system.residual[..end], system.constraints)
+                .ok_or(err)?;
+            let impulse = result.split_off(end);
+            (result, impulse)
+        } else {
+            let target = system.constraints.iter().map(|x| -x).collect::<Vec<_>>();
+            solve_saddle(
+                &tangent.matrix,
+                &system.residual[..n],
+                &tangent.rows,
+                &target,
+            )
+            .ok_or(err)?
+        };
+        dv[..end].copy_from_slice(&du);
+        for (out, rhs) in dv[end..].iter_mut().zip(&system.residual[end..]) {
             *out = rhs / cm;
         }
         for (out, x) in l.iter_mut().zip(impulse) {

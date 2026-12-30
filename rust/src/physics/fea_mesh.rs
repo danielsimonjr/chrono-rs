@@ -529,6 +529,35 @@ impl System {
         }))
     }
 
+    /// Evaluate the dry cable at the trial state. This does not integrate
+    /// the nodes. The caller owns the complete implicit iteration.
+    pub(crate) fn floating_mesh_block(&mut self) -> Option<Block> {
+        let mut step = self.assemble_mesh_step(1., true).ok()??;
+        let mut block = step.take_block();
+        let mut forces = Vec::with_capacity(block.rhs.len());
+        for item in step.items.meshes.iter().flatten() {
+            forces.extend(item.mesh.residual_forces().ok()?);
+        }
+        if forces.len() != block.rhs.len() {
+            return None;
+        }
+        self.meshes = Some(step.items);
+        block.rhs = forces;
+        Some(block)
+    }
+
+    pub(crate) fn scatter_floating_mesh_reactions(&mut self, mut lambda: &[f64]) -> Option<()> {
+        let step = self.assemble_mesh_step(1., true).ok()??;
+        let links = &mut self.meshes.as_mut()?.links;
+        for (link, count) in links.iter_mut().flatten().zip(step.link_rows) {
+            let (values, rest) = lambda.split_at_checked(count)?;
+            link.reaction.fill(0.);
+            link.reaction.get_mut(..count)?.copy_from_slice(values);
+            lambda = rest;
+        }
+        lambda.is_empty().then_some(())
+    }
+
     /// One projected Euler correction on a trial TDPF system. Assemble
     /// [M Jᵀ; J 0] at the tentative pose with right hand side [0; -C].
     /// No velocity, acceleration, reaction or motor clock takes a second step.

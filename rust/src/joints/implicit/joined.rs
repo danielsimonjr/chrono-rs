@@ -56,6 +56,46 @@ pub(crate) struct Block {
     pub rows: Vec<WorldRow>,
 }
 
+/// The bordered tangent of a floating assembly with dry cables.
+/// Keep the factorization until the integrator asks for a new tangent.
+pub(crate) struct CableCorrection(Factored);
+
+impl CableCorrection {
+    pub(crate) fn new(
+        rigid: &[f64],
+        width: usize,
+        block: &Block,
+        rows: &[Vec<f64>],
+    ) -> Option<Self> {
+        let end = width + block.rhs.len();
+        let mut entries = Vec::new();
+        for (i, &value) in rigid.iter().enumerate().filter(|(_, x)| **x != 0.) {
+            entries.push((i / width, i % width, value));
+        }
+        for (k, row) in rows.iter().enumerate() {
+            for (j, &value) in row.iter().enumerate().filter(|(_, x)| **x != 0.) {
+                if entries.len() + 2 > MAX_MATRIX_ENTRIES {
+                    return None;
+                }
+                entries.push((j, end + k, value));
+                entries.push((end + k, j, value));
+            }
+        }
+        let blocks: Vec<_> = block.matrices.iter().map(|(i, m)| (width + i, m)).collect();
+        let matrix =
+            CsrMatrix::bordered(end + rows.len(), &blocks, entries, MAX_MATRIX_ENTRIES).ok()?;
+        let factors =
+            Factored::new(matrix, None, width..end, vec![0.; rows.len()], block.use_qr).ok()?;
+        Some(Self(factors))
+    }
+
+    pub(crate) fn solve(&self, residual: &[f64], gaps: &[f64]) -> Option<Vec<f64>> {
+        let mut rhs = residual.to_vec();
+        rhs.extend(gaps.iter().map(|v| -v));
+        self.0.solve(&rhs, 0.)
+    }
+}
+
 /// The solution of a [`Block`].
 #[derive(Debug, Default)]
 pub(crate) struct BlockSolution {
