@@ -143,7 +143,9 @@ impl FluidPhase for run::System {
     }
 
     fn use_node_directions(&mut self, mode: NodeDirections) -> bool {
-        run::System::use_node_directions(self, mode)
+        // The coupled interface does not transfer FEA slopes. Only a standalone
+        // SPH run can receive explicit directions from its caller.
+        mode != NodeDirections::Exact && run::System::use_node_directions(self, mode)
     }
 
     fn load_mesh_states(&mut self, meshes_1d: &[FsiMeshState], meshes_2d: &[FsiMeshState]) -> bool {
@@ -827,7 +829,8 @@ impl<F: FluidPhase> FsiSystem<F> {
     }
 
     /// `UseNodeDirections` (default [NodeDirections::None]); the fluid takes the solid states with
-    /// the new directions. Fails, unchanged, for a mesh whose element directions cancel at a node.
+    /// the new directions. Fails, unchanged, if element directions cancel at a node
+    /// or if the coupled SPH solver is asked to use [NodeDirections::Exact].
     pub fn use_node_directions(
         &mut self,
         system: &System,

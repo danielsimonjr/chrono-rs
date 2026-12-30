@@ -623,7 +623,10 @@ fn links_of_the_joints_module_give_the_same_rows() {
         let [(p1, q1), (p2, q2)] = l.markers();
         let [a, b] = l.bodies();
         let rotation = match l.kind() {
-            LockKind::Spherical => Rotation::LockSpherical { marker_b: q2 },
+            LockKind::Spherical => Rotation::LockSpherical {
+                marker_a: q1,
+                marker_b: q2,
+            },
             _ => Rotation::LockRevolute {
                 marker_a: q1,
                 marker_b: q2,

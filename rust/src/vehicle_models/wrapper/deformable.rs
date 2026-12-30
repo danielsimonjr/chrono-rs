@@ -1,7 +1,7 @@
 //! HMMWV flexible tire assembly and bounded ANCF4 vehicle stepping.
 use super::{
-    ContactMethod, Couplings, ModelError, ModelVehicle, System, TireKind, Train, Vec3,
-    VehicleModel, WheeledVehicle,
+    ContactMethod, Couplings, ModelError, ModelVehicle, SteeringKind, System, TireKind, Train,
+    Vec3, VehicleModel, WheeledVehicle,
 };
 use crate::{
     ancf_core::{ContactMaterial, ContactSettings as MeshContact},
@@ -164,6 +164,19 @@ impl VehicleModel {
         let mut links = Couplings::default();
         let vehicle =
             self.initialize_components((&mut world, &mut train, &mut links), files, None, true)?;
+        // The Full Pitman arm uses a revolute-spherical idler. Its compiled
+        // plane row changes the front spindle velocities even in free flight.
+        if self.compiled_quirks
+            && matches!(
+                self.options.steering,
+                SteeringKind::PitmanArm | SteeringKind::PitmanArmShafts
+            )
+        {
+            world.set_compiled_quirks(crate::physics::CompiledQuirks {
+                revolute_spherical_jacobian: true,
+                ..world.compiled_quirks()
+            });
+        }
         let tires = self.mount_deformable_tires(&world, &vehicle, &spec)?;
         let mut installed = Vec::new();
         let hubs = vehicle.axles().flat_map(|a| a.spindles());

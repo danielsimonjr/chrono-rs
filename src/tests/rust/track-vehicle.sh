@@ -10,6 +10,9 @@
 #   then per side (left, right): shoe count, sprocket gear position xyz, idler wheel position xyz.
 # speed.csv: file index, initial forward speed, chassis COM position and velocity,
 # then left and right shoe count and the first shoe velocity (rigid track files only).
+# band-speed.csv: elements along and across a web, signed speed, chassis COM position and velocity,
+# then per side: shoe count, maximum shoe speed, nodes, elements, maximum absolute node
+# velocity coordinate (position and slope rates).
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -22,7 +25,11 @@ compiler=$(setting CMAKE_CXX_COMPILER)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 abi=${CH_REF_ABI_FLAGS:-}
 cat > "$out/vehicle.cpp" <<'CPP'
+#include <algorithm>
+#include <cmath>
 #include <fstream>
+#include "chrono/fea/ChMesh.h"
+#include "chrono/fea/ChNodeFEAxyzD.h"
 #include <iomanip>
 #include <string>
 #include <vector>
@@ -40,6 +47,49 @@ int main(int argc, char** argv) {
     SetVehicleDataPath(std::string(argv[2]) + "/vehicle/");
     const std::vector<std::string> files = {"SinglePin", "DoublePin", "DoublePin_BDS", "BandBushing", "BandANCF"};
     const bool moving = argc > 3;
+    if (argc == 5) {
+        // Use the file constructor again for each direction. Only the two web
+        // counts differ from the distributed M113 vehicle and part catalog.
+        for (double speed : {3.25, -1.75}) {
+            TrackedVehicle v(GetVehicleDataFile("M113/vehicle/M113_Vehicle_BandANCF.json"));
+            auto sys = v.GetSystem();
+            sys->SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
+            v.Initialize(ChCoordsys<>(ChVector3d(1.5, -0.7, 0.9), QuatFromAngleZ(0.4) * QuatFromAngleX(0.05)), speed);
+            if (sys->GetMeshes().size() != 2)
+                return 1;
+            csv << argv[4] << ',' << speed;
+            for (auto vec : {v.GetChassisBody()->GetPos(), v.GetChassisBody()->GetPosDt()})
+                csv << ',' << vec.x() << ',' << vec.y() << ',' << vec.z();
+            for (auto side : {LEFT, RIGHT}) {
+                auto track = v.GetTrackAssembly(side);
+                double tread = 0;
+                for (size_t i = 0; i < track->GetNumTrackShoes(); ++i) {
+                    double rate = track->GetTrackShoeLinVel(i).Length();
+                    if (!std::isfinite(rate))
+                        return 2;
+                    tread = std::max(tread, rate);
+                }
+                auto mesh = sys->GetMeshes().at(side == LEFT ? 0 : 1);
+                double rate = 0;
+                for (auto& base : mesh->GetNodes()) {
+                    auto node = std::dynamic_pointer_cast<fea::ChNodeFEAxyzD>(base);
+                    if (!node)
+                        return 3;
+                    for (auto vec : {node->GetPosDt(), node->GetSlope1Dt()}) {
+                        for (int k = 0; k < 3; ++k) {
+                            if (!std::isfinite(vec[k]))
+                                return 4;
+                            rate = std::max(rate, std::abs(vec[k]));
+                        }
+                    }
+                }
+                csv << ',' << track->GetNumTrackShoes() << ',' << tread << ',' << mesh->GetNumNodes() << ','
+                    << mesh->GetNumElements() << ',' << rate;
+            }
+            csv << '\n';
+        }
+        return csv.good() ? 0 : 5;
+    }
     for (size_t f = 0; f < files.size(); f++) {
         if (moving && files[f] == "BandANCF")
             continue;
@@ -89,3 +139,16 @@ CPP
     -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$out/vehicle"
 "$out/vehicle" "$out/cpp.csv" "$repo/data" > "$out/log.txt"
 "$out/vehicle" "$out/speed.csv" "$repo/data" moving >> "$out/log.txt"
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/track-vehicle.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+mkdir -p "$tmp/vehicle"
+cp -R "$repo/data/vehicle/M113" "$tmp/vehicle/"
+shoe=M113/track_shoe/M113_TrackShoeBandANCF.json
+for grid in 1-1 2-1 1-2 2-2 3-1 4-1; do
+    length=${grid%-*}
+    width=${grid#*-}
+    sed -e "s/Number Elements Length\": 3/Number Elements Length\": $length/" \
+        -e "s/Number Elements Width\": 4/Number Elements Width\": $width/" "$repo/data/vehicle/$shoe" > "$tmp/vehicle/$shoe"
+    "$out/vehicle" "$tmp/$grid.csv" "$tmp" band "$length,$width" >> "$out/log.txt"
+done
+cat "$tmp/1-1.csv" "$tmp/2-1.csv" "$tmp/1-2.csv" "$tmp/2-2.csv" "$tmp/3-1.csv" "$tmp/4-1.csv" > "$out/band-speed.csv"

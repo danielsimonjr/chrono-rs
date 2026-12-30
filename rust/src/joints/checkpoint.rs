@@ -95,8 +95,15 @@ impl Joint {
                         w.quat(marker_a)?;
                         w.quat(marker_b)
                     }
-                    Rotation::LockSpherical { marker_b } => {
-                        w.u8(6)?;
+                    Rotation::LockSpherical { marker_a, marker_b } => {
+                        // Preserve the old encoding when the missing first
+                        // marker is exactly aligned with body A.
+                        if marker_a == Quat::IDENTITY {
+                            w.u8(6)?;
+                        } else {
+                            w.u8(8)?;
+                            w.quat(marker_a)?;
+                        }
                         w.quat(marker_b)
                     }
                     Rotation::UniversalMarkers { marker_a, marker_b } => {
@@ -273,7 +280,12 @@ impl Joint {
                     .fold(0, |m, (i, &on)| m | (u8::from(on) << i)))?;
                 match link.rule {
                     MarkerRule::Actuator { law, offset } => {
-                        w.u8(0)?;
+                        if link.output_a == Quat::IDENTITY {
+                            w.u8(0)?;
+                        } else {
+                            w.u8(6)?;
+                            w.quat(link.output_a)?;
+                        }
                         let (kind, values) = law.packed();
                         w.u8(kind)?;
                         for v in values {
@@ -308,7 +320,12 @@ impl Joint {
                         w.f64(radius_b)
                     }
                     MarkerRule::PointSpline { line, tolerance } => {
-                        w.u8(2)?;
+                        if link.output_a == Quat::IDENTITY {
+                            w.u8(2)?;
+                        } else {
+                            w.u8(7)?;
+                            w.quat(link.output_a)?;
+                        }
                         w.vec3(line.a)?;
                         w.vec3(line.b)?;
                         w.f64(tolerance)
@@ -440,7 +457,12 @@ impl Joint {
                         marker_a: relative_rotation(r)?,
                         marker_b: relative_rotation(r)?,
                     },
-                    6 => Rotation::LockSpherical {
+                    tag @ (6 | 8) => Rotation::LockSpherical {
+                        marker_a: if tag == 6 {
+                            Quat::IDENTITY
+                        } else {
+                            relative_rotation(r)?
+                        },
                         marker_b: relative_rotation(r)?,
                     },
                     7 => {
@@ -528,7 +550,14 @@ impl Joint {
                 let (p1, p2) = (r.vec3()?, r.vec3()?);
                 let bits = r.u8()?;
                 let mask = [bits & 1 != 0, bits & 2 != 0, bits & 4 != 0];
-                let rule = match r.u8()? {
+                // Tags 0 and 2 predate stored output axes. Those checkpoints
+                // retain body A's frame and their original byte layout.
+                let (tag, output_a) = match r.u8()? {
+                    6 => (0, relative_rotation(r)?),
+                    7 => (2, relative_rotation(r)?),
+                    tag => (tag, Quat::IDENTITY),
+                };
+                let rule = match tag {
                     0 => {
                         let kind = r.u8()?;
                         let values = [r.f64()?, r.f64()?, r.f64()?, r.f64()?];
@@ -605,6 +634,7 @@ impl Joint {
                     _ => return None,
                 };
                 let link = MarkerLink {
+                    output_a,
                     a,
                     b,
                     p1,

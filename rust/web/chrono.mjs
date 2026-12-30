@@ -6563,6 +6563,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(wasm.compound_joint(0, id(a), id(b), ...vector(point), ...vector(axisA), ...vector(axisB)));
             return wasm.joint_count() - 1;
         },
+        // ChLinkUniversal initialized with both markers in the same world frame.
+        addUniversalFrame(a, b, point, orientation) {
+            check(wasm.universal_frame_joint?.(id(a), id(b), ...vector(point), ...vehicleRotation(orientation)));
+            return wasm.joint_count() - 1;
+        },
         // Last step's world force and torque on A about B's anchor.
         universalReaction(handle) {
             return jointReaction(wasm.universal_reaction, handle);
@@ -9400,7 +9405,7 @@ export async function createSph(source) {
 //   { op: "waveTank", type: "PISTON" | "FLAP", size, pos, depth, periodic, endWall, profile } (ChFsiProblemWavetank; profile is
 //     the height of the bottom (m) as a function of the distance downstream of the wave maker (m), or null),
 //   { op: "points", sph: { name, text }, bce: { name, text }, pos, gridCoordinates } (Construct from data files),
-//   { op: "solid", pos, rot, com: { pos, rot }, shapes, meshes: [{ vertices, faces, interior, scale, pos, rot }], checkEmbedded }
+//   { op: "solid", pos, rot, com: { pos, rot }, shapes, meshes: [{ vertices, faces, interior, scale, pos, rot }], checkEmbedded, useGridBce }
 //     (AddRigidBody and AddRigidBodyMesh: the pose of the reference frame, the center of mass in it, and geometry in it),
 //   { op: "feaMesh", nodes, segments: [{ nodes, owns }] or triangles: [{ nodes, ownsNode, ownsEdge }], pattern, average,
 //     removeCenter, checkEmbedded } (one surface: pattern "FULL", "STAR", "CENTERED", "OUTWARD" or "INWARD"), or with
@@ -9521,9 +9526,9 @@ export async function buildSphProblem(source, { grid = "cartesian", spacing, lay
             check(files.every(t => typeof t === "string" && !t.includes("\0")) && files.reduce((n, t) => n + t.length, 0) <= 2 ** 22);
             a = [...vector(o.pos ?? [0, 0, 0]), Number(gridCoordinates)];
         } else if (code === 9) {
-            const { com = {}, meshes = [], shapes: own = [], checkEmbedded = true } = o;
-            check(typeof checkEmbedded === "boolean");
-            a = [...vector(o.pos), ...quat(o.rot ?? [1, 0, 0, 0]), shapes.length, own.length, Number(checkEmbedded), list(meshes, 64).length];
+            const { com = {}, meshes = [], shapes: own = [], checkEmbedded = true, useGridBce = false } = o;
+            check(typeof checkEmbedded === "boolean" && typeof useGridBce === "boolean");
+            a = [...vector(o.pos), ...quat(o.rot ?? [1, 0, 0, 0]), shapes.length, own.length, Number(checkEmbedded), list(meshes, 64).length, Number(useGridBce)];
             addShapes(own);
             put([...vector(com.pos ?? [0, 0, 0]), ...quat(com.rot ?? [1, 0, 0, 0])]);
             for (const m of meshes) {
@@ -9630,7 +9635,7 @@ export async function sphContainerDomain(source, dimensions, h) {
 // acceleration in body axes. step(dt, { record }) keeps the intermediate results for record(part, stage): "boundary"
 // (state after the boundary kernel), "rates", "half" (RK2 half step), "loads" or "solves" (the iterations of
 // the two solves of the implicit step with their last residuals, and the mean relative density error of the fluid). A body is { pos, rot, velocity,
-// acceleration, angularVelocity, angularAcceleration, checkEmbedded, shapes }. At most 64 bodies and 1024 shapes.
+// acceleration, angularVelocity, angularAcceleration, checkEmbedded, useGridBce, shapes }. At most 64 bodies and 1024 shapes.
 // `meshes` are at most 64 FEA surfaces { nodes, segments or triangles, pattern, average, removeCenter, checkEmbedded } as in
 // buildSphProblem, with their nodes at rest; their markers follow those of the bodies, 1-D meshes first.
 // With patch: { buffer, shift, compiledQuirks } the box is the moving patch of CRMTerrain (ConstructMovingPatch: its
@@ -9684,8 +9689,11 @@ export async function createSphRun(source, {
         check(b && Array.isArray(b.shapes) && shapeRows.length + b.shapes.length <= 1024);
         const rot = b.rot ?? [1, 0, 0, 0];
         check(rot.length === 4);
+        const { useGridBce = false, checkEmbedded = true } = b;
+        check(typeof useGridBce === "boolean" && typeof checkEmbedded === "boolean");
+        const flags = Number(checkEmbedded) + 2 * Number(useGridBce);
         bodyRows.push([...vector(b.pos), ...rot, ...[b.velocity, b.acceleration, b.angularVelocity, b.angularAcceleration]
-            .flatMap(v => vector(v ?? [0, 0, 0])), Number(b.checkEmbedded ?? true), b.shapes.length]);
+            .flatMap(v => vector(v ?? [0, 0, 0])), flags, b.shapes.length]);
         for (const sh of b.shapes) {
             const k = pick(kinds, sh?.kind);
             const dims = k === 1 ? vector(sh.dims) : [sh.radius, k === 2 ? sh.length : 0, 0];
@@ -40913,6 +40921,11 @@ export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0]
     if (chassisFixed) check(wasm.cosim_tracked_vehicle_set_chassis_fixed(true));
     const vector = v => Array.isArray(v) && v.length === 3;
     return {
+        driveState() {
+            const v = Array.from(geometryResult(wasm, wasm.cosim_tracked_vehicle_drive_state()));
+            check(v.length === 16);
+            return { time: v[0], sprocketTorques: v.slice(1, 3), driveshaftSpeed: v[3], powertrain: powertrainQueries(v.slice(4)) };
+        },
         state() {
             const v = Array.from(geometryResult(wasm, wasm.cosim_tracked_vehicle_state()));
             const bodies = Array.from({ length: count }, (_, i) => {

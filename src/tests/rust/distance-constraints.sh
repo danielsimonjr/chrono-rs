@@ -331,6 +331,9 @@ void links(int model) {
         }
         if (stage==4) {
             link=std::shared_ptr<ChLinkDistance>(original->Clone());
+            // Check the copy before Update can reconstruct the missing state.
+            if (link->GetConstraintViolation()[0] != original->GetConstraintViolation()[0])
+                throw std::runtime_error("distance clone lost the signed gap");
             sys.AddLink(link);
         }
         if (stage==5) {
@@ -456,7 +459,7 @@ int main(int argc, char** argv) {
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
-    -I"$root/src" -I"$build" -isystem "$eigen" "$out/distance.cpp" \
+    -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$out/distance.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/distance"
 case ${3:-} in
     "") file=distance-constraints ;;
