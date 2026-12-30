@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: bash src/tests/rust/parser-fsi-sea.sh BUILD OUT [--legacy|--anchored]
-# --anchored runs only the fixed wet cases. It requires the inactive-body
+# --anchored runs only the anchored fixture. Fixed-body cases require the inactive-body
 # residual fix in #838 and the empty SparseLU solve from #523.
 # For --legacy use a build with the ChLoad.cpp behavior before 62ea45934.
 # Only the bushing rows depend on that historical damping probe.
@@ -52,7 +52,8 @@ for group, i, entry in runs:
         if name == 'mbs_model.yaml' and group == 'fixed':
             text = text[:text.index('  bodies:')] + block + text[text.index('      mass: 3.5'):]
         elif name == 'mbs_model.yaml' and group == 'inertia':
-            text = text[:text.index('  bodies:')] + block + bodies + text[text.index('    - name: floor'):]
+            model = bodies + block if case.endswith(' spin') else block + bodies
+            text = text[:text.index('  bodies:')] + model + text[text.index('    - name: floor'):]
         elif name == 'mbs_model.yaml' and group == 'wet':
             text = text.replace('      initial_angular_velocity: [0, 0, 1]\n', block, 1)
         elif name == 'mbs_model.yaml':
@@ -89,7 +90,7 @@ int main(int argc, char** argv) {
             return 2;
         auto payload = parser.GetMbsParser().FindBodiesByName("payload");
         bool dry = group == "dry" || group == "inertia" || (fixed && test >= 2);
-        if (fixed && !bodies[0]->IsFixed())
+        if ((fixed || (group == "inertia" && test == 6)) && !bodies[0]->IsFixed())
             return 4;
         if (payload.size() != (dry ? 1u : 0u) && (group == "dry" || group == "inertia" || fixed))
             return 3;
@@ -136,8 +137,8 @@ if [[ "${3:-}" == --anchored ]]; then
     cp fixed.csv "$out/parser-fsi-anchored.csv"
     exit 0
 fi
-OMP_NUM_THREADS=1 ./reference 5 inertia.csv inertia
-awk -F, 'NF != 34 || /nan|inf/ { exit 1 } END { if (NR != 100) exit 1 }' inertia.csv
+OMP_NUM_THREADS=1 ./reference 7 inertia.csv inertia
+awk -F, 'NF != 34 || /nan|inf/ { exit 1 } END { if (NR != 140) exit 1 }' inertia.csv
 cp inertia.csv "$out/parser-fsi-inertia.csv"
 OMP_NUM_THREADS=1 ./reference 4 wet.csv wet
 awk -F, 'NF != 21 || /nan|inf/ { exit 1 } END { if (NR != 80) exit 1 }' wet.csv

@@ -676,15 +676,22 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
 
     const [tensorBodies, ...tensorCases] = (await text("parser-fsi-inertia.yaml")).split(/^# case /m);
     const tensorRows = (await text("parser-fsi-inertia.csv")).trim().split("\n").map(line => line.split(",").map(Number));
-    assert.equal(tensorCases.length, 5);
-    assert.equal(tensorRows.length, 100);
+    assert.equal(tensorCases.length, 7);
+    assert.equal(tensorRows.length, 140);
     const oldBodies = modelText.slice(modelText.indexOf("  bodies:"), modelText.indexOf("    - name: floor"));
     let tensorPeak = 0;
     for (const compiledQuirks of [false, true]) {
         for (const [test, entry] of tensorCases.entries()) {
             const block = entry.slice(entry.indexOf("\n") + 1);
+            const name = entry.slice(0, entry.indexOf("\n"));
+            let model = name.endsWith(" spin") ? tensorBodies + block : block + tensorBodies;
+            if (name === "moving spin" && !compiledQuirks) {
+                // Undo the velocity of the COM offset for documented REF input.
+                const z = -0.2 - 0.01 * Math.cos(Math.PI / 6);
+                model = model.replace("[0.1, 0, -0.2]", "[0.085, 0.005, " + z + "]");
+            }
             const wrapper = await changed("fluid_only.yaml", [
-                ["mbs_model.yaml", oldBodies, block + tensorBodies],
+                ["mbs_model.yaml", oldBodies, model],
                 ["solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"],
                 ["solver.yaml", "1e-3", "2e-3"],
             ], compiledQuirks);
@@ -733,7 +740,7 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
             assert.deepEqual(system.reset(), initial);
         }
     }
-    console.log("100 inertia records in both modes, peak error", tensorPeak);
+    console.log("140 inertia records in both modes, peak error", tensorPeak);
 
     // The last two cases act on the wet sphere. The first eight act only on the dry payload.
     const loadCases = (await text("parser-fsi-body-loads.yaml")).split("---\n");

@@ -80,3 +80,8 @@
         damping_linear: 0
         stiffness_rotational: 20
         damping_rotational: 0
+# case moving spin
+      initial_angular_velocity: [0, 1, 0]
+# case fixed spin
+      fixed: true
+      initial_angular_velocity: [1, -2, 3]

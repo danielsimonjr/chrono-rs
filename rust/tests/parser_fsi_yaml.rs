@@ -1566,10 +1566,21 @@ fn floating_inertia() {
         let mut rows = include_str!("parser-fsi-inertia.csv").lines();
         for (case, entry) in cases.split("# case ").enumerate() {
             let (name, block) = entry.split_once('\n').unwrap();
+            let mut model = if name.ends_with(" spin") {
+                format!("{bodies}{block}")
+            } else {
+                format!("{block}{bodies}")
+            };
+            if name == "moving spin" && !options.compiled_quirks {
+                // The +Y spin is common to REF and COM. Subtract omega cross
+                // offset from the COM velocity in the source, rotating by 30°.
+                let z = -0.2 - 0.01 * 30_f64.to_radians().cos();
+                model = model.replace("[0.1, 0, -0.2]", &format!("[0.085, 0.005, {z}]"));
+            }
             let mut parser = changed_with(
                 "fluid_only.yaml",
                 &[
-                    ("mbs_model.yaml", old, &format!("{block}{bodies}")),
+                    ("mbs_model.yaml", old, &model),
                     ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
                     ("solver.yaml", "1e-3", "2e-3"),
                 ],
@@ -1577,6 +1588,11 @@ fn floating_inertia() {
             )
             .unwrap();
             let specs = parser.description().mbs.bodies.clone();
+            if name == "fixed spin" {
+                // ChParserMbsYAML ignores fixed inertia, retaining the COM and rates.
+                assert!(specs[1].1.fixed);
+                assert_eq!(specs[1].1.inertia_products, Vec3::ZERO);
+            }
             let mut made = parser.create_fsi_system(&sphere).unwrap();
             let CoupledSystem::Tdpf(ref t) = made else {
                 unreachable!()
@@ -1648,7 +1664,7 @@ fn floating_inertia() {
         }
         assert!(rows.next().is_none());
     }
-    eprintln!("100 inertia records in both modes, peak error {peak:e}");
+    eprintln!("140 inertia records in both modes, peak error {peak:e}");
 }
 
 #[test]
