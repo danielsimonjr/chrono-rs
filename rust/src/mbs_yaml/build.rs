@@ -32,6 +32,7 @@ use crate::joints::{
     wrapper::{bushing_matrices, WrapperJoint},
     Joint, Mode, MotorKind, Rotation, Solver,
 };
+use crate::links::TorsionCurve;
 use crate::loads::{Bushing, LoadFunction, Modulation};
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::{BbContactSettings, Body, PositionDrive, Smc, SpeedDrive, System, YamlDrives};
@@ -467,7 +468,7 @@ pub struct Model {
     /// motor with a controller solves a step with the constraint error of the actuation of the step before.
     pub compiled_quirks: bool,
     /// The torsion index, free angle (rad) and table law of each nonlinear RSDA.
-    pub(super) curves: Vec<(usize, f64, ForceFunctor)>,
+    pub(super) curves: Vec<TorsionCurve>,
     pub(super) system: System,
     timestep: f64,
     end_time: f64,
@@ -514,7 +515,7 @@ struct Builder<'a> {
     frame: Frame,
     prefix: &'a str,
     ids: BTreeMap<String, usize>,
-    curves: Vec<(usize, f64, ForceFunctor)>,
+    curves: Vec<TorsionCurve>,
     system: System,
     loads: Vec<usize>,
     mounts: Vec<WrapperJoint>,
@@ -616,20 +617,21 @@ impl Builder<'_> {
         Ok(())
     }
 
-    /// Limit the rigid implicit view to bilateral, non-stiff models. Other cases retain the linearized path.
+    /// The implicit view supports bilateral models and, with direct HHT, elastic bushings.
     fn check_implicit_model(&self) -> Result<(), BuildError> {
         let kind = self.system.timestepper_type();
         if kind == Type::EulerImplicitLinearized && self.d.sim.solver.kind != SolverType::SparseQr {
             return Ok(());
         }
-        if self.d.joints.iter().any(|(_, j)| j.bushing.is_some())
+        let stiff = kind == Type::Hht && self.d.sim.solver.kind == SolverType::SparseLu;
+        if (!stiff && self.d.joints.iter().any(|(_, j)| j.bushing.is_some()))
             || !self.d.fea_beams.is_empty()
             || !self.d.fea_constraints.is_empty()
         {
             return refuse(
                 Part::Integrator,
                 kind.name(),
-                "requires rigid joints without bushings or finite elements",
+                "requires rigid bodies, with bushings only under HHT and SPARSE_LU",
             );
         }
         for (_, motor) in &self.d.motors {
@@ -791,19 +793,15 @@ impl Builder<'_> {
         let method = match self.d.sim.contact_method {
             "SMC" => ContactMethod::Smc,
             "NSC" => {
-                if !g.coll_cylinders.is_empty() {
-                    return refuse(
-                        Part::Contact,
-                        name,
-                        "NSC contact does not support cylinders",
-                    );
-                }
                 let solver = self.d.sim.solver.kind;
-                if !matches!(solver, SolverType::Psor | SolverType::BarzilaiBorwein) {
+                if !matches!(
+                    solver,
+                    SolverType::Psor | SolverType::BarzilaiBorwein | SolverType::Apgd
+                ) {
                     return refuse(
                         Part::Solver,
                         solver.name(),
-                        "NSC contact requires PSOR or BARZILAI_BORWEIN",
+                        "NSC contact requires PSOR, BARZILAI_BORWEIN or APGD",
                     );
                 }
                 ContactMethod::Nsc
@@ -921,6 +919,28 @@ impl Builder<'_> {
             }
             self.ids.insert(name.clone(), self.system.add_body(body));
             names.push(full);
+        }
+        // Populate visits the original, unprefixed keys of the C++ map.
+        // Keep all keys (even bodies without shapes) until after rehashing.
+        // Only the collision proxies take that order. Body IDs remain stable.
+        let start = self.system.bodies().len() - names.len();
+        if self.system.nsc().is_some()
+            && self.system.bodies()[start..]
+                .iter()
+                .filter(|b| b.collision_shape_count() > 0)
+                .nth(1)
+                .is_some()
+        {
+            let keys = self.d.bodies.iter().map(|(name, _)| name.as_str());
+            let registered = crate::gnu_order::string_order(keys)
+                .and_then(|order| self.system.bind_collision_models(&order));
+            if registered.is_none() {
+                return refuse(
+                    Part::Contact,
+                    self.prefix,
+                    "failed to bind NSC collision models",
+                );
+            }
         }
         Ok(names)
     }
@@ -1123,14 +1143,20 @@ impl Builder<'_> {
             // The element starts at zero angle, so a free angle acts as a constant torque.
             let preload = preload + k * r.free_angle;
             let id = self.system.torsion_count();
-            if self
-                .system
-                .add_torsion(a, b, self.direction(r.axis), k, c, preload)
-                .is_err()
-            {
+            let tabulated = !(spring.is_empty() && damper.is_empty());
+            let added = if tabulated && self.system.implicit_stepper().is_some() {
+                self.system
+                    .add_model_rsda(a, b, r.axis, self.frame.rotation, [k, c, preload])
+                    .is_some()
+            } else {
+                self.system
+                    .add_torsion(a, b, self.direction(r.axis), k, c, preload)
+                    .is_ok()
+            };
+            if !added {
                 return refuse(Part::Rsda, name, "invalid torque law or axis");
             }
-            if !(spring.is_empty() && damper.is_empty()) {
+            if tabulated {
                 // The table laws of ChForceFunctors have one evaluation for a TSDA and an RSDA.
                 let Some(law) = ForceFunctor::nonlinear_spring_damper(spring, damper, preload)
                 else {
@@ -1637,12 +1663,11 @@ impl Model {
         let constraints = b.constraints()?;
         let tsdas = b.tsdas()?;
         let rsdas = b.rsdas()?;
-        if b.system.implicit_stepper().is_some() && !b.curves.is_empty() {
-            return refuse(
-                Part::Integrator,
-                b.system.timestepper_type().name(),
-                "tabulated RSDAs require linearized Euler",
-            );
+        if !self.compiled_quirks
+            && b.system.implicit_stepper().is_some()
+            && b.system.sample_torsion_curves(&b.curves).is_none()
+        {
+            return refuse(Part::Rsda, prefix, "invalid initial torque");
         }
         let controllers = b.loads()?;
         let mut motors = b.motors()?;
@@ -1878,16 +1903,10 @@ impl Model {
     /// Give the motors and the nonlinear RSDAs in `system`, a copy of the system of the model, their commands and
     /// torques for the step that starts now. None if a function has no value.
     pub(crate) fn drive(&self, system: &mut System) -> Option<()> {
-        let t = system.time();
         for m in &self.motors {
             m.drive(system, self.compiled_quirks)?;
         }
-        for (id, free, law) in &self.curves {
-            let [_, angle, rate] = system.torsion(*id)?.state(system.bodies())?;
-            let torque = law.evaluate(t, *free, angle, rate)?;
-            system.set_torsion_law(*id, 0., 0., torque).then_some(())?;
-        }
-        Some(())
+        system.sample_torsion_curves(&self.curves)
     }
 
     /// `ChSystem::DoStepDynamics` of `system` with the solver of the solver file.
@@ -1964,6 +1983,7 @@ impl Model {
                 positions: &positions,
                 functions: motor_functions,
                 speeds: &mut speeds,
+                curves: &self.curves,
             };
             system
                 .advance_yaml_implicit(

@@ -134,6 +134,12 @@ pitman-solvers.csv	pitman-solvers		pitman-solvers.csv
 system-mesh-beam.csv	system-mesh-beam		system-mesh-beam.csv
 system-constraint-rows.csv	system-constraint-rows		system-constraint-rows.csv
 system-copy.csv	system-copy		system-copy.csv
+system-output-connectors.csv	system-output-connectors		cpp.csv
+system-output-trajectory.csv	system-output-connectors	--trajectory	cpp.csv
+system-output-spherical.csv	system-output-connectors	--spherical	cpp.csv
+system-output-revolute.csv	system-output-connectors	--revolute	cpp.csv
+system-output-universal.csv	system-output-connectors	--universal	cpp.csv
+system-output-weld.csv	system-output-connectors	--weld	cpp.csv
 system-output-motor.csv	system-output-motor		cpp.csv
 system-output-setpoint.csv	motor-setpoint-substeps	--output	cpp.csv
 system-items.csv	system-items		system-items.csv
@@ -765,6 +771,7 @@ modal-cms-links.csv	modal-cms-system	--links	modal-cms-links.csv
 modal-slew.csv	modal-slew		cpp.csv
 models-drivelines.csv	models-drivelines		drivelines.csv
 models-hmmwv-coupled.csv	models-hmmwv-coupled		models-hmmwv-coupled.csv
+models-hmmwv-surfaces.csv	models-hmmwv-surfaces		models-hmmwv-surfaces.csv
 models-leafsprings-forces.csv	models-leafsprings		leafsprings-forces.csv
 models-leafsprings.csv	models-leafsprings		leafsprings.csv
 models-leafsprings-sae.csv	models-leafsprings		leafsprings-sae.csv
@@ -909,8 +916,14 @@ parser-urdf-step.csv	parser-urdf-step		parser-urdf-step.csv
 parser-yaml.csv	parser-yaml	?	-
 parser-output.csv	parser-output		parser-output.csv
 mbs-yaml-build.csv	mbs-yaml-build	?	mbs-yaml-build.csv
+mbs-yaml-binding.csv	mbs-yaml-compound		mbs-yaml-binding.csv
+mbs-yaml-compound.csv	mbs-yaml-compound		mbs-yaml-compound.csv
+mbs-yaml-obj.csv	mbs-yaml-compound		mbs-yaml-obj.csv
+mbs-yaml-proxies.csv	mbs-yaml-compound		mbs-yaml-proxies.csv
 mbs-yaml-instances.csv	mbs-yaml-instances		mbs-yaml-instances.csv
+wheel-rig-crm.csv	wheel-rig-crm		wheel-rig-crm.csv
 wheel-rig-yaml.csv	wheel-rig-yaml		wheel-rig-yaml.csv
+vehicle-yaml-band.csv	vehicle-yaml		vehicle-yaml-band.csv
 vehicle-yaml.csv	vehicle-yaml		vehicle-yaml.csv
 # Rebuild both Euler archives with --euler-force against a shared core from 2856d9b86, before #800.
 mbs-yaml-euler-force-archive.csv	mbs-yaml-integrators-archive	?	-
@@ -1278,11 +1291,13 @@ track-rig-double-two.csv	track-rig-double-two		cpp.csv
 track-rig-marder.csv	track-rig-marder		cpp.csv
 track-rig-band.csv	track-rig-band		cpp.csv
 track-band-sprocket.csv	track-band-sprocket		cpp.csv
+track-band-sprocket-legacy.csv	track-band-sprocket	--legacy	cpp.csv
 track-visual.csv	track-visual		cpp.csv
 track-rig-moving.csv	track-rig-moving		cpp.csv
 track-rig-rollers.csv	track-rig-rollers		cpp.csv
 track-rig-rotational.csv	track-rig-rotational		cpp.csv
 track-rig-throttle.csv	track-rig-throttle		cpp.csv
+track-vehicle-band-speed.csv	track-vehicle		band-speed.csv
 track-vehicle-speed.csv	track-vehicle		speed.csv
 track-vehicle.csv	track-vehicle		cpp.csv
 track-wheels.csv	track-drive	?	-
