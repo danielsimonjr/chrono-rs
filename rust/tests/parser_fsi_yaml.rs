@@ -1138,7 +1138,39 @@ fn links_of_a_floating_body_are_those_of_a_system_made_by_hand() {
     assert!(e.contains("invalid force law"), "{e}");
 }
 
+fn spring_input(law: &str) -> Result<FsiParser, String> {
+    let block = format!("  tsdas:\n    - name: s\n      type: TSDA\n      body1: ball\n      body2: floor\n      point1: [0.05, 0.1, 0.3]\n      point2: [0.3, 0.1, -0.2]\n{law}  bodies:\n");
+    changed(
+        "fluid_only.yaml",
+        &[("mbs_model.yaml", "  bodies:\n", &block)],
+    )
+}
+
+#[test]
+fn floating_spring_refusals() {
+    let duplicate = "      damping_curve_data: [[0, 1], [0, 2]]\n";
+    assert!(spring_input(duplicate)
+        .unwrap_err()
+        .contains("point already exists"));
+    let map = "      deformation: [0, 1]\n      map_data: [[-1, -10, 20], [1, 10, 40]]\n";
+    let mut parser = spring_input(map).unwrap();
+    let e = parser.create_fsi_system(&sphere).unwrap_err().to_string();
+    assert!(e.contains("force maps"), "{e}");
+}
+
 fn spring_wrapper(case: usize) -> FsiParser {
+    let k =
+        "      spring_curve_data: [[-0.2, -250], [-0.05, -35], [0, 0], [0.08, 60], [0.2, 280]]\n";
+    let c = "      damping_curve_data: [[-0.4, -40], [-0.1, -6], [0, 0], [0.1, 4], [0.4, 27]]\n";
+    let degressive = "      damping_coefficient: 80\n      degressivity_compression: 2\n      degressivity_expansion: 4\n";
+    let other = "    - name: other\n      type: TSDA\n      body1: floor\n      body2: ball\n      point1: [0.3, 0.1, 0.8]\n      point2: [0.05, 0.1, 0.3]\n";
+    match case {
+        8 => return spring_input(&format!("      free_length: 0.65\n      preload: 12\n{k}")).unwrap(),
+        9 => return spring_input(c).unwrap(),
+        10 => return spring_input(degressive).unwrap(),
+        11 | 12 => return spring_input(&format!("      free_length: 0.43\n      preload: -8\n{k}{c}      minimum_length: 0.5585\n      maximum_length: 0.9\n{other}{degressive}")).unwrap(),
+        _ => {}
+    }
     let (rest, preload, damping) = [
         (0.4, 0, true),
         (0.65, 0, false),
@@ -1157,26 +1189,26 @@ fn spring_wrapper(case: usize) -> FsiParser {
     } else {
         ""
     };
-    let block = format!("  tsdas:\n    - name: s\n      type: TSDA\n      body1: ball\n      body2: floor\n      point1: [0.05, 0.1, 0.3]\n      point2: [0.3, 0.1, -0.2]\n      free_length: {rest}\n      spring_coefficient: 900\n      preload: {preload}\n{damper}{stops}  bodies:\n");
-    changed(
-        "fluid_only.yaml",
-        &[("mbs_model.yaml", "  bodies:\n", &block)],
-    )
-    .unwrap()
+    spring_input(&format!("      free_length: {rest}\n      spring_coefficient: 900\n      preload: {preload}\n{damper}{stops}")).unwrap()
 }
 
 #[test]
 fn floating_spring_motion() {
     let mut rows = include_str!("parser-fsi-springs.csv").lines();
     let mut loads = include_str!("parser-fsi-spring-loads.txt").split_whitespace();
-    for case in 0..8 {
+    for case in 0..13 {
+        let (h, steps) = match case {
+            11 => (0.001, 5),
+            12 => (0.0005, 10),
+            _ => (0.002, 5),
+        };
         let CoupledSystem::Tdpf(mut s) = spring_wrapper(case).create_fsi_system(&sphere).unwrap()
         else {
             panic!("a TDPF system")
         };
         let mut first = None;
-        for step in 1..=5 {
-            let load = s.system.step(0.002).unwrap()[0];
+        for step in 1..=steps {
+            let load = s.system.step(h).unwrap()[0];
             let (f, t) = (load.force, load.torque);
             for x in [f.x, f.y, f.z, t.x, t.y, t.z] {
                 let expected: f64 = loads.next().unwrap().parse().unwrap();
@@ -1212,7 +1244,7 @@ fn floating_spring_motion() {
             }
         }
         s.system.reset();
-        s.system.step(0.002).unwrap();
+        s.system.step(h).unwrap();
         assert_eq!(s.system.bodies()[0], first.unwrap());
     }
     assert_eq!(rows.next(), None);

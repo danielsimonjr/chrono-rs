@@ -19,7 +19,7 @@ use crate::physics::System;
 use crate::sph::problem::Problem;
 use crate::sph::run;
 use crate::tdpf::bemio::BemioData;
-use crate::tdpf::constraints::{FloatingLink, LockKind, SpringSettings};
+use crate::tdpf::constraints::{FloatingLink, LockKind};
 use crate::tdpf::floating::{FloatingBody, FloatingSystem};
 use crate::tdpf::hydro::{HydroModel, HydroOptions};
 use crate::tdpf::waves::parse_eta;
@@ -384,7 +384,7 @@ impl FsiParser {
     ///
     /// Refused for a potential-flow fluid: FSI meshes and a frame acceleration, as in C++; a free body that is no FSI body, a
     /// fixed FSI body, a body whose mass centre or principal axes are not its reference frame, and any part but the joints of
-    /// [`LockKind`] and linear springs and dampers with optional end stops. The steps take the linearized implicit Euler
+    /// [`LockKind`] and TSDA laws other than force maps. The steps take the linearized implicit Euler
     /// integrator and a direct solve, whatever the solver file of the multibody model names.
     pub fn create_fsi_system(&mut self, files: &Files) -> Result<CoupledSystem, BuildError> {
         let mut d = self.description.mbs.clone();
@@ -510,25 +510,32 @@ impl FsiParser {
             });
         }
         let mut springs = Vec::new();
-        for (name, s) in &m.tsdas {
-            let (stiffness, damping, preload) = match s.force {
-                Some(TsdaForce::LinearSpring { k, preload }) => (k, 0., preload),
-                Some(TsdaForce::LinearDamper { c }) => (0., c, 0.),
-                Some(TsdaForce::LinearSpringDamper { k, c, preload }) => (k, c, preload),
-                _ => return refuse(Part::Tsda, name, "only a linear law is supported"),
+        for (i, (name, s)) in m.tsdas.iter().enumerate() {
+            if matches!(s.force, Some(TsdaForce::MapSpringDamper { .. })) {
+                return refuse(
+                    Part::Tsda,
+                    name,
+                    "force maps are not supported in potential flow",
+                );
+            }
+            // The model was built from this description, in declaration order and without a prefix.
+            let Some(law) = model
+                .tsdas
+                .get(i)
+                .filter(|(installed, _)| installed == name)
+                .and_then(|(_, id)| model.system.spring_force_law(*id))
+            else {
+                return refuse(Part::Tsda, name, "missing multibody force law");
             };
-            springs.push(SpringSettings {
-                rest: s.free_length,
-                preload,
-                stops: s.stops,
-            });
+            springs.push(law);
             links.push(FloatingLink::Spring {
                 body1: end(Part::Tsda, name, &s.body1)?,
                 body2: end(Part::Tsda, name, &s.body2)?,
                 point1: s.point1,
                 point2: s.point2,
-                stiffness,
-                damping,
+                // The registered law replaces both linear coefficients.
+                stiffness: 0.,
+                damping: 0.,
             });
         }
         let fluid = t.fluid_system(free.len(), d.gravity, files, self.options)?;

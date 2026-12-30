@@ -10,6 +10,7 @@
 //!   by default);
 //! * the force of `ChLinkTSDA` with a linear spring and damper
 //!   (`F = P − k (l − l0) − c l̇ + stops(l)` along the line from point 2 to point 1, `ChLinkTSDA::ComputeQ`),
+//!   or its registered YAML law (including tabulated curves and degressive damping),
 //!   evaluated at the start of the step as the non-stiff link does.
 //!
 //! A body index of `None` is the fixed ground `ChBody` (origin, identity rotation). The
@@ -22,6 +23,7 @@ use super::floating::FloatingBody;
 use crate::math::{Frame, Quat, Vec3};
 use crate::mbd_matrix::{gl, gl_times_q, star33, star44, Matrix, Matrix33};
 use crate::rotation::raw_quat_matrix;
+use crate::tsda::{ForceLaw, Response};
 
 /// Largest number of links of one floating system.
 pub const MAX_LINKS: usize = 64;
@@ -71,14 +73,6 @@ pub enum FloatingLink {
     },
 }
 
-/// Parameters applied after ChLinkTSDA::Initialize by the YAML parser.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct SpringSettings {
-    pub rest: f64,
-    pub preload: f64,
-    pub stops: Option<[f64; 2]>,
-}
-
 /// A link with its markers in body coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Compiled {
@@ -91,9 +85,7 @@ pub(super) enum Compiled {
     Spring {
         bodies: [Option<usize>; 2],
         points: [Vec3; 2],
-        settings: SpringSettings,
-        stiffness: f64,
-        damping: f64,
+        law: Box<ForceLaw>,
     },
 }
 
@@ -153,10 +145,22 @@ fn length(v: Vec3) -> f64 {
 pub(super) fn compile(
     links: &[FloatingLink],
     bodies: &[FloatingBody],
+    springs: Option<&[&ForceLaw]>,
 ) -> Result<Vec<Compiled>, String> {
     if links.len() > MAX_LINKS {
         return Err(format!("{} links, at most {MAX_LINKS}", links.len()));
     }
+    if let Some(laws) = springs {
+        if laws.len()
+            != links
+                .iter()
+                .filter(|l| matches!(l, FloatingLink::Spring { .. }))
+                .count()
+        {
+            return Err("expected one force law per spring".into());
+        }
+    }
+    let mut laws = springs.unwrap_or_default().iter().copied();
     let local = |index: Option<usize>, point: Vec3| {
         let b = pose(bodies, index);
         rot(b.q).transpose() * (point - b.p)
@@ -227,13 +231,14 @@ pub(super) fn compile(
                 Ok(Compiled::Spring {
                     bodies: bodies2,
                     points: [local(body1, point1), local(body2, point2)],
-                    settings: SpringSettings {
-                        rest,
+                    law: Box::new(laws.next().cloned().unwrap_or(ForceLaw {
+                        rest_length: rest,
                         preload: 0.,
+                        spring: Response::Linear(stiffness),
+                        damper: Response::Linear(damping),
                         stops: None,
-                    },
-                    stiffness,
-                    damping,
+                        stop_curves: None,
+                    })),
                 })
             }
         })
@@ -310,9 +315,7 @@ pub(super) fn spring_forces(links: &[Compiled], bodies: &[FloatingBody], f: &mut
         let Compiled::Spring {
             bodies: [i1, i2],
             points: [l1, l2],
-            settings,
-            stiffness,
-            damping,
+            law,
         } = link
         else {
             continue;
@@ -324,12 +327,7 @@ pub(super) fn spring_forces(links: &[Compiled], bodies: &[FloatingBody], f: &mut
         let d = a1 - a2;
         let l = length(d);
         let dir = d * (1. / l);
-        let stops = settings.stops.map_or(0., |limits| {
-            use crate::tsda::{stop_force, STOP};
-            stop_force(limits, &STOP, &STOP, l)
-        });
-        let force =
-            settings.preload - stiffness * (l - settings.rest) - damping * dir.dot(s1 - s2) + stops;
+        let force = law.force(l, dir.dot(s1 - s2));
         let cf = dir * force;
         for (index, b, r, a, sign) in [(*i1, b1, r1, a1, 1.), (*i2, b2, r2, a2, -1.)] {
             if let Some(i) = index {

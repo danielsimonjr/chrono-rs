@@ -4,8 +4,8 @@
 # SEA-Stack is not required. parser-fsi-loads.txt freezes the sphere's unshifted
 # 6x6 added mass (row major), then 20 world force and torque samples per case
 # from FloatingSystem::step on the existing sphere.h5 regular-wave scene.
-# parser-fsi-spring-loads.txt holds five samples for each spring_wrapper case
-# (same added mass, world force and torque from FloatingSystem::step(0.002)).
+# parser-fsi-spring-loads.txt holds five samples per case (ten for case 12)
+# (same added mass, world force and torque from FloatingSystem::step(h)).
 # Spring rows give case, step, position, velocity, rotation, local angular velocity.
 # The inputs contain no joint reactions, velocities or constraint multipliers.
 # Rows: case, step, F1, F2, T1, T2 in marker axes and up to six violations.
@@ -31,7 +31,7 @@ int main(int argc, char**) {
         for (int j = 0; j < 6; j++)
             std::cin >> am(i, j);
     std::cout << std::setprecision(17);
-    for (int test = 0; test < (springs ? 8 : 6); test++) {
+    for (int test = 0; test < (springs ? 13 : 6); test++) {
         ChSystemNSC sys;
         sys.SetSolver(chrono_types::make_shared<ChSolverSparseLU>());
         sys.SetGravitationalAcceleration({0, 0, -9.8});
@@ -53,19 +53,61 @@ int main(int argc, char**) {
         if (springs) {
             spring = chrono_types::make_shared<ChLinkTSDA>();
             spring->Initialize(ball, floor, false, {0.05, 0.1, 0.3}, {0.3, 0.1, -0.2});
-            spring->SetRestLength(test % 2 ? 0.65 : 0.4);
-            std::shared_ptr<utils::SpringForce> law;
-            if (test % 2)
-                law = chrono_types::make_shared<utils::LinearSpringForce>(900, test % 4 == 3 ? -15 : 0);
-            else
-                law = chrono_types::make_shared<utils::LinearSpringDamperForce>(900, 40, test % 4 == 2 ? 25 : 0);
-            switch (test) {
-                case 4: law->enable_stops(0.56, 0.9); break;    // bump
-                case 5: law->enable_stops(0.1, 0.558); break;   // rebound
-                case 6: law->enable_stops(0.1, 0.9); break;     // free
-                case 7: law->enable_stops(0.5585, 0.9); break;  // enters bump on step 3
+            if (test < 8) {
+                spring->SetRestLength(test % 2 ? 0.65 : 0.4);
+                std::shared_ptr<utils::SpringForce> law;
+                if (test % 2)
+                    law = chrono_types::make_shared<utils::LinearSpringForce>(900, test % 4 == 3 ? -15 : 0);
+                else
+                    law = chrono_types::make_shared<utils::LinearSpringDamperForce>(900, 40, test % 4 == 2 ? 25 : 0);
+                switch (test) {
+                    case 4: law->enable_stops(0.56, 0.9); break;    // bump
+                    case 5: law->enable_stops(0.1, 0.558); break;   // rebound
+                    case 6: law->enable_stops(0.1, 0.9); break;     // free
+                    case 7: law->enable_stops(0.5585, 0.9); break;  // enters bump on step 3
+                }
+                spring->RegisterForceFunctor(law);
+            } else {
+                auto stiffness = [](auto law) {
+                    law->add_pointK(-0.2, -250);
+                    law->add_pointK(-0.05, -35);
+                    law->add_pointK(0, 0);
+                    law->add_pointK(0.08, 60);
+                    law->add_pointK(0.2, 280);
+                };
+                auto damping = [](auto law) {
+                    law->add_pointC(-0.4, -40);
+                    law->add_pointC(-0.1, -6);
+                    law->add_pointC(0, 0);
+                    law->add_pointC(0.1, 4);
+                    law->add_pointC(0.4, 27);
+                };
+                spring->SetRestLength(0);
+                if (test == 8) {
+                    spring->SetRestLength(0.65);
+                    auto law = chrono_types::make_shared<utils::NonlinearSpringForce>(12);
+                    stiffness(law);
+                    spring->RegisterForceFunctor(law);
+                } else if (test == 9) {
+                    auto law = chrono_types::make_shared<utils::NonlinearDamperForce>();
+                    damping(law);
+                    spring->RegisterForceFunctor(law);
+                } else if (test == 10) {
+                    spring->RegisterForceFunctor(chrono_types::make_shared<utils::DegressiveDamperForce>(80, 2, 4));
+                } else {
+                    spring->SetRestLength(0.43);
+                    auto law = chrono_types::make_shared<utils::NonlinearSpringDamperForce>(-8);
+                    stiffness(law);
+                    damping(law);
+                    law->enable_stops(0.5585, 0.9);
+                    spring->RegisterForceFunctor(law);
+                    auto other = chrono_types::make_shared<ChLinkTSDA>();
+                    other->Initialize(floor, ball, false, {0.3, 0.1, 0.8}, {0.05, 0.1, 0.3});
+                    other->SetRestLength(0);
+                    other->RegisterForceFunctor(chrono_types::make_shared<utils::DegressiveDamperForce>(80, 2, 4));
+                    sys.AddLink(other);
+                }
             }
-            spring->RegisterForceFunctor(law);
             sys.AddLink(spring);
         } else {
             switch (test % 3) {
@@ -81,14 +123,17 @@ int main(int argc, char**) {
         auto shift = Load::ComputeShiftTransformation(*ball, {0, 0, 0.25}, Load::AddedMassFrame::INERTIAL);
         Load::ShiftBlocks(blocks, {shift});
         sys.Add(chrono_types::make_shared<Load>(ChBodyAddedMassBlocks{{ball, blocks[0]}}));
-        for (int step = 1; step <= (springs ? 5 : 20); step++) {
+        // Compare the same two links at 1 ms and 0.5 ms through 5 ms.
+        double h = test == 12 ? 0.0005 : test == 11 ? 0.001 : 0.002;
+        int steps = !springs ? 20 : test == 12 ? 10 : 5;
+        for (int step = 1; step <= steps; step++) {
             ChVector3d f, t;
             if (!(std::cin >> f.x() >> f.y() >> f.z() >> t.x() >> t.y() >> t.z()))
                 return 1;
             ball->EmptyAccumulator(index);
             ball->AccumulateForce(index, f, ball->GetPos(), false);
             ball->AccumulateTorque(index, t, false);
-            if (spring && test >= 4) {
+            if (spring && test >= 4 && test < 8) {
                 auto a = ball->TransformPointLocalToParent(spring->GetPoint1Rel());
                 auto b = floor->TransformPointLocalToParent(spring->GetPoint2Rel());
                 double length = (a - b).Length();
@@ -98,7 +143,7 @@ int main(int argc, char**) {
                     (test == 7 && step <= 3 && (length < 0.5585) != (step == 3)))
                     return 2;
             }
-            sys.DoStepDynamics(0.002);
+            sys.DoStepDynamics(h);
             if (springs) {
                 auto p = ball->GetPos(), v = ball->GetPosDt(), w = ball->GetAngVelLocal();
                 auto q = ball->GetRot();
@@ -127,4 +172,4 @@ eigen=$(sed -n 's/^EIGEN3_INCLUDE_DIR:[^=]*=//p' "$build/CMakeCache.txt")
 awk -F, 'NF != 20 || /nan|inf/ { exit 1 } END { if (NR != 120) exit 1 }' "$out/parser-fsi-reactions.csv"
 { head -n 1 "$root/rust/tests/parser-fsi-loads.txt"; cat "$root/rust/tests/parser-fsi-spring-loads.txt"; } |
     ./reference springs > "$out/parser-fsi-springs.csv"
-awk -F, 'NF != 15 || /nan|inf/ { exit 1 } END { if (NR != 40) exit 1 }' "$out/parser-fsi-springs.csv"
+awk -F, 'NF != 15 || /nan|inf/ { exit 1 } END { if (NR != 70) exit 1 }' "$out/parser-fsi-springs.csv"

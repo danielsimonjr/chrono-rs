@@ -29,7 +29,7 @@
 //!
 //! Not ported: other integrators than Euler implicit linearized.
 use super::added_mass::{shift_transformation, AddedMass, AddedMassFrame, Pose};
-use super::constraints::{self, Compiled, FloatingLink, SpringSettings};
+use super::constraints::{self, Compiled, FloatingLink};
 use super::hydro::{BodyForce, BodyState, HydroModel};
 use crate::dense::solve_general;
 use crate::math::{Frame, Quat, Vec3};
@@ -245,7 +245,7 @@ impl FloatingSystem {
         &mut self,
         links: &[FloatingLink],
         recovery: f64,
-        springs: Option<&[SpringSettings]>,
+        springs: Option<&[&crate::tsda::ForceLaw]>,
     ) -> Result<(), String> {
         if self.time != 0. {
             return Err("links are set before the first step".into());
@@ -253,20 +253,7 @@ impl FloatingSystem {
         if !(recovery > 0. && recovery.is_finite()) {
             return Err("the recovery speed must be positive and finite".into());
         }
-        let mut compiled = constraints::compile(links, &self.bodies)?;
-        if let Some(springs) = springs {
-            // Model::build_with validated each force law, including stop ordering.
-            let mut values = springs.iter();
-            for link in &mut compiled {
-                if let Compiled::Spring { settings, .. } = link {
-                    *settings = *values.next().ok_or("missing spring settings")?;
-                }
-            }
-            if values.next().is_some() {
-                return Err("extra spring settings".into());
-            }
-        }
-        self.links = compiled;
+        self.links = constraints::compile(links, &self.bodies, springs)?;
         self.recovery = recovery;
         Ok(())
     }

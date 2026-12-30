@@ -2154,6 +2154,15 @@ impl System {
         self.springs.get(id).map(|link| &link.geometry)
     }
 
+    /// Validated TSDA law for a coupled solver that supplies its own endpoint kinematics.
+    pub(crate) fn spring_force_law(&self, id: usize) -> Option<&ForceLaw> {
+        let spring = self.springs.get(id)?;
+        if spring.ode.is_some() {
+            return None;
+        }
+        spring.law.as_ref()
+    }
+
     /// Sample a translational spring by zero-based insertion order without applying loads.
     /// A fixed or asleep body moves at its stored velocities. Coincident anchors have no defined axis,
     /// so their speed and force are zero. Unknown IDs or invalid states return None.

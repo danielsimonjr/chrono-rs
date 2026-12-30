@@ -482,24 +482,36 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     // Off-axis ChLinkTSDA under compression or tension, including signed preload.
     const springRows = (await text("parser-fsi-springs.csv")).trim().split("\n");
     const springLoads = (await text("parser-fsi-spring-loads.txt")).trim().split("\n");
-    assert.equal(springRows.length, 40);
-    assert.equal(springLoads.length, 40);
-    const spring = (rest, preload, damping, stops = "") =>
-        changed("fluid_only.yaml", [["mbs_model.yaml", "  bodies:\n",
-            "  tsdas:\n    - name: s\n      type: TSDA\n      body1: ball\n      body2: floor\n" +
-            "      point1: [0.05, 0.1, 0.3]\n      point2: [0.3, 0.1, -0.2]\n" +
-            `      free_length: ${rest}\n      spring_coefficient: 900\n      preload: ${preload}\n` +
-            (damping ? "      damping_coefficient: 40\n" : "") + stops + "  bodies:\n"]]);
+    assert.equal(springRows.length, 70);
+    assert.equal(springLoads.length, 70);
+    const spring = law => changed("fluid_only.yaml", [["mbs_model.yaml", "  bodies:\n",
+        "  tsdas:\n    - name: s\n      type: TSDA\n      body1: ball\n      body2: floor\n" +
+        "      point1: [0.05, 0.1, 0.3]\n      point2: [0.3, 0.1, -0.2]\n" + law + "  bodies:\n"]]);
     const limits = (min, max) => `      minimum_length: ${min}\n      maximum_length: ${max}\n`;
-    const reversed = await spring(0.4, 0, true, limits(0.9, 0.1));
+    const linear = (rest, preload, damping) =>
+        `      free_length: ${rest}\n      spring_coefficient: 900\n      preload: ${preload}\n` +
+        (damping ? "      damping_coefficient: 40\n" : "");
+    const reversed = await spring(linear(0.4, 0, true) + limits(0.9, 0.1));
     assert.throws(() => reversed.createFsiSystem(), /invalid force law/);
-    const laws = [[0.4, 0, true], [0.65, 0, false], [0.4, 25, true], [0.65, -15, false]];
+    await assert.rejects(spring("      damping_curve_data: [[0, 1], [0, 2]]\n"), /point already exists/);
+    const map = await spring("      deformation: [0, 1]\n      map_data: [[-1, -10, 20], [1, 10, 40]]\n");
+    assert.throws(() => map.createFsiSystem(), /force maps/);
+    const laws = [linear(0.4, 0, true), linear(0.65, 0, false), linear(0.4, 25, true), linear(0.65, -15, false)];
     const stopped = [limits(0.56, 0.9), limits(0.1, 0.558), limits(0.1, 0.9), limits(0.5585, 0.9)];
-    for (let test = 0; test < 8; ++test) {
-        const system = (await spring(...laws[test % 4], test < 4 ? "" : stopped[test - 4])).createFsiSystem();
+    const k = "      spring_curve_data: [[-0.2, -250], [-0.05, -35], [0, 0], [0.08, 60], [0.2, 280]]\n";
+    const c = "      damping_curve_data: [[-0.4, -40], [-0.1, -6], [0, 0], [0.1, 4], [0.4, 27]]\n";
+    const degressive = "      damping_coefficient: 80\n      degressivity_compression: 2\n      degressivity_expansion: 4\n";
+    const other = "    - name: other\n      type: TSDA\n      body1: floor\n      body2: ball\n" +
+        "      point1: [0.3, 0.1, 0.8]\n      point2: [0.05, 0.1, 0.3]\n";
+    const combined = "      free_length: 0.43\n      preload: -8\n" + k + c + limits(0.5585, 0.9) + other + degressive;
+    const cases = [...laws, ...laws.map((law, i) => law + stopped[i]),
+        "      free_length: 0.65\n      preload: 12\n" + k, c, degressive, combined, combined];
+    for (const [test, law] of cases.entries()) {
+        const system = (await spring(law)).createFsiSystem();
+        const h = test === 12 ? 0.0005 : test === 11 ? 0.001 : 0.002;
         let first;
-        for (let step = 1; step <= 5; ++step) {
-            const state = system.step(0.002);
+        for (let step = 1; step <= (test === 12 ? 10 : 5); ++step) {
+            const state = system.step(h);
             first ??= state;
             const { force, torque } = state.loads[0];
             const index = 5 * test + step - 1;
@@ -515,7 +527,7 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
             });
         }
         system.reset();
-        assert.deepEqual(system.step(0.002), first);
+        assert.deepEqual(system.step(h), first);
     }
 
     // Six ChLinkMotor variants on the immersed sphere of parser-fsi-motors.sh.
