@@ -196,6 +196,53 @@ fn universal_reactions_follow_both_markers_across_restart() {
     );
 }
 
+#[test]
+fn actuator_output_follows_the_changing_line_of_action() {
+    check_markers(
+        "actuator",
+        1,
+        include_str!("system-output-actuator.csv"),
+        |_, bodies| {
+            Joint::lin_actuator(
+                0,
+                1,
+                Vec3::new(0.25, -0.5, 1.625),
+                Vec3::new(0.25, -0.125, 1.625),
+                MotorFunction::Ramp {
+                    intercept: 0.25,
+                    slope: 0.5,
+                },
+                0.125,
+                bodies,
+            )
+            .unwrap()
+        },
+    );
+}
+
+#[test]
+fn spline_output_uses_the_nearest_point_and_transverse_axes() {
+    check_markers(
+        "spline",
+        2,
+        include_str!("system-output-spline.csv"),
+        |pivot, bodies| {
+            Joint::point_spline(
+                0,
+                1,
+                pivot,
+                LineSegment {
+                    a: Vec3::new(-2., 0.5, 0.),
+                    b: Vec3::new(2., 0.5, 0.),
+                },
+                1e-6,
+                bodies,
+            )
+            .unwrap()
+        },
+    );
+}
+
 fn check_markers(
     name: &str,
     rows: usize,
@@ -246,7 +293,19 @@ fn check_markers(
             actual.extend([v.x, v.y, v.z]);
         }
         actual.extend(&j.violations);
-        assert_eq!(actual, &row[rows + 1..], "sample {sample}");
+        let expected = &row[rows + 1..];
+        if matches!(name, "actuator" | "spline") {
+            // C++ converts the moving marker basis through a quaternion.
+            assert_eq!(actual.len(), expected.len());
+            for (k, (x, y)) in actual.iter().zip(expected).enumerate() {
+                assert!(
+                    (x - y).abs() < 1e-13,
+                    "{name} sample {sample} field {k}: {x} vs {y}"
+                );
+            }
+        } else {
+            assert_eq!(actual, expected, "sample {sample}");
+        }
         s.write_output(sample as i32, &mut db).unwrap();
     }
     let text = String::from_utf8(db.finish().unwrap()).unwrap();
@@ -288,5 +347,44 @@ fn legacy_spherical_checkpoint_keeps_body_a_axes() {
     assert!(saved.windows(legacy.len()).any(|record| record == legacy));
     let restored = System::from_checkpoint(&saved).unwrap();
     assert_eq!(restored.joints, [joint]);
+    assert_eq!(restored.checkpoint().unwrap(), saved);
+}
+
+#[test]
+fn legacy_moving_markers_preserve_their_checkpoint_layout() {
+    let mut s = System::new(Vec3::ZERO);
+    for _ in 0..2 {
+        s.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    }
+    let law = MotorFunction::Ramp {
+        intercept: 1.,
+        slope: 0.,
+    };
+    let line = LineSegment {
+        a: Vec3::ZERO,
+        b: Vec3::X,
+    };
+    s.joints
+        .push(Joint::lin_actuator(0, 1, Vec3::Y, Vec3::ZERO, law, 0.1, s.bodies()).unwrap());
+    s.joints
+        .push(Joint::point_spline(0, 1, Vec3::Y, line, 1e-6, s.bodies()).unwrap());
+    // With body A initially unrotated the stored first marker is the
+    // identity, also the convention for records written before tags 6 and 7.
+    let saved = s.checkpoint().unwrap();
+    let mut prefix = vec![12u8];
+    prefix.extend(0u32.to_le_bytes());
+    prefix.extend(1u32.to_le_bytes());
+    prefix.extend(
+        [0f64, 1., 0., 0., 0., 0.]
+            .into_iter()
+            .flat_map(f64::to_le_bytes),
+    );
+    for (mask, tag) in [(1, 0), (6, 2)] {
+        let mut record = prefix.clone();
+        record.extend([mask, tag]);
+        assert!(saved.windows(record.len()).any(|x| x == record));
+    }
+    let restored = System::from_checkpoint(&saved).unwrap();
+    assert_eq!(restored.joints, s.joints);
     assert_eq!(restored.checkpoint().unwrap(), saved);
 }

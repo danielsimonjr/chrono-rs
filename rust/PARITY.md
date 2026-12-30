@@ -18,7 +18,7 @@ measure inventory status and cannot be converted to a completion percentage.
 ### Measured parity
 
 <!-- progress:start -->
-**Declaration coverage is 99.97%** (28,120 of 28,129 applicable entries).
+**Declaration coverage is 99.97%** (28,123 of 28,132 applicable entries).
 Rust covers **99.99%** of its applicable items and JavaScript covers **99.99%**.
 The audit has 9 open and 5,611 inapplicable entries.
 [Rust references](audits/README.md#rust-references) include 2 module-only and 0 mixed entries. Each declaration counts once.
@@ -283,12 +283,12 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 9 | 5611 | 28120 | 99.97% |
-| Rust items | 4 | 5616 | 28120 | 99.99% |
-| JavaScript items | 4 | 5647 | 28089 | 99.99% |
-| Tests | 9 | 5643 | 28088 | 99.97% |
+| Entries | 9 | 5611 | 28123 | 99.97% |
+| Rust items | 4 | 5616 | 28123 | 99.99% |
+| JavaScript items | 4 | 5647 | 28092 | 99.99% |
+| Tests | 9 | 5643 | 28091 | 99.97% |
 
-The 1607 audits have 33740 entries.
+The 1607 audits have 33743 entries.
 Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1. Embedded library folder audits: 1.
 <!-- audits:end -->
 
@@ -501,6 +501,8 @@ verify hardware GPU results or establish convergence across all systems.
 | [system-output-spherical](tests/system-output-spherical.csv) | 9 × 19 | ChLinkLockSpherical with a displaced pivot and independent rotations. Compare both marker forces and torques and the three violations with ChSystem::WriteOutput, including a checkpoint restart after the bodies turn. | [Rust](tests/system_output_connectors.rs) · [Wasm](tests/system_output_connectors.mjs) | [Generator](../src/tests/rust/system-output-connectors.sh) |
 | [system-output-revolute](tests/system-output-revolute.csv) | 13 × 23 | ChLinkLockRevolute with a rotated hinge frame, a displaced pivot and independent rotations. Compare both marker forces and torques and all five violations with ChSystem::WriteOutput, including a checkpoint restart after the bodies turn. | [Rust](tests/system_output_connectors.rs) · [Wasm](tests/system_output_connectors.mjs) | [Generator](../src/tests/rust/system-output-connectors.sh) |
 | [system-output-universal](tests/system-output-universal.csv) | 11 × 21 | ChLinkUniversal in a rotated frame. Compare the two marker wrenches and four violations for mixed, isolated and zero loads across a pivot offset, independent rotations and a checkpoint restart. The three point multipliers change sign at solver input. | [Rust](tests/system_output_connectors.rs) · [Wasm](tests/system_output_connectors.mjs) | [Generator](../src/tests/rust/system-output-connectors.sh) |
+| [system-output-actuator](tests/system-output-actuator.csv) | 5 × 15 | ChLinkLockLinActuator with a ramp, a distance offset and a changing line of action. Compare both marker wrenches and the axial gap across a checkpoint restart. | [Rust](tests/system_output_connectors.rs) · [Wasm](tests/system_output_connectors.mjs) | [Generator](../src/tests/rust/system-output-connectors.sh) |
+| [system-output-spline](tests/system-output-spline.csv) | 7 × 17 | ChLinkLockPointSpline with a straight segment. Compare the transverse rows, nearest-point moment and both marker wrenches across a checkpoint restart. | [Rust](tests/system_output_connectors.rs) · [Wasm](tests/system_output_connectors.mjs) | [Generator](../src/tests/rust/system-output-connectors.sh) |
 | [system-output-weld](tests/system-output-weld.csv) | 15 × 25 | ChLinkLockLock at an offset pivot. Check all six violations and both marker reactions for mixed and isolated loads before and after independent body rotations, a checkpoint restart and a final reset. | [Rust](tests/system_output_connectors.rs) · [Wasm](tests/system_output_connectors.mjs) | [Generator](../src/tests/rust/system-output-connectors.sh) |
 | [system-output-linear](tests/system-output-linear.csv) | 9 × 4 | ChSystem::WriteOutput for a linear speed motor with off-center anchors, a restart and a reversal. Step, displacement, speed and force. | [Rust](tests/system_output.rs) · [Wasm](tests/system_output.mjs) | [Generator](../src/tests/rust/system-output-linear.sh) |
 | [system-output-mate-archive](tests/system-output-mate-archive.csv) | 6 × 20 | Before [#671](https://github.com/danielsimonjr/chrono-rs/issues/671), imposed-motion output measured the torque arm from the original second marker. Replay with `imposed_reaction_arm` and `imposedReactionArm`. | [Rust](tests/system_output.rs) · [Wasm](tests/system_output.mjs) | [Generator](../src/tests/rust/system-output-mate-archive.sh) |
@@ -949,6 +951,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [rig-crm-yaml](tests/rig-crm-yaml.csv) | 378 × 3 | LoadTerrainSPH of the real ChParserWheelRigYAML, compiled with CHRONO_CRM and CHRONO_VSG against stand-in headers of Chrono::FSI (no fluid is computed): patch size, SPH and soil parameters, step, walls, initial pressure, visualization settings and notes of the three shipped CRM rigs and ten scenes of rig-crm-scenes.txt, the refusals with their texts, and the refusals of the parser compiled without CHRONO_CRM | [Rust](tests/rig_crm_yaml.rs) · [Wasm](tests/rig_crm_yaml.mjs) | [Generator](../src/tests/rust/rig-crm-yaml.sh) |
 | [parser-fsi-yaml](tests/parser-fsi-yaml.csv) | 5076 × 3 | Every call, with all its arguments, that the real ChParserSphYAML, ChParserTdpfYAML and ChParserFsiYAML make on Chrono::FSI (sources compiled against stand-in headers that record the calls, no fluid is computed) for the files of `data/yaml/fsi`, the files of parser-fluid-yaml and the scenes of parser-fsi-scenes.txt: problem construction, properties, bodies, meshes, wave maker laws and the state that the particle callback gives; the fluid type, getters, output folders, frames and output lines of FSI wrappers, and independent schedules for a second wrapper in the same process | [Rust](tests/parser_fsi_yaml.rs) · [Wasm](tests/parser_fsi_yaml.mjs) | [Generator](../src/tests/rust/parser-fsi-yaml.sh) |
 | [parser-fsi-motors](tests/parser-fsi-motors.csv) | 18 × 8 | Six prescribed linear and rotation motors on an immersed sphere. The compiled ChParserFsiYAML loads each case and runs SPH kernels on the host. Each 250 µs coupling step has two 100 µs multibody steps and a 50 µs remainder. Compare body position, velocity, orientation, angular speed and vertical fluid force. | [Rust](tests/parser_fsi_yaml.rs) · [Wasm](tests/parser_fsi_yaml.mjs) | [Generator](../src/tests/rust/parser-fsi-motors.sh) |
+| [parser-fsi-commands](tests/parser-fsi-commands.csv) | 40 × 8 | Six controlled motors, a global force and a local torque on an immersed sphere. ChParserFsiYAML uses host SPH kernels. Five exchanges test command changes, a held command, reset and the cached first substep in compiled mode. | [Rust](tests/parser_fsi_yaml.rs) · [Wasm](tests/parser_fsi_yaml.mjs) | [Generator](../src/tests/rust/parser-fsi-motors.sh) |
 | [parser-fsi-reactions](tests/parser-fsi-reactions.csv) | 120 × 20 | TDPF wrapper output for lock, revolute and prismatic guides with both body orders. Each step compares both marker wrenches and the active constraint violations to a separate C++ SparseLU solve with shifted added mass. The [prescribed loads](tests/parser-fsi-loads.txt) come from the Rust sphere scene. This checks multibody reactions independently of SEA-Stack. | [Rust](tests/parser_fsi_yaml.rs) · [Wasm](tests/parser_fsi_yaml.mjs) | [Generator](../src/tests/rust/parser-fsi-reactions.sh) |
 | [parser-mbs-yaml](tests/parser-mbs-yaml.csv) | 10314 × 3 | Members of the real ChParserMbsYAML, ChParserVehicleYAML and ChParserWheelRigYAML after they load 51 YAML files of `data/yaml`, and of the ChParserFsiYAML reader (its source compiled against stand-ins of the Chrono::FSI types) after it loads the 10 FSI wrappers of `data/yaml/fsi` and 11 synthetic files (bodies, geometry, joints, bushings, constraints, springs, loads, controllers, motors, FEA beams, solvers, output and visualization settings, vehicle model files, wheel rig tests and plots), six of which they reject (three are CRM terrains that the reference build cannot load) | [Rust](tests/parser_mbs_yaml.rs) · [Wasm](tests/parser_mbs_yaml.mjs) | [Generator](../src/tests/rust/parser-mbs-yaml.sh) |
 | [field-boundary](tests/field-boundary.csv) | 34 × 37/85 | Directed surface heat flux on linear and quadratic faces with transients and steady states | [Rust](tests/field_boundary.rs) · [Wasm](tests/field_boundary.mjs) | [Generator](../src/tests/rust/field-boundary.sh) |

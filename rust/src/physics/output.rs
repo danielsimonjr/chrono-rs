@@ -167,7 +167,7 @@ impl System {
                         self.timestepper_type() == crate::timestepper::Type::EulerImplicitProjected;
                     let local_reactions = match (joint, &reaction) {
                         (Joint::Marker(link), Some(r)) => {
-                            link.trajectory_reactions(bodies, &r.multipliers)
+                            link.output_reactions(bodies, &r.multipliers)
                         }
                         (Joint::MotionImposed(link), Some(r)) if !projected => {
                             Some(link.output_reactions(
