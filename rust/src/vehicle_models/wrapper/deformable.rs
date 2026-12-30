@@ -239,6 +239,27 @@ impl VehicleModel {
         self.initialize_lumped_tires_by_axle(files, [resolution; 2], ground)
     }
 
+    /// Install four stock 40/1/2/2 lumped ANCF4 tires on HMMWV_Reduced.
+    /// Requires SMC node clouds and the fixed box of [Self::initialize_ancf4_tires].
+    /// Each independent mesh is limited to 400 single-layer shells and 441 nodes.
+    /// Meshes cannot be enlarged, edited or joined to one another. The ordinary
+    /// matrix and factor limits still apply when stepping.
+    pub fn initialize_stock_lumped_tires(
+        &self,
+        files: &dyn Fn(&str) -> Option<String>,
+        ground: (Vec3, Vec3),
+    ) -> Result<(ModelVehicle, [CoupledTire; 4]), ModelError> {
+        if self.name() != "HMMWV_Reduced"
+            || self.options.tire != TireKind::Ancf4Lumped
+            || self.tire_surface.surface != crate::tire_fea::links::ContactSurfaceType::NodeCloud
+        {
+            return Err(ModelError::Unsupported(
+                "stock lumped tires require Reduced ANCF4 lumped node clouds",
+            ));
+        }
+        self.coupled_tires(files, None, ground, Shell::Ancf4)
+    }
+
     /// Select the lumped ANCF4 tire grid separately on the front and rear axles.
     /// Resolution order and ground follow [Self::initialize_ancf4_tires]. The
     /// 1024-element limit applies to the four tires together.
@@ -251,7 +272,7 @@ impl VehicleModel {
         if self.options.tire != TireKind::Ancf4Lumped {
             return Err(ModelError::NoTireClass);
         }
-        self.coupled_tires(files, resolutions, ground, Shell::Ancf4)
+        self.coupled_tires(files, Some(resolutions), ground, Shell::Ancf4)
     }
 
     /// Install four pressure-loaded HMMWV ANCF4 tires (layered or lumped) with point and
@@ -270,7 +291,7 @@ impl VehicleModel {
         resolution: [usize; 4],
         ground: (Vec3, Vec3),
     ) -> Result<(ModelVehicle, [CoupledTire; 4]), ModelError> {
-        self.coupled_tires(files, [resolution; 2], ground, Shell::Ancf4)
+        self.coupled_tires(files, Some([resolution; 2]), ground, Shell::Ancf4)
     }
 
     /// Install four pressure-loaded HMMWV Reissner tires. Each rotation node
@@ -283,13 +304,13 @@ impl VehicleModel {
         resolution: [usize; 4],
         ground: (Vec3, Vec3),
     ) -> Result<(ModelVehicle, [CoupledTire; 4]), ModelError> {
-        self.coupled_tires(files, [resolution; 2], ground, Shell::Reissner)
+        self.coupled_tires(files, Some([resolution; 2]), ground, Shell::Reissner)
     }
 
     fn coupled_tires(
         &self,
         files: &dyn Fn(&str) -> Option<String>,
-        resolutions: [[usize; 4]; 2],
+        resolutions: Option<[[usize; 4]; 2]>,
         ground: (Vec3, Vec3),
         shell: Shell,
     ) -> Result<(ModelVehicle, [CoupledTire; 4]), ModelError> {
@@ -308,7 +329,9 @@ impl VehicleModel {
         const PORTABLE_ELEMENTS: usize = 1024;
         let mut total = 0;
         let mut specs = [spec.clone(), spec];
-        for (spec, [circ, bead, side, tread]) in specs.iter_mut().zip(resolutions) {
+        for (spec, [circ, bead, side, tread]) in
+            specs.iter_mut().zip(resolutions.into_iter().flatten())
+        {
             if circ < 3
                 || [circ, bead, side, tread]
                     .iter()
@@ -356,7 +379,12 @@ impl VehicleModel {
             // Replay the compiled Euler damping convention only when requested.
             mesh.set_compiled_quirks(self.compiled_quirks);
             let ground_node = self.install_tire_contact(&mut mesh, &mut assembly, ground)?;
-            let mesh = world.add_mesh(mesh).ok_or(ModelError::Invalid)?;
+            let mesh = if resolutions.is_none() {
+                world.add_shell_component(mesh)
+            } else {
+                world.add_mesh(mesh)
+            }
+            .ok_or(ModelError::Invalid)?;
             for c in assembly.rim {
                 if c.fixed {
                     let link = world

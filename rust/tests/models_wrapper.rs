@@ -1095,8 +1095,61 @@ fn hmmwv_stock_front_axle() {
     };
     assert!(build([stock, stock]).is_err());
     assert!(build([coarse, [usize::MAX, 1, 1, 2]]).is_err());
-    let (mut m, tires) = build([stock, coarse]).unwrap();
+    let (m, tires) = build([stock, coarse]).unwrap();
     assert_eq!(m.world.mesh_link_count(), 360);
+    compare_lumped_step(m, tires, (45, 40), include_str!("models-hmmwv-axles.csv"));
+}
+
+#[test]
+fn hmmwv_stock_lumped_step() {
+    use chrono_rs::{
+        fea::step::Mesh,
+        tire_fea::links::{ContactSettings, ContactSurfaceType},
+    };
+    let mut model = VehicleModel::new("HMMWV_Reduced").unwrap();
+    model.set_contact_method(ContactMethod::Smc);
+    model.set_tire_type(TireKind::Ancf4Lumped);
+    model.set_compiled_quirks(true);
+    let install = |model: &VehicleModel| {
+        model.initialize_stock_lumped_tires(
+            &|_| None,
+            (Vec3::new(-1., 0., 0.45), Vec3::new(10., 10., 0.2)),
+        )
+    };
+    assert!(model.set_tire_contact_surface_type(ContactSettings {
+        surface: ContactSurfaceType::TriangleMesh,
+        family: 7,
+        ..Default::default()
+    }));
+    assert!(install(&model).is_err());
+    assert!(model.set_tire_contact_surface_type(ContactSettings {
+        family: 7,
+        ..Default::default()
+    }));
+    let (mut m, tires) = install(&model).unwrap();
+    assert!(m
+        .world
+        .add_mesh(Mesh::new_mixed([0.; 3]).unwrap())
+        .is_none());
+    assert!(m.world.mesh_mut(0).is_none());
+    assert!(m.world.add_mesh_node_link((0, 0), (1, 0)).is_none());
+    assert!(m.world.checkpoint().is_none());
+    assert!(m.world.save_checkpoint().is_err());
+    assert_eq!((m.world.mesh_count(), m.world.mesh_link_count()), (4, 640));
+    compare_lumped_step(
+        m,
+        tires,
+        (440, 400),
+        include_str!("models-hmmwv-stock-step.csv"),
+    );
+}
+
+fn compare_lumped_step(
+    mut m: ModelVehicle,
+    tires: [chrono_rs::vehicle_models::wrapper::CoupledTire; 4],
+    rear: (usize, usize),
+    rows: &str,
+) {
     m.synchronize(&DriverCommands::default()).unwrap();
     m.advance(1e-5).unwrap();
     let count: usize = tires
@@ -1114,14 +1167,13 @@ fn hmmwv_stock_front_axle() {
                 .0[2]
         })
         .sum();
-    let rows = include_str!("models-hmmwv-axles.csv");
     assert_eq!(rows.lines().count(), 4);
     for (i, (t, line)) in tires.iter().zip(rows.lines()).enumerate() {
         let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
         assert_eq!(row.len(), 21);
         assert_eq!(
             (t.ground_node, m.world.mesh(t.mesh).unwrap().element_count()),
-            [(440, 400), (45, 40)][i / 2]
+            [(440, 400), rear][i / 2]
         );
         let (lowest, actual) = shell_state(&m, t, i, fz);
         assert_eq!(row[..5], [1., 1., i as f64, lowest as f64, count as f64]);

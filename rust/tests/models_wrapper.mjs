@@ -396,34 +396,46 @@ function checkShellModel(name, resolution, type, rows, run, filtered = false) {
     }
 }
 
-// Stock front axle with coarser rear tires. One raised-box step.
+// One raised-box step with stock fronts and either coarse or stock rears.
 {
     const models = await createVehicleModels(module);
-    const rows = (await readFile(new URL("models-hmmwv-axles.csv", import.meta.url), "utf8"))
-        .trim().split("\n").map(line => line.split(",").map(Number));
-    assert.equal(rows.length, 4);
     const stock = [40, 1, 2, 2];
-    const run = rearResolution => models.lumpedTireSteps("HMMWV_Reduced", {
-        resolution: stock, rearResolution, dt: 1e-5, steps: 1, compiledQuirks: true,
+    const options = {
+        dt: 1e-5, steps: 1, compiledQuirks: true,
         tire: "ancfLumped", contactMethod: "smc", tireContactSurface: { family: 7 },
         ground: { center: [-1, 0, 0.45], lengths: [10, 10, 0.2] },
+    };
+    const run = rearResolution => models.lumpedTireSteps("HMMWV_Reduced", {
+        ...options, resolution: stock, rearResolution,
     });
     assert.throws(() => run(stock), RangeError);
     assert.throws(() => run([4294967301, 1, 1, 2]), RangeError);
-    const [tires] = run([5, 1, 1, 2]);
-    assert.deepEqual(tires.map(t => t.nodes.length), [440, 440, 45, 45]);
-    const force = tires.reduce((sum, t) => sum + t.groundForce[2], 0);
-    const count = tires.reduce((sum, t) => sum + t.contacts, 0);
-    for (const [i, { hub, nodes }] of tires.entries()) {
-        const row = rows[i];
-        const lowest = nodes.reduce((idx, node, n) => node.position[2] < nodes[idx].position[2] ? n : idx, 0);
-        assert.equal(row.length, 21);
-        assert.deepEqual(row.slice(0, 5), [1, 1, i, lowest, count]);
-        const actual = [force, ...hub.position, ...hub.velocity, ...nodes[0].velocity,
-            ...nodes[lowest].position, ...nodes[lowest].velocity];
-        for (const [j, x] of actual.entries()) {
-            const bound = j === 0 ? 1e-3 : j <= 3 || (j >= 10 && j <= 12) ? 1e-10 : 1e-7;
-            assert.ok(Math.abs(x - row[5 + j]) < bound, `wheel ${i} field ${j}: ${x} vs ${row[5 + j]}`);
+    const stockRun = changes => models.stockLumpedTireSteps("HMMWV_Reduced", { ...options, ...changes });
+    for (const changes of [{ resolution: stock }, { rearResolution: stock }, { tire: "ancf" },
+        { tireContactSurface: { type: "triangleMesh" } }]) {
+        assert.throws(() => stockRun(changes), RangeError);
+    }
+    assert.throws(() => models.stockLumpedTireSteps("HMMWV_Full", options), RangeError);
+    for (const rear of [45, 440]) {
+        const file = rear === 45 ? "models-hmmwv-axles.csv" : "models-hmmwv-stock-step.csv";
+        const rows = (await readFile(new URL(file, import.meta.url), "utf8"))
+            .trim().split("\n").map(line => line.split(",").map(Number));
+        assert.equal(rows.length, 4);
+        const [tires] = rear === 45 ? run([5, 1, 1, 2]) : stockRun({});
+        assert.deepEqual(tires.map(t => t.nodes.length), [440, 440, rear, rear]);
+        const force = tires.reduce((sum, t) => sum + t.groundForce[2], 0);
+        const count = tires.reduce((sum, t) => sum + t.contacts, 0);
+        for (const [i, { hub, nodes }] of tires.entries()) {
+            const row = rows[i];
+            const lowest = nodes.reduce((idx, node, n) => node.position[2] < nodes[idx].position[2] ? n : idx, 0);
+            assert.equal(row.length, 21);
+            assert.deepEqual(row.slice(0, 5), [1, 1, i, lowest, count]);
+            const actual = [force, ...hub.position, ...hub.velocity, ...nodes[0].velocity,
+                ...nodes[lowest].position, ...nodes[lowest].velocity];
+            for (const [j, x] of actual.entries()) {
+                const bound = j === 0 ? 1e-3 : j <= 3 || (j >= 10 && j <= 12) ? 1e-10 : 1e-7;
+                assert.ok(Math.abs(x - row[5 + j]) < bound, `wheel ${i} field ${j}: ${x} vs ${row[5 + j]}`);
+            }
         }
     }
 }

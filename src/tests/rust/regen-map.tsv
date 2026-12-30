@@ -767,6 +767,7 @@ models-drivelines.csv	models-drivelines		drivelines.csv
 models-hmmwv-axles.csv	models-hmmwv-coupled	--axles	models-hmmwv-axles.csv
 models-hmmwv-coupled.csv	models-hmmwv-coupled		models-hmmwv-coupled.csv
 models-hmmwv-stock.csv	models-hmmwv-coupled	--stock	models-hmmwv-stock.csv
+models-hmmwv-stock-step.csv	models-hmmwv-coupled	--stock-step	models-hmmwv-stock-step.csv
 models-hmmwv-surfaces.csv	models-hmmwv-surfaces		models-hmmwv-surfaces.csv
 models-leafsprings-forces.csv	models-leafsprings		leafsprings-forces.csv
 models-leafsprings.csv	models-leafsprings		leafsprings.csv
