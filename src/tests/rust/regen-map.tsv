@@ -933,6 +933,8 @@ parser-fsi-joints.csv	parser-fsi-reactions		parser-fsi-joints.csv
 parser-fsi-reactions.csv	parser-fsi-reactions		parser-fsi-reactions.csv
 parser-fsi-springs.csv	parser-fsi-reactions		parser-fsi-springs.csv
 parser-fsi-tdpf-motors.csv	parser-fsi-reactions		parser-fsi-tdpf-motors.csv
+# Use a core from before 62ea45934 and pass --legacy as the third argument.
+parser-fsi-sea-legacy.csv	parser-fsi-sea	?	-
 parser-fsi-sea.csv	parser-fsi-sea	?	-
 parser-fsi-commands.csv	parser-fsi-motors		parser-fsi-commands.csv
 parser-fsi-cable.csv	parser-fsi-motors		parser-fsi-cable.csv
