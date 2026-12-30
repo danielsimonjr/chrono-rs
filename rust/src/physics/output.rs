@@ -182,6 +182,7 @@ impl System {
                             b,
                             rotation:
                                 Rotation::LockFixed { marker_a, marker_b }
+                                | Rotation::LockSpherical { marker_a, marker_b }
                                 | Rotation::LockRevolute { marker_a, marker_b }
                                 | Rotation::UniversalMarkers { marker_a, marker_b },
                             ..

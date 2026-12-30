@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Usage: bash system-output-connectors.sh BUILD OUT [--trajectory]
+# Usage: bash system-output-connectors.sh BUILD OUT [--trajectory|--spherical]
 # cpp.csv: sample, six multipliers, then the revolute-translational and revolute-spherical
 # reactions (force 1, force 2, torque 1, torque 2, each xyz) and violations (4 then 2).
 # Sample 0 combines all rows. Samples 1-6 isolate each row after a 1/8 m slide.
 # Sample 7 unloads both connectors.
 # --trajectory: sample, three multipliers, then trajectory reactions and three violations.
 # The line parameter wraps after the second sample. The bodies turn after the fourth.
+# --spherical: the same 19 columns for a ChLinkLockSpherical. Turn both bodies
+# independently, repeat each basis load and finish with zero multipliers.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -19,12 +21,14 @@ trap 'rm -rf -- "$tmp"' EXIT
 case ${3:-} in
     "") mode=() ;;
     --trajectory) mode=(trajectory) ;;
-    *) echo "Expected --trajectory or no option" >&2; exit 1 ;;
+    --spherical) mode=(spherical) ;;
+    *) echo "Expected --trajectory, --spherical or no option" >&2; exit 1 ;;
 esac
 cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/functions/ChFunctionRamp.h"
 #include "chrono/geometry/ChLineSegment.h"
 #include "chrono/input_output/ChOutputASCII.h"
+#include "chrono/physics/ChLinkLock.h"
 #include "chrono/physics/ChLinkLockTrajectory.h"
 #include "chrono/physics/ChLinkRevoluteSpherical.h"
 #include "chrono/physics/ChLinkRevoluteTranslational.h"
@@ -35,8 +39,10 @@ cat > "$tmp/reference.cpp" <<'CPP'
 
 using namespace chrono;
 
-int main(int argc, char**) {
-    const bool trajectory = argc == 2;
+int main(int argc, char** argv) {
+    const bool spherical = argc == 2 && std::string(argv[1]) == "spherical";
+    const bool trajectory = argc == 2 && !spherical;
+    const bool single = spherical || trajectory;
     ChSystemNSC sys;
     auto a = chrono_types::make_shared<ChBody>();
     auto b = chrono_types::make_shared<ChBody>();
@@ -46,7 +52,12 @@ int main(int argc, char**) {
     b->SetRot({0.5, -0.5, -0.5, -0.5});
     sys.AddBody(a);
     sys.AddBody(b);
-    if (trajectory) {
+    if (spherical) {
+        auto link = chrono_types::make_shared<ChLinkLockSpherical>();
+        link->Initialize(a, b, ChFramed({0.25, -0.5, 0.125}, QUNIT));
+        link->SetName("pivot");
+        sys.AddLink(link);
+    } else if (trajectory) {
         auto link = chrono_types::make_shared<ChLinkLockTrajectory>();
         auto line = chrono_types::make_shared<ChLineSegment>(ChVector3d(-0.25, 0.5, 0), ChVector3d(0.75, 0, 0.5));
         link->Initialize(a, b, ChVector3d(0.25, -0.5, 0.125), line);
@@ -67,9 +78,9 @@ int main(int argc, char**) {
     }
     sys.Setup();
     std::cout << std::setprecision(17);
-    const int rows = trajectory ? 3 : 6;
-    for (int sample = 0; sample < rows + (trajectory ? 3 : 2); ++sample) {
-        if (trajectory) {
+    const int rows = single ? 3 : 6;
+    for (int sample = 0; sample < rows + (spherical ? 6 : single ? 3 : 2); ++sample) {
+        if (single) {
             sys.SetChTime(sample * 0.125);
             if (sample == 4) {
                 a->SetRot({0.5, -0.5, -0.5, -0.5});
@@ -81,12 +92,14 @@ int main(int argc, char**) {
         sys.Update(UpdateFlags::UPDATE_ALL);
         ChVectorDynamic<> L(rows);
         L.setZero();
-        if (!sample || (trajectory && sample == 4)) {
+        if (!sample || (single && sample == 4)) {
             L.head(3) << 2, -3, 5;
-            if (!trajectory)
+            if (!single)
                 L.tail(3) << -7, -4, 3;
         } else if (sample <= rows) {
             L(sample - 1) = 1;
+        } else if (spherical && sample < 8) {
+            L(sample - 5) = 1;
         }
         sys.StateScatterReactions(L);
         std::stringstream text;
@@ -96,9 +109,9 @@ int main(int argc, char**) {
         std::cout << sample;
         for (int i = 0; i < rows; ++i)
             std::cout << ',' << L(i);
-        for (int j = 0; j < (trajectory ? 1 : 2); ++j) {
-            const int count = trajectory ? 3 : (j == 0 ? 4 : 2);
-            const char* name = trajectory ? "'path'" : (j == 0 ? "'slide'" : "'ball'");
+        for (int j = 0; j < (single ? 1 : 2); ++j) {
+            const int count = single ? 3 : (j == 0 ? 4 : 2);
+            const char* name = spherical ? "'pivot'" : single ? "'path'" : (j == 0 ? "'slide'" : "'ball'");
             std::string key;
             while (text >> key && key != "Joint") {}
             if (!(text >> key >> key) || key != name)

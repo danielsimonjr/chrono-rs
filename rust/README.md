@@ -2053,6 +2053,14 @@ the torque arm from the original frame 2. Revolute-spherical and
 revolute-translational links reconstruct both moving frames from their
 anchors and directions. The [connector replay](tests/system-output-connectors.csv)
 checks every row individually, a combined load and a zero reset.
+[Spherical locks](tests/system-output-spherical.csv) store both marker
+orientations for reaction output. Marker B still sets the axes for the three
+point constraints. Rust code constructing `Rotation::LockSpherical` literals
+must now supply `marker_a` in body A coordinates, or use
+`Joint::lock_spherical_frame` with a world frame. Checkpoints keep the old
+anchored subtag 6 for an identity first marker. Older records omit its
+orientation, so the reader assumes body A axes. Subtag 8 stores both rotations
+and requires an updated reader.
 [Trajectory links](tests/system-output-trajectory.csv) report each wrench
 in its body's axes. The second torque uses the actual displacement
 between the markers even when the prescribed point wraps to the start
