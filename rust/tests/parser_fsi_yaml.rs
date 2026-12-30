@@ -1769,26 +1769,38 @@ fn cable_exchange() {
             }
         }
     }
-    for mode in ["NONE", "AVERAGE"] {
-        let mut pair = changed(
-            "pair.yaml",
-            &[(
-                "pair.yaml",
-                "node_directions: NONE",
-                &format!("node_directions: {mode}"),
-            )],
-        )
-        .unwrap();
-        replay_cable(&mut pair, false, &mut rows);
+    for name in ["pair.yaml", "trio.yaml"] {
+        for mode in ["NONE", "AVERAGE"] {
+            let mut parser = changed(
+                name,
+                &[(
+                    name,
+                    "node_directions: NONE",
+                    &format!("node_directions: {mode}"),
+                )],
+            )
+            .unwrap();
+            replay_cable(&mut parser, false, &mut rows);
+        }
     }
+    // A refused binding must not publish a partially registered model.
+    let mut parser = changed("trio.yaml", &[]).unwrap();
+    let system = parser.create_fsi_system(&|_| None).unwrap();
+    assert!(parser.multibody_system(system.get()).is_some());
     for edit in [
         ("pair.yaml", "name: short", "name: cable"),
         ("pair.yaml", "fsi_meshes:", "fsi_meshes:\n    - name: cable"),
         ("pair_model.yaml", "[0.12, 0, 0.06]", "[0, 0, 0.06]"),
+        ("trio.yaml", "name: cable", "name: short"),
+        ("trio.yaml", "name: cable", "name: missing"),
+        ("trio.yaml", "    - name: cable\n      bce_pattern_1D: STAR\n      remove_center: true\n      check_embedded: false\n", ""),
+        ("trio_model.yaml", "[-0.12, 0, 0.06]", "[0.12, -0.0, 0.06]"),
     ] {
-        let mut invalid = changed("pair.yaml", &[edit]).unwrap();
+        let name = if edit.0.starts_with("pair") { "pair.yaml" } else { "trio.yaml" };
+        let mut invalid = changed(name, &[edit]).unwrap();
         let error = invalid.create_fsi_system(&|_| None).unwrap_err();
         assert!(error.reason.contains("FSI meshes"), "{error}");
+        assert!(invalid.multibody_system(system.get()).is_none());
     }
     assert!(rows.next().is_none());
     for (from, to) in [
@@ -1809,7 +1821,8 @@ fn cable_exchange() {
 }
 
 fn replay_cable(parser: &mut FsiParser, checked: bool, rows: &mut std::str::Lines<'_>) {
-    let pair = parser.description().meshes.len() == 2;
+    let cables = parser.description().meshes.len();
+    let short_nodes = 2 * (cables - 1);
     let CoupledSystem::Sph(mut s) = parser.create_fsi_system(&|_| None).unwrap() else {
         panic!("expected SPH")
     };
@@ -1825,7 +1838,7 @@ fn replay_cable(parser: &mut FsiParser, checked: bool, rows: &mut std::str::Line
             .iter()
             .filter(|r| r[3] > 0.)
             .count();
-        assert_eq!(s.fsi.nodes().len(), if pair { 5 } else { 3 });
+        assert_eq!(s.fsi.nodes().len(), short_nodes + 3);
         for (j, (n, f)) in s.fsi.nodes().iter().zip(s.fsi.node_forces()).enumerate() {
             let row: Vec<f64> = rows
                 .next()
@@ -1836,7 +1849,11 @@ fn replay_cable(parser: &mut FsiParser, checked: bool, rows: &mut std::str::Line
             assert_eq!(
                 row[..5],
                 [
-                    if pair { 2. } else { f64::from(checked) },
+                    if cables > 1 {
+                        cables as f64
+                    } else {
+                        f64::from(checked)
+                    },
                     step as f64,
                     j as f64,
                     count as f64,
@@ -1855,11 +1872,11 @@ fn replay_cable(parser: &mut FsiParser, checked: bool, rows: &mut std::str::Line
                 }
             }
             // Dedicated FSI accumulators leave the user's nodal load untouched.
-            // The short cable is registered first despite being second in the model.
-            let (mesh, local) = match (pair, j) {
-                (false, _) => (0, j),
-                (true, 0..2) => (1, j),
-                (true, _) => (0, j - 2),
+            // The two-node beams register before the three-node beam at model index zero.
+            let (mesh, local) = if j < short_nodes {
+                (1 + j / 2, j % 2)
+            } else {
+                (0, j - short_nodes)
             };
             assert_eq!(s.system.mesh(mesh).unwrap().force(local), Some([0.; 3]));
         }

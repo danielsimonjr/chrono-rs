@@ -7,7 +7,7 @@
 # torque, then external force and torque for the controller replay), step, time,
 # ball Z and Z speed, quaternion Z, angular speed Z and
 # vertical SPH force on the ball. All quantities are in SI units.
-# Cable fields: group (0 unchecked, 1 checked, 2 mixed pair), step, node index in FSI registration order, solid and fluid counts, position, velocity, fluid force (XYZ in SI).
+# Cable fields: group (0 unchecked, 1 checked, 2 pair, 3 trio), step, node index in FSI registration order, solid and fluid counts, position, velocity, fluid force (XYZ in SI).
 # Mesh fixture fields are group (0 fluid, 1 solid), X, Y and Z after pruning.
 set -euo pipefail
 build=$(realpath "${1:?Provide the shared Chrono build directory}")
@@ -30,11 +30,11 @@ cat > "$tmp/main.cpp" <<'CPP'
 
 int main(int argc, char** argv) {
     std::cout.setstate(std::ios_base::failbit);
-    bool pair = std::string(argv[1]) == "pair";
-    if (pair || std::string(argv[1]) == "cable" || std::string(argv[1]) == "checked") {
+    bool multi = std::string(argv[1]) == "multi";
+    if (multi || std::string(argv[1]) == "cable" || std::string(argv[1]) == "checked") {
         using namespace chrono::fsi::sph;
         bool check = std::string(argv[1]) == "checked";
-        chrono::parsers::ChParserFsiYAML parser(pair ? "./pair_run.yaml" : check ? "./cable_checked.yaml" : "./cable.yaml");
+        chrono::parsers::ChParserFsiYAML parser(multi ? "./multi_run.yaml" : check ? "./cable_checked.yaml" : "./cable.yaml");
         parser.CreateFsiSystem();
         auto sph = std::dynamic_pointer_cast<ChFsiFluidSystemSPH>(parser.GetFluidSystem());
         auto fsi = parser.GetFsiSystem();
@@ -50,7 +50,7 @@ int main(int argc, char** argv) {
                     auto node = mesh->ind2ptr_map.at(j);
                     auto p = node->GetPos(), v = node->GetPosDt(), f = node->GetAccumulatedForce(mesh->fsi_accumulators[j]);
                     std::printf("%d,%d,%d,%zu,%zu,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n",
-                                pair ? 2 : check, step, index++, count, fluid, p.x(), p.y(), p.z(), v.x(), v.y(), v.z(), f.x(), f.y(), f.z());
+                                multi ? static_cast<int>(meshes.size()) : check, step, index++, count, fluid, p.x(), p.y(), p.z(), v.x(), v.y(), v.z(), f.x(), f.y(), f.z());
                 }
             }
         }
@@ -171,9 +171,12 @@ for mode in NONE AVERAGE; do
     sed "s/node_directions: NONE/node_directions: $mode/" cable_shaking.yaml > cable_checked.yaml
     OMP_NUM_THREADS=1 ./actual checked
 done >> "$out/parser-fsi-cable.csv"
-# Register the short cable first, in reverse model order. Only this surface is checked.
-for mode in NONE AVERAGE; do
-    sed "s/node_directions: NONE/node_directions: $mode/" pair.yaml > pair_run.yaml
-    OMP_NUM_THREADS=1 ./actual pair
+# Register the longest cable last, reversing the pair or cycling the trio.
+# The short and port cables prune fluid. The longest omits center markers.
+for model in pair trio; do
+    for mode in NONE AVERAGE; do
+        sed "s/node_directions: NONE/node_directions: $mode/" "$model.yaml" > multi_run.yaml
+        OMP_NUM_THREADS=1 ./actual multi
+    done
 done >> "$out/parser-fsi-cable.csv"
-awk -F, 'NF != 14 || /nan|inf/ {exit 1} END {if (NR != 240) exit 1}' "$out/parser-fsi-cable.csv"
+awk -F, 'NF != 14 || /nan|inf/ {exit 1} END {if (NR != 324) exit 1}' "$out/parser-fsi-cable.csv"

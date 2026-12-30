@@ -435,7 +435,7 @@ impl FsiDescription {
     /// `m_sysCFD->SetGravitationalAcceleration`), each body of the multibody model whose name
     /// is an FSI body (`FindBodiesByName`) with its spheres, boxes, cylinders, closed OBJ meshes and
     /// the embedded check, and the coupling of [`crate::sph::problem::Problem::build_fsi`] with
-    /// the fluid step of the SPH file. Up to two disjoint ANCF cables support FULL or STAR with optional center removal,
+    /// the fluid step of the SPH file. Disjoint ANCF cables support FULL or STAR with optional center removal,
     /// optional embedded checks and NONE or AVERAGE node directions. Refused: a TDPF fluid, other FSI meshes,
     /// and hull shapes of an FSI body. The untransformed mesh origin must lie inside the solid. Set external commands on the returned [`SphFsi`].
     /// Prescribed motors follow their functions at the beginning of every multibody substep.
@@ -451,13 +451,8 @@ impl FsiDescription {
         let FluidModel::Sph(d) = &self.fluid_model else {
             return fluid_refusal(f, "not an SPH fluid");
         };
-        if self.meshes.len() > 2
-            || (!self.meshes.is_empty() && self.node_directions == NodeDirections::Exact)
-        {
-            return fluid_refusal(
-                f,
-                "FSI meshes require at most two cables and NONE or AVERAGE node directions",
-            );
+        if !self.meshes.is_empty() && self.node_directions == NodeDirections::Exact {
+            return fluid_refusal(f, "FSI meshes require NONE or AVERAGE node directions");
         }
         if !(self.step.is_finite() && self.step > 0.) {
             return fluid_refusal(f, "the co-simulation step must be positive");
@@ -583,6 +578,11 @@ impl FsiDescription {
                 names.push((name.clone(), id));
             }
         }
+        // The assembled model already enforces the system mesh and element budgets.
+        // A nonempty list must bind every cable exactly once before building the fluid.
+        if !self.meshes.is_empty() && model.meshes.len() != self.meshes.len() {
+            return fluid_refusal(f, "FSI meshes require one binding per ANCF cable");
+        }
         let mut bindings = Vec::new();
         let mut positions = std::collections::BTreeSet::new();
         for mesh in &self.meshes {
@@ -596,9 +596,7 @@ impl FsiDescription {
             let Some(surface) = FsiSystem::cable_surface(&system, *id) else {
                 return fluid_refusal(name, "FSI meshes require a matching ANCF cable");
             };
-            if model.meshes.len() != self.meshes.len()
-                || bindings.iter().any(|(_, used, _, _)| used == id)
-            {
+            if bindings.iter().any(|(_, used, _, _)| used == id) {
                 return fluid_refusal(name, "FSI meshes require distinct ANCF cables");
             }
             for node in surface.nodes() {

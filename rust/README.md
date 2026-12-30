@@ -11540,11 +11540,12 @@ memory while the previous model is retained for rollback. On a constrained runti
 preflight can return `TooLarge`. Run `node --wasm-max-mem-pages=4096 rust/tests/sph_yaml.mjs <wasm> --low-memory`
 from the repository root to check rollback under a 256 MiB cap.
 
-A wrapper can couple one or two named `ANCF_CABLE` beams to SPH with `node_directions: NONE`
+A wrapper can couple named `ANCF_CABLE` beams to SPH with `node_directions: NONE`
 or `AVERAGE`. The latter averages incident segment directions at shared nodes.
 `EXACT` remains unsupported for this coupling. List each beam in the model exactly once under
-`fsi_meshes`. The initial node positions of the two cables must be distinct. Each cable has its own
-marker and pruning settings.
+`fsi_meshes`. The initial cable node positions must be distinct. Each cable has its own
+marker and pruning settings. The system accepts at most 256 meshes (`physics::MAX_MESHES`).
+The element, unknown, solver storage and SPH marker budgets can limit a model sooner.
 `bce_pattern_1D` selects a square cross section (`FULL`, the default) or `STAR`. Set
 `remove_center: true` to omit the center markers from the live surface. With
 `check_embedded: true` (default), the solver clears fluid particles from the grid cells of
@@ -11565,6 +11566,8 @@ Two additional FULL runs compare NONE and AVERAGE under horizontal sinusoidal ac
 The two-cable replay registers a short cable before a longer one, reversing the model order.
 Only the short cable prunes fluid particles. Only the long cable omits center markers. Both direction modes
 compare all five nodes, including the loads at the anchors.
+The three-cable replay registers the second and third beams before the first. Both of those
+beams prune particles. The replay checks all seven nodes in both direction modes.
 Independent tests reverse the registration order for mixed center settings and mixed patterns.
 The port prunes each cable using its own pattern. C++ can use the last cable’s settings instead
 ([#773](https://github.com/danielsimonjr/chrono-rs/issues/773)).
