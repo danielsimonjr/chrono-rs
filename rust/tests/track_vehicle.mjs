@@ -99,7 +99,7 @@ flexible[shoe] = flexible[shoe].replace('"Number Elements Length": 3', '"Number 
     .replace('"Number Elements Width": 4', '"Number Elements Width": 1');
 coarse.world.setNsc(null);
 assert.throws(() => coarse.addTrackedVehicle(ancf, flexible), RangeError);
-coarse.world.setNsc();
+coarse.world.setSmc();
 assert.equal(coarse.addTrackedVehicle(ancf, flexible).chassis, 0);
 
 // TrackedVehicle::Initialize assigns the speed to the chassis. All treads
@@ -118,7 +118,8 @@ for (const [index, r] of bandSpeeds.entries()) {
         .replace('"Number Elements Width": 4', '"Number Elements Width": ' + width);
     const coupled = await createShaftCoupledSystem(module, [0, 0, 0]);
     coupled.world.setJointSolver("psor");
-    coupled.world.setNsc();
+    if (length === 3 && width === 4) coupled.world.setSmc();
+    else coupled.world.setNsc();
     const vehicle = coupled.addTrackedVehicle(ancf, files, {
         position: rows[4].slice(4, 7), rotation: rows[4].slice(7, 11), speed: r[2],
     });
@@ -127,6 +128,13 @@ for (const [index, r] of bandSpeeds.entries()) {
     const meshes = coupled.world.meshIds();
     assert.equal(meshes.length, 2);
     for (const [side, shoes] of vehicle.shoes.entries()) {
+        if (length === 3 && width === 4) {
+            for (const id of shoes) {
+                assert.deepEqual(coupled.world.hertzMaterial(id), { young: 1e7, poisson: Math.fround(0.3) });
+                const { kn, kt, gn, gt } = coupled.world.smcMaterial(id);
+                assert.deepEqual([kn, kt, gn, gt], [2e5, 2e5, 40, 20]);
+            }
+        }
         const tread = Math.max(...shoes.map(id => Math.hypot(...coupled.world.state(id).velocity)));
         const mesh = coupled.world.mesh(meshes[side]);
         const { nodes, elements } = mesh.counts();
