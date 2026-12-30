@@ -415,13 +415,15 @@ function checkShellModel(name, resolution, type, rows, run, filtered = false) {
         { tireContactSurface: { type: "triangleMesh" } }]) {
         assert.throws(() => stockRun(changes), RangeError);
     }
-    assert.throws(() => models.stockLumpedTireSteps("HMMWV_Full", options), RangeError);
-    for (const rear of [45, 440]) {
-        const file = rear === 45 ? "models-hmmwv-axles.csv" : "models-hmmwv-stock-step.csv";
+    for (const [name, rear, file] of [
+        ["HMMWV_Reduced", 45, "models-hmmwv-axles.csv"],
+        ["HMMWV_Reduced", 440, "models-hmmwv-stock-step.csv"],
+        ["HMMWV_Full", 440, "models-hmmwv-full-stock-step.csv"],
+    ]) {
         const rows = (await readFile(new URL(file, import.meta.url), "utf8"))
             .trim().split("\n").map(line => line.split(",").map(Number));
         assert.equal(rows.length, 4);
-        const [tires] = rear === 45 ? run([5, 1, 1, 2]) : stockRun({});
+        const [tires] = rear === 45 ? run([5, 1, 1, 2]) : models.stockLumpedTireSteps(name, options);
         assert.deepEqual(tires.map(t => t.nodes.length), [440, 440, rear, rear]);
         const force = tires.reduce((sum, t) => sum + t.groundForce[2], 0);
         const count = tires.reduce((sum, t) => sum + t.contacts, 0);
@@ -434,7 +436,7 @@ function checkShellModel(name, resolution, type, rows, run, filtered = false) {
                 ...nodes[lowest].position, ...nodes[lowest].velocity];
             for (const [j, x] of actual.entries()) {
                 const bound = j === 0 ? 1e-3 : j <= 3 || (j >= 10 && j <= 12) ? 1e-10 : 1e-7;
-                assert.ok(Math.abs(x - row[5 + j]) < bound, `wheel ${i} field ${j}: ${x} vs ${row[5 + j]}`);
+                assert.ok(Math.abs(x - row[5 + j]) < bound, `${name} wheel ${i} field ${j}: ${x} vs ${row[5 + j]}`);
             }
         }
     }

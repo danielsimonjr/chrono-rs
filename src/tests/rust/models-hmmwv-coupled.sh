@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Usage: bash models-hmmwv-coupled.sh BUILD OUT [--filters|--stock|--axles|--stock-step] (requires Chrono_vehicle and FEA)
+# Usage: bash models-hmmwv-coupled.sh BUILD OUT [--filters|--stock|--axles|--stock-step|--full-step] (requires Chrono_vehicle and FEA)
 # --axles runs one Reduced step on a raised box with the front tires at
 # stock lumped resolution and the rear pair coarsened to 5/1/1/2.
-# --stock-step uses the --axles driver with all four lumped tires at stock resolution.
+# --stock-step and --full-step use the same box on Reduced and Full respectively, all four tires stock lumped.
 # --stock uses the unmodified tire classes and only computes initial contact.
 # Fields: 0 lumped / 1 layered / 2 Reissner, full, triangles, raised, count, ground Fxyz (N).
 # --filters requires the #735 FEA family fix. It verifies the three filtered
@@ -14,7 +14,7 @@
 # ground Fz (N), xyz vectors for hub position, hub velocity, rim node 0 velocity,
 # lowest node position and velocity, all in world axes (m, m/s).
 set -euo pipefail
-[[ $# == 2 || ( $# == 3 && ( $3 == --filters || $3 == --stock || $3 == --axles || $3 == --stock-step ) ) ]] || exit 2
+[[ $# == 2 || ( $# == 3 && ( $3 == --filters || $3 == --stock || $3 == --axles || $3 == --stock-step || $3 == --full-step ) ) ]] || exit 2
 build=$(realpath "${1:?Provide the shared Chrono build directory with Chrono_vehicle}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
@@ -109,6 +109,10 @@ void check_filters(bool triangles, TireModelType kind) {
 
 int main(int argc, char** argv) {
     SetVehicleDataPath(std::string(argv[1]) + "/data/vehicle/");
+    if (argc == 3 && std::string(argv[2]) == "--full-step") {
+        run<hmmwv::HMMWV_Full, fea::ChNodeFEAxyz>(true, false, TireModelType::ANCF_LUMPED, -1, -1, 1);
+        return 0;
+    }
     if (argc == 3 && std::string(argv[2]) == "--axles") {
         run<hmmwv::HMMWV_Reduced, fea::ChNodeFEAxyz>(true, false, TireModelType::ANCF_LUMPED, -1, -1, 1);
     } else if (argc == 5) {
@@ -139,7 +143,7 @@ for f in "$tmp/main.cpp" "$models"/hmmwv/*.cpp "$models"/hmmwv/*/*.cpp; do
     # Neither multilayer class has a resolution setter. Override just the four
     # division constants in a temporary source file. Keep all plies, materials
     # and inflation pressure intact. The lumped cases use a different class.
-    if [[ ${3:-} != --stock && ${3:-} != --stock-step && ${3:-} != --axles ]] && [[ "$f" == "$models/hmmwv/tire/HMMWV_ANCFTire.cpp" || "$f" == "$models/hmmwv/tire/HMMWV_ReissnerTire.cpp" ]]; then
+    if [[ ${3:-} != --stock && ${3:-} != --stock-step && ${3:-} != --full-step && ${3:-} != --axles ]] && [[ "$f" == "$models/hmmwv/tire/HMMWV_ANCFTire.cpp" || "$f" == "$models/hmmwv/tire/HMMWV_ReissnerTire.cpp" ]]; then
         sed -E 's/(::m_num_elements_([bst]|bead|sidewall|tread) = )[246];/\11;/; s/::m_div_circumference = 90;/::m_div_circumference = 5;/' \
             "$f" > "$tmp/${f##*/}"
         f="$tmp/${f##*/}"
@@ -149,13 +153,19 @@ for f in "$tmp/main.cpp" "$models"/hmmwv/*.cpp "$models"/hmmwv/*/*.cpp; do
     "${CXX:-$compiler}" "${flags[@]}" -c "$f" -o "$obj"
     objects+=("$obj")
 done
-if [[ ${3:-} == --stock || ${3:-} == --stock-step ]]; then
+if [[ ${3:-} == --stock || ${3:-} == --stock-step || ${3:-} == --full-step ]]; then
     "${CXX:-$compiler}" "${flags[@]}" "$models/hmmwv/HMMWV.cpp" "${objects[@]}" \
         -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/run"
-    if [[ ${3:-} == --stock-step ]]; then
-        "$tmp/run" "$root" --axles | grep '^1,1,' > "$tmp/step.csv"
+    if [[ ${3:-} != --stock ]]; then
+        output=models-hmmwv-stock-step.csv
+        driver=--axles
+        if [[ $3 == --full-step ]]; then
+            output=models-hmmwv-full-stock-step.csv
+            driver=--full-step
+        fi
+        "$tmp/run" "$root" "$driver" | grep '^1,1,' > "$tmp/step.csv"
         test "$(wc -l < "$tmp/step.csv")" = 4
-        cp "$tmp/step.csv" "$out/models-hmmwv-stock-step.csv"
+        cp "$tmp/step.csv" "$out/$output"
         exit
     fi
     for model in {0..5}; do

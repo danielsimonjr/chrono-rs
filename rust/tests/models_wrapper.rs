@@ -1102,11 +1102,23 @@ fn hmmwv_stock_front_axle() {
 
 #[test]
 fn hmmwv_stock_lumped_step() {
+    stock_lumped_step("HMMWV_Reduced", include_str!("models-hmmwv-stock-step.csv"));
+}
+
+#[test]
+fn hmmwv_full_stock_lumped_step() {
+    stock_lumped_step(
+        "HMMWV_Full",
+        include_str!("models-hmmwv-full-stock-step.csv"),
+    );
+}
+
+fn stock_lumped_step(name: &str, rows: &str) {
     use chrono_rs::{
         fea::step::Mesh,
         tire_fea::links::{ContactSettings, ContactSurfaceType},
     };
-    let mut model = VehicleModel::new("HMMWV_Reduced").unwrap();
+    let mut model = VehicleModel::new(name).unwrap();
     model.set_contact_method(ContactMethod::Smc);
     model.set_tire_type(TireKind::Ancf4Lumped);
     model.set_compiled_quirks(true);
@@ -1136,12 +1148,7 @@ fn hmmwv_stock_lumped_step() {
     assert!(m.world.checkpoint().is_none());
     assert!(m.world.save_checkpoint().is_err());
     assert_eq!((m.world.mesh_count(), m.world.mesh_link_count()), (4, 640));
-    compare_lumped_step(
-        m,
-        tires,
-        (440, 400),
-        include_str!("models-hmmwv-stock-step.csv"),
-    );
+    compare_lumped_step(m, tires, (440, 400), rows);
 }
 
 fn compare_lumped_step(
