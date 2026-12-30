@@ -7555,8 +7555,9 @@ a JS shaft-coupled system. The pose is the chassis reference frame and the
 speed in m/s may be negative. Only the chassis receives the initial velocity.
 This installs the two track assemblies, brakes and driveline without a
 powertrain. The system supplies the contact method. For an ANCF band, the
-coupled installation requires zero initial speed, NSC, a direct solver and
-one to four ANCF4 shells per web with up to two across. Each `TrackAssembly` holds
+coupled installation requires NSC, a direct solver and one to four ANCF4 shells
+per web with up to two across. The treads and mesh nodes start at rest,
+including the slope rates, even with a nonzero chassis speed. Each `TrackAssembly` holds
 the optional mesh index and reference belt in `ancf`. Rust callers constructing assemblies by
 literal should add `ancf: None` for assemblies without shell webs.
 
