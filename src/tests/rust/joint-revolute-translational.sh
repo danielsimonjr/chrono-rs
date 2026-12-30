@@ -2,9 +2,8 @@
 # Usage: bash joint-revolute-translational.sh BUILD OUT
 # ChLinkRevoluteTranslational in three scenes: a free slider on a fixed pivot body, two free
 # bodies with a rotated frame, and a start far from the constraints (recovery clamp).
-# The C++ link reports react_force and react_torque as zero (TODO in
-# ChLinkRevoluteTranslational.cpp), so the table holds the four multipliers read through
-# IntStateGatherReactions and the loads recovered from the change of momentum.
+# Before #729 the C++ link returned zero forces and torques. Retain the independent
+# check using IntStateGatherReactions and the loads recovered from the change of momentum.
 # Headerless cpp.csv: scene,step,time, then for body 1 and body 2: position[3], rotation[wxyz],
 # velocity[3], world angular velocity[3]; then the multipliers[4]; then for each body the
 # constraint force[3] in world axes (m dv/dt - m g) and the constraint torque[3] in body axes
@@ -126,6 +125,6 @@ int main() {
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
-    -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
+    -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
 "$tmp/reference" > "$out/cpp.csv"

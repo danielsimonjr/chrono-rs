@@ -188,9 +188,10 @@ pub enum Rotation {
         marker_a: Quat,
         marker_b: Quat,
     },
-    /// ChLinkLockSpherical and ChLinkMateSpherical: the point rows in the axes
-    /// of a marker on B, given in B's local axes. Rotation is free.
+    /// ChLinkLockSpherical and ChLinkMateSpherical. The point rows use marker B.
+    /// Each reaction is reported in its own marker axes. Rotation is free.
     LockSpherical {
+        marker_a: Quat,
         marker_b: Quat,
     },
 }
@@ -436,10 +437,13 @@ impl Joint {
     /// ChLinkLockSpherical initialized on a world frame, `Initialize(body1, body2, frame)`: the separation is
     /// measured in the axes of the frame as marker B carries them. With world axes this is [Self::lock_spherical].
     pub fn lock_spherical_frame(a: usize, b: usize, frame: Frame, bodies: &[Body]) -> Option<Self> {
-        let (_, second) = pair(a, b, bodies)?;
+        let (first, second) = pair(a, b, bodies)?;
         if !frame.rotation.norm().is_normal() {
             return None;
         }
+        let marker_a = (first.frame().rotation.normalized().conjugate()
+            * frame.rotation.normalized())
+        .normalized();
         let marker_b = (second.frame().rotation.normalized().conjugate()
             * frame.rotation.normalized())
         .normalized();
@@ -448,7 +452,7 @@ impl Joint {
             b,
             frame.position,
             bodies,
-            Rotation::LockSpherical { marker_b },
+            Rotation::LockSpherical { marker_a, marker_b },
         )
     }
 }
@@ -550,6 +554,19 @@ fn lock_rows(
     }
 }
 
+// For nearly aligned hinge axes, atan2(y, x) can round differently from
+// y / x even at angles below sqrt(epsilon). A one-bit difference in this
+// constraint changes the BB iterate during braking. Use the same corrected
+// atan2 as tire camber only in this small-angle range on Windows.
+// Native Linux and Wasm retain their compiled replay conventions.
+fn hinge_angle(sine: f64, cosine: f64, correct_small_angles: bool) -> f64 {
+    if correct_small_angles && cosine > 0. && sine <= f64::EPSILON.sqrt() * cosine {
+        crate::math::camber_atan2(sine, cosine)
+    } else {
+        sine.atan2(cosine)
+    }
+}
+
 fn angular_rows(
     rotation: Rotation,
     indices: [usize; 2],
@@ -596,8 +613,9 @@ fn angular_rows(
             let basis = perpendiculars(x);
             let cross = x.cross(y);
             let dot = x.dot(y);
-            let error = if cross.norm() > 0.0 {
-                cross.normalized() * cross.norm().atan2(dot)
+            let sine = cross.norm();
+            let error = if sine > 0.0 {
+                cross.normalized() * hinge_angle(sine, dot, cfg!(windows))
             } else if dot < 0.0 {
                 basis[0] * std::f64::consts::PI
             } else {
@@ -678,6 +696,28 @@ pub struct AnchorReaction {
 }
 
 impl AnchorReaction {
+    /// Projected Euler stores reaction 2 before stabilizing positions.
+    /// Keep that wrench in its marker axes and shift its opposite between
+    /// the final anchors, as ChLink::GetReaction1 does.
+    pub(crate) fn after_projection(
+        loads: [Self; 2],
+        before: [&Body; 2],
+        after: [&Body; 2],
+    ) -> Option<[Self; 2]> {
+        let anchor = |i: usize| {
+            let local = before[i].frame().inverse_transform_point(loads[i].anchor);
+            after[i].point_to_world(local)
+        };
+        let (a, b) = (anchor(0), anchor(1));
+        let turn = after[1].orientation * before[1].orientation.conjugate();
+        let force = turn.rotate(loads[1].force);
+        let torque = turn.rotate(loads[1].torque);
+        Some([
+            Self::new(a, after[0].position, -force, -torque + (a - b).cross(force)).ok()?,
+            Self::new(b, after[1].position, force, torque).ok()?,
+        ])
+    }
+
     fn new(anchor: Vec3, center: Vec3, force: Vec3, torque: Vec3) -> Result<Self, ()> {
         let center_torque = torque + (anchor - center).cross(force);
         if ![anchor, center, force, torque, center_torque]
@@ -799,19 +839,12 @@ fn anchored_rows(
     // -omega_B x error to the relative point velocity.
     let marker_b = match rotation {
         Rotation::LockRevolute { marker_a, marker_b }
+        | Rotation::LockSpherical { marker_a, marker_b }
         | Rotation::LockFixed { marker_a, marker_b } => {
             if ![marker_a, marker_b]
                 .iter()
                 .all(|q| (q.norm() - 1.).abs() <= 1e-10)
             {
-                return Err(());
-            }
-            Some(marker_b)
-        }
-        // ChLinkLockSpherical and ChLinkMateSpherical: frame 2 has
-        // the axes of body B.
-        Rotation::LockSpherical { marker_b } => {
-            if (marker_b.norm() - 1.).abs() > 1e-10 {
                 return Err(());
             }
             Some(marker_b)
@@ -1832,6 +1865,29 @@ mod tests {
         system.add_body(ground);
         system.add_body(Body::new(2., position).unwrap());
         system
+    }
+
+    #[test]
+    fn nearly_aligned_hinge_axes_retain_the_angle_correction() {
+        // BMW E90 braking window. In the first case Windows rounded one
+        // bit high. In the second, returning the sine would be one bit low.
+        let y = 8.52542930853904e-9;
+        assert_eq!(hinge_angle(y, 1_f64.next_down(), true), y);
+        let y = 5.738465299501207e-9;
+        assert_eq!(
+            hinge_angle(y, 1_f64.next_down().next_down(), true),
+            y.next_up()
+        );
+
+        assert_eq!(
+            hinge_angle(y, 1_f64.next_down(), false),
+            y.atan2(1_f64.next_down())
+        );
+
+        // The established formula still selects the quadrant for opposing axes.
+        for (sine, cosine) in [(1.0, 0.0), (y, -1.), (1e-6, 1.), (0., -1.)] {
+            assert_eq!(hinge_angle(sine, cosine, true), sine.atan2(cosine));
+        }
     }
 
     #[test]
