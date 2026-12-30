@@ -1,5 +1,5 @@
 //! ChLinkRevoluteTranslational: three scenes against the C++ link.
-//! C++ reports react_force and react_torque as zero (a TODO in the link), so the table
+//! Before #729 C++ reported zero force and torque, so this historical table
 //! holds the four multipliers read through IntStateGatherReactions and the loads that
 //! follow from the momentum change. Rust returns the real reaction of each body.
 //! Tolerances: pose and velocity 1e-11 absolute. A multiplier or load is mass * dv / dt, so its

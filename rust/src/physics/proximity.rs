@@ -29,6 +29,7 @@ impl Proximities {
             &mut moving,
             &mut Vec::new(),
             nsc,
+            None,
         )
         .ok_or(Error::InvalidBody)?;
         // The solver stores moving bodies first. The overlap callback
@@ -52,6 +53,24 @@ impl Proximities {
 }
 
 impl System {
+    /// Bind the appended bodies in model order, independently of public
+    /// indices. No narrow-phase query, integration or callback runs here.
+    pub(crate) fn bind_collision_models(&mut self, order: &[usize]) -> Option<()> {
+        let mut moving = Vec::new();
+        let tree = MeshTree::advance(
+            self.sweep.mesh_tree.as_ref(),
+            &self.bodies,
+            &self.sweep.mesh_order,
+            &mut moving,
+            &mut Vec::new(),
+            self.nsc().is_some(),
+            Some(order),
+        )?;
+        self.sweep.mesh_tree = Some(tree);
+        self.sweep.mesh_order = moving;
+        Some(())
+    }
+
     /// Compute broadphase overlaps in a newly populated tree. Leaves the
     /// last report, pose, simulation clock and contact state unchanged.
     pub fn collision_proximities(&self) -> Result<Vec<(usize, usize)>, Error> {

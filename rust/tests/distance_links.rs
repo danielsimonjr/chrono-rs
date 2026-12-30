@@ -143,3 +143,43 @@ fn center_links_edits_and_validation() {
     sys = System::from_checkpoint(&saved).unwrap();
     assert_eq!(sys.distance_link(0).unwrap(), info);
 }
+
+#[test]
+fn cloned_gap_is_available_in_the_first_output_frame() {
+    use chrono_rs::chrono_io::{
+        output::{OutputFormat, OutputMode},
+        output_database::OutputDatabase,
+    };
+
+    for mode in [Mode::Rod, Mode::MaxDistance, Mode::MinDistance] {
+        for length in [1.25, 0.75, 1.] {
+            let mut sys = System::default();
+            let a = sys.add_body(Body::new(1., Vec3::ZERO).unwrap());
+            let b = sys.add_body(Body::new(1., length * Vec3::X).unwrap());
+            let source = sys
+                .add_distance_link([a, b], [Vec3::ZERO; 2], true, Some(1.), mode)
+                .unwrap();
+            let copy = sys.clone_distance_link(source).unwrap();
+            let gap = if mode == Mode::MaxDistance {
+                1. - length
+            } else {
+                length - 1.
+            };
+            for id in [source, copy] {
+                assert_eq!(sys.distance_link(id).unwrap().gap, gap);
+            }
+            let mut db =
+                OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
+            sys.write_output(0, &mut db).unwrap();
+            let text = String::from_utf8(db.finish().unwrap()).unwrap();
+            let gaps: Vec<f64> = text
+                .lines()
+                .filter_map(|line| line.trim().strip_prefix("VIOLATIONS:"))
+                .map(|value| value.trim().parse().unwrap())
+                .collect();
+            assert_eq!(gaps, [gap, gap]);
+            sys.set_imposed_distance(copy, 2.).unwrap();
+            assert_eq!(sys.distance_link(source).unwrap().gap, gap);
+        }
+    }
+}

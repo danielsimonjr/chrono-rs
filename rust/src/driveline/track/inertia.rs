@@ -251,6 +251,12 @@ impl TrackAssembly {
     /// `ChTrackShoeSinglePin` `index`, or `ChTrackShoeDoublePin` `index`: the shoe body with
     /// its connectors, at the shoe body frame.
     pub fn shoe_inertia(&self, world: &System, index: usize) -> Option<PartInertia> {
+        if let Some((mesh, belt)) = &self.ancf {
+            return belt
+                .live_inertias(world, *mesh, &self.shoes, false)?
+                .get(index)
+                .copied();
+        }
         let shoe = *self.shoes.get(index)?;
         let connectors = self.connectors.get(index)?;
         if connectors.is_empty() {
@@ -282,8 +288,12 @@ impl TrackAssembly {
         for i in 0..self.rollers.len() {
             parts.push(self.roller_inertia(world, i)?);
         }
-        for i in 0..self.shoes.len() {
-            parts.push(self.shoe_inertia(world, i)?);
+        if let Some((mesh, belt)) = &self.ancf {
+            parts.extend(belt.live_inertias(world, *mesh, &self.shoes, compiled_quirks)?);
+        } else {
+            for i in 0..self.shoes.len() {
+                parts.push(self.shoe_inertia(world, i)?);
+            }
         }
         PartInertia::composite(&parts, transform, compiled_quirks)
     }
