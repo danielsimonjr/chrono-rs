@@ -160,6 +160,7 @@ pub(super) fn append(
     previous: &[Body],
     dt: f64,
     constraints: &mut Vec<Constraint>,
+    full_marker_rows: bool,
 ) -> Result<([Vec3; 2], Quat), ()> {
     let Joint::Prismatic {
         a,
@@ -178,6 +179,32 @@ pub(super) fn append(
     }
     let qa = first.frame().rotation;
     let qb = second.frame().rotation;
+    // ChIdler's unpitched guide translates along the chassis X axis.
+    // Its lock uses a Y quarter turn and orders the idler first.
+    if full_marker_rows
+        && matches!(joint, Joint::Prismatic { .. })
+        && (axis_a - Vec3::X).norm() < 1e-12
+    {
+        let marker = Quat::from_axis_angle(Vec3::Y, core::f64::consts::FRAC_PI_2);
+        let rows = super::lock::lock_jacobians(
+            [
+                (local_b, relative.normalized().conjugate() * marker),
+                (local_a, marker),
+            ],
+            (second.position, second.orientation),
+            (first.position, first.orientation),
+            None,
+        );
+        super::append_lock_rows(
+            &rows,
+            [(b, second.orientation), (a, first.orientation)],
+            &[0, 1, 4, 5, 6],
+            dt,
+            constraints,
+        );
+        let basis = qa * marker;
+        return Ok(([basis.rotate(Vec3::X), basis.rotate(Vec3::Y)], marker));
+    }
     // This joint stores an axis rather than transversely oriented markers.
     // Construct the same fixed roll relative to the guide at every step.
     let marker = Basis3::from_axis_z(axis_a, None).ok_or(())?.quaternion();

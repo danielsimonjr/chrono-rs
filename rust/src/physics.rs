@@ -73,6 +73,7 @@ pub use mesh_step::{
     MeshPairStep, MeshStepError, MeshStepImpulse,
 };
 pub(crate) mod smc;
+mod tracked;
 pub use smc::{HertzMaterial, Smc, SmcAdhesion, SmcMaterial, SmcModel};
 pub mod contact_material;
 pub mod link_mask;
@@ -144,6 +145,9 @@ pub struct Body {
     pub velocity: Vec3,
     /// Rotation from local principal axes to world axes.
     pub orientation: Quat,
+    // ChFrame::SetRot(matrix) stores both the matrix and the extracted
+    // quaternion. They can differ after a round trip by a few ulps.
+    assigned_basis: Option<std::sync::Arc<(Quat, crate::mbd_matrix::Matrix33)>>,
     /// Rigid pose of the collision reference frame in mass-center axes.
     /// Use a unit rotation. Identity makes REF and COM coincide.
     pub reference_to_com: Frame,
@@ -250,6 +254,7 @@ impl Body {
             position,
             velocity,
             orientation,
+            assigned_basis,
             reference_to_com,
             angular_velocity,
             rotation_state,
@@ -296,6 +301,7 @@ impl Body {
             position: *position,
             velocity: *velocity,
             orientation: *orientation,
+            assigned_basis: assigned_basis.clone(),
             reference_to_com: *reference_to_com,
             angular_velocity: *angular_velocity,
             rotation_state: *rotation_state,
@@ -481,6 +487,7 @@ impl Body {
             position,
             velocity: Vec3::ZERO,
             orientation: Quat::IDENTITY,
+            assigned_basis: None,
             reference_to_com: Frame::IDENTITY,
             angular_velocity: Vec3::ZERO,
             rotation_state: None,
@@ -596,6 +603,21 @@ impl Body {
         body.set_safe_margin(Self::SAFE_MARGIN);
         body.validate()?;
         Ok(body)
+    }
+
+    pub(crate) fn retain_basis(&mut self, basis: crate::mbd_matrix::Matrix33) {
+        // Frame::new normalizes the extracted quaternion. Keep that exact
+        // orientation key, including when normalization changes the last bit.
+        debug_assert_eq!(
+            basis.raw_quaternion().map(Quat::normalized),
+            Some(self.orientation)
+        );
+        self.assigned_basis = Some(std::sync::Arc::new((self.orientation, basis)));
+    }
+
+    pub(crate) fn assigned_basis(&self) -> Option<crate::mbd_matrix::Matrix33> {
+        let &(q, basis) = self.assigned_basis.as_deref()?;
+        (q == self.orientation).then_some(basis)
     }
 
     pub(crate) fn frame(&self) -> Frame {
@@ -878,21 +900,37 @@ impl SpringLink {
         stored: &[Body],
         [qa, qb]: [Quat; 2],
         time: f64,
+        exact: bool,
     ) -> (SpringState, [Vec3; 2], Vec3) {
         if self.ode.is_some() {
             return spring_ode::evaluate(self, bodies, stored, [qa, qb], time);
         }
         let a = &bodies[self.geometry.a];
         let b = &bodies[self.geometry.b];
-        let ra = qa.rotate(self.geometry.local_a);
-        let rb = qb.rotate(self.geometry.local_b);
+        let off = |q: Quat, l: Vec3| {
+            if exact {
+                crate::mbd_matrix::Matrix(crate::rotation::raw_quat_matrix(q)) * l
+            } else {
+                q.rotate(l)
+            }
+        };
+        let ra = off(qa, self.geometry.local_a);
+        let rb = off(qb, self.geometry.local_b);
         let pa = a.position + ra;
         let pb = b.position + rb;
-        let length = (pb - pa).norm();
+        let length = if exact {
+            (pb - pa).norm_squared().sqrt()
+        } else {
+            (pb - pa).norm()
+        };
         if length == 0.0 {
             return (SpringState::default(), [pa, pb], Vec3::ZERO);
         }
-        let axis = (pb - pa) / length;
+        let axis = if exact {
+            (pb - pa) * length.recip()
+        } else {
+            (pb - pa) / length
+        };
         // ChLinkTSDA reads the stored speeds, also those of a fixed or asleep body.
         let speed = |id: usize, arm: Vec3| {
             let body = if bodies[id].is_active() {
@@ -902,7 +940,14 @@ impl SpringLink {
             };
             body.velocity + body.angular_velocity.cross(arm)
         };
-        let velocity = axis.dot(speed(self.geometry.b, rb) - speed(self.geometry.a, ra));
+        let velocity = if exact {
+            axis.dot(
+                (b.velocity + point_spin(b, self.geometry.local_b, true))
+                    - (a.velocity + point_spin(a, self.geometry.local_a, true)),
+            )
+        } else {
+            axis.dot(speed(self.geometry.b, rb) - speed(self.geometry.a, ra))
+        };
         let force = match &self.law {
             Some(law) => law.force(length, velocity),
             None => {
@@ -930,7 +975,7 @@ impl SpringLink {
         let (state, [pa, pb], axis) = if self.ode.is_some() {
             return spring_ode::apply(self, bodies, stored, rotations, time).map(Some);
         } else {
-            self.evaluate(bodies, stored, rotations, time)
+            self.evaluate(bodies, stored, rotations, time, false)
         };
         if state.length == 0.0 {
             return Some(None);
@@ -2164,7 +2209,8 @@ impl System {
         a.validate().ok()?;
         b.validate().ok()?;
         let rotations = [a.orientation.normalized(), b.orientation.normalized()];
-        let (state, _, _) = spring.evaluate(&self.bodies, &self.bodies, rotations, self.time);
+        let (state, _, _) =
+            spring.evaluate(&self.bodies, &self.bodies, rotations, self.time, false);
         (state.length.is_finite() && state.velocity.is_finite() && state.force.is_finite())
             .then_some(state)
     }
@@ -2357,7 +2403,7 @@ impl System {
         rotation: Quat,
         [stiffness, damping, preload]: [f64; 3],
     ) -> Option<usize> {
-        let link = crate::links::Link::with_convention(
+        let mut link = crate::links::Link::with_convention(
             a,
             b,
             axis,
@@ -2367,6 +2413,12 @@ impl System {
             (crate::links::AngleConvention::Suspension, rotation),
         )?
         .with_preload(preload)?;
+        if self.full_marker_rows() && axis == Vec3::Z {
+            link.measured = Some([
+                self.bodies[a].orientation.conjugate(),
+                self.bodies[b].orientation.conjugate(),
+            ]);
+        }
         let id = self.torsion.len();
         self.torsion.push(link);
         self.mark_link(LinkKind::Torsion);
@@ -2430,6 +2482,14 @@ impl System {
 
     pub fn bb_contact_settings(&self) -> BbContactSettings {
         self.solver_settings.bb_contact
+    }
+
+    pub(crate) fn full_marker_rows(&self) -> bool {
+        self.solver_settings.full_marker_rows
+    }
+
+    pub(crate) fn use_full_marker_rows(&mut self) {
+        self.solver_settings.full_marker_rows = true;
     }
 
     /// Last coupled BB solve, when recording was enabled for that step.
@@ -2601,7 +2661,18 @@ impl System {
             let ((va, wa), (vb, wb)) = (stored(a, i), stored(b, j));
             let va = va + wa.cross(ra);
             let vb = vb + wb.cross(rb);
-            let relative = vb - va;
+            let relative = if self.solver_settings.full_marker_rows {
+                let speed = |b: &Body, arm: Vec3| {
+                    let q = b.orientation;
+                    let loc = crate::mbd_matrix::Matrix(crate::rotation::raw_quat_matrix(q))
+                        .transpose()
+                        * arm;
+                    b.velocity + point_spin(b, loc, false)
+                };
+                speed(&self.bodies[j], rb) - speed(&self.bodies[i], ra)
+            } else {
+                vb - va
+            };
             let force = if let Some(settings) = self.smc {
                 let composite = match self.contact_hooks.smc(index) {
                     Some(composite) => *composite,
@@ -2612,7 +2683,8 @@ impl System {
                     ),
                 };
                 let masses = [a.mass(), b.mass()];
-                smc::law_force(
+                smc::system_force(
+                    self.solver_settings.full_marker_rows,
                     settings,
                     self.smc_force,
                     masses,
@@ -3207,6 +3279,11 @@ impl System {
         if self.nsc.is_none() {
             self.apply_contacts(dt)?;
         }
+        let scaled = if self.full_marker_rows() {
+            Some(self.tracked_momentum(dt).ok_or(Error::InvalidBody)?)
+        } else {
+            None
+        };
         laps.lap(Phase::Collision).await?;
         // ChAssembly leaves inactive bodies out of the state: the solver sees
         // them at rest, and they keep their stored velocities after the step.
@@ -3310,6 +3387,7 @@ impl System {
                 &mut self.next,
                 dt,
                 laps,
+                scaled.as_deref(),
             )
             .await
             .map_err(|cause| {
@@ -3978,4 +4056,25 @@ mod tests {
         // Four 5 N forces at radius sqrt(2), with Izz = 2/3.
         close(body.angular_velocity, Z * (1.0 - 0.3 * 2.0_f64.sqrt()));
     }
+}
+
+// ChFrameMoving::PointSpeedLocalToParent multiplies by the stored
+// quaternion derivative at contact. TSDA recomputes it from gathered spin.
+fn point_spin(b: &Body, loc: Vec3, gather: bool) -> Vec3 {
+    let q = b.orientation;
+    let w = crate::joints::contact::local_spin(b, b.angular_velocity);
+    let pure = |v: Vec3| Quat::new(0., v.x, v.y, v.z);
+    let raw = crate::joints::lock::cross_q(q, pure(w));
+    let deriv = if gather {
+        raw
+    } else {
+        b.rotation_state().map_or(raw, |(_, d)| {
+            Quat::new(d.w * 2., d.x * 2., d.y * 2., d.z * 2.)
+        })
+    };
+    crate::joints::lock::cross_q(
+        crate::joints::lock::cross_q(deriv, pure(loc)),
+        q.conjugate(),
+    )
+    .vector()
 }

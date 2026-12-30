@@ -11,6 +11,7 @@ use super::BushingData;
 use crate::{
     functions::Interpolator,
     math::{Frame, Quat, Vec3},
+    mbd_matrix::Matrix33,
     vehicle_json::Object,
 };
 use core::f64::consts::FRAC_PI_2;
@@ -180,6 +181,16 @@ impl DamperSuspension {
     /// arm, has no arm direction, where Chrono normalises a zero vector. Returns
     /// `None` for those, and for invalid parameters or poses.
     pub fn arm_pose(&self, chassis: Frame, location: Vec3) -> Option<ArmPose> {
+        self.arm_pose_with_basis(chassis, location, false)
+            .map(|(pose, _)| pose)
+    }
+
+    pub(super) fn arm_pose_with_basis(
+        &self,
+        chassis: Frame,
+        location: Vec3,
+        full: bool,
+    ) -> Option<(ArmPose, Matrix33)> {
         if !self.valid()
             || !location.is_finite()
             || !chassis.position.is_finite()
@@ -201,11 +212,25 @@ impl DamperSuspension {
         if !(along.norm() > 0. && across.norm() > 0.) {
             return None;
         }
-        let u = along / along.norm();
-        let w = u.cross(y);
-        let w = w / w.norm();
+        // ChVector3::Normalize scales by the reciprocal of the Euclidean
+        // length. Keep scaled lengths for extreme coordinates.
+        let unit = |v: Vec3| {
+            let length = v.norm_squared().sqrt();
+            if full && length.is_normal() {
+                v * length.recip()
+            } else {
+                v / v.norm()
+            }
+        };
+        let u = unit(along);
+        let w = unit(u.cross(y));
         let v = w.cross(u);
-        let rotation = Quat::from_axes(u, v, w);
+        let basis = Matrix33::from_columns(u, v, w);
+        let rotation = if full {
+            basis.raw_quaternion()?
+        } else {
+            Quat::from_axes(u, v, w)
+        };
         if ![u, v, w].iter().all(|a| a.is_finite()) || !rotation.is_finite() {
             return None;
         }
@@ -217,13 +242,16 @@ impl DamperSuspension {
             Shock::Translational { chassis, arm, .. } => Some([point(*chassis), point(*arm)]),
             Shock::Rotational(_) => None,
         };
-        Some(ArmPose {
-            arm: Frame::new(point(self.arm_com), rotation),
-            chassis_pin,
-            wheel_pin,
-            joint,
-            shock,
-        })
+        Some((
+            ArmPose {
+                arm: Frame::new(point(self.arm_com), rotation),
+                chassis_pin,
+                wheel_pin,
+                joint,
+                shock,
+            },
+            basis,
+        ))
     }
 
     /// Torque of the torsional spring at a carrier angle and rate, in N·m.

@@ -1,4 +1,4 @@
-//! `ChVehicleCosimTrackedVehicleNode` with an M113 in its own system: each step of the port starts from the compiled state,
+//! M113 in its own system, both continuously and starting each step from the compiled state. Each step
 //! takes the terrain forces with or without overriding the wheel contacts, and is compared with the next
 //! compiled state (`src/tests/rust/vehicle-cosim-tracked-steps.sh`).
 use chrono_rs::driveline::track::{TrackShoe, TrackedVehicleDescription};
@@ -24,11 +24,11 @@ const SHOES: [usize; 2] = [63, 64];
 const GEARS: [usize; 2] = [1, 77];
 
 // Position (m), vector part of the relative rotation, velocity (m/s), angular velocity (rad/s) and shaft speed (rad/s) after
-// one step. Measured: 3.0e-9, 3.5e-8, 6.1e-6, 1.4e-4 and 1.4e-8, all in the steps 10 and 29. Moving the compiled bodies by
+// each step. Original bounds cover 3.0e-9, 3.5e-8, 6.1e-6, 1.4e-4 and 1.4e-8 at steps 10 and 29. Moving the compiled bodies by
 // one or three units in the last place changes one compiled step by up to 1.2e-10, 6.3e-10, 2.4e-7, 2.5e-6 and 6.2e-9:
 // ChSolverBB stops after 100 iterations without convergence and amplifies rounding.
 const STATE: [f64; 5] = [9e-9, 1e-7, 2e-5, 4e-4, 4e-8];
-/// Contact force (N) relative to 1 N plus the force. Measured: 2.9e-11.
+/// Contact force (N) relative to 1 N plus the force. Original peak error was 2.9e-11.
 const FORCE: f64 = 9e-11;
 /// Points, depth (m), and wheel contact normal.
 const POINT: f64 = 1e-14;
@@ -170,23 +170,41 @@ fn stationary_sprocket_reports_the_force_through_the_contact_plane() {
 
 #[test]
 fn each_step_matches_the_compiled_node() {
-    replay(false);
+    replay(false, false);
 }
 
 #[test]
 fn each_step_with_external_contacts_matches_the_compiled_node() {
-    replay(true);
+    replay(true, false);
 }
 
-fn replay(supplied: bool) {
+#[test]
+fn continuous_with_terrain_messages_and_automatic_contacts() {
+    replay(false, true);
+}
+
+fn replay(supplied: bool, continuous: bool) {
     let all = rows();
     let mut node = node();
     let start = differences(&node.vehicle.state().unwrap(), &state(&all, 0));
     assert!(start.iter().all(|&e| e <= 1e-15), "{start:?}");
     let (mut worst, mut force, mut point) = ([0_f64; 5], 0_f64, 0_f64);
     let (mut on_gears, mut guides) = (0, 0);
+    let mut count = 0;
     for step in (0..STEPS).chain([GUIDE]) {
-        assert!(node.vehicle.set_state(&state(&all, step)));
+        if !continuous {
+            assert!(node.vehicle.set_state(&state(&all, step)));
+        } else if step == GUIDE {
+            // Displace just the two live gears for the separate guide-pin
+            // probe. No state is written during the 36 ordinary advances.
+            assert_eq!(count, 3563);
+            let mut live = node.vehicle.state().unwrap();
+            for (id, delta) in GEARS.into_iter().zip([0.03, -0.03]) {
+                let gear = &mut live.bodies[id];
+                gear.pos += gear.rot.rotate(Vec3::Y) * delta;
+            }
+            assert!(node.vehicle.set_state(&live));
+        }
         let hits: Vec<Hit> = of(&all, 'C', step).map(|r| hit(r)).collect();
         replay_step(&mut node, &all, step, &hits, supplied);
         let e = differences(&node.vehicle.state().unwrap(), &state(&all, step + 1));
@@ -196,6 +214,7 @@ fn replay(supplied: bool) {
         // Pair each report with exactly one table row.
         let mut reports = node.vehicle.contacts();
         assert_eq!(reports.len(), hits.len(), "step {step}");
+        count += reports.len();
         for (r, want) in of(&all, 'C', step).zip(&hits) {
             let distance = |h: &Hit| (h.contact.point_a - want.contact.point_a).norm();
             let near = reports
@@ -239,6 +258,7 @@ fn replay(supplied: bool) {
     assert!(worst.iter().zip(STATE).all(|(e, bound)| *e <= bound));
     assert!(force <= FORCE);
     assert!(point <= POINT);
+    assert_eq!(count, 3731);
     assert!(on_gears > 10);
     assert_eq!(guides, 13);
 }

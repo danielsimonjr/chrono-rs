@@ -1,4 +1,4 @@
-// The stepped M113 of ChVehicleCosimTrackedVehicleNode through Wasm (createSteppedTrackedVehicle): every step from the
+// The stepped M113 through Wasm (createSteppedTrackedVehicle), continuously and one step at a time from the
 // compiled state against the next one (src/tests/rust/vehicle-cosim-tracked-steps.sh), with the bounds of
 // vehicle_cosim_tracked_steps.rs, then the rejections and the memory of the largest input.
 // Usage: node rust/tests/vehicle_cosim_tracked_steps.mjs WASM
@@ -73,19 +73,32 @@ for (const chassisFixed of [false, true]) {
 await assert.rejects(createSteppedTrackedVehicle(wasm, { chassisFixed: 1 }));
 
 const place = { location: [5, 0, 0.59], terrainHeight: 0.05 };
-for (const supplied of [false, true]) {
+for (const [supplied, continuous] of [[false, false], [true, false], [false, true]]) {
     const vehicle = await createSteppedTrackedVehicle(wasm, place);
     assert(differences(vehicle.state(), state(0)).every(e => e <= 1e-15));
     const worst = [0, 0, 0, 0, 0];
-    let force = 0, point = 0, onGears = 0, guides = 0;
+    let force = 0, point = 0, onGears = 0, guides = 0, count = 0;
     // The last step is that from state 36 with the sprocket gears moved along their axes: the guide pins touch them.
     for (const step of [...Array(STEPS).keys(), STEPS + 1]) {
-        vehicle.setState(state(step));
+        if (!continuous) {
+            vehicle.setState(state(step));
+        } else if (step === STEPS + 1) {
+            assert.equal(count, 3563);
+            const live = vehicle.state();
+            for (const [i, id] of GEARS.entries()) {
+                const gear = live.bodies[id];
+                const [w, x, y, z] = gear.rotation;
+                const axis = [2 * (y*x - w*z), 1 - 2 * (z*z + x*x), 2 * (w*x + y*z)];
+                gear.position = gear.position.map((p, j) => p + axis[j] * (i ? -0.03 : 0.03));
+            }
+            vehicle.setState(live);
+        }
         const contacts = of("C", step).map(contact);
         replayStep(vehicle, contacts, of, step, supplied);
         differences(vehicle.state(), state(step + 1)).forEach((e, k) => { worst[k] = Math.max(worst[k], e); });
         const reports = vehicle.contacts();
         assert.equal(reports.length, contacts.length);
+        count += reports.length;
         contacts.forEach((want, i) => {
             const near = reports.filter(c => c.a === want.a && c.b === want.b)
                 .reduce((x, y) => gap(x.point, want.point) <= gap(y.point, want.point) ? x : y);
@@ -108,7 +121,9 @@ for (const supplied of [false, true]) {
     }
     console.log(`state ${worst.map(e => e.toExponential(1))} force ${force.toExponential(1)} sprocket contacts ${onGears}, ${point.toExponential(1)}`);
     assert(worst.every((e, k) => e <= STATE[k]));
-    assert(force <= FORCE && point <= POINT && onGears > 10);
+    assert(force <= FORCE && point <= POINT);
+    assert.equal(count, 3731);
+    assert(onGears > 10);
     assert.equal(guides, 13);
 }
 

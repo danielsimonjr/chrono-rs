@@ -75,6 +75,65 @@ impl Bb {
         friction: &[f64],
         options: BbOptions,
     ) -> Result<(BbContactSolution, Option<BbHistory>), SolveError> {
+        self.solve_ordered(
+            inverse_mass,
+            free_velocity,
+            constraints,
+            friction,
+            options,
+            false,
+        )
+    }
+
+    /// Rigid SMC assemblies order the body links before the shaft ties,
+    /// then the transmission. An open brake has no multiplier in C++.
+    pub(crate) fn solve_rigid(
+        &self,
+        inverse_mass: &[f64],
+        free_velocity: &[f64],
+        constraints: &mut [Constraint],
+        body_columns: usize,
+    ) -> Result<(BbContactSolution, Option<BbHistory>), SolveError> {
+        let mut indices: Vec<usize> = (0..constraints.len())
+            .filter(|&i| constraints[i].lower != 0. || constraints[i].upper != 0.)
+            .collect();
+        indices.sort_by_key(|&i| {
+            constraints[i]
+                .jacobian()
+                .iter()
+                .filter(|&&(j, _)| j >= body_columns)
+                .count()
+        });
+        let mut ordered = indices
+            .iter()
+            .map(|&i| constraints[i].clone())
+            .collect::<Vec<_>>();
+        let result = self.solve_ordered(
+            inverse_mass,
+            free_velocity,
+            &mut ordered,
+            &[],
+            BbOptions::default(),
+            true,
+        )?;
+        for row in constraints.iter_mut() {
+            row.lambda = 0.;
+        }
+        for (i, row) in indices.into_iter().zip(ordered) {
+            constraints[i].lambda = row.lambda;
+        }
+        Ok(result)
+    }
+
+    fn solve_ordered(
+        &self,
+        inverse_mass: &[f64],
+        free_velocity: &[f64],
+        constraints: &mut [Constraint],
+        friction: &[f64],
+        options: BbOptions,
+        rigid: bool,
+    ) -> Result<(BbContactSolution, Option<BbHistory>), SolveError> {
         self.validate_settings(options)?;
         if friction.len() > constraints.len() / 3 {
             return Err(SolveError::InvalidSettings);
@@ -94,8 +153,14 @@ impl Bb {
             joints,
         )?;
         if self.precondition {
-            // Constraint tuples add compliance after both rigid-body products.
-            for ((d, _), c) in rows.iter_mut().zip(constraints.iter()).skip(joints) {
+            // ChConstraintTwoBodies forms each six-component dot product before
+            // adding the body contributions and compliance. Match rigid_product
+            // on scalar rigid rows as well as contact tuples. Sparse and custom
+            // response rows retain the diagonal computed by prepare_rows.
+            for (index, ((d, _), c)) in rows.iter_mut().zip(constraints.iter()).enumerate() {
+                if index < joints && (!rigid || !rigid_diagonal(c)) {
+                    continue;
+                }
                 *d = finite(rigid_sum(c, |(i, j)| j * (inverse_mass[i] * j)) + c.compliance)?;
             }
             average_contact_diagonals(&mut rows, joints)?;
@@ -291,9 +356,49 @@ impl Bb {
     }
 }
 
+fn rigid_diagonal(c: &Constraint) -> bool {
+    !c.load
+        && c.response.is_none()
+        && matches!(c.jacobian.len(), 6 | 12)
+        && c.jacobian.chunks_exact(6).all(|block| {
+            block[0].0.is_multiple_of(6)
+                && block
+                    .iter()
+                    .enumerate()
+                    .all(|(k, &(i, _))| i == block[0].0 + k)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rigid_scalar_diagonal_uses_the_same_six_term_reduction_as_the_gradient() {
+        let solver = Bb {
+            max_iterations: 1,
+            precondition: true,
+            ..Bb::chrono_default()
+        };
+        let step = |mut c: Constraint| {
+            solver
+                .solve_rigid(&[1.; 12], &[0.; 12], std::slice::from_mut(&mut c), 12)
+                .unwrap();
+            c.lambda
+        };
+        let tiny = 2f64.powi(-27);
+        let mut entries = vec![(0, 1.)];
+        entries.extend((1..6).map(|i| (i, tiny)));
+        let mut row = Constraint::bilateral(entries.clone(), 1.);
+        let expected = -1.0e-4 * (1. / (1. + f64::EPSILON));
+        assert_eq!(step(row.clone()), expected);
+        row.set_response(vec![(0, 2.)], 2.);
+        assert_eq!(step(row), -5.0e-5);
+        entries.extend((6..12).map(|i| (i, 0.)));
+        assert_eq!(step(Constraint::bilateral(entries.clone(), 1.)), expected);
+        entries.swap(4, 6);
+        assert_eq!(step(Constraint::bilateral(entries, 1.)), -1.0e-4);
+    }
 
     /// ChLinkLockBrake adds the torque of a slipping brake to the forces and has no active constraint then.
     #[test]

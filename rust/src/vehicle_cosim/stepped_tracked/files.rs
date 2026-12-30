@@ -82,6 +82,25 @@ impl SteppedTrackedVehicle {
 }
 
 impl Source {
+    pub(super) fn rigid_single_pin(&self) -> Option<bool> {
+        let model;
+        let parts = match self {
+            Self::Model(source) => {
+                model = source.vehicle_parts().ok()?;
+                &model
+            }
+            Self::Files(files) => &files.parts,
+        };
+        Some(parts.tracks.iter().all(|t| {
+            matches!(t.shoe, TrackShoe::SinglePin(_))
+                && t.rollers.is_empty()
+                && t.description.shoes.bushing.is_none()
+                && t.suspensions
+                    .iter()
+                    .all(|r| r.suspension.arm_bushing.is_none())
+        }))
+    }
+
     pub(super) fn install(
         &self,
         pose: Frame,

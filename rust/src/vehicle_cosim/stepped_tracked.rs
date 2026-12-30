@@ -242,6 +242,12 @@ impl SteppedTrackedVehicle {
             return None;
         }
         let (mut train, mut links) = (Train::default(), Couplings::default());
+        // Rigid single-pin assemblies use the body and joint contributions of
+        // ChSystemSMC. Return rollers, mixed tracks and bushings retain their
+        // existing solver and checkpoint conventions.
+        if !self.fixed && self.source.rigid_single_pin()? {
+            world.use_full_marker_rows();
+        }
         let (mut drive, materials) = self
             .source
             .install(pose, &mut world, &mut train, &mut links)?;
