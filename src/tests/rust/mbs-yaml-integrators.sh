@@ -47,7 +47,8 @@ int main(int argc, char** argv) {
     const bool linearized_gmres = argc == 5 && std::string(argv[4]) == "--linearized-gmres";
     const bool implicit_gmres = argc == 5 && std::string(argv[4]) == "--implicit-gmres";
     const bool gmres = projected_gmres || linearized_gmres || implicit_gmres;
-    const bool linearized_minres = argc == 5 && std::string(argv[4]) == "--linearized-minres";
+    const bool warm_minres = argc == 5 && std::string(argv[4]) == "--linearized-minres-warm";
+    const bool linearized_minres = warm_minres || (argc == 5 && std::string(argv[4]) == "--linearized-minres");
     const bool projected_minres = argc == 5 && std::string(argv[4]) == "--projected-minres";
     const bool implicit_minres = argc == 5 && std::string(argv[4]) == "--implicit-minres";
     const bool minres = projected_minres || linearized_minres || implicit_minres;
@@ -93,7 +94,9 @@ int main(int argc, char** argv) {
                                          {"GMRES", 100, false, false}, {"GMRES", 100, false},
                                          {"GMRES", 7, false}, {"GMRES", 9, false}, {"GMRES", 10, false},
                                          {"BICGSTAB", 100, false}, {"BICGSTAB", 100, false, false},
-                                         {"BICGSTAB", 100, false}, {"BICGSTAB", 1, false}};
+                                         {"BICGSTAB", 100, false}, {"BICGSTAB", 1, false},
+                                         {"MINRES", 100, true}, {"MINRES", 8, true},
+                                         {"MINRES", 100, true, false}, {"MINRES", 100, true}};
     const std::vector<std::string> methods = {"EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT",
                                                "EULER_IMPLICIT_PROJECTED", "HHT", "HHT", "EULER_IMPLICIT"};
     const std::vector<std::string> cases = {"joint_lock", "motor_rotation_force_constant", "motor_rotation_force_sine", "motor_linear_force_sine",
@@ -133,6 +136,8 @@ int main(int argc, char** argv) {
             continue;
         if (minres != (solver.name == "MINRES") || gmres != (solver.name == "GMRES"))
             continue;
+        if (minres && solver.warm != warm_minres)
+            continue;
         if (linearized_bicgstab != (solver.name == "BICGSTAB"))
             continue;
         if (linearized_bicgstab || linearized_minres || linearized_gmres) {
@@ -167,7 +172,7 @@ int main(int argc, char** argv) {
             "  use_stepsize_control: " + toggle + "\n  use_modified_newton: " + toggle +
             "\nsolver:\n  type: " + solver.name + "\n  max_iterations: " +
             std::to_string(solver.iterations) + (solver.warm ? "\n  warm_start: true\n" : "\n") +
-            ((minres && s != 13) || (gmres && s != 17) ||
+            ((minres && s != 13 && s != 28) || (gmres && s != 17) ||
                      (linearized_bicgstab && s != 24) ? "  tolerance: 1e-13\n" : "") +
             (solver.diagonal ? "" : "  enable_diagonal_preconditioner: false\n")));
         // Body controller cases include a lock so a change of frame or timing
@@ -338,3 +343,6 @@ awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 96) exit 1 }' "$out/mb
 ./reference "$out/mbs-yaml-implicit-gmres.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-implicit-gmres-wrenches.csv" --implicit-gmres
 awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 3685) exit 1 }' "$out/mbs-yaml-implicit-gmres.csv"
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 168) exit 1 }' "$out/mbs-yaml-implicit-gmres-wrenches.csv"
+./reference "$out/mbs-yaml-linearized-minres-warm.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-linearized-minres-warm-wrenches.csv" --linearized-minres-warm
+awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 2448) exit 1 }' "$out/mbs-yaml-linearized-minres-warm.csv"
+awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 96) exit 1 }' "$out/mbs-yaml-linearized-minres-warm-wrenches.csv"

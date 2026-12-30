@@ -378,6 +378,14 @@ impl RigidWorld<'_> {
 
         let mut rhs = correction.residual.to_vec();
         rhs.extend(correction.constraints.iter().map(|v| -v));
+        // ChIterativeSolverLS::Setup reads [Dv, -Dl] from the descriptor.
+        // Linearized Euler supplies the current velocity (including auxiliary
+        // coordinates) and the previous reaction scaled to an impulse.
+        let mut guess = options.warm_start.then(|| {
+            let mut initial = dv.to_vec();
+            initial.extend(lambda.iter().map(|l| -l));
+            initial
+        });
         let slots = &self.drives.slots;
         if !slots.is_empty() {
             let pack = |x: &mut [f64]| {
@@ -388,6 +396,9 @@ impl RigidWorld<'_> {
             };
             pack(&mut rhs);
             pack(&mut diagonal);
+            if let Some(initial) = &mut guess {
+                pack(initial);
+            }
             for row in &mut rows {
                 for (index, _) in &mut row.jacobian {
                     *index = 6 * slots[*index / 6] + *index % 6;
@@ -409,7 +420,7 @@ impl RigidWorld<'_> {
         };
         // ChSystem::StateSolveCorrection scatters the last finite iterate even
         // at the budget limit. Never replace it with a direct correction.
-        let (solution, _) = options.solve_operator(&mut apply, &rhs, &inv, None)?;
+        let (solution, _) = options.solve_operator(&mut apply, &rhs, &inv, guess.as_deref())?;
         dv.copy_from_slice(&solution[..n]);
         for (&slot, block) in slots.iter().zip(dv.as_chunks_mut::<6>().0) {
             block.copy_from_slice(&solution[6 * slot..6 * slot + 6]);
