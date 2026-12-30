@@ -6563,6 +6563,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(wasm.compound_joint(0, id(a), id(b), ...vector(point), ...vector(axisA), ...vector(axisB)));
             return wasm.joint_count() - 1;
         },
+        // ChLinkUniversal initialized with both markers in the same world frame.
+        addUniversalFrame(a, b, point, orientation) {
+            check(wasm.universal_frame_joint?.(id(a), id(b), ...vector(point), ...vehicleRotation(orientation)));
+            return wasm.joint_count() - 1;
+        },
         // Last step's world force and torque on A about B's anchor.
         universalReaction(handle) {
             return jointReaction(wasm.universal_reaction, handle);

@@ -144,7 +144,7 @@ fn trajectory_reactions_use_current_marker_axes() {
 
 #[test]
 fn spherical_reactions_follow_both_markers_across_restart() {
-    check_lock(
+    check_markers(
         "pivot",
         3,
         include_str!("system-output-spherical.csv"),
@@ -155,7 +155,7 @@ fn spherical_reactions_follow_both_markers_across_restart() {
 #[test]
 fn revolute_reactions_follow_both_markers_across_restart() {
     use chrono_rs::math::{Frame, Quat};
-    check_lock(
+    check_markers(
         "hinge",
         5,
         include_str!("system-output-revolute.csv"),
@@ -168,7 +168,7 @@ fn revolute_reactions_follow_both_markers_across_restart() {
 
 #[test]
 fn weld_reactions_follow_both_markers_across_restart() {
-    check_lock(
+    check_markers(
         "weld",
         6,
         include_str!("system-output-weld.csv"),
@@ -176,7 +176,32 @@ fn weld_reactions_follow_both_markers_across_restart() {
     );
 }
 
-fn check_lock(name: &str, rows: usize, trace: &str, install: impl FnOnce(Vec3, &[Body]) -> Joint) {
+#[test]
+fn universal_reactions_follow_both_markers_across_restart() {
+    use chrono_rs::math::{Frame, Quat};
+    check_markers(
+        "cardan",
+        4,
+        include_str!("system-output-universal.csv"),
+        |pivot, bodies| {
+            let mut frame = Frame {
+                position: pivot,
+                rotation: Quat::new(0., 0., 0., 0.),
+            };
+            assert!(Joint::universal_frame(0, 1, frame, bodies).is_none());
+            frame.rotation = Quat::new(1., -1., 1., 1.);
+            assert!(Joint::universal_frame(0, 0, frame, bodies).is_none());
+            Joint::universal_frame(0, 1, frame, bodies).unwrap()
+        },
+    );
+}
+
+fn check_markers(
+    name: &str,
+    rows: usize,
+    trace: &str,
+    install: impl FnOnce(Vec3, &[Body]) -> Joint,
+) {
     let (mut s, mut x) = scene();
     let pivot = Vec3::new(0.25, -0.5, 0.125);
     s.joints.push(install(pivot, s.bodies()));
@@ -205,7 +230,15 @@ fn check_lock(name: &str, rows: usize, trace: &str, install: impl FnOnce(Vec3, &
             // Joint output names are application metadata outside this checkpoint.
             assert!(s.set_item_name(Item::Joint(0), name));
         }
-        s.state_scatter_reactions(&row[1..=rows]).unwrap();
+        // ChLinkUniversal's point rows use B minus A. The Rust solver
+        // stores A minus B and uses the same sign as C++ for the dot row.
+        let mut lambda = row[1..=rows].to_vec();
+        if name == "cardan" {
+            for l in &mut lambda[..3] {
+                *l = -*l;
+            }
+        }
+        s.state_scatter_reactions(&lambda).unwrap();
         let frame = s.output_components().unwrap();
         let j = &frame.joints[0];
         let mut actual = Vec::new();

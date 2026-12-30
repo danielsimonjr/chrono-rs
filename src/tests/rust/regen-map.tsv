@@ -138,6 +138,7 @@ system-output-connectors.csv	system-output-connectors		cpp.csv
 system-output-trajectory.csv	system-output-connectors	--trajectory	cpp.csv
 system-output-spherical.csv	system-output-connectors	--spherical	cpp.csv
 system-output-revolute.csv	system-output-connectors	--revolute	cpp.csv
+system-output-universal.csv	system-output-connectors	--universal	cpp.csv
 system-output-weld.csv	system-output-connectors	--weld	cpp.csv
 system-output-motor.csv	system-output-motor		cpp.csv
 system-output-setpoint.csv	motor-setpoint-substeps	--output	cpp.csv
