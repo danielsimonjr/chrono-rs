@@ -567,6 +567,20 @@ impl FsiDescription {
                 .enumerate()
                 .filter(|(_, n)| *n == name)
             {
+                // ChParserMbsYAML sets COM rates even on a fixed body. It has
+                // no active coordinates, but the fluid samples these rates at
+                // every exchange, including the first marker initialization.
+                let Some(body) = system.body_mut(id) else {
+                    return fluid_refusal(name, "missing multibody system body");
+                };
+                if body.fixed {
+                    let spec = &self.mbs.bodies[id].1;
+                    body.velocity = spec.lin_vel;
+                    body.angular_velocity = body.orientation.rotate(spec.ang_vel);
+                    if !body.velocity.is_finite() || !body.angular_velocity.is_finite() {
+                        return fluid_refusal(name, "invalid fixed body velocity");
+                    }
+                }
                 // Problem indexes mesh ownership by FSI registration order, not the MBS body id.
                 for mesh in &meshes {
                     problem.add_body_mesh(rigid.len(), mesh.clone());

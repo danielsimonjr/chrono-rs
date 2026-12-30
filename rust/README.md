@@ -11530,6 +11530,8 @@ coarsening of sphere_drop it builds the system of `createSphRun` with the settin
 natively): the multibody model of the wrapper, the explicit step of its fluid file and the coupling of
 `fsi::FsiSystem`, stepped by `step()` with the co-simulation step of the wrapper. The rigid wrappers
 `sphere_drop`, `dam_break`, `baffle_flow` and `cylinder_drop` build at the spacings in `data/yaml/fsi`.
+For a fixed SPH body, `initial_linear_velocity` is the stored world COM velocity and `initial_angular_velocity`
+is the spin in COM axes. These rates affect marker velocities and the fluid wrench while the pose stays fixed.
 The explicit coupled builder allows up to 131,072 markers in Wasm, including walls and solid markers.
 Above 32,768 markers it reserves scratch space before replacing the current system and allows
 8,388,608 neighbor entries per search. A dense model can still exceed that limit during a step.

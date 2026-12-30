@@ -658,26 +658,34 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
 
 // Compound closed OBJ + sphere, using the same absolute limits as compound_mesh_exchange.
 {
-    const files = { ...scenes, "scenes/./cuboid.obj": scenes["cuboid.obj"] };
-    const parser = await createFsiYamlParser(source, scenes["compound.yaml"], files, "scenes");
-    const system = parser.createFsiSystem();
     const rows = (await text("parser-fsi-compound.csv")).trim().split("\n").map(row => row.split(",").map(Number));
-    assert.equal(rows.length, 5);
-    rows.forEach((row, i) => {
-        system.step();
-        const { time, fluid, bodies: [b] } = system.state();
-        assert.equal(row.length, 23);
-        assert.deepEqual(row.slice(0, 3), [i + 1, system.numBce(b.id), fluid]);
-        assert.ok(Math.abs(row[3] - time) < 1e-15);
-        let index = 4;
-        for (const [v, limit] of [[b.rotation, 1e-10], [b.position, 1e-10], [b.velocity, 1e-8],
-            [b.angularVelocity, 1e-8], [b.force, 1e-6], [b.torque, 1e-6]]) {
-            for (const x of v) {
-                const expected = row[index++];
-                assert.ok(Math.abs(x - expected) < limit, `row ${i}: ${x} vs ${expected}`);
-            }
+    assert.equal(rows.length, 25);
+    for (const compiledQuirks of [false, true]) {
+        for (const [group, rates] of ["moving", "both", "linear", "spin", "rest"].entries()) {
+            let model = scenes["mbs_model.yaml"];
+            if (rates !== "moving") model = model.replace("    - name: ball\n", "    - name: ball\n      fixed: true\n");
+            if (rates === "spin" || rates === "rest") model = model.replace(/ +initial_linear_velocity:.*\n/, "");
+            if (rates === "linear" || rates === "rest") model = model.replace(/ +initial_angular_velocity:.*\n/, "");
+            const files = { ...scenes, "scenes/./cuboid.obj": scenes["cuboid.obj"], "mbs_model.yaml": model };
+            const parser = await createFsiYamlParser(source, scenes["compound.yaml"], files, "scenes", { compiledQuirks });
+            const system = parser.createFsiSystem();
+            rows.slice(5 * group, 5 * (group + 1)).forEach((row, i) => {
+                system.step();
+                const { time, fluid, bodies: [b] } = system.state();
+                assert.equal(row.length, 23);
+                assert.deepEqual(row.slice(0, 3), [i + 1, system.numBce(b.id), fluid]);
+                assert.ok(Math.abs(row[3] - time) < 1e-15);
+                let index = 4;
+                for (const [v, limit] of [[b.rotation, 1e-10], [b.position, 1e-10], [b.velocity, 1e-8],
+                    [b.angularVelocity, 1e-8], [b.force, 1e-6], [b.torque, 1e-6]]) {
+                    for (const x of v) {
+                        const expected = row[index++];
+                        assert.ok(Math.abs(x - expected) < limit, `row ${i}: ${x} vs ${expected}`);
+                    }
+                }
+            });
         }
-    });
+    }
 }
 
 // Host ChParserFsiYAML cable, same absolute SI limits as cable_exchange.
