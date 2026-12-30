@@ -653,9 +653,15 @@ fn band_step(length: usize, width: usize) {
     let model = scenes["m113.yaml"].replace("SinglePin_BDS", "BandANCF");
     let mut files = model_files(model.clone());
     scenes.insert("m113.yaml", model);
-    // C++ requires SMC in debug builds. The replay keeps NSC, disables
-    // collisions and checks the constrained motion against the SMC rows.
-    scenes.insert("lu_nsc.yaml", scenes["lu_nsc.yaml"].replace("1e-3", "1e-5"));
+    // The stock belt uses the SMC setup from the generator. Keep the
+    // smaller grids as Release NSC controls with collisions disabled.
+    let stock = (length, width) == (3, 4);
+    let solver = if stock {
+        scenes["lu_smc.yaml"].replace("5e-4", "1e-5")
+    } else {
+        scenes["lu_nsc.yaml"].replace("1e-3", "1e-5")
+    };
+    scenes.insert("lu_nsc.yaml", solver);
     let get = |name: &str| scenes.get(name).or_else(|| files.get(name)).cloned();
     let d = VehicleDescription::load(&scenes["3.yaml"], &get, "", &|name| {
         files.contains_key(name)
@@ -678,6 +684,8 @@ fn band_step(length: usize, width: usize) {
     assert_eq!(p.timestep(), 1e-5);
     p.create_vehicle(&view(&files)).unwrap();
     let c = p.created_mut().unwrap();
+    assert_eq!(c.world.smc().is_some(), stock);
+    assert_eq!(c.world.nsc().is_some(), !stock);
     assert_eq!(c.world.mesh_count(), 2);
     // Both end sections of each web have position and slope links.
     let links = 4 * (width + 1);
@@ -688,7 +696,7 @@ fn band_step(length: usize, width: usize) {
         assert_eq!(mesh.element_count(), length * width * count);
         assert_eq!(mesh.node_count(), (length + 1) * (width + 1) * count);
     }
-    if (length, width) == (3, 4) {
+    if stock {
         // No third mesh or cross-web node links may use the two-track budget.
         assert!(c.world.mesh_mut(0).is_none());
         assert!(c.world.add_mesh_node_link((0, 0), (1, 0)).is_none());
