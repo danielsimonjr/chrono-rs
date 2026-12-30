@@ -2140,8 +2140,9 @@ update. Leapfrog updates its predictor early.
 
 
 [Adaptive frames](tests/hht_frames.rs) retain the controller state
-across 104 requests, 561 internal steps and 28 retries. Clipping each
-trial to the remaining interval removes all 14 previous frame overruns
+across 104 requests, 549 internal steps and 28 retries. Sharing a short
+remainder across two solves avoids amplifying roundoff in the constraint
+correction. Bounding each trial removes all 14 previous frame overruns
 ([#887](https://github.com/danielsimonjr/chrono-rs/issues/887)).
 The implicit system tests also check time, displacement, velocity and
 solve counts for a free body after step growth or a shorter request.

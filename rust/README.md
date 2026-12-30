@@ -4642,8 +4642,10 @@ to 4,096 characters.
 
 An explicit `policy` on `stepControlled` sets the adaptive factors, the
 successful step threshold and how fixed steps handle nonconvergence.
-With or without an explicit policy, the solver shortens the final
-trial to the time remaining in the requested interval.
+Both policy modes finish at the requested time. When a full trial would
+leave less than half a step, the last two solves split the remaining time
+equally. This avoids a tiny final step in the acceleration correction.
+The controller retains its proposed step size for the next call.
 
 ### Visual assets and contact queries
 

@@ -31,8 +31,7 @@ impl Default for StepControl {
 }
 
 /// ChTimestepperImplicit step adjustment and termination policy.
-/// Unlike the original exact-interval convenience methods, explicit policies
-/// follow Chrono through the first substep reaching or passing the endpoint.
+/// Explicit policies use Chrono's proposal and endpoint handling.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StepPolicy {
     /// False requests a single step with a zero endpoint acceleration guess.
@@ -167,6 +166,9 @@ impl StepControl {
         let margin = min_step.min(1e-6).min(step * 1e-6);
         if step >= remaining || remaining - step < margin {
             (remaining, true)
+        } else if remaining - step < 0.5 * step {
+            // Share a short remainder between two solves. Constraint corrections scale as 1/h^2.
+            (0.5 * remaining, false)
         } else {
             (step, false)
         }

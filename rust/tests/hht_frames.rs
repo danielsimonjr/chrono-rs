@@ -156,7 +156,7 @@ fn adaptive_frame_timings_retries_and_termination() {
         }
     }
     assert!(records.next().is_none());
-    assert_eq!(totals, [176, 561, 28, 44, 0]);
+    assert_eq!(totals, [176, 549, 28, 44, 0]);
     eprintln!("worst q/v/a/l {worst:?}");
 }
 

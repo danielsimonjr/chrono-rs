@@ -166,6 +166,9 @@ void ChTimestepperImplicit::OnAdvance(double dt) {
         const bool last = remaining <= h || remaining - h < std::min({h_min, 1e-6, h * 1e-6});
         if (last)
             h = remaining;
+        else if (remaining - h < 0.5 * h)
+            // Share a short remainder between two solves. Constraint corrections scale as 1/h^2.
+            h = 0.5 * remaining;
         PrepareStep();
 
         // Perform Newton iterations to solve for state at T+h
