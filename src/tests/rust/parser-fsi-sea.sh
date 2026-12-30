@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Usage: bash src/tests/rust/parser-fsi-sea.sh BUILD OUT [--projected|--implicit|--implicit-legacy|--hht|--hht-legacy|--legacy|--anchored|--inertia|--cable|--cable-qr|--cable-projected|--cable-projected-legacy|--cable-implicit|--cable-implicit-legacy|--cable-legacy]
+# Usage: bash src/tests/rust/parser-fsi-sea.sh BUILD OUT [--projected|--implicit|--implicit-legacy|--hht|--hht-legacy|--legacy|--anchored|--inertia|--cable|--cable-qr|--cable-projected|--cable-projected-legacy|--cable-implicit|--cable-implicit-legacy|--cable-hht|--cable-hht-legacy|--cable-legacy]
 # --projected, --implicit and --hht select the corresponding stepper for the rigid SEA-Stack cases.
-# --cable-implicit and --cable-projected select implicit and projected Euler for the dry cable and linked cases.
-# Append -legacy to either option on the historical build for the corresponding bushing rows.
+# --cable-implicit, --cable-projected and --cable-hht select implicit Euler, projected Euler and HHT for the dry cable and linked cases.
+# Append -legacy to any of these three options on the historical build for the corresponding bushing rows.
 # --anchored and --inertia each run only their respective fixture.
 # Both include fixed wet bodies and require the inactive-body
 # residual fix in #838 and the empty SparseLU solve from #523.
@@ -50,7 +50,7 @@ bodies, *inertias = (folder / 'parser-fsi-inertia.yaml').read_text().split('# ca
 runs.extend(('inertia', i, entry) for i, entry in enumerate(inertias))
 rope, *attachments = (folder / 'parser-fsi-dry-cable.yaml').read_text().split('# case ')
 runs.extend(('cable', i, entry) for i, entry in enumerate(attachments))
-if sys.argv[3].removesuffix('-legacy') in ('--cable', '--cable-qr', '--cable-projected', '--cable-implicit'):
+if sys.argv[3].removesuffix('-legacy') in ('--cable', '--cable-qr', '--cable-projected', '--cable-implicit', '--cable-hht'):
     ball, anchor = attachments[2].split('\n', 1)
     assert ball == 'ball' and cases[19].startswith('rod and torque\n')
     assert cases[28].startswith('bushing_lock\n') and cases[33].startswith('bushing_dry_first\n')
@@ -94,7 +94,7 @@ for group, i, entry in runs:
                 text = text.replace('EULER_IMPLICIT_LINEARIZED', 'EULER_IMPLICIT_PROJECTED')
             elif group in ('cable', 'linked') and sys.argv[3].removesuffix('-legacy') == '--cable-implicit':
                 text = text.replace('EULER_IMPLICIT_LINEARIZED', 'EULER_IMPLICIT')
-            elif group == 'hht':
+            elif group == 'hht' or (group in ('cable', 'linked') and sys.argv[3].removesuffix('-legacy') == '--cable-hht'):
                 text = text.replace('EULER_IMPLICIT_LINEARIZED', 'HHT')
             elif group in ('projected', 'implicit'):
                 method = 'EULER_IMPLICIT_PROJECTED' if group == 'projected' else 'EULER_IMPLICIT'
@@ -129,7 +129,7 @@ int main(int argc, char** argv) {
         if ((group == "implicit" || (argc == 5 && std::string(argv[4]) == "--cable-implicit")) &&
             parser.GetMultibodySystem()->GetTimestepperType() != chrono::ChTimestepper::Type::EULER_IMPLICIT)
             return 5;
-        if (group == "hht" &&
+        if ((group == "hht" || (argc == 5 && std::string(argv[4]) == "--cable-hht")) &&
             parser.GetMultibodySystem()->GetTimestepperType() != chrono::ChTimestepper::Type::HHT)
             return 5;
         auto fsi = parser.GetFsiSystem();
@@ -230,11 +230,12 @@ if [[ "${3:-}" == --projected || "${3:-}" == --implicit || "${3:-}" == --implici
 fi
 mode=${3:-}
 mode=${mode%-legacy}
-if [[ "$mode" == --cable || "$mode" == --cable-qr || "$mode" == --cable-projected || "$mode" == --cable-implicit ]]; then
+if [[ "$mode" == --cable || "$mode" == --cable-qr || "$mode" == --cable-projected || "$mode" == --cable-implicit || "$mode" == --cable-hht ]]; then
     table=parser-fsi-dry-cable.csv
     if [[ "$3" == --cable-qr ]]; then table=parser-fsi-dry-cable-qr.csv; fi
     if [[ "$mode" == --cable-projected ]]; then table=parser-fsi-dry-cable-projected.csv; fi
     if [[ "$mode" == --cable-implicit ]]; then table=parser-fsi-dry-cable-implicit.csv; fi
+    if [[ "$mode" == --cable-hht ]]; then table=parser-fsi-dry-cable-hht.csv; fi
     OMP_NUM_THREADS=1 ./reference 8 cable.csv cable "$mode"
     awk -F, 'NF != 39 || /nan|inf/ { exit 1 } END { if (NR != 160) exit 1 }' cable.csv
     OMP_NUM_THREADS=1 ./reference 28 linked.csv linked "$mode"
@@ -305,5 +306,5 @@ PYTHON
 case "${3:-}" in
     "") cp replay.csv "$out/parser-fsi-sea.csv" ;;
     --legacy) tail -n 160 replay.csv > "$out/parser-fsi-sea-legacy.csv" ;;
-    *) echo "Expected --projected, --implicit, --implicit-legacy, --hht, --hht-legacy, --legacy, --anchored, --inertia, --cable, --cable-qr, --cable-projected, --cable-implicit, their legacy variants or no third argument" >&2; exit 1 ;;
+    *) echo "Expected --projected, --implicit, --implicit-legacy, --hht, --hht-legacy, --legacy, --anchored, --inertia, --cable, --cable-qr, --cable-projected, --cable-implicit, --cable-hht, their legacy variants or no third argument" >&2; exit 1 ;;
 esac

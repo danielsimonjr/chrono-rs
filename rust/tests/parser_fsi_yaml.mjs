@@ -727,6 +727,7 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
         ["EULER_IMPLICIT_LINEARIZED", ["parser-fsi-dry-cable.csv", "parser-fsi-cable-links.csv", "parser-fsi-cable-links-legacy.csv"]],
         ["EULER_IMPLICIT_PROJECTED", ["parser-fsi-dry-cable-projected.csv", "parser-fsi-cable-links-projected.csv", "parser-fsi-cable-links-projected-legacy.csv"]],
         ["EULER_IMPLICIT", ["parser-fsi-dry-cable-implicit.csv", "parser-fsi-cable-links-implicit.csv", "parser-fsi-cable-links-implicit-legacy.csv"]],
+        ["HHT", ["parser-fsi-dry-cable-hht.csv", "parser-fsi-cable-links-hht.csv", "parser-fsi-cable-links-hht-legacy.csv"]],
     ]) {
         const cableRows = (await text(files[0])).trim().split("\n").map(line => line.split(",").map(Number));
         assert.equal(attachments.length, 8);

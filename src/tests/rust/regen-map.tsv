@@ -2,8 +2,10 @@
 # Run: bash src/tests/rust/<generator>.sh BUILD OUT <options>, then compare OUT/<output file> with rust/tests/<table>.
 # With SEA-Stack, use parser-fsi-sea --projected for parser-fsi-sea-projected.csv.
 # With SEA-Stack, use parser-fsi-sea --cable for parser-fsi-dry-cable.csv and parser-fsi-cable-links.csv.
+# Use --cable-hht for the HHT dry cable and linked cases.
 # Use --cable-implicit for the implicit dry cable and linked cases.
 # Use --cable-projected for the projected dry cable and linked cases.
+# Use --cable-hht-legacy with Chrono_core before 62ea45934 for the HHT bushing subset.
 # Use --cable-implicit-legacy with Chrono_core before 62ea45934 for the implicit bushing subset.
 # Use --cable-projected-legacy with Chrono_core before 62ea45934 for the projected bushing subset.
 # Use --cable-legacy with Chrono_core before 62ea45934 for parser-fsi-cable-links-legacy.csv.
@@ -942,10 +944,13 @@ parser-fsi-dry.csv	parser-fsi-reactions		parser-fsi-dry.csv
 parser-fsi-dry-cable.csv	parser-fsi-sea	?	-
 parser-fsi-cable-links.csv	parser-fsi-sea	?	-
 parser-fsi-cable-links-legacy.csv	parser-fsi-sea	?	-
+parser-fsi-cable-links-hht.csv	parser-fsi-sea	?	-
 parser-fsi-cable-links-implicit.csv	parser-fsi-sea	?	-
 parser-fsi-cable-links-projected.csv	parser-fsi-sea	?	-
+parser-fsi-cable-links-hht-legacy.csv	parser-fsi-sea	?	-
 parser-fsi-cable-links-implicit-legacy.csv	parser-fsi-sea	?	-
 parser-fsi-cable-links-projected-legacy.csv	parser-fsi-sea	?	-
+parser-fsi-dry-cable-hht.csv	parser-fsi-sea	?	-
 parser-fsi-dry-cable-implicit.csv	parser-fsi-sea	?	-
 parser-fsi-dry-cable-projected.csv	parser-fsi-sea	?	-
 parser-fsi-inertia.csv	parser-fsi-sea	?	-

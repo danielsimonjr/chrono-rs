@@ -1514,6 +1514,13 @@ fn floating_dry_cable_implicit() {
     }
 }
 
+#[test]
+fn floating_dry_cable_hht() {
+    for solver in ["SPARSE_LU", "SPARSE_QR"] {
+        compare_floating_cable(solver, "HHT");
+    }
+}
+
 fn compare_floating_cable(solver: &str, integrator: &str) {
     use chrono_rs::mbs_yaml::fluid::CoupledRef;
     let model = scene("mbs_model.yaml").unwrap();
@@ -1523,6 +1530,7 @@ fn compare_floating_cable(solver: &str, integrator: &str) {
     let rows = match integrator {
         "EULER_IMPLICIT_PROJECTED" => include_str!("parser-fsi-dry-cable-projected.csv"),
         "EULER_IMPLICIT" => include_str!("parser-fsi-dry-cable-implicit.csv"),
+        "HHT" => include_str!("parser-fsi-dry-cable-hht.csv"),
         "EULER_IMPLICIT_LINEARIZED" => include_str!("parser-fsi-dry-cable.csv"),
         _ => unreachable!(),
     }
@@ -1550,6 +1558,7 @@ fn compare_floating_cable(solver: &str, integrator: &str) {
     let linked = match integrator {
         "EULER_IMPLICIT_PROJECTED" => include_str!("parser-fsi-cable-links-projected.csv"),
         "EULER_IMPLICIT" => include_str!("parser-fsi-cable-links-implicit.csv"),
+        "HHT" => include_str!("parser-fsi-cable-links-hht.csv"),
         "EULER_IMPLICIT_LINEARIZED" => include_str!("parser-fsi-cable-links.csv"),
         _ => unreachable!(),
     }
@@ -1560,6 +1569,7 @@ fn compare_floating_cable(solver: &str, integrator: &str) {
     let legacy = match integrator {
         "EULER_IMPLICIT_PROJECTED" => include_str!("parser-fsi-cable-links-projected-legacy.csv"),
         "EULER_IMPLICIT" => include_str!("parser-fsi-cable-links-implicit-legacy.csv"),
+        "HHT" => include_str!("parser-fsi-cable-links-hht-legacy.csv"),
         "EULER_IMPLICIT_LINEARIZED" => include_str!("parser-fsi-cable-links-legacy.csv"),
         _ => unreachable!(),
     }
