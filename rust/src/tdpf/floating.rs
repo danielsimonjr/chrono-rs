@@ -29,7 +29,7 @@
 //!
 //! Not ported: other integrators than Euler implicit linearized.
 use super::added_mass::{shift_transformation, AddedMass, AddedMassFrame, Pose};
-use super::constraints::{self, Compiled, FloatingLink};
+use super::constraints::{self, Compiled, FloatingLink, SpringSettings};
 use super::hydro::{BodyForce, BodyState, HydroModel};
 use crate::dense::solve_general;
 use crate::math::{Frame, Quat, Vec3};
@@ -245,7 +245,7 @@ impl FloatingSystem {
         &mut self,
         links: &[FloatingLink],
         recovery: f64,
-        springs: Option<&[(f64, f64)]>,
+        springs: Option<&[SpringSettings]>,
     ) -> Result<(), String> {
         if self.time != 0. {
             return Err("links are set before the first step".into());
@@ -255,20 +255,14 @@ impl FloatingSystem {
         }
         let mut compiled = constraints::compile(links, &self.bodies)?;
         if let Some(springs) = springs {
-            let mut settings = springs.iter();
+            // Model::build_with validated each force law, including stop ordering.
+            let mut values = springs.iter();
             for link in &mut compiled {
-                if let Compiled::Spring { rest, preload, .. } = link {
-                    let Some(&(length, load)) = settings.next() else {
-                        return Err("missing spring settings".into());
-                    };
-                    if !length.is_finite() || length < 0. || !load.is_finite() {
-                        return Err("invalid free length or preload".into());
-                    }
-                    *rest = length;
-                    *preload = load;
+                if let Compiled::Spring { settings, .. } = link {
+                    *settings = *values.next().ok_or("missing spring settings")?;
                 }
             }
-            if settings.next().is_some() {
+            if values.next().is_some() {
                 return Err("extra spring settings".into());
             }
         }

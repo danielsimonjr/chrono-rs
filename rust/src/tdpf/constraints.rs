@@ -9,14 +9,15 @@
 //!   the recovery speed of the system (`ChSystem::SetMaxPenetrationRecoverySpeed`, 0.6 m/s
 //!   by default);
 //! * the force of `ChLinkTSDA` with a linear spring and damper
-//!   (`F = P − k (l − l0) − c l̇` along the line from point 2 to point 1, `ChLinkTSDA::ComputeQ`),
+//!   (`F = P − k (l − l0) − c l̇ + stops(l)` along the line from point 2 to point 1, `ChLinkTSDA::ComputeQ`),
 //!   evaluated at the start of the step as the non-stiff link does.
 //!
 //! A body index of `None` is the fixed ground `ChBody` (origin, identity rotation). The
 //! markers and the rest length come from the poses of the bodies when the links are set
 //! (`ChLinkMarkers::Initialize` with absolute frames, `ChLinkTSDA::Initialize` with
 //! absolute points). YAML springs override this length with `free_length` and can set
-//! a signed preload `P` (zero by default). Units: m, s, N, N/m, N·s/m.
+//! a signed preload `P` (zero by default) and the default bump and rebound curves of
+//! `SpringForce::enable_stops`. Units: m, s, N, N/m, N·s/m.
 use super::floating::FloatingBody;
 use crate::math::{Frame, Quat, Vec3};
 use crate::mbd_matrix::{gl, gl_times_q, star33, star44, Matrix, Matrix33};
@@ -70,6 +71,14 @@ pub enum FloatingLink {
     },
 }
 
+/// Parameters applied after ChLinkTSDA::Initialize by the YAML parser.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SpringSettings {
+    pub rest: f64,
+    pub preload: f64,
+    pub stops: Option<[f64; 2]>,
+}
+
 /// A link with its markers in body coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Compiled {
@@ -82,8 +91,7 @@ pub(super) enum Compiled {
     Spring {
         bodies: [Option<usize>; 2],
         points: [Vec3; 2],
-        rest: f64,
-        preload: f64,
+        settings: SpringSettings,
         stiffness: f64,
         damping: f64,
     },
@@ -219,8 +227,11 @@ pub(super) fn compile(
                 Ok(Compiled::Spring {
                     bodies: bodies2,
                     points: [local(body1, point1), local(body2, point2)],
-                    rest,
-                    preload: 0.,
+                    settings: SpringSettings {
+                        rest,
+                        preload: 0.,
+                        stops: None,
+                    },
                     stiffness,
                     damping,
                 })
@@ -299,8 +310,7 @@ pub(super) fn spring_forces(links: &[Compiled], bodies: &[FloatingBody], f: &mut
         let Compiled::Spring {
             bodies: [i1, i2],
             points: [l1, l2],
-            rest,
-            preload,
+            settings,
             stiffness,
             damping,
         } = link
@@ -314,7 +324,12 @@ pub(super) fn spring_forces(links: &[Compiled], bodies: &[FloatingBody], f: &mut
         let d = a1 - a2;
         let l = length(d);
         let dir = d * (1. / l);
-        let force = preload - stiffness * (l - rest) - damping * dir.dot(s1 - s2);
+        let stops = settings.stops.map_or(0., |limits| {
+            use crate::tsda::{stop_force, STOP};
+            stop_force(limits, &STOP, &STOP, l)
+        });
+        let force =
+            settings.preload - stiffness * (l - settings.rest) - damping * dir.dot(s1 - s2) + stops;
         let cf = dir * force;
         for (index, b, r, a, sign) in [(*i1, b1, r1, a1, 1.), (*i2, b2, r2, a2, -1.)] {
             if let Some(i) = index {

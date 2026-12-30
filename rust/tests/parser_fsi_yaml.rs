@@ -1122,11 +1122,11 @@ fn links_of_a_floating_body_are_those_of_a_system_made_by_hand() {
             by_hand.rotation.rotate(by_hand.angular_velocity)
         );
     }
-    // End stops need an additional nonlinear law.
+    // The MBS parser requires ordered stop lengths.
     let block = format!(
         "{}  bodies:\n",
         spring(&format!(
-            "{rest}{k}{c}      minimum_length: 0.1\n      maximum_length: 0.9\n"
+            "{rest}{k}{c}      minimum_length: 0.9\n      maximum_length: 0.1\n"
         ))
     );
     let mut p = changed(
@@ -1135,7 +1135,7 @@ fn links_of_a_floating_body_are_those_of_a_system_made_by_hand() {
     )
     .unwrap();
     let e = p.create_fsi_system(&sphere).unwrap_err().to_string();
-    assert!(e.contains("end stops"), "{e}");
+    assert!(e.contains("invalid force law"), "{e}");
 }
 
 fn spring_wrapper(case: usize) -> FsiParser {
@@ -1144,13 +1144,20 @@ fn spring_wrapper(case: usize) -> FsiParser {
         (0.65, 0, false),
         (0.4, 25, true),
         (0.65, -15, false),
-    ][case];
+    ][case % 4];
+    let stops = match case {
+        4 => "      minimum_length: 0.56\n      maximum_length: 0.9\n",
+        5 => "      minimum_length: 0.1\n      maximum_length: 0.558\n",
+        6 => "      minimum_length: 0.1\n      maximum_length: 0.9\n",
+        7 => "      minimum_length: 0.5585\n      maximum_length: 0.9\n",
+        _ => "",
+    };
     let damper = if damping {
         "      damping_coefficient: 40\n"
     } else {
         ""
     };
-    let block = format!("  tsdas:\n    - name: s\n      type: TSDA\n      body1: ball\n      body2: floor\n      point1: [0.05, 0.1, 0.3]\n      point2: [0.3, 0.1, -0.2]\n      free_length: {rest}\n      spring_coefficient: 900\n      preload: {preload}\n{damper}  bodies:\n");
+    let block = format!("  tsdas:\n    - name: s\n      type: TSDA\n      body1: ball\n      body2: floor\n      point1: [0.05, 0.1, 0.3]\n      point2: [0.3, 0.1, -0.2]\n      free_length: {rest}\n      spring_coefficient: 900\n      preload: {preload}\n{damper}{stops}  bodies:\n");
     changed(
         "fluid_only.yaml",
         &[("mbs_model.yaml", "  bodies:\n", &block)],
@@ -1162,7 +1169,7 @@ fn spring_wrapper(case: usize) -> FsiParser {
 fn floating_spring_motion() {
     let mut rows = include_str!("parser-fsi-springs.csv").lines();
     let mut loads = include_str!("parser-fsi-spring-loads.txt").split_whitespace();
-    for case in 0..4 {
+    for case in 0..8 {
         let CoupledSystem::Tdpf(mut s) = spring_wrapper(case).create_fsi_system(&sphere).unwrap()
         else {
             panic!("a TDPF system")
