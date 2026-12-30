@@ -260,7 +260,14 @@ await replayColumns(true, "models-wrapper-column-legacy.csv");
             assert.ok(tire.pressure > 0 && tire.rim.every(index => index < tire.nodes.length));
         }
     }
-    for (const invalid of [{ type: "invalid" }, { type: "nodeCloud", family: 16 }, { type: "triangleMesh", size: -1 }])
+    for (const family of [0, 14]) {
+        const tires = models.initializeDeformableTires("HMMWV_Reduced", {
+            tire: "ancfLumped", contactMethod: "smc", tireContactSurface: { type: "nodeCloud", family },
+        });
+        assert.deepEqual(tires.map(t => t.contact.family), Array(4).fill(family));
+    }
+    for (const invalid of [{ type: "invalid" }, { type: "triangleMesh", size: -1 },
+        ...[-1, 15, 16].map(family => ({ type: "nodeCloud", family }))])
         assert.throws(() => models.initializeDeformableTires("HMMWV_Full",
             { tire: "ancf", contactMethod: "smc", tireContactSurface: invalid }), RangeError);
     assert.throws(() => models.initializeDeformableTires("HMMWV_Full", { tire: "ancf" }), RangeError);
@@ -285,6 +292,11 @@ await replayColumns(true, "models-wrapper-column-legacy.csv");
     assert.throws(() => run("HMMWV_Full", [5, 1, 1, 1], 0, { tire: "ancf" }), RangeError);
     assert.throws(() => layered("HMMWV_Full", [90, 2, 4, 6], 0), RangeError);
     assert.throws(() => layered("HMMWV_Full", [5, 1, 1, 1], 0, { tire: "reissner" }), RangeError);
+    for (const family of [-1, 15, 16]) {
+        const invalid = { tireContactSurface: { type: "nodeCloud", family } };
+        assert.throws(() => layered("HMMWV_Full", [5, 1, 1, 1], 0, invalid), RangeError);
+        assert.throws(() => run("HMMWV_Full", [5, 1, 1, 1], 0, invalid), RangeError);
+    }
     for (const changes of [{ resolution: [40, 1, 2, 2] }, { resolution: [5, 0, 1, 2] },
         { ground: { center: [NaN, 0, 0], lengths: [1, 1, 1] } },
         { ground: { center: [0, 0, 0], lengths: [1, 0, 1] } },

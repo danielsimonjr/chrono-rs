@@ -28,7 +28,7 @@ impl VehicleModel {
         if !matches!(self.name(), "HMMWV_Full" | "HMMWV_Reduced")
             || !settings.size.is_finite()
             || settings.size < 0.
-            || settings.family > 15
+            || settings.family >= 15
         {
             return false;
         }

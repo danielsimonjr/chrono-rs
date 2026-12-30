@@ -682,7 +682,7 @@ fn hmmwv_deformable_surfaces() {
                 family: 7
             }));
         }
-        for (size, family) in [(-0.01, 5), (f64::NAN, 13), (0.01, 16)] {
+        for (size, family) in [(-0.01, 5), (f64::NAN, 13), (0.01, 15), (0.01, 16)] {
             assert!(!model.set_tire_contact_surface_type(ContactSettings {
                 size,
                 family,
@@ -718,6 +718,17 @@ fn hmmwv_deformable_surfaces() {
                 );
             }
         }
+    }
+    let mut model = VehicleModel::new("HMMWV_Reduced").unwrap();
+    model.set_tire_type(TireKind::Ancf4Lumped);
+    model.set_contact_method(ContactMethod::Smc);
+    for family in [0, 14] {
+        assert!(model.set_tire_contact_surface_type(ContactSettings {
+            family,
+            ..Default::default()
+        }));
+        let tires = model.initialize_deformable_tires(&|_| None).unwrap();
+        assert!(tires.iter().all(|tire| tire.contact.family == family));
     }
     let mut other = VehicleModel::new("FEDA").unwrap();
     assert!(!other.set_tire_contact_surface_type(Default::default()));
@@ -769,6 +780,10 @@ fn hmmwv_lumped_tires_validate_configuration() {
         .unwrap();
     assert!(!m.world.compiled_quirks().revolute_spherical_jacobian);
     full.set_tire_type(TireKind::Ancf);
+    assert!(!full.set_tire_contact_surface_type(ContactSettings {
+        family: 15,
+        ..Default::default()
+    }));
     assert!(full
         .initialize_lumped_tires(&|_| None, resolution, ground(0.))
         .is_err());
