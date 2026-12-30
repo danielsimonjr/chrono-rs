@@ -92,6 +92,10 @@ for (const supplied of [false, true]) {
             reports.splice(reports.indexOf(near), 1);
             if (onGear(want)) {
                 onGears++;
+                if (step === 23) {
+                    assert.deepEqual(near.point, want.point);
+                    assert.equal(near.distance, want.distance);
+                }
                 if (Math.abs(want.normal[1]) > 0.9) guides++;
                 point = Math.max(point, gap(near.point, want.point), Math.abs(near.distance - want.distance));
             } else {

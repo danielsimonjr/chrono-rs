@@ -181,6 +181,12 @@ fn replay(supplied: bool) {
             let c = reports.swap_remove(index);
             if on_gear(want) {
                 on_gears += 1;
+                // The registered callback must preserve both input poses.
+                if step == 23 {
+                    assert_eq!(c.hit.contact.point_a, want.contact.point_a);
+                    assert_eq!(c.hit.contact.point_b, want.contact.point_b);
+                    assert_eq!(c.hit.contact.depth, want.contact.depth);
+                }
                 // The guide pins touch the side of the gear.
                 guides += usize::from(want.contact.normal.y.abs() > 0.9);
                 let depth = (c.hit.contact.depth - want.contact.depth).abs();

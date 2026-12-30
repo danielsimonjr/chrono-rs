@@ -139,9 +139,15 @@ fn contact_at(point: Vec3) -> Contact {
 /// that is not finite, with which the step fails.
 fn sprocket_hits(world: &System, contacts: &Teeth, gear: usize, shoes: &[usize]) -> Vec<Hit> {
     let frame = |id| {
-        world
-            .body(id)
-            .map(|b| Frame::new(b.position, b.orientation))
+        world.body(id).map(|b| match contacts {
+            // The single-pin query validates the measured rotation and uses the
+            // stored matrix, as ChSprocketSinglePin does. Frame::new normalizes it.
+            Teeth::Single(_) => Frame {
+                position: b.position,
+                rotation: b.orientation,
+            },
+            Teeth::Double(..) => Frame::new(b.position, b.orientation),
+        })
     };
     let mut hits = Vec::new();
     for (i, &id) in shoes.iter().enumerate() {
