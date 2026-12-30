@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# The archived table records the pre-fix slider multipliers in scene 17 before #729. Use a matching historical core to replay it.
 # Usage: bash system-constraint-rows.sh BUILD OUT
 # Scene 9 includes the lower and upper stop reactions after scatter and after scaling by 0.5 (#430).
 # The constraint rows that a ChSystem reads from its links, one scene for each link type and one scene of several links.
@@ -243,6 +244,6 @@ int main() {
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
-    -I"$root/src" -I"$build" -isystem "$eigen" "$out/system-constraint-rows.cpp" \
+    -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$out/system-constraint-rows.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/system-constraint-rows"
 "$out/system-constraint-rows" > "$out/system-constraint-rows.csv"

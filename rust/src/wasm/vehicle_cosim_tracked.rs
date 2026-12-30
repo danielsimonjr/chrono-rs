@@ -370,6 +370,19 @@ pub extern "C" fn cosim_tracked_vehicle_state() -> usize {
     .map_or(0, |v| publish(&v))
 }
 
+/// Publish time, both sprocket torques, driveshaft speed and the standard powertrain queries.
+#[no_mangle]
+pub extern "C" fn cosim_tracked_vehicle_drive_state() -> usize {
+    with_stepped(|node| {
+        let state = node.vehicle.drive_state()?;
+        let [left, right] = state.sprocket_torques;
+        let mut out = vec![state.time, left, right, state.driveshaft_speed];
+        out.extend((0..12).map(|i| super::powertrain::query_field(&state.powertrain, i)));
+        Some(out)
+    })
+    .map_or(0, |v| publish(&v))
+}
+
 /// Set the motion of the vehicle from DATA, laid out as by [cosim_tracked_vehicle_state]. False, with no change,
 /// for another number of values and for those that [SteppedTrackedVehicle::set_state] refuses.
 #[no_mangle]
