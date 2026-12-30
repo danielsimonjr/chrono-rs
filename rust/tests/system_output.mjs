@@ -361,3 +361,50 @@ for (const [moving, legacy] of [[false, false], [true, false], [true, true]]) {
         }
     }
 }
+
+// ChLinkDistance exposes the last accepted sample until the next update.
+{
+    const world = await createSystem(await readFile(process.argv[2]), [2, 0, 0]);
+    const base = world.addBody({ fixed: true });
+    const body = world.addBody({ position: [1, 0, 0] });
+    const link = world.addDistanceLink(base, body, [0, 0, 0], [0, 0, 0],
+        { relative: true, mode: "rod", length: 1 });
+    const csv = await readFile(new URL("system-output-distance.csv", import.meta.url), "utf8");
+    const rows = csv.trim().split("\n");
+    assert.equal(rows.length, 13);
+    for (const [i, line] of rows.entries()) {
+        if (i === 2) world.setImposedDistance(link, 1.25);
+        if (i === 3) world.setDistanceEndpoint(link, 1, [.125, 0, 0], true);
+        if (i === 4) world.setDistanceMode(link, "max");
+        if (i === 5) world.setImposedDistance(link, 1.125);
+        if (i === 7) world.setDistanceMode(link, "min");
+        if (i === 9) {
+            world.setDistanceEndpoint(link, 0, [.25, 0, 0], false);
+            world.setDistanceMode(link, "rod");
+        }
+        if (i === 10) world.setImposedDistance(link, world.stateGather().x[0] - .125);
+        if ([1, 6, 8, 11, 12].includes(i)) world.step(.125);
+        if (i === 6) world.loadSystemCheckpoint(world.saveSystemCheckpoint());
+        if (i === 2) {
+            assert.equal(world.distanceLink(link).gap, -.25);
+            assert.throws(() => world.setImposedDistance(link, 0));
+        }
+        const state = world.stateGather();
+        const expected = line.split(",").map(Number);
+        assert.equal(expected.length, 16);
+        for (let repeat = 0; repeat < 2; ++repeat) {
+            world.openOutput({ format: "ascii" });
+            assert.equal(world.writeOutput(i), true);
+            const text = world.finishOutput();
+            const actual = [i, state.x[0], state.v[0]];
+            for (const label of ["REACTION FORCE 1/2:", "REACTION TORQUE 1/2:", "VIOLATIONS:"]) {
+                const values = text.split(label)[1].split("\n")[0];
+                actual.push(...values.trim().split(/\s+/).filter(v => v !== "|").map(Number));
+            }
+            assert.equal(actual.length, expected.length);
+            for (const [k, value] of actual.entries())
+                assert.ok(Math.abs(value - expected[k]) <= 1e-10,
+                    `distance frame ${i} field ${k}: ${value} vs ${expected[k]}`);
+        }
+    }
+}

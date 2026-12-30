@@ -149,6 +149,7 @@ system-output-clearance.csv	system-output-connectors	--clearance	cpp.csv
 system-output-prismatic.csv	system-output-connectors	--prismatic	cpp.csv
 system-output-weld.csv	system-output-connectors	--weld	cpp.csv
 system-output-motor.csv	system-output-motor		cpp.csv
+system-output-distance.csv	system-output-distance		cpp.csv
 system-output-shaft-loads.csv	system-output-shaft-loads		cpp.csv
 system-output-shaft-motor.csv	system-output-shafts	--motor	cpp.csv
 system-output-shaft-spring.csv	system-output-shafts	--torsion	cpp.csv

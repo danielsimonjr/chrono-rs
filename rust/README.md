@@ -2056,6 +2056,15 @@ starts with coincident anchors 1.5 m from the base. Drive checkpoint tag
 30 stores an off-center support anchor. Legacy tag 1 uses the support center.
 
 Each System step records shaft acceleration before any speed clamping.
+The [distance-link reference](tests/system-output-distance.csv) compares
+both local wrenches and the signed violation before and after changing
+the imposed length, both endpoints and the limit mode. As in C++, output
+keeps the last sample across edits until the next update. The geometry
+query reflects the new settings immediately. The next solve uses them.
+The comparison includes a text system checkpoint after the maximum
+limit holds the moving body in place. The binary model checkpoint
+continues to discard the last reaction sample.
+
 The [geared shaft reference](tests/system-output-shafts.csv) compares both
 shaft states, their relative acceleration and gear reactions, including
 the restored frame and a load reversal. Standalone trains still use

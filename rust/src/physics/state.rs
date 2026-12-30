@@ -152,6 +152,7 @@ impl System {
             body.scatter_motion(pos, vel)?;
         }
         std::mem::swap(&mut self.next, &mut self.bodies);
+        self.edited_distance_output.clear();
         self.time = time;
         Ok(())
     }

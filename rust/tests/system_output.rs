@@ -907,3 +907,71 @@ fn shaft_loads_are_not_shaft_couples() {
         }
     }
 }
+
+#[test]
+fn distance_output_keeps_the_last_sample_between_edits_and_the_next_step() {
+    let mut sys = System::new(2. * Vec3::X);
+    let mut base = Body::new(1., Vec3::ZERO).unwrap();
+    base.fixed = true;
+    let a = sys.add_body(base);
+    let b = sys.add_body(Body::new(1., Vec3::X).unwrap());
+    let id = sys
+        .add_distance_link([a, b], [Vec3::ZERO; 2], true, Some(1.), Mode::Rod)
+        .unwrap();
+    let mut rows = include_str!("system-output-distance.csv").lines();
+    for i in 0..=12 {
+        match i {
+            2 => sys.set_imposed_distance(id, 1.25).unwrap(),
+            3 => sys
+                .set_distance_endpoint(id, 1, Vec3::X * 0.125, true)
+                .unwrap(),
+            4 => sys.set_distance_mode(id, Mode::MaxDistance).unwrap(),
+            5 => sys.set_imposed_distance(id, 1.125).unwrap(),
+            7 => sys.set_distance_mode(id, Mode::MinDistance).unwrap(),
+            9 => {
+                sys.set_distance_endpoint(id, 0, Vec3::X * 0.25, false)
+                    .unwrap();
+                sys.set_distance_mode(id, Mode::Rod).unwrap();
+            }
+            10 => sys
+                .set_imposed_distance(id, sys.body(b).unwrap().position.x - 0.125)
+                .unwrap(),
+            1 | 6 | 8 | 11 | 12 => sys.step(0.125).unwrap(),
+            _ => {}
+        }
+        if i == 6 {
+            sys.load_checkpoint(&sys.save_checkpoint().unwrap())
+                .unwrap();
+        }
+        if i == 2 {
+            assert_eq!(sys.distance_link(id).unwrap().gap, -0.25);
+            assert!(sys.distance_reaction(id).is_none());
+            assert!(sys.set_imposed_distance(id, 0.).is_err());
+        }
+        let expected: Vec<f64> = rows
+            .next()
+            .unwrap()
+            .split(',')
+            .map(|s| s.parse().unwrap())
+            .collect();
+        assert_eq!(expected.len(), 16);
+        let body = sys.body(b).unwrap();
+        for _ in 0..2 {
+            let output = sys.output_components().unwrap();
+            let joint = &output.joints[0];
+            let mut actual = vec![f64::from(i), body.position.x, body.velocity.x];
+            for v in [joint.force1, joint.force2, joint.torque1, joint.torque2] {
+                actual.extend([v.x, v.y, v.z]);
+            }
+            actual.extend_from_slice(&joint.violations);
+            assert_eq!(actual.len(), expected.len());
+            for (k, (x, y)) in actual.iter().zip(&expected).enumerate() {
+                assert!(
+                    (x - y).abs() <= 1e-10,
+                    "distance frame {i} field {k}: {x} vs {y}"
+                );
+            }
+        }
+    }
+    assert!(rows.next().is_none());
+}
