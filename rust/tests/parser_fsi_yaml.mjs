@@ -513,9 +513,12 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
         const spin = projected ? 0.2 / h : 0.6;
         let angle = h * spin;
         if (projected) angle += (0.2 - Math.sin(angle)) / Math.cos(angle);
-        const expected = start.rotation[3] * Math.cos(angle / 2) + start.rotation[0] * Math.sin(angle / 2);
-        assert.ok(Math.abs(end.angularVelocity[2] - spin) < 1e-9);
-        assert.ok(Math.abs(end.rotation[3] - expected) < 1e-12);
+        // World Z in the sphere's local frame, tilted 30 degrees about X.
+        const local = [0, spin / 2, spin * Math.sqrt(3) / 2];
+        const [qw, qx, qy, qz] = start.rotation, c = Math.cos(angle / 2), s = Math.sin(angle / 2);
+        const expected = [c * qw - s * qz, c * qx - s * qy, c * qy + s * qx, c * qz + s * qw];
+        assert.ok(Math.hypot(...end.angularVelocity.map((v, i) => v - local[i])) < 1e-9);
+        assert.ok(Math.hypot(...end.rotation.map((v, i) => v - expected[i])) < 1e-12);
         assert.ok(Math.hypot(...end.position.map((v, i) => v - start.position[i])) < 1e-12);
     }
 

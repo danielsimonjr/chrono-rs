@@ -2686,9 +2686,10 @@ fn floating_projection_keeps_the_velocity_solve() {
         if projected {
             angle += (0.2 - angle.sin()) / angle.cos();
         }
-        let expected = start.rotation * Quat::from_axis_angle(Vec3::Z, angle);
-        assert!((end.angular_velocity.z - spin).abs() < 1e-9);
-        assert!((end.rotation.z - expected.z).abs() < 1e-12);
+        // The hinge axis is world Z. The floating state stores spin in the tilted body frame.
+        let expected = Quat::from_axis_angle(Vec3::Z, angle) * start.rotation;
+        assert!((end.rotation.rotate(end.angular_velocity) - Vec3::Z * spin).norm() < 1e-9);
+        assert!((expected.conjugate() * end.rotation).vector().norm() < 1e-12);
         assert!((end.position - start.position).norm() < 1e-12);
     }
 }
