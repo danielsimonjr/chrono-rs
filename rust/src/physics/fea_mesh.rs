@@ -578,8 +578,15 @@ impl System {
             }
             b.position += Vec3::new(d[0], d[1], d[2]);
             let dq = crate::math::Quat::from_rotation_vector(Vec3::new(d[3], d[4], d[5]))?;
+            // ChStateScatter restores the same body-local angular velocity
+            // at the projected pose. Body stores angular velocity in world axes.
+            let local = b.orientation.conjugate().rotate(b.angular_velocity);
             b.orientation = (b.orientation * dq).normalized();
-            if !b.position.is_finite() || !b.orientation.is_finite() {
+            b.angular_velocity = b.orientation.rotate(local);
+            if !b.position.is_finite()
+                || !b.orientation.is_finite()
+                || !b.angular_velocity.is_finite()
+            {
                 return None;
             }
         }
