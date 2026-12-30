@@ -2070,6 +2070,14 @@ shaft states, their relative acceleration and gear reactions, including
 the restored frame and a load reversal. Standalone trains still use
 optional motion tracking.
 
+The [clutch](tests/system-output-shaft-clutch.csv) and
+[freewheel](tests/system-output-shaft-freewheel.csv) comparisons restore
+the two shafts at frame 3. Both reverse the applied load from 5 to −10 N·m
+at frame 4. The clutch slips immediately at its 3 N·m limit. The forward
+freewheel remains unloaded for another frame before jamming. Its first
+reaction is 2.5 N·m at frame 5 and reaches 5 N·m at frame 6. Each output
+also checks the opposite torque and relative motion.
+
 The [shaft spring reference](tests/system-output-shaft-spring.csv) uses
 `Link::torsion_load` in Rust and `system.addShaftTorsionLoad(a, b, stiffness, damping)`
 in JavaScript. The explicit spring applies the torque from the beginning

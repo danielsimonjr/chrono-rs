@@ -266,7 +266,19 @@ fn shaft_motor_output_samples_the_current_load_across_restart() {
     replay_shafts(ShaftCase::Motor);
 }
 
+#[test]
+fn clutch_output_locks_and_slips_across_restart() {
+    replay_shafts(ShaftCase::Clutch);
+}
+
+#[test]
+fn freewheel_output_engages_after_restart() {
+    replay_shafts(ShaftCase::Freewheel);
+}
+
 enum ShaftCase {
+    Clutch,
+    Freewheel,
     Gear,
     Spring,
     Motor,
@@ -284,7 +296,20 @@ fn replay_shafts(case: ShaftCase) {
         })
         .unwrap();
     let b = s.add_shaft(Shaft::default()).unwrap();
-    let trace = if motor {
+    let trace = if matches!(case, ShaftCase::Clutch) {
+        let link = Link::Clutch {
+            a,
+            b,
+            capacity: 3.,
+            modulation: 1.,
+        };
+        assert_eq!(s.add_shaft_link(link), Some(0));
+        include_str!("system-output-shaft-clutch.csv")
+    } else if matches!(case, ShaftCase::Freewheel) {
+        let wheel = Link::freewheel(a, b, true, 0., 0., &s.shaft_train().unwrap().shafts).unwrap();
+        assert_eq!(s.add_shaft_link(wheel), Some(0));
+        include_str!("system-output-shaft-freewheel.csv")
+    } else if motor {
         let mut train = s.shaft_train().unwrap().clone();
         let ramp = MotorFunction::Ramp {
             intercept: 2.,
@@ -421,7 +446,7 @@ fn replay_shafts(case: ShaftCase) {
         assert!(ascii.contains("  REACTION 1/2:    1.5 -1.5\n"));
     } else if spring {
         assert!(ascii.contains("  REACTION 1/2:    -1.5625 1.5625\n"));
-    } else {
+    } else if matches!(case, ShaftCase::Gear) {
         assert!(ascii.contains("  REL POS/VEL/ACC: -0.109375 -0.125 2\n"));
     }
 }

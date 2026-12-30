@@ -80,18 +80,23 @@ for (const compact of [false, true]) {
 
 // A System tracks acceleration automatically. The coupled train uses
 // explicit motion tracking. Read the restored frame before stepping again.
-for (const kind of ["gear", "spring", "motor", "command"]) {
+for (const kind of ["gear", "spring", "motor", "command", "clutch", "freewheel"]) {
     const command = kind === "command", spring = kind === "spring";
     const motor = kind === "motor" || command;
     const bytes = await readFile(process.argv[2]);
-    const sim = motor ? await createShaftCoupledSystem(bytes) : null;
+    const friction = kind === "clutch" || kind === "freewheel";
+    const sim = motor || friction ? await createShaftCoupledSystem(bytes) : null;
     const world = sim ? sim.world : await createSystem(bytes);
     const stepper = sim ?? world;
     const input = world.addShaft({ torque: 5 }), output = world.addShaft();
     if (sim) {
         sim.train.setShaftMotion(input);
         sim.train.setShaftMotion(output);
-        if (command) {
+        if (kind === "clutch") {
+            assert.equal(sim.train.addClutch(input, output, 3), 0);
+        } else if (kind === "freewheel") {
+            assert.equal(sim.train.addFreewheel(input, output, { pitch: 0 }), 0);
+        } else if (command) {
             assert.equal(sim.train.addMotor(input, output, "torque", 3, 2), 0);
         } else {
             const ramp = { kind: "ramp", intercept: 2, slope: -4 };
@@ -104,7 +109,9 @@ for (const kind of ["gear", "spring", "motor", "command"]) {
     } else {
         world.addShaftGear(input, output, 2);
     }
-    const file = motor ? "system-output-shaft-motor.csv"
+    const file = kind === "clutch" ? "system-output-shaft-clutch.csv"
+        : kind === "freewheel" ? "system-output-shaft-freewheel.csv"
+        : motor ? "system-output-shaft-motor.csv"
         : spring ? "system-output-shaft-spring.csv" : "system-output-shafts.csv";
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trimEnd().split("\n");
@@ -140,7 +147,7 @@ for (const kind of ["gear", "spring", "motor", "command"]) {
         assert.equal(expected.length, values.length);
         for (const [k, value] of values.entries()) {
             // The C++ trace has 17 significant digits, while ASCII prints six.
-            const rounding = (spring || motor) && expected[k] !== 0
+            const rounding = (spring || motor || (friction && k < 12)) && expected[k] !== 0
                 ? 0.5 * 10 ** (Math.floor(Math.log10(Math.abs(expected[k]))) - 5) : 0;
             assert.ok(Math.abs(value - expected[k]) < 1e-12 + rounding,
                 `${kind} step ${i} field ${k}: ${value} vs ${expected[k]}`);
