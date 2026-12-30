@@ -26,6 +26,8 @@
 
 #include "chrono/solver/ChIterativeSolverLS.h"
 
+#include <stdexcept>
+
 // =============================================================================
 
 // Wrapper class for using the Eigen iterative solvers in a matrix-free context.
@@ -221,6 +223,11 @@ double ChIterativeSolverLS::Solve(ChSystemDescriptor& sysd) {
 
     // Let the concrete solver compute the solution (in m_sol)
     bool result = SolveProblem();
+
+    // A finite iterate can be useful at an iteration limit. A numerical breakdown
+    // must not overwrite either the descriptor variables or the multipliers.
+    if (!m_sol.allFinite())
+        throw std::runtime_error("ChIterativeSolverLS: nonfinite solution");
 
     if (verbose) {
         // Calculate exact residual and report its norm
