@@ -80,8 +80,9 @@ for (const compact of [false, true]) {
 
 // A System tracks acceleration automatically. The coupled train uses
 // explicit motion tracking. Read the restored frame before stepping again.
-for (const kind of ["gear", "spring", "motor"]) {
-    const spring = kind === "spring", motor = kind === "motor";
+for (const kind of ["gear", "spring", "motor", "command"]) {
+    const command = kind === "command", spring = kind === "spring";
+    const motor = kind === "motor" || command;
     const bytes = await readFile(process.argv[2]);
     const sim = motor ? await createShaftCoupledSystem(bytes) : null;
     const world = sim ? sim.world : await createSystem(bytes);
@@ -90,8 +91,12 @@ for (const kind of ["gear", "spring", "motor"]) {
     if (sim) {
         sim.train.setShaftMotion(input);
         sim.train.setShaftMotion(output);
-        const ramp = { kind: "ramp", intercept: 2, slope: -4 };
-        assert.equal(sim.train.addDrivenMotor(input, output, "torque", ramp), 0);
+        if (command) {
+            assert.equal(sim.train.addMotor(input, output, "torque", 3, 2), 0);
+        } else {
+            const ramp = { kind: "ramp", intercept: 2, slope: -4 };
+            assert.equal(sim.train.addDrivenMotor(input, output, "torque", ramp), 0);
+        }
     } else if (spring) {
         for (const args of [[input, input, 12, 1], [input, 9, 12, 1], [input, output, -1, 0], [input, output, 2, NaN]])
             assert.throws(() => world.addShaftTorsionLoad(...args), RangeError);
@@ -117,6 +122,11 @@ for (const kind of ["gear", "spring", "motor"]) {
             stepper.restore(stepper.checkpoint());
             if (spring) world.setCompiledQuirks({ cachedLoads: true });
         }
+        if (command && i > 0) {
+            // Change the command after the solve, as in the C++ constant function run.
+            sim.train.setMotorTarget(0, i === 8 ? -3 : 2 - 0.5 * i);
+            if (i === 3) assert.throws(() => sim.train.setMotorTarget(0, Infinity), RangeError);
+        }
         world.openOutput({ format: "ascii" });
         assert.equal(world.writeOutput(i), true);
         const text = world.finishOutput();
@@ -133,7 +143,7 @@ for (const kind of ["gear", "spring", "motor"]) {
             const rounding = (spring || motor) && expected[k] !== 0
                 ? 0.5 * 10 ** (Math.floor(Math.log10(Math.abs(expected[k]))) - 5) : 0;
             assert.ok(Math.abs(value - expected[k]) < 1e-12 + rounding,
-                `step ${i} field ${k}: ${value} vs ${expected[k]}`);
+                `${kind} step ${i} field ${k}: ${value} vs ${expected[k]}`);
         }
     }
 }

@@ -2074,11 +2074,14 @@ before enabling cached loads. As with other compiled quirks, checkpoints
 are unavailable while the option is active.
 
 The [shaft load motor reference](tests/system-output-shaft-motor.csv) compares
-a ramp command before the first step, after a restart and through a load
-reversal. `ChShaftsMotorLoad` reports the command at the current time. The
-solver retains the command from the start of the previous step. In Rust,
-`Train::driven_motor_state` exposes the first value and `Train::reactions`
-keeps the second. For a JavaScript coupled system, call
+a ramp with constant commands updated between steps. C++ produces identical
+frames for both. `ChShaftsMotorLoad` reports the current command before
+the first step and through a load reversal. Rust reads the ramp from
+`Train::driven_motor_state` or the constant command after applying its
+torque limit from `Train::torque_state`. A call to `train.setMotorTarget`
+changes the next output immediately, including after a restart.
+`Train::reactions` retains the torque used at the start of the last step.
+For a JavaScript coupled system, call
 `train.setShaftMotion(id)` on both shafts before stepping to record their
 accelerations. Read the applied motor torque with `world.shaftReaction(id)`
 after each step and the current reactions through `world.writeOutput`.

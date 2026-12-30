@@ -4,7 +4,9 @@
 # speed, acceleration and torque for each shaft, relative position, speed
 # and acceleration, then both reactions of a gear, an explicit spring or a load motor.
 # The motor ramps through zero. The command at output time differs from
-# the preceding sample used for the shaft accelerations.
+# the preceding sample used for the shaft accelerations. The motor run
+# also repeats the same motion with a constant command updated between
+# solves and checks that both methods write identical frames.
 # In the spring case, frames 9 and 10 sample a shaft edit before the
 # next update. Frame 11 reads the next accepted step. Frames 12 and 13
 # cover both shafts forced to rest and the subsequent solve.
@@ -25,6 +27,7 @@ eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/system-output-shafts.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cat > "$tmp/reference.cpp" <<'CPP'
+#include "chrono/functions/ChFunctionConst.h"
 #include "chrono/functions/ChFunctionRamp.h"
 #include "chrono/physics/ChShaftsGear.h"
 #include "chrono/physics/ChShaftsMotorLoad.h"
@@ -53,16 +56,22 @@ int main(int argc, char* argv[]) {
     input->SetAppliedLoad(5);
     sys.AddShaft(input);
     sys.AddShaft(output);
+    std::shared_ptr<ChFunctionConst> command;
     if (torsion) {
         auto spring = chrono_types::make_shared<ChShaftsTorsionSpring>();
         spring->Initialize(input, output);
         spring->SetTorsionalStiffness(12);
         spring->SetTorsionalDamping(1);
         sys.Add(spring);
-    } else if (argc == 2 && std::string(argv[1]) == "motor") {
+    } else if (argc == 2 && (std::string(argv[1]) == "motor" || std::string(argv[1]) == "commands")) {
         auto motor = chrono_types::make_shared<ChShaftsMotorLoad>();
         motor->Initialize(input, output);
-        motor->SetLoadFunction(chrono_types::make_shared<ChFunctionRamp>(2., -4.));
+        if (std::string(argv[1]) == "commands") {
+            command = chrono_types::make_shared<ChFunctionConst>(2.);
+            motor->SetLoadFunction(command);
+        } else {
+            motor->SetLoadFunction(chrono_types::make_shared<ChFunctionRamp>(2., -4.));
+        }
         sys.Add(motor);
     } else {
         auto gear = chrono_types::make_shared<ChShaftsGear>();
@@ -85,6 +94,8 @@ int main(int argc, char* argv[]) {
         }
         if ((i > 0 && i <= 8) || i == 11 || i == 13)
             sys.DoStepDynamics(0.125);
+        if (command)
+            command->SetConstant(2. - 0.5 * i);
         std::stringstream text;
         text << std::setprecision(17);
         ChOutputASCII db(text, ChOutput::Mode::FRAMES);
@@ -117,3 +128,7 @@ CPP
     -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
 "$tmp/reference" "$mode" > "$out/cpp.csv"
+if [[ $mode == motor ]]; then
+    "$tmp/reference" commands > "$tmp/commands.csv"
+    cmp "$out/cpp.csv" "$tmp/commands.csv"
+fi

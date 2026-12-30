@@ -67,6 +67,14 @@ impl System {
                         let torque = self.shaft_spring_output(i)?;
                         ([a, b], [torque, -torque])
                     }
+                    Link::Motor {
+                        mode: crate::shaft::MotorMode::Torque,
+                        ..
+                    } => {
+                        // A new command can precede the first or next solve.
+                        let motor = train.torque_state(i)?;
+                        (motor.shafts, motor.reactions)
+                    }
                     Link::Motor { a, b, .. }
                     | Link::Freewheel { a, b, .. }
                     | Link::ControlledClutch { a, b, .. }

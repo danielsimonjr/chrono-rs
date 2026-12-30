@@ -204,6 +204,64 @@ fn shaft_spring_output_follows_the_last_update() {
 }
 
 #[test]
+fn shaft_motor_output_reports_bounded_commands_before_the_first_step() {
+    use chrono_rs::shaft::MotorMode;
+
+    let make_system = |mode, target, limit| {
+        let mut s = System::default();
+        let a = s.add_shaft(Shaft::default()).unwrap();
+        let b = s.add_shaft(Shaft::default()).unwrap();
+        s.add_shaft_link(Link::Motor {
+            a,
+            b,
+            mode,
+            target,
+            limit,
+        })
+        .unwrap();
+        s
+    };
+    let reactions = |s: &System| {
+        let couple = &s.output_components().unwrap().couples[0];
+        [couple.reaction1, couple.reaction2]
+    };
+    for line in include_str!("system-output-shaft-motor.csv").lines() {
+        let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
+        let expected = [row[12], row[13]];
+        let command = 2. - 0.5 * row[0];
+        for mut s in [
+            make_system(MotorMode::Torque, command, None),
+            make_system(
+                MotorMode::Torque,
+                if command.abs() == 2. {
+                    1.5 * command
+                } else {
+                    command
+                },
+                Some(2.),
+            ),
+        ] {
+            assert_eq!(reactions(&s), expected);
+            s.step(0.125).unwrap();
+            assert_eq!(reactions(&s), expected);
+        }
+    }
+    assert_eq!(
+        reactions(&make_system(MotorMode::Torque, 1., Some(0.))),
+        [0.; 2]
+    );
+    // Only load motors can report a nonzero reaction before the first solve.
+    for mode in [MotorMode::Speed, MotorMode::Position] {
+        let mut s = make_system(mode, 2., None);
+        assert_eq!(reactions(&s), [0.; 2]);
+        s.step(0.125).unwrap();
+        let solved = s.shaft_train().unwrap().reactions[0];
+        assert_ne!(solved, 0.);
+        assert_eq!(reactions(&s), [solved, -solved]);
+    }
+}
+
+#[test]
 fn shaft_motor_output_samples_the_current_load_across_restart() {
     replay_shafts(ShaftCase::Motor);
 }
