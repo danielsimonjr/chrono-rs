@@ -2613,12 +2613,93 @@ fn a_phase_with_visualization_is_drawn() {
 /// to SparseQR alone moves spin by up to 8.2e-9 rad/s. See parser-fsi-sea.sh.
 #[test]
 fn tdpf_with_sea_stack() {
+    replay_sea(
+        "EULER_IMPLICIT_LINEARIZED",
+        include_str!("parser-fsi-sea.csv"),
+    );
+}
+
+#[test]
+fn tdpf_projected_euler() {
+    replay_sea(
+        "EULER_IMPLICIT_PROJECTED",
+        include_str!("parser-fsi-sea-projected.csv"),
+    );
+}
+
+// A revolute joint pins the center. A point one meter along world X must reach
+// y = 0.2. Linearized Euler limits closure to 0.6 m/s. Projected Euler solves
+// for the full rate, then takes one Newton step on sin(angle) - 0.2.
+#[test]
+fn floating_projection_keeps_the_velocity_solve() {
+    use chrono_rs::math::Frame;
+    use chrono_rs::tdpf::constraints::{FloatingLink, LockKind};
+    let h = 0.002;
+    for projected in [false, true] {
+        let method = if projected {
+            "EULER_IMPLICIT_PROJECTED"
+        } else {
+            "EULER_IMPLICIT_LINEARIZED"
+        };
+        let mut parser = changed_with(
+            "fluid_only.yaml",
+            &[
+                ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
+                ("solver.yaml", "1e-3", "2e-3"),
+                ("solver.yaml", "EULER_IMPLICIT_LINEARIZED", method),
+            ],
+            DOCUMENTED,
+        )
+        .unwrap();
+        let CoupledSystem::Tdpf(mut coupled) = parser.create_fsi_system(&sphere).unwrap() else {
+            unreachable!()
+        };
+        let system = &mut coupled.system;
+        let start = system.bodies()[0];
+        let center = Frame::new(start.position, Quat::IDENTITY);
+        let arm = start.position + Vec3::X;
+        let normal = Quat::ROTATE_Y_TO_Z.conjugate();
+        let link = |kind, frame1, frame2| FloatingLink::Lock {
+            kind,
+            body1: Some(0),
+            body2: None,
+            frame1,
+            frame2,
+        };
+        system
+            .set_links(
+                &[
+                    link(LockKind::Revolute, center, center),
+                    link(
+                        LockKind::PointPlane,
+                        Frame::new(arm, normal),
+                        Frame::new(arm + 0.2 * Vec3::Y, normal),
+                    ),
+                ],
+                0.6,
+            )
+            .unwrap();
+        system.step(h).unwrap();
+        let end = system.bodies()[0];
+        let spin = if projected { 0.2 / h } else { 0.6 };
+        let mut angle = h * spin;
+        if projected {
+            angle += (0.2 - angle.sin()) / angle.cos();
+        }
+        let expected = start.rotation * Quat::from_axis_angle(Vec3::Z, angle);
+        assert!((end.angular_velocity.z - spin).abs() < 1e-9);
+        assert!((end.rotation.z - expected.z).abs() < 1e-12);
+        assert!((end.position - start.position).norm() < 1e-12);
+    }
+}
+
+fn replay_sea(integrator: &str, csv: &str) {
     let cases = include_str!("parser-fsi-sea.yaml").split("# case ").skip(1);
     assert_eq!(cases.clone().count(), 36);
     for options in [DOCUMENTED, COMPILED] {
         // ChLoadBase::Update previously left a perturbed wrench after evaluating
         // the damping matrix. Compiled compatibility preserves that behavior.
-        let mut rows = include_str!("parser-fsi-sea.csv").lines();
+        let mut rows = csv.lines();
         let mut historical = include_str!("parser-fsi-sea-legacy.csv").lines();
         let mut peak = 0.0_f64;
         for (case, entry) in cases.clone().enumerate() {
@@ -2633,6 +2714,7 @@ fn tdpf_with_sea_stack() {
                 &[
                     ("mbs_model.yaml", "  bodies:\n", &prefix),
                     ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
+                    ("solver.yaml", "EULER_IMPLICIT_LINEARIZED", integrator),
                     ("solver.yaml", "1e-3", "2e-3"),
                 ],
                 options,
@@ -2719,6 +2801,8 @@ fn tdpf_with_sea_stack() {
                 for row in rods {
                     assert!(system.distance_reaction(row.joint).unwrap().is_finite());
                 }
+            }
+            if check_reset || (1..=8).contains(&case) {
                 coupled.system.reset();
                 let load = coupled.system.step(0.002).unwrap()[0];
                 assert_eq!(Some((coupled.system.bodies()[0], load)), first);
@@ -2726,7 +2810,7 @@ fn tdpf_with_sea_stack() {
         }
         assert!(rows.next().is_none());
         assert!(historical.next().is_none());
-        eprintln!("720 SEA-Stack records, peak error {peak:e}");
+        eprintln!("{integrator}, 720 SEA-Stack records, peak error {peak:e}");
     }
 }
 

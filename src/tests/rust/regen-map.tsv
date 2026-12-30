@@ -1,5 +1,6 @@
 # table	generator	options	output file
 # Run: bash src/tests/rust/<generator>.sh BUILD OUT <options>, then compare OUT/<output file> with rust/tests/<table>.
+# With SEA-Stack, use parser-fsi-sea --projected for parser-fsi-sea-projected.csv.
 # With SEA-Stack, use parser-fsi-sea --cable for parser-fsi-dry-cable.csv and parser-fsi-cable-links.csv.
 # Use --cable-legacy with Chrono_core before 62ea45934 for parser-fsi-cable-links-legacy.csv.
 # With SEA-Stack and #838, use parser-fsi-sea --anchored for parser-fsi-anchored.csv and --inertia for parser-fsi-inertia.csv.
@@ -944,6 +945,7 @@ parser-fsi-springs.csv	parser-fsi-reactions		parser-fsi-springs.csv
 parser-fsi-tdpf-motors.csv	parser-fsi-reactions		parser-fsi-tdpf-motors.csv
 # Use a core from before 62ea45934 and pass --legacy as the third argument.
 parser-fsi-sea-legacy.csv	parser-fsi-sea	?	-
+parser-fsi-sea-projected.csv	parser-fsi-sea	?	-
 parser-fsi-sea.csv	parser-fsi-sea	?	-
 parser-fsi-wet-frames.csv	parser-fsi-sea	?	-
 parser-fsi-commands.csv	parser-fsi-motors		parser-fsi-commands.csv

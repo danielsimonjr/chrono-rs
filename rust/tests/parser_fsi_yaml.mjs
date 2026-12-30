@@ -436,56 +436,87 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     };
     // Independent C++ fluid and multibody integration with the pinned SEA-Stack.
     const seaCases = (await text("parser-fsi-sea.yaml")).split(/^# case /m).slice(1);
-    const sea = (await text("parser-fsi-sea.csv")).trim().split("\n").map(line => line.split(",").map(Number));
     const historical = (await text("parser-fsi-sea-legacy.csv")).trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(seaCases.length, 36);
-    assert.equal(sea.length, 720);
     assert.equal(historical.length, 160);
     // Finite-difference bushing loads. See the C++ LU/QR comparison in parser-fsi-sea.sh.
     const mountLimits = [5e-12, 5e-12, 5e-12, 1e-9, 1e-9, 1e-9, 5e-11, 5e-11, 5e-11, 5e-11,
         1e-8, 1e-8, 1e-8, 2e-9, 2e-9, 2e-9, 1e-9, 1e-9, 1e-9];
-    for (const compiledQuirks of [false, true]) {
-        let peak = 0;
-        for (const [test, entry] of seaCases.entries()) {
-            const name = entry.slice(0, entry.indexOf("\n"));
-            const block = entry.slice(entry.indexOf("\n") + 1);
-            const bushing = block.includes("bushing_data:");
-            const prefix = block.includes("  bodies:\n") ? block : block + "  bodies:\n";
-            const wrapper = await changed("fluid_only.yaml", [
-                ["mbs_model.yaml", "  bodies:\n", prefix],
-                ["solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"],
-                ["solver.yaml", "1e-3", "2e-3"],
-            ], compiledQuirks);
-            const system = wrapper.createFsiSystem();
-            let first;
-            for (let step = 1; step <= 20; ++step) {
-                const current = sea[test * 20 + step - 1];
-                const old = bushing ? historical[(test - 28) * 20 + step - 1] : current;
-                const row = compiledQuirks ? old : current;
-                assert.equal(row.length, 21);
-                assert.deepEqual(row.slice(0, 2), [test, step]);
-                const state = system.step(0.002);
-                if (step === 1) first = state;
-                const { bodies: [b], loads: [{ force, torque }] } = state;
-                const values = [...b.position, ...b.velocity, ...b.rotation, ...b.angularVelocity, ...force, ...torque];
-                assert.equal(values.length, 19);
-                values.forEach((x, j) => {
-                    const y = row[j + 2], error = Math.abs(x - y);
-                    const tolerance = bushing ? mountLimits[j] : (j < 3 || (j >= 6 && j < 10) ? 1e-12 : 1e-9);
-                    if (step === 20 && j === 9 && ["bushing_lock", "bushing_universal"].includes(name)) {
-                        const other = compiledQuirks ? current : old;
-                        assert.ok(error < Math.abs(x - other[j + 2]), name + " wrong damping residual");
-                    }
-                    assert.ok(error < tolerance, `${name} step ${step} field ${j}: ${x} vs ${y}`);
-                    peak = Math.max(peak, error);
-                });
+    await replaySea("parser-fsi-sea.csv", "EULER_IMPLICIT_LINEARIZED");
+    await replaySea("parser-fsi-sea-projected.csv", "EULER_IMPLICIT_PROJECTED");
+    async function replaySea(file, integrator) {
+        const sea = (await text(file)).trim().split("\n").map(line => line.split(",").map(Number));
+        assert.equal(sea.length, 720);
+        for (const compiledQuirks of [false, true]) {
+            let peak = 0;
+            for (const [test, entry] of seaCases.entries()) {
+                const name = entry.slice(0, entry.indexOf("\n"));
+                const block = entry.slice(entry.indexOf("\n") + 1);
+                const bushing = block.includes("bushing_data:");
+                const prefix = block.includes("  bodies:\n") ? block : block + "  bodies:\n";
+                const wrapper = await changed("fluid_only.yaml", [
+                    ["mbs_model.yaml", "  bodies:\n", prefix],
+                    ["solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"],
+                    ["solver.yaml", "EULER_IMPLICIT_LINEARIZED", integrator],
+                    ["solver.yaml", "1e-3", "2e-3"],
+                ], compiledQuirks);
+                const system = wrapper.createFsiSystem();
+                let first;
+                for (let step = 1; step <= 20; ++step) {
+                    const current = sea[test * 20 + step - 1];
+                    const old = bushing ? historical[(test - 28) * 20 + step - 1] : current;
+                    const row = compiledQuirks ? old : current;
+                    assert.equal(row.length, 21);
+                    assert.deepEqual(row.slice(0, 2), [test, step]);
+                    const state = system.step(0.002);
+                    if (step === 1) first = state;
+                    const { bodies: [b], loads: [{ force, torque }] } = state;
+                    const values = [...b.position, ...b.velocity, ...b.rotation, ...b.angularVelocity, ...force, ...torque];
+                    assert.equal(values.length, 19);
+                    values.forEach((x, j) => {
+                        const y = row[j + 2], error = Math.abs(x - y);
+                        const tolerance = bushing ? mountLimits[j] : (j < 3 || (j >= 6 && j < 10) ? 1e-12 : 1e-9);
+                        if (step === 20 && j === 9 && ["bushing_lock", "bushing_universal"].includes(name)) {
+                            const other = compiledQuirks ? current : old;
+                            assert.ok(error < Math.abs(x - other[j + 2]), name + " wrong damping residual");
+                        }
+                        assert.ok(error < tolerance, `${name} step ${step} field ${j}: ${x} vs ${y}`);
+                        peak = Math.max(peak, error);
+                    });
+                }
+                if ((test >= 1 && test <= 8) || bushing || block.includes("type: DISTANCE") || block.includes("type: RSDA")) {
+                    system.reset();
+                    assert.deepEqual(system.step(0.002), first);
+                }
             }
-            if (bushing || block.includes("type: DISTANCE") || block.includes("type: RSDA")) {
-                system.reset();
-                assert.deepEqual(system.step(0.002), first);
-            }
+            console.log(integrator, "720 SEA-Stack records, peak error", peak);
         }
-        console.log("720 SEA-Stack records, peak error", peak);
+    }
+
+    // The off-center point has y = sin(angle). Keep the velocity reaction
+    // separate from the one Newton correction in projected Euler.
+    for (const projected of [false, true]) {
+        const parser = await changed("fluid_only.yaml", [
+            ["solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"],
+            ["solver.yaml", "1e-3", "2e-3"],
+            ["solver.yaml", "EULER_IMPLICIT_LINEARIZED", projected ? "EULER_IMPLICIT_PROJECTED" : "EULER_IMPLICIT_LINEARIZED"],
+        ]);
+        const system = parser.createFsiSystem();
+        const start = system.state().bodies[0], [x, y, z] = start.position;
+        const center = { position: start.position, rotation: [1, 0, 0, 0] };
+        const arm = offset => ({ position: [x + 1, y + offset, z], rotation: [Math.SQRT1_2, -Math.SQRT1_2, 0, 0] });
+        system.links([
+            { kind: "revolute", body1: 0, body2: null, frame1: center, frame2: center },
+            { kind: "pointPlane", body1: 0, body2: null, frame1: arm(0), frame2: arm(0.2) },
+        ]);
+        const h = 0.002, end = system.step(h).bodies[0];
+        const spin = projected ? 0.2 / h : 0.6;
+        let angle = h * spin;
+        if (projected) angle += (0.2 - Math.sin(angle)) / Math.cos(angle);
+        const expected = start.rotation[3] * Math.cos(angle / 2) + start.rotation[0] * Math.sin(angle / 2);
+        assert.ok(Math.abs(end.angularVelocity[2] - spin) < 1e-9);
+        assert.ok(Math.abs(end.rotation[3] - expected) < 1e-12);
+        assert.ok(Math.hypot(...end.position.map((v, i) => v - start.position[i])) < 1e-12);
     }
 
     // One hydrodynamic sphere and a dry payload. Multibody declaration

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Usage: bash src/tests/rust/parser-fsi-sea.sh BUILD OUT [--legacy|--anchored|--inertia|--cable|--cable-qr|--cable-legacy]
+# Usage: bash src/tests/rust/parser-fsi-sea.sh BUILD OUT [--projected|--legacy|--anchored|--inertia|--cable|--cable-qr|--cable-legacy]
+# --projected selects projected Euler for the rigid SEA-Stack cases.
 # --anchored and --inertia each run only their respective fixture.
 # Both include fixed wet bodies and require the inactive-body
 # residual fix in #838 and the empty SparseLU solve from #523.
@@ -59,6 +60,8 @@ if sys.argv[3] in ('--cable', '--cable-qr', '--cable-legacy'):
         runs.append(('linked', i, name + '\n' + anchor + block))
 for group, i, entry in runs:
     case, block = entry.split('\n', 1)
+    if group == '' and sys.argv[3] == '--projected':
+        group = 'projected'
     d = Path(group + str(i))
     d.mkdir()
     for name in ['fluid_only.yaml', 'mbs_quiet.yaml', 'mbs_model.yaml', 'tdpf.yaml',
@@ -85,6 +88,8 @@ for group, i, entry in runs:
         if name == 'solver.yaml':
             solver = 'SPARSE_QR' if group in ('cable', 'linked') and sys.argv[3] == '--cable-qr' else 'SPARSE_LU'
             text = text.replace('BARZILAI_BORWEIN', solver).replace('1e-3', '2e-3')
+            if group == 'projected':
+                text = text.replace('EULER_IMPLICIT_LINEARIZED', 'EULER_IMPLICIT_PROJECTED')
         (d / name).write_text(text)
     (d / 'sphere.h5').symlink_to(root / 'data/fsi-tdpf/sphere_0.12/sphere.h5')
 PYTHON
@@ -109,6 +114,9 @@ int main(int argc, char** argv) {
     for (int test = 0; test < std::stoi(argv[1]); ++test) {
         chrono::parsers::ChParserFsiYAML parser(group + std::to_string(test) + "/fluid_only.yaml");
         parser.CreateFsiSystem();
+        if (group == "projected" &&
+            parser.GetMultibodySystem()->GetTimestepperType() != chrono::ChTimestepper::Type::EULER_IMPLICIT_PROJECTED)
+            return 5;
         auto fsi = parser.GetFsiSystem();
         auto bodies = parser.GetMbsParser().FindBodiesByName("ball");
         if (bodies.size() != 1 || fsi->GetBodies().size() != 1)
@@ -192,6 +200,12 @@ CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$build" -I"$root/src" \
     -I"$root/src/chrono_thirdparty/yaml-cpp/include" -isystem "$eigen" reference.cpp \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_parsers -lChrono_fsitdpf -lChrono_fsi -lChrono_core -lyaml-cpp -o reference
+if [[ "${3:-}" == --projected ]]; then
+    OMP_NUM_THREADS=1 ./reference 36 projected.csv projected
+    awk -F, 'NF != 21 || /nan|inf/ { exit 1 } END { if (NR != 720) exit 1 }' projected.csv
+    cp projected.csv "$out/parser-fsi-sea-projected.csv"
+    exit
+fi
 if [[ "${3:-}" == --cable || "${3:-}" == --cable-qr || "${3:-}" == --cable-legacy ]]; then
     table=parser-fsi-dry-cable.csv
     if [[ "$3" == --cable-qr ]]; then table=parser-fsi-dry-cable-qr.csv; fi
@@ -264,5 +278,5 @@ PYTHON
 case "${3:-}" in
     "") cp replay.csv "$out/parser-fsi-sea.csv" ;;
     --legacy) tail -n 160 replay.csv > "$out/parser-fsi-sea-legacy.csv" ;;
-    *) echo "Expected --legacy, --anchored, --inertia, --cable, --cable-qr, --cable-legacy or no third argument" >&2; exit 1 ;;
+    *) echo "Expected --projected, --legacy, --anchored, --inertia, --cable, --cable-qr, --cable-legacy or no third argument" >&2; exit 1 ;;
 esac

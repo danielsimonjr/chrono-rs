@@ -355,13 +355,38 @@ impl FloatingAssembly {
                 *dst += x;
             }
         }
+        self.append_rows(applied.len(), Some((h, recovery)), cq, qc)
+    }
+
+    // At the tentative pose the position projection uses only C, with
+    // motor targets sampled at the end of the step. The velocity solve
+    // also uses the prescribed rate and scales the gap by 1/h.
+    pub(crate) fn projection_rows(
+        &mut self,
+        width: usize,
+        cq: &mut Vec<Vec<f64>>,
+        qc: &mut Vec<f64>,
+    ) -> Option<()> {
+        for motor in &self.motors {
+            motor.drive(&mut self.system, self.compiled_quirks)?;
+        }
+        self.append_rows(width, None, cq, qc)
+    }
+
+    fn append_rows(
+        &self,
+        width: usize,
+        velocity: Option<(f64, f64)>,
+        cq: &mut Vec<Vec<f64>>,
+        qc: &mut Vec<f64>,
+    ) -> Option<()> {
         // Ordinary joint rows already precede these in the floating solve.
         // Append the rod rows, then the motor rows, in System order.
         for row in self.system.load_constraint_jacobians().ok()? {
             if row.distance.is_none() && !self.motors.iter().any(|m| m.joint == Some(row.joint)) {
                 continue;
             }
-            let mut packed = vec![0.; applied.len()];
+            let mut packed = vec![0.; width];
             for (column, value) in row.jacobian {
                 let i = self.order.get(column / 6)?;
                 packed[6 * i + column % 6] += value;
@@ -379,7 +404,10 @@ impl FloatingAssembly {
                 }
             }
             cq.push(packed);
-            qc.push(-(row.gap / h).clamp(-recovery, recovery) - row.rate);
+            qc.push(match velocity {
+                Some((h, recovery)) => -(row.gap / h).clamp(-recovery, recovery) - row.rate,
+                None => -row.gap,
+            });
         }
         Some(())
     }
@@ -745,7 +773,8 @@ impl FsiParser {
     /// Refused for a potential-flow fluid: FSI meshes, frame acceleration,
     /// and any part but the eight rigid joint types, lock, spherical, revolute or universal bushings, distance constraints, validated TSDA and RSDA
     /// laws, body loads and linear or rotary motors. Loads and motors can be prescribed or controlled.
-    /// The floating step uses linearized implicit Euler and a direct solve. A model with bushings must
+    /// The floating step uses a direct solve. Rigid models requesting projected Euler also
+    /// apply a position correction. Other models use linearized Euler. A model with bushings must
     /// specify a multibody solver that accepts stiffness and damping matrices.
     pub fn create_fsi_system(&mut self, files: &Files) -> Result<CoupledSystem, BuildError> {
         let mut d = self.description.mbs.clone();
@@ -963,6 +992,7 @@ impl FsiParser {
         system
             .set_links_with_springs(&links, 0.6, Some(&springs))
             .or_else(|e| fluid_refusal(f, e))?;
+        system.projected = m.sim.integrator.kind == IntegratorType::EulerImplicitProjected;
         system.yaml_loads = FloatingLoads::new(model, place);
         if cables
             || !model.constraints.is_empty()
