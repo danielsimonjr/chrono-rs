@@ -26,26 +26,18 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <stdexcept>
 
 #include "chrono/assets/ChVisualShapeBox.h"
 #include "chrono/assets/ChVisualShapeCylinder.h"
 
 #include "chrono_vehicle/ChSubsysDefs.h"
-#include "chrono_vehicle/ChVehicleDataPath.h"
 #include "chrono_vehicle/chassis/ChRigidChassis.h"
 #include "chrono_vehicle/utils/ChVehicleUtilsJSON.h"
-
-#include "chrono_vehicle/tracked_vehicle/track_assembly/TrackAssemblyDoublePin.h"
-#include "chrono_vehicle/tracked_vehicle/track_assembly/TrackAssemblySinglePin.h"
-
-#include "chrono_thirdparty/rapidjson/prettywriter.h"
-#include "chrono_thirdparty/rapidjson/stringbuffer.h"
 
 #ifdef CHRONO_POSTPROCESS
     #include "chrono_postprocess/ChGnuPlot.h"
 #endif
-
-using namespace rapidjson;
 
 namespace chrono {
 namespace vehicle {
@@ -64,49 +56,11 @@ class ChTrackTestRigChassis : public ChRigidChassis {
 
 // -----------------------------------------------------------------------------
 
-ChTrackTestRig::ChTrackTestRig(const std::string& filename, bool create_track, ChContactMethod contact_method, bool detracking_control)
-    : ChVehicle("TrackTestRig", contact_method),
-      m_ride_height(-1),
-      m_max_torque(0),
-      m_displ_limit(0),
-      m_displ_delay(0),
-      m_driver_logfile(""),
-      m_collide_flags(0xFFFF),
-      m_vis_sprocket(VisualizationType::NONE),
-      m_vis_idler(VisualizationType::NONE),
-      m_vis_suspension(VisualizationType::NONE),
-      m_vis_idlerwheel(VisualizationType::NONE),
-      m_vis_roadwheel(VisualizationType::NONE),
-      m_vis_shoe(VisualizationType::NONE),
-      m_plot_output(false),
-      m_plot_output_step(0),
-      m_next_plot_output_time(0),
-      m_csv(nullptr) {
-    // Open and parse the input file (track assembly JSON specification file)
-    Document d;
-    ReadFileJSON(filename, d);
-    if (d.IsNull())
-        return;
-
-    // Read top-level data
-    assert(d.HasMember("Type"));
-    std::string type = d["Type"].GetString();
-    assert(type.compare("TrackAssembly") == 0);
-    assert(d.HasMember("Template"));
-    std::string subtype = d["Template"].GetString();
-    assert(d.HasMember("Name"));
-
-    // Create the track assembly from the specified JSON file.
-    if (subtype.compare("TrackAssemblySinglePin") == 0) {
-        m_track = chrono_types::make_shared<TrackAssemblySinglePin>(d);
-    } else if (subtype.compare("TrackAssemblyDoublePin") == 0) {
-        m_track = chrono_types::make_shared<TrackAssemblyDoublePin>(d);
-    }
-    std::cout << "Loaded JSON " << filename << std::endl;
-
-    Create(create_track, detracking_control);
-    m_contact_manager = chrono_types::make_shared<ChTrackContactManager>();
-}
+ChTrackTestRig::ChTrackTestRig(const std::string& filename,
+                               bool create_track,
+                               ChContactMethod contact_method,
+                               bool detracking_control)
+    : ChTrackTestRig(ReadTrackAssemblyJSON(filename), create_track, contact_method, detracking_control) {}
 
 ChTrackTestRig::ChTrackTestRig(std::shared_ptr<ChTrackAssembly> assembly, bool create_track, ChContactMethod contact_method, bool detracking_control)
     : ChVehicle("TrackTestRig", contact_method),
@@ -127,6 +81,9 @@ ChTrackTestRig::ChTrackTestRig(std::shared_ptr<ChTrackAssembly> assembly, bool c
       m_plot_output_step(0),
       m_next_plot_output_time(0),
       m_csv(nullptr) {
+    if (!m_track)
+        throw std::invalid_argument("ChTrackTestRig requires a valid track assembly.");
+
     Create(create_track, detracking_control);
     m_contact_manager = chrono_types::make_shared<ChTrackContactManager>();
 }
