@@ -20,11 +20,13 @@ eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/parser-fsi-motors.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cat > "$tmp/main.cpp" <<'CPP'
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include "chrono_fsi/ChFsiInterface.h"
 #include "chrono/fea/ChNodeFEAxyz.h"
+#include "chrono/utils/ChConstants.h"
 #include "chrono_parsers/yaml/ChParserFsiYAML.h"
 #include "chrono_fsi/sph/ChFsiFluidSystemSPH.h"
 
@@ -63,6 +65,25 @@ int main(int argc, char** argv) {
     chrono::parsers::ChParserFsiYAML parser("./motor.yaml");
     parser.CreateFsiSystem();
     auto fsi = parser.GetFsiSystem();
+    if (std::string(argv[1]) == "gravity") {
+        auto sph = std::dynamic_pointer_cast<chrono::fsi::sph::ChFsiFluidSystemSPH>(parser.GetFluidSystem());
+        const double base = std::atof(argv[2]);
+        const double amplitude = std::atof(argv[3]);
+        for (int i = 0; i <= 2; ++i) {
+            const double t = i ? (i - 1) * parser.GetTimestep() : 0;
+            if (i)
+                fsi->DoStepDynamics(parser.GetTimestep());
+            chrono::ChVector3d expected(i ? -amplitude * std::cos(chrono::CH_PI * t) : 0, 0, base);
+            for (auto g : {parser.GetMultibodySystem()->GetGravitationalAcceleration(),
+                           sph->GetGravitationalAcceleration()}) {
+                if (!((g - expected).Length() < 1e-13)) {
+                    std::cerr << "Step " << i << " gravity " << g << " expected " << expected << std::endl;
+                    return 1;
+                }
+            }
+        }
+        return 0;
+    }
     auto ball = parser.GetMbsParser().FindBodiesByName("ball").at(0);
     const int kind = std::atoi(argv[1]);
     const bool controlled = argc > 2;
@@ -106,6 +127,31 @@ done
 "$compiler" ./*.cpp.o "$tmp/sph/libsphhost.a" -L"$build/lib" -Wl,-rpath,"$build/lib" \
     -lyaml-cpp -lChrono_vehicle -lChrono_core -lpthread -o actual
 awk '/^=== /{file=$2;next} {print >file}' "$root/rust/tests/parser-fsi-scenes.txt"
+# A frame update must use the wrapper gravity, even if the SPH file has a different value.
+cp motor.yaml motor.saved
+cp sph_quiet.yaml sph.saved
+for pair in "-9.81 -5" "-3 -7" "-3 -3"; do
+    read -r wrapper nested <<< "$pair"
+    sed "s/0, 0, -5/0, 0, $nested/" sph.saved >sph_quiet.yaml
+    for amplitude in "" 0 2; do
+        cp neither.yaml motor.yaml
+        echo "  gravity: [0, 0, $wrapper]" >>motor.yaml
+        if [[ -n $amplitude ]]; then
+            cat >>motor.yaml <<FRAME
+  frame_acceleration:
+    direction: [1, 0, 0]
+    function:
+      type: SINE
+      amplitude: $amplitude
+      frequency: 0.5
+      phase: 90
+FRAME
+        fi
+        OMP_NUM_THREADS=1 ./actual gravity "$wrapper" "${amplitude:-0}"
+    done
+done
+mv motor.saved motor.yaml
+mv sph.saved sph_quiet.yaml
 cp motor_model.yaml base.yaml
 types=(LINEAR ROTATION)
 modes=(POSITION SPEED FORCE)

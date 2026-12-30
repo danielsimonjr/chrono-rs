@@ -432,7 +432,7 @@ impl FsiDescription {
     /// model of [`super::build::Model`] under the gravity of the wrapper, the problem of
     /// [`crate::sph::problem::Problem::from_description`] with the configuration of
     /// [`crate::sph::run::Config::from_description`] (fluid gravity from the wrapper, as
-    /// `m_sysCFD->SetGravitationalAcceleration`), each body of the multibody model whose name
+    /// `problemSPH->SetGravitationalAcceleration`), each body of the multibody model whose name
     /// is an FSI body (`FindBodiesByName`) with its spheres, boxes, cylinders, closed OBJ meshes and
     /// the embedded check, and the coupling of [`crate::sph::problem::Problem::build_fsi`] with
     /// the fluid step of the SPH file. A single ANCF cable supports STAR with its center,

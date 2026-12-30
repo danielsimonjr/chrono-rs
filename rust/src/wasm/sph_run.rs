@@ -208,7 +208,7 @@ fn create(input: &[f64]) -> Option<(System, Option<CrmTerrain>)> {
         }
         _ => return None,
     }
-    let terrain = match index(h[15])? {
+    let mut terrain = match index(h[15])? {
         0 => {
             p.construct_box(
                 v3(&h[6..9]),
@@ -260,7 +260,17 @@ fn create(input: &[f64]) -> Option<(System, Option<CrmTerrain>)> {
     let mut bodies = Vec::with_capacity(n_bodies);
     for b in body_rows.as_chunks::<BODY_WIDTH>().0 {
         // Position (3), quaternion (4), velocity (3), acceleration (3), angular velocity (3) and
-        // acceleration (3) in body axes, embedded check, shape count.
+        // acceleration (3) in body axes, flags, shape count.
+        let flags = index(b[19])?;
+        if flags > 3 {
+            return None;
+        }
+        if flags & 2 != 0 {
+            match &mut terrain {
+                Some(t) => t.set_body_grid_bce(bodies.len(), true),
+                None => p.set_body_grid_bce(bodies.len(), true),
+            }
+        }
         let count = index(b[20])?;
         let list = shapes.by_ref().take(count).collect::<Option<Vec<_>>>()?;
         if list.len() != count {
@@ -276,7 +286,7 @@ fn create(input: &[f64]) -> Option<(System, Option<CrmTerrain>)> {
                 angular_velocity: v3(&b[13..16]),
                 angular_acceleration: v3(&b[16..19]),
             },
-            check_embedded: b[19] != 0.,
+            check_embedded: flags & 1 != 0,
         });
     }
     if shapes.next().is_some() {
@@ -302,7 +312,7 @@ fn create(input: &[f64]) -> Option<(System, Option<CrmTerrain>)> {
 /// `SetComputationalDomain` (flag 0: the box of all markers grown by the boundary layers), the number
 /// of FEA surfaces, one row per body
 /// (position, quaternion, velocity, acceleration, angular velocity and acceleration in body axes,
-/// embedded check, shape count) and one row per shape (kind 0 sphere,
+/// flags (1 for embedded check, 2 for Cartesian BCE), shape count) and one row per shape (kind 0 sphere,
 /// 1 box, 2 cylinder, center, quaternion, dimensions), and per FEA surface its embedded check and the
 /// values of [super::sph_problem::Data::surface]. Replaces the SPH system of the instance
 /// (a coupled system of [sph_run_create_yaml] too) and returns its marker count, or -1 (previous

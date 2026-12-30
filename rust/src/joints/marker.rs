@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     line_spline::Line,
-    math::{Frame, Quat, Vec3},
+    math::{Frame, Quat, Vec3, Wrench},
     physics::Body,
     shaft::MotorFunction,
     solver::Constraint,
@@ -117,13 +117,75 @@ pub enum MarkerRule {
 pub struct MarkerLink {
     pub(super) a: usize,
     pub(super) b: usize,
+    // Body-local rotation of the first output marker. The actuator and
+    // spline constructors start it in world axes, independently of body A.
+    pub(super) output_a: Quat,
     pub(super) p1: Vec3,
     pub(super) p2: Vec3,
     pub(super) mask: [bool; 3],
     pub(super) rule: MarkerRule,
 }
 
+// Express the closest point and the frame used by both the solver rows
+// and ChSystem::WriteOutput in body B's coordinates.
+fn spline_frame(line: LineSegment, tolerance: f64, p: Vec3) -> Option<(Vec3, [Vec3; 3])> {
+    let u = line.nearest(p, tolerance)?.parameter;
+    let point = line.evaluate(u);
+    let direction = line.finite_tangent(u)?.normalized();
+    let ahead = (u + 1e-4).min(1.);
+    let direction2 = line.finite_tangent(ahead)?.normalized();
+    let normal = direction2.cross(direction);
+    let local = if normal.norm() < 1e-7 {
+        direction.direction_axes_as_x(Some(-Vec3::Z))?
+    } else {
+        let normal = normal.normalized();
+        [direction, normal, direction.cross(normal).normalized()]
+    };
+    Some((point, local))
+}
+
 impl MarkerLink {
+    /// Translation multipliers act in marker 2's axes. Marker 1 carries
+    /// the force at its origin. Marker 2 also carries the moment about its
+    /// own origin, including any separation transverse to the line.
+    pub(crate) fn output_reactions(
+        &self,
+        bodies: &[Body],
+        multipliers: &[f64],
+    ) -> Option<[Wrench; 2]> {
+        let (a, b) = pair(self.a, self.b, bodies)?;
+        let p = a.point_to_world(self.p1);
+        let (world, f, arm) = match (self.rule, multipliers) {
+            (MarkerRule::Trajectory { .. }, &[x, y, z]) => {
+                let f = Vec3::new(x, y, z);
+                (b.orientation.rotate(f), f, b.point_to_local(p))
+            }
+            (MarkerRule::Actuator { .. }, &[x]) => {
+                let axis = (p - b.point_to_world(self.p2)).normalized();
+                (axis * x, Vec3::X * x, Vec3::ZERO)
+            }
+            (MarkerRule::PointSpline { line, tolerance }, &[y, z]) => {
+                let local = b.point_to_local(p);
+                let (point, axes) = spline_frame(line, tolerance, local)?;
+                let d = local - point;
+                let arm = Vec3::new(d.dot(axes[0]), d.dot(axes[1]), d.dot(axes[2]));
+                let world = b.orientation.rotate(axes[1] * y + axes[2] * z);
+                (world, Vec3::new(0., y, z), arm)
+            }
+            _ => return None,
+        };
+        Some([
+            Wrench {
+                force: (a.orientation * self.output_a).conjugate().rotate(world),
+                torque: Vec3::ZERO,
+            },
+            Wrench {
+                force: -f,
+                torque: arm.cross(-f),
+            },
+        ])
+    }
+
     pub(super) fn valid(&self) -> bool {
         let rule_ok = match self.rule {
             MarkerRule::Actuator { law, offset } => {
@@ -177,7 +239,10 @@ impl MarkerLink {
                     && clearance > 0.
             }
         };
-        rule_ok && self.p1.is_finite() && self.p2.is_finite()
+        rule_ok
+            && (self.output_a.norm() - 1.).abs() <= 1e-10
+            && self.p1.is_finite()
+            && self.p2.is_finite()
     }
 }
 
@@ -199,6 +264,7 @@ impl Joint {
     ) -> Option<Self> {
         let (first, second) = pair(a, b, bodies)?;
         let link = MarkerLink {
+            output_a: first.frame().rotation.conjugate(),
             a,
             b,
             p1: first.point_to_local(point_a),
@@ -232,6 +298,7 @@ impl Joint {
         }
         let local = |body: &Body, q: Quat| body.frame().rotation.conjugate() * q.normalized();
         let link = MarkerLink {
+            output_a: Quat::IDENTITY,
             a,
             b,
             p1: first.point_to_local(frame_a.position),
@@ -262,6 +329,7 @@ impl Joint {
     ) -> Option<Self> {
         pair(a, b, bodies)?;
         let link = MarkerLink {
+            output_a: Quat::IDENTITY,
             a,
             b,
             p1: local_a,
@@ -295,6 +363,7 @@ impl Joint {
             return None;
         }
         let link = MarkerLink {
+            output_a: Quat::IDENTITY,
             a,
             b,
             p1: first.point_to_local(shaft_a),
@@ -325,6 +394,7 @@ impl Joint {
     ) -> Option<Self> {
         let (first, _) = pair(a, b, bodies)?;
         let link = MarkerLink {
+            output_a: first.frame().rotation.conjugate(),
             a,
             b,
             p1: first.point_to_local(point_a),
@@ -469,21 +539,8 @@ pub(super) fn append(
             [0.; 3],
         ),
         MarkerRule::PointSpline { line, tolerance } => {
-            let u = line
-                .nearest(second.point_to_local(p), tolerance)
-                .ok_or(())?
-                .parameter;
-            let point = line.evaluate(u);
-            let direction = line.finite_tangent(u).ok_or(())?.normalized();
-            let ahead = (u + 1e-4).min(1.);
-            let direction2 = line.finite_tangent(ahead).ok_or(())?.normalized();
-            let normal = direction2.cross(direction);
-            let local = if normal.norm() < 1e-7 {
-                direction.direction_axes_as_x(Some(-Vec3::Z)).ok_or(())?
-            } else {
-                let normal = normal.normalized();
-                [direction, normal, direction.cross(normal).normalized()]
-            };
+            let (point, local) =
+                spline_frame(line, tolerance, second.point_to_local(p)).ok_or(())?;
             (
                 qb.rotate(point),
                 local.map(|v| qb.rotate(v)),

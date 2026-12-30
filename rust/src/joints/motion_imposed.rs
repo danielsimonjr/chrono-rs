@@ -37,6 +37,14 @@ pub struct MotionImposedLink {
 }
 
 impl MotionImposedLink {
+    /// The fixed marker axes of a YAML mate at the projected pose.
+    pub(crate) fn marker_axes(&self, bodies: &[crate::physics::Body]) -> Option<[Quat; 2]> {
+        Some([
+            bodies.get(self.a)?.orientation * self.q1,
+            bodies.get(self.b)?.orientation * self.q2,
+        ])
+    }
+
     /// Recreate the marker reactions at the accepted pose, as ChSystem scatters
     /// the row multipliers after updating the moving frame, not at the solve pose.
     pub(crate) fn output_reactions(
