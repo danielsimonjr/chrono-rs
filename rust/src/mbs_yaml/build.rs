@@ -632,27 +632,6 @@ impl Builder<'_> {
             );
         }
         for (_, motor) in &self.d.motors {
-            // #582: the adaptive, modified Newton trajectory can amplify
-            // roundoff in a controller's angular reversal beyond the C++
-            // velocity and multiplier limits. Refuse this combination at
-            // construction, before attaching or advancing a controller.
-            if !motor.linear
-                && motor.actuation == MotorActuation::Position
-                && motor.function == FunctionSpec::Controller
-                && kind == Type::Hht
-                && self.d.sim.integrator.use_modified_newton
-                && self.d.sim.integrator.use_stepsize_control
-                && matches!(
-                    self.d.sim.solver.kind,
-                    SolverType::SparseLu | SolverType::SparseQr
-                )
-            {
-                return refuse(
-                    Part::Integrator,
-                    kind.name(),
-                    format!("{} with modified Newton and step control does not support an angular position controller", self.d.sim.solver.kind.name()),
-                );
-            }
             if motor.actuation == MotorActuation::None {
                 return refuse(
                     Part::Integrator,

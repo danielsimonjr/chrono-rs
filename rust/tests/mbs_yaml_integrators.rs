@@ -261,42 +261,15 @@ fn replay(reference: &str, legacy: bool) {
                 .enumerate()
             {
                 for r in 0..2 {
-                    // #582. Retain the complete C++ history for this
-                    // unsupported drive, including the adaptive solve counts.
                     if matches!(s, 0 | 4) && m == 4 && *case == "motor_rotation_position_controller"
                     {
                         let solver = settings(s, m, r);
-                        for compiled in [false, true] {
-                            let err = build(&solver, case, compiled).unwrap_err();
-                            assert_eq!(err.part, Part::Integrator);
-                            assert_eq!(err.name, "HHT");
-                            assert!(err.reason.contains(if s == 4 {
-                                "SPARSE_QR"
-                            } else {
-                                "SPARSE_LU"
-                            }));
-                            assert!(err.reason.contains("angular position controller"));
-                        }
+                        build(&solver, case, false).unwrap();
                         for setting in ["use_stepsize_control", "use_modified_newton"] {
                             let supported = solver
                                 .replace(&format!("{setting}: true"), &format!("{setting}: false"));
                             build(&supported, case, true).unwrap();
                         }
-                        for step in 1..=(4 << r) {
-                            let row = &rows[index];
-                            index += 1;
-                            assert_eq!(row.len(), 48);
-                            assert!(row.iter().all(|x| x.is_finite()));
-                            assert_eq!(
-                                &row[..5],
-                                [s as f64, m as f64, c as f64, r as f64, step as f64]
-                            );
-                            assert_eq!(row[5], step as f64 * [1e-3, 5e-4][r]);
-                            assert!(row[6] >= row[7] && row[7] > 0.);
-                            assert_eq!(row[6], row[8]);
-                            assert_eq!(row[35], 6.);
-                        }
-                        continue;
                     }
                     let mut model = build(&settings(s, m, r), case, true).unwrap();
                     if legacy {

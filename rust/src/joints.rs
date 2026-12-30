@@ -1102,6 +1102,7 @@ pub(crate) async fn project_phases(
                     settings.time,
                     dt,
                     link_speed,
+                    settings.rows_only.is_some(),
                     &mut constraints,
                 )
                 .map_err(|()| fail)?;
@@ -1853,15 +1854,30 @@ pub(crate) fn rows(
         )
         .map(|p| p.rows)
     };
-    let split = |(row, rate): (Constraint, Constraint)| {
+    let split = |motor, (mut row, rate): (Constraint, Constraint)| {
         // A one-sided row keeps its distance to the limit in the second set too, and its `Ct` is zero.
         let ct = if row.is_unilateral() { 0. } else { rate.bias };
-        let c = row.bias - ct;
+        // Preserve the motor's angular gap even for rates much larger
+        // than C. Recovering it as (C + Ct) - Ct loses precision in HHT,
+        // where the position residual is scaled by 1 / (beta * h²).
+        let c = if motor {
+            let gap = row.bias;
+            row.bias += ct;
+            gap
+        } else {
+            row.bias - ct
+        };
         (row, [c, ct])
     };
     let (full, rates) = (build(f64::MAX)?, build(0.)?);
-    let joint = |(rows, rates): (Vec<_>, Vec<_>)| rows.into_iter().zip(rates).map(split).collect();
-    Ok(full.into_iter().zip(rates).map(joint).collect())
+    let joint = |((rows, rates), link): ((Vec<_>, Vec<_>), &Joint)| {
+        let motor = matches!(link, Joint::RotationSpeed(_));
+        rows.into_iter()
+            .zip(rates)
+            .map(|pair| split(motor, pair))
+            .collect()
+    };
+    Ok(full.into_iter().zip(rates).zip(joints).map(joint).collect())
 }
 
 /// The loads of the [LinkReaction] of a joint at the pose of `bodies` for given multipliers of its [rows]. None for a joint that reports
