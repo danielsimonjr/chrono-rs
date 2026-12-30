@@ -280,7 +280,19 @@ awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 96) exit 1 }' "$out/mb
 awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 2355) exit 1 }' "$out/mbs-yaml-implicit-bb.csv"
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 96) exit 1 }' "$out/mbs-yaml-implicit-bb-wrenches.csv"
 ./reference "$out/mbs-yaml-hht-bb.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-hht-bb-wrenches.csv" --hht-bb
-awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 4648) exit 1 }' "$out/mbs-yaml-hht-bb.csv"
+awk -F, '
+    NF != 48 || /nan|inf/ {
+        print FILENAME ": malformed HHT BB row " NR > "/dev/stderr"
+        exit 1
+    }
+    $5 < 0 { stops = stops sprintf(" solver=%d method=%d case=%d refinement=%d status=%d\n", $1, $2, $3, $4, $5) }
+    END {
+        if (NR != 4648) {
+            printf "%s: expected 4648 rows, got %d\n%s", FILENAME, NR, stops > "/dev/stderr"
+            exit 1
+        }
+    }
+' "$out/mbs-yaml-hht-bb.csv"
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 192) exit 1 }' "$out/mbs-yaml-hht-bb-wrenches.csv"
 ./reference "$out/mbs-yaml-projected-minres.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-projected-minres-wrenches.csv" --projected-minres
 awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 2448) exit 1 }' "$out/mbs-yaml-projected-minres.csv"
