@@ -237,23 +237,71 @@ fn nonfinite_trial_motor_sample_leaves_state_unchanged() {
 
 #[test]
 fn constrained_integrators_match_cpp() {
-    replay(REFERENCE, false);
-    replay(ARCHIVE, true);
+    replay(REFERENCE, History::Current);
+    replay(ARCHIVE, History::Archived);
 }
 
-fn replay(reference: &str, legacy: bool) {
+#[test]
+fn warm_hht_matches_cpp() {
+    replay(include_str!("mbs-yaml-hht-warm.csv"), History::WarmHht);
+    // A cold solve with the same five sweeps produces a different
+    // number of Newton iterations on the lock at 1 ms.
+    for (warm, iterations) in [(false, 9), (true, 13)] {
+        let solver = settings(3, 3, 0).replace("warm_start: true", &format!("warm_start: {warm}"));
+        // Compiled mode preloads the accepted lock Jacobian before
+        // scattering the trial state. The default refreshes at the trial.
+        let mut ordinary = build(&solver, CASES[0], false).unwrap();
+        check_integrator(&ordinary, 3);
+        ordinary.try_step().unwrap();
+        let mut model = build(&solver, CASES[0], true).unwrap();
+        model.try_step().unwrap();
+        assert_eq!(
+            model.system().implicit_stepper().unwrap().step_counts(),
+            [iterations; 3]
+        );
+    }
+}
+
+#[derive(PartialEq)]
+enum History {
+    Current,
+    Archived,
+    WarmHht,
+}
+
+fn replay(reference: &str, history: History) {
+    let legacy = history == History::Archived;
+    let (solvers, records, stops, output) = match history {
+        History::Current => (
+            0..5,
+            10544,
+            465,
+            include_str!("mbs-yaml-joint-wrenches.csv"),
+        ),
+        History::Archived => (0..2, 208, 16, ""),
+        History::WarmHht => (
+            2..4,
+            2286,
+            33,
+            include_str!("mbs-yaml-hht-warm-wrenches.csv"),
+        ),
+    };
     let rows: Vec<Vec<f64>> = reference
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), if legacy { 208 } else { 10544 });
-    let mut wrenches = include_str!("mbs-yaml-joint-wrenches.csv").lines();
+    assert_eq!(rows.len(), records);
+    let mut wrenches = output.lines();
     let mut worst = [0f64; 4];
     let mut failures = 0;
     let mut index = 0;
-    for s in 0..if legacy { 2 } else { 5 } {
+    for s in solvers {
         for (m, method) in METHODS.iter().enumerate() {
-            if (s == 2 && !matches!(m, 1 | 2)) || (s == 3 && m != 1) {
+            if history == History::WarmHht {
+                if !matches!(m, 3 | 4) {
+                    continue;
+                }
+            } else if (s == 2 && !matches!(m, 1 | 2)) || (s == 3 && m != 1) {
                 continue;
             }
             for (c, case) in CASES[..if legacy { 2 } else { CASES.len() }]
@@ -432,13 +480,8 @@ fn replay(reference: &str, legacy: bool) {
             }
         }
     }
-    assert_eq!(
-        (index, failures),
-        (rows.len(), if legacy { 16 } else { 465 })
-    );
-    if !legacy {
-        assert!(wrenches.next().is_none());
-    }
+    assert_eq!((index, failures), (rows.len(), stops));
+    assert!(wrenches.next().is_none());
     println!("pose, velocity, gap, multiplier errors {worst:?}");
 }
 
@@ -539,10 +582,6 @@ fn reject_invalid_settings_and_unsupported_models_by_method() {
             assert_eq!(err.name, METHODS[m]);
         }
     }
-    assert_eq!(
-        build(&settings(2, 3, 0), CASES[0], false).unwrap_err().part,
-        Part::Integrator
-    );
     let err = build(&settings(0, 3, 0), "bushing_lock", false).unwrap_err();
     assert_eq!(err.part, Part::Integrator);
     assert_eq!(err.name, "HHT");

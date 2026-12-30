@@ -168,3 +168,46 @@ fn implicit_euler_seeds_only_the_next_newton_solve_with_the_force_correction() {
         [0., 2., 0., 4.]
     );
 }
+
+#[test]
+fn hht_seeds_substeps_but_resets_the_next_outer_step() {
+    let mut probe = system();
+    probe.multiplier_guesses = Some(Vec::new());
+    let mut stepper = Timestepper::new(TimestepperKind::Hht { alpha: -0.2 }, probe).unwrap();
+    // The mass and force balance at a = 1.5. Each substep accepts one
+    // correction. The probe alternates nonzero and zero multipliers.
+    stepper.set_internal_state(0.0625, 0).unwrap();
+    stepper.advance(0.125).unwrap();
+    stepper.advance(0.0625).unwrap();
+    stepper.advance(0.0625).unwrap();
+    assert_eq!(
+        stepper.integrable().multiplier_guesses.as_deref().unwrap(),
+        [0., 0.25, 0., 0.]
+    );
+}
+
+#[test]
+fn hht_retries_keep_the_correction_only_within_one_advance() {
+    let mut probe = system();
+    probe.a = 0.;
+    probe.multiplier_guesses = Some(Vec::new());
+    let mut stepper = Timestepper::new(TimestepperKind::Hht { alpha: -0.2 }, probe).unwrap();
+    let mut controls = *stepper.controls();
+    controls.max_iterations = 1;
+    controls.max_trials = 2;
+    stepper.set_controls(controls).unwrap();
+    // The first residual does not balance. A single correction is
+    // insufficient, so HHT retries at half the step before rolling back.
+    for _ in 0..2 {
+        assert!(matches!(
+            stepper.advance(0.125),
+            Err(chrono_rs::timestepper::StepError::MinimumStep(_))
+        ));
+        let state = stepper.integrable();
+        assert_eq!((state.x, state.v, state.a, state.t), (0.3, 0.7, 0., 0.));
+    }
+    assert_eq!(
+        stepper.integrable().multiplier_guesses.as_deref().unwrap(),
+        [0., 0.25, 0., 0.25]
+    );
+}

@@ -1096,6 +1096,10 @@ impl<S: Integrable> Timestepper<S> {
         } else {
             self.h = self.h.min(dt);
         }
+        // ChTimestepperHHT::InitializeStep clears the correction vectors once
+        // per advance. Both ResetStep and AcceptStep leave them available to
+        // warm-start the next solve, including after a change in h.
+        let (mut ds, mut dl) = (vec![0.; nv], vec![0.; m]);
         let mut trials = 0;
         loop {
             if trials == c.max_trials {
@@ -1118,7 +1122,6 @@ impl<S: Integrable> Timestepper<S> {
             self.integrable
                 .load_residual_cql(&mut old, &self.l, -alpha / (1. + alpha));
             let mut lnew = self.l.clone();
-            let (mut ds, mut dl) = (vec![0.; nv], vec![0.; m]);
             let mut history = [0.; 3];
             let mut converged = None;
             let mut current = false;

@@ -604,12 +604,12 @@ impl Builder<'_> {
         if !matches!(
             solver.kind,
             SolverType::SparseLu | SolverType::SparseQr | SolverType::Psor
-        ) || (solver.warm_start && (solver.kind != SolverType::Psor || kind == Type::Hht))
+        ) || (solver.warm_start && solver.kind != SolverType::Psor)
         {
             return refuse(
                 Part::Integrator,
                 kind.name(),
-                "implicit corrections require SPARSE_LU, SPARSE_QR or PSOR (warm starts only for Euler)",
+                "implicit corrections require SPARSE_LU, SPARSE_QR or PSOR (warm starts only for PSOR)",
             );
         }
         Ok(())

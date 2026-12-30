@@ -40,7 +40,8 @@ struct Drive : ChMotorController, ChLoadController {
     }
 };
 
-int main(int, char** argv) {
+int main(int argc, char** argv) {
+    const bool warm_hht = argc == 5 && std::string(argv[4]) == "--warm-hht";
     std::ofstream out(argv[1]);
     out << std::setprecision(17);
     std::ofstream wrenches(argv[3]);
@@ -95,8 +96,13 @@ int main(int, char** argv) {
     for (int r = 0; r < 2; ++r) {
         // #582: 15 warm PSOR sweeps converge for both Euler variants.
         // At five warm sweeps the Newton outcome depends on the joint.
-        if ((s == 2 && m != 1 && m != 2) || (s == 3 && m != 1))
+        if (warm_hht) {
+            // Keep the existing solver IDs for the 15- and 5-sweep runs.
+            if ((s != 2 && s != 3) || (m != 3 && m != 4))
+                continue;
+        } else if ((s == 2 && m != 1 && m != 2) || (s == 3 && m != 1)) {
             continue;
+        }
         ChParserMbsYAML parser;
         parser.LoadSimData(YAML::Load("simulation:\n  end_time: 1\n  gravity: [0.5, -1, -9.81]\n"));
         std::string toggle = m == 4 ? "true" : "false";
@@ -207,3 +213,6 @@ mbs_yaml_build
 ./reference "$out/mbs-yaml-integrators.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-joint-wrenches.csv"
 awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 10544) exit 1 }' "$out/mbs-yaml-integrators.csv"
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 408) exit 1 }' "$out/mbs-yaml-joint-wrenches.csv"
+./reference "$out/mbs-yaml-hht-warm.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-hht-warm-wrenches.csv" --warm-hht
+awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 2286) exit 1 }' "$out/mbs-yaml-hht-warm.csv"
+awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 96) exit 1 }' "$out/mbs-yaml-hht-warm-wrenches.csv"

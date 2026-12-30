@@ -84,17 +84,20 @@ function checkMethod(sim, m) {
     }
 }
 
-const rows = (await read("mbs-yaml-integrators.csv")).trim().split("\n").map(line => line.split(",").map(Number));
-const wrenches = (await read("mbs-yaml-joint-wrenches.csv")).trim().split("\n").map(line => line.split(",").map(Number));
+const table = async path => (await read(path)).trim().split("\n").map(line => line.split(",").map(Number));
+const rows = await table("mbs-yaml-integrators.csv");
 const bounds = [2e-12, 2e-9, 3e-13, 2e-6];
 const worst = [0, 0, 0, 0];
-await replay(rows, false);
-await replay((await read("mbs-yaml-integrators-archive.csv")).trim().split("\n").map(line => line.split(",").map(Number)), true);
-async function replay(rows, legacy) {
+await replay(rows, "current", await table("mbs-yaml-joint-wrenches.csv"));
+await replay(await table("mbs-yaml-integrators-archive.csv"), "archive", []);
+await replay(await table("mbs-yaml-hht-warm.csv"), "warmHht", await table("mbs-yaml-hht-warm-wrenches.csv"));
+async function replay(rows, history, wrenches) {
+    const legacy = history === "archive", warmHht = history === "warmHht";
+    const solvers = legacy ? [0, 1] : warmHht ? [2, 3] : [0, 1, 2, 3, 4];
     let index = 0, failures = 0, output = 0;
-    for (const s of legacy ? [0, 1] : [0, 1, 2, 3, 4]) for (const [m, method] of methods.entries())
+    for (const s of solvers) for (const [m, method] of methods.entries())
         for (const [c, name] of (legacy ? cases.slice(0, 2) : cases).entries()) for (const r of [0, 1]) {
-            if ((s === 2 && m !== 1 && m !== 2) || (s === 3 && m !== 1)) continue;
+            if (warmHht ? m !== 3 && m !== 4 : (s === 2 && m !== 1 && m !== 2) || (s === 3 && m !== 1)) continue;
             if ((s === 0 || s === 4) && m === 4 && name === "motor_rotation_position_controller") {
                 const solver = settings(s, m, r);
                 await load(solver, name, false);
@@ -194,9 +197,9 @@ async function replay(rows, legacy) {
                 }
             }
         }
-    assert.deepEqual([index, failures], legacy ? [208, 16] : [10544, 465]);
+    assert.deepEqual([index, failures], legacy ? [208, 16] : warmHht ? [2286, 33] : [10544, 465]);
     assert.equal(rows.length, index);
-    if (!legacy) assert.equal(output, wrenches.length);
+    assert.equal(output, wrenches.length);
 }
 
 // One faulty rollback cannot strand an earlier controller in a trial step.
@@ -273,7 +276,15 @@ for (const m of [1, 3]) for (const [from, to] of [
     ["rel_tolerance: 1e-6", "rel_tolerance: -1"], ["iterations: 16", "iterations: 0"],
     ["iterations: 16", "iterations: 100001"], ["PSOR", "APGD"], ["PSOR", "APGD\n  warm_start: true"],
 ]) await assert.rejects(load(settings(1, m, 0).replace(from, to), cases[0], false), new RegExp(methods[m]));
-await assert.rejects(load(settings(2, 3, 0), cases[0], false), /HHT/);
+for (const [warm, count] of [[false, 9], [true, 13]]) {
+    const solver = settings(3, 3, 0).replace("warm_start: true", `warm_start: ${warm}`);
+    const ordinary = await load(solver, cases[0], false);
+    checkMethod(ordinary, 3);
+    ordinary.step();
+    const sim = await load(solver, cases[0], true);
+    sim.step();
+    assert.deepEqual(sim.integrator().counts, { iterations: count, setups: count, solves: count });
+}
 await assert.rejects(load(settings(0, 3, 0), "bushing_lock", false), /HHT/);
 {
     await assert.rejects(load(settings(4, 0, 0), "bushing_lock"), /EULER_IMPLICIT_LINEARIZED.*bushings/);
