@@ -14,8 +14,9 @@
 # angular velocity in body axes, absolute fluid force and moment at the COM.
 # Dry-frame and fixed cases with a payload append the 13 pose and velocity fields of the payload COM.
 # --cable appends the position and velocity in world axes for each of the three nodes.
-# The linked table mounts the cable to the sphere in 19 existing rigid scenes.
-# The first eight also report both guide wrenches and up to six constraint violations.
+# The linked table mounts the cable to the sphere in 19 rigid scenes and nine scenes with bushings.
+# The first eight and the last also report guide wrenches and constraint violations.
+# The moving bushing support in case 24 adds a dry body after the three nodes.
 set -euo pipefail
 build=$(realpath "${1:?Provide a shared Chrono build}")
 mkdir -p "${2:?Provide the output directory}"
@@ -49,7 +50,11 @@ runs.extend(('cable', i, entry) for i, entry in enumerate(attachments))
 if sys.argv[3] in ('--cable', '--cable-qr'):
     ball, anchor = attachments[2].split('\n', 1)
     assert ball == 'ball' and cases[19].startswith('rod and torque\n')
-    for i, case in enumerate(cases[1:20]):
+    assert cases[28].startswith('bushing_lock\n') and cases[33].startswith('bushing_dry_first\n')
+    # Keep the bushing first to test the mapping of the following kinematic joint.
+    mount = cases[28].replace('name: guide', 'name: mount')
+    mixed = mount + cases[3].split('  joints:\n', 1)[1]
+    for i, case in enumerate(cases[1:20] + cases[28:36] + [mixed]):
         name, block = case.split('\n', 1)
         runs.append(('linked', i, name + '\n' + anchor + block))
 for group, i, entry in runs:
@@ -67,6 +72,9 @@ for group, i, entry in runs:
             model = bodies + block if case.endswith(' spin') else block + bodies
             text = text[:text.index('  bodies:')] + model + text[text.index('    - name: floor'):]
         elif name == 'mbs_model.yaml' and group in ('cable', 'linked'):
+            if '  bodies:\n' in block:
+                block, support = block.split('  bodies:\n', 1)
+                text = text.replace('  bodies:\n', '  bodies:\n' + support, 1)
             text += rope + block
         elif name == 'mbs_model.yaml' and group == 'wet':
             text = text.replace('      initial_angular_velocity: [0, 0, 1]\n', block, 1)
@@ -137,17 +145,6 @@ int main(int argc, char** argv) {
                 << ',' << w.x() << ',' << w.y() << ',' << w.z()
                 << ',' << f.x() << ',' << f.y() << ',' << f.z()
                 << ',' << t.x() << ',' << t.y() << ',' << t.z();
-            if (dry) {
-                const auto& body = *payload[0];
-                p = body.GetPos();
-                v = body.GetPosDt();
-                q = body.GetRot();
-                w = body.GetAngVelLocal();
-                csv << ',' << p.x() << ',' << p.y() << ',' << p.z()
-                    << ',' << v.x() << ',' << v.y() << ',' << v.z()
-                    << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3()
-                    << ',' << w.x() << ',' << w.y() << ',' << w.z();
-            }
             if (group == "cable" || group == "linked") {
                 for (int i = 0; i < 3; ++i) {
                     auto node = parser.GetMbsParser().FindNodeXYZ("cable", i);
@@ -159,7 +156,20 @@ int main(int argc, char** argv) {
                         << ',' << u.x() << ',' << u.y() << ',' << u.z();
                 }
             }
-            if (group == "linked" && test < 8) {
+            if (dry || (group == "linked" && test == 24)) {
+                if (payload.size() != 1)
+                    return 7;
+                const auto& body = *payload[0];
+                p = body.GetPos();
+                v = body.GetPosDt();
+                q = body.GetRot();
+                w = body.GetAngVelLocal();
+                csv << ',' << p.x() << ',' << p.y() << ',' << p.z()
+                    << ',' << v.x() << ',' << v.y() << ',' << v.z()
+                    << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3()
+                    << ',' << w.x() << ',' << w.y() << ',' << w.z();
+            }
+            if (group == "linked" && (test < 8 || test == 27)) {
                 auto link = std::dynamic_pointer_cast<chrono::ChLink>(parser.GetMultibodySystem()->SearchLink("guide"));
                 if (!link)
                     return 6;
@@ -187,8 +197,8 @@ if [[ "${3:-}" == --cable || "${3:-}" == --cable-qr ]]; then
     if [[ "$3" == --cable-qr ]]; then table=parser-fsi-dry-cable-qr.csv; fi
     OMP_NUM_THREADS=1 ./reference 8 cable.csv cable
     awk -F, 'NF != 39 || /nan|inf/ { exit 1 } END { if (NR != 160) exit 1 }' cable.csv
-    OMP_NUM_THREADS=1 ./reference 19 linked.csv linked
-    awk -F, 'NF != ($1 < 8 ? 57 : 39) || /nan|inf/ { exit 1 } END { if (NR != 380) exit 1 }' linked.csv
+    OMP_NUM_THREADS=1 ./reference 28 linked.csv linked
+    awk -F, 'NF != ($1 < 8 || $1 == 27 ? 57 : $1 == 24 ? 52 : 39) || /nan|inf/ { exit 1 } END { if (NR != 560) exit 1 }' linked.csv
     cp cable.csv "$out/$table"
     cp linked.csv "$out/${table/dry-cable/cable-links}"
     exit

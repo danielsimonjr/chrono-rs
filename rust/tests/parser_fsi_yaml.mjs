@@ -637,24 +637,27 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     assert.equal(attachments.length, 8);
     assert.equal(cableRows.length, 160);
     const linkedRows = (await text("parser-fsi-cable-links.csv")).trim().split("\n").map(line => line.split(",").map(Number));
-    assert.equal(linkedRows.length, 380);
+    assert.equal(linkedRows.length, 560);
     assert.ok(attachments[2].startsWith("ball\n"));
     const anchor = attachments[2].slice("ball\n".length);
     const plain = attachments.map((entry, test) => ({ entry, test, linked: false }));
-    const mounted = seaCases.slice(1, 20).map((entry, test) => ({ entry, test, linked: true }));
+    const mixed = seaCases[28].replace("name: guide", "name: mount") + seaCases[3].split("  joints:\n")[1];
+    const mounted = [...seaCases.slice(1, 20), ...seaCases.slice(28, 36), mixed].map((entry, test) => ({ entry, test, linked: true }));
     const guideOutput = frame => frame.split("\n").slice(0, 3).flatMap(l => l.split(":")[1].trim().split(/\s+/))
         .filter(x => x !== "|").map(Number);
-    const cableBounds = ["FREE", "FLOOR", "BALL", "JOINT", "MOTOR", "ROD"].map(name => list("CABLE_" + name));
+    const cableBounds = ["FREE", "FLOOR", "BALL", "JOINT", "MOTOR", "ROD", "BUSHING"].map(name => list("CABLE_" + name));
     const reactionLimit = constant("CABLE_REACTION");
     let cablePeak = 0;
     for (const compiledQuirks of [false, true]) {
         for (const { test, entry, linked } of [...plain, ...mounted]) {
             const command = !linked && test >= 6;
             if (command && (test === 7) !== compiledQuirks) continue;
-            const guide = linked && test < 8;
-            const category = linked ? (guide ? 3 : test < 14 ? 4 : 5) : Math.min(test, 2);
+            const guide = linked && (test < 8 || test === 27);
+            const category = linked ? (test < 8 ? 3 : test < 14 ? 4 : test < 19 ? 5 : 6) : Math.min(test, 2);
             const limits = cableBounds[category];
-            const extended = modelText + rope + (linked ? anchor : "") + entry.slice(entry.indexOf("\n") + 1);
+            const [block, support] = entry.slice(entry.indexOf("\n") + 1).split("  bodies:\n");
+            const model = support ? modelText.replace("  bodies:\n", "  bodies:\n" + support) : modelText;
+            const extended = model + rope + (linked ? anchor : "") + block;
             const edits = [
                 ["mbs_model.yaml", modelText, extended],
                 ["solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"],
@@ -671,7 +674,7 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
             let first;
             for (let step = 1; step <= 20; ++step) {
                 const row = (linked ? linkedRows : cableRows)[20 * test + step - 1];
-                assert.equal(row.length, guide ? 57 : 39);
+                assert.equal(row.length, guide ? 57 : support ? 52 : 39);
                 assert.deepEqual(row.slice(0, 2), [test, step]);
                 if (command && [1, 4, 9, 14].includes(step)) {
                     const scale = { 1: 0.5, 4: 1, 9: -0.75, 14: 0 }[step];
@@ -687,11 +690,17 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
                     values.push(...node.position, ...node.velocity);
                 }
                 if (step === 1) first = [state, parser.cableNode(0, 0)];
-                assert.equal(values.length, 37);
+                assert.equal(state.bodies.length, support ? 2 : 1);
+                if (support) {
+                    assert.deepEqual(state.loads[1], { force: [0, 0, 0], torque: [0, 0, 0] });
+                    values.push(...comState(state.bodies[1]));
+                }
+                assert.equal(values.length, support ? 50 : 37);
                 values.forEach((x, j) => {
                     const y = row[j + 2], error = Math.abs(x - y);
-                    const field = j < 3 ? 0 : j < 6 ? 1 : j < 10 ? 2 : j < 13 ? 3 : j < 19 ? 4 :
-                        (j - 19) % 6 < 3 ? 5 : 6;
+                    const k = j >= 37 ? j - 37 : j;
+                    const field = k < 3 ? 0 : k < 6 ? 1 : k < 10 ? 2 : k < 13 ? 3 : k < 19 ? 4 :
+                        (k - 19) % 6 < 3 ? 5 : 6;
                     const tol = limits[field];
                     assert.ok(error < tol, "cable " + [test, step, j, x, y]);
                     cablePeak = Math.max(cablePeak, error);
@@ -705,7 +714,7 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
                 assert.equal(frames.length, 22);
                 frames.forEach((frame, step) => {
                     const actual = guideOutput(frame);
-                    assert.equal(actual.length, 12 + [6, 5, 5, 3, 4, 2, 1, 4][test]);
+                    assert.equal(actual.length, 12 + [6, 5, 5, 3, 4, 2, 1, 4][test === 27 ? 2 : test]);
                     if (!step || step === 21) return assert.ok(actual.slice(0, 12).every(x => x === 0));
                     const row = linkedRows[20 * test + step - 1];
                     actual.forEach((x, k) => {
@@ -720,7 +729,7 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
         const bad = await changed("fluid_only.yaml", [["mbs_model.yaml", modelText, modelText + rope]], compiledQuirks);
         assert.throws(() => bad.createFsiSystem());
     }
-    console.log("540 dry cable records across both modes, peak error", cablePeak);
+    console.log("720 dry cable records across both modes, peak error", cablePeak);
 
     const wetFrames = (await text("parser-fsi-wet-frames.yaml")).split(/^# case /m).slice(1);
     const wetRows = (await text("parser-fsi-wet-frames.csv")).trim().split("\n").map(line => line.split(",").map(Number));

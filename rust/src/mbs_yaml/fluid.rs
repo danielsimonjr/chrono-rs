@@ -741,7 +741,7 @@ impl FsiParser {
     /// Fixed wet bodies retain their state and receive fluid loads without a mechanical equation.
     /// Dry ANCF cables may connect to the bodies through FEA constraints with SPARSE_LU
     /// and linearized Euler. Dry cables support rigid joints, distance constraints, motors,
-    /// translational and rotational springs and body loads. Bushings still require a rigid-only model.
+    /// elastic bushings, translational and rotational springs and body loads.
     /// Refused for a potential-flow fluid: FSI meshes, frame acceleration,
     /// and any part but the eight rigid joint types, lock, spherical, revolute or universal bushings, distance constraints, validated TSDA and RSDA
     /// laws, body loads and linear or rotary motors. Loads and motors can be prescribed or controlled.
@@ -799,13 +799,9 @@ impl FsiParser {
         let cables = !m.fea_beams.is_empty();
         if cables
             && (m.sim.solver.kind != SolverType::SparseLu
-                || m.sim.integrator.kind != IntegratorType::EulerImplicitLinearized
-                || m.joints.iter().any(|(_, joint)| joint.bushing.is_some()))
+                || m.sim.integrator.kind != IntegratorType::EulerImplicitLinearized)
         {
-            return fluid_refusal(
-                f,
-                "dry cables require linearized Euler and SPARSE_LU without bushings",
-            );
+            return fluid_refusal(f, "dry cables require linearized Euler and SPARSE_LU");
         }
         // The hydrodynamic bodies are those of `fsi_bodies`, in this order.
         let mut bodies = Vec::new();
@@ -980,9 +976,12 @@ impl FsiParser {
             let mut cable_bodies = Vec::new();
             if cables {
                 mechanical.gravity = d.gravity;
-                // A slide must expose the five rows of the YAML markers in
-                // their own axes, not an arbitrary basis across the guide.
-                for ((name, j), (_, id)) in m.joints.iter().zip(&model.joints) {
+                // Model keeps elastic mounts separately. The mechanical step
+                // assembles their forces and tangent blocks alongside the
+                // cable, so only kinematic joints consume a joint index.
+                let kinematic = m.joints.iter().filter(|(_, j)| j.bushing.is_none());
+                for ((name, j), (_, id)) in kinematic.zip(&model.joints) {
+                    // Expose the five slide rows in the YAML marker axes.
                     if j.kind == JointType::Prismatic {
                         let [a, b] = mechanical.joints[*id].bodies();
                         let mask = [true, true, false, true, true, true];

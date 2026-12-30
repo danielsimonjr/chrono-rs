@@ -1484,6 +1484,7 @@ const CABLE_BALL: [f64; 7] = [1e-12, 1e-9, 1e-11, 5e-9, 1e-9, 2e-11, 7e-9];
 const CABLE_JOINT: [f64; 7] = [2.1e-12, 1.4e-9, 1.2e-11, 5e-9, 1.8e-9, 2.7e-11, 1.4e-8];
 const CABLE_MOTOR: [f64; 7] = [1.2e-12, 1e-9, 1.1e-11, 1.5e-9, 1e-9, 1.5e-10, 4.1e-8];
 const CABLE_ROD: [f64; 7] = [2.6e-12, 1.2e-9, 3.4e-11, 2.1e-8, 1.9e-9, 1.2e-10, 1.8e-8];
+const CABLE_BUSHING: [f64; 7] = [5.4e-12, 1e-9, 4.9e-11, 1.3e-8, 2.2e-9, 2.4e-11, 9.6e-9];
 const CABLE_REACTION: f64 = 5e-6;
 
 /// Dry cable nodes participate in the mechanical solve, never in the
@@ -1505,15 +1506,23 @@ fn floating_dry_cable() {
         .unwrap()
         .strip_prefix("ball\n")
         .unwrap();
-    let guides = include_str!("parser-fsi-sea.yaml")
+    let sea = include_str!("parser-fsi-sea.yaml")
         .split("# case ")
-        .skip(2)
-        .take(19);
+        .skip(1)
+        .collect::<Vec<_>>();
+    // The bushing precedes the slide in YAML but has no kinematic rows.
+    let mixed =
+        sea[28].replace("name: guide", "name: mount") + sea[3].split_once("  joints:\n").unwrap().1;
+    let guides = sea[1..20]
+        .iter()
+        .chain(&sea[28..36])
+        .copied()
+        .chain(std::iter::once(mixed.as_str()));
     let linked = include_str!("parser-fsi-cable-links.csv")
         .lines()
         .collect::<Vec<_>>();
-    assert_eq!(guides.clone().count(), 19);
-    assert_eq!(linked.len(), 380);
+    assert_eq!(guides.clone().count(), 28);
+    assert_eq!(linked.len(), 560);
     let mut peak = 0_f64;
     for options in [DOCUMENTED, COMPILED] {
         let plain = cases.clone().enumerate().map(|(i, e)| (i, e, false));
@@ -1528,20 +1537,29 @@ fn floating_dry_cable() {
                 (false, _) => CABLE_BALL,
                 (true, 0..=7) => CABLE_JOINT,
                 (true, 8..=13) => CABLE_MOTOR,
-                (true, _) => CABLE_ROD,
+                (true, 14..=18) => CABLE_ROD,
+                (true, _) => CABLE_BUSHING,
             };
             let command = !has_link && case >= 6;
             if command && (case == 7) != options.compiled_quirks {
                 continue;
             }
             let mount = if has_link { anchor } else { "" };
-            let extended = format!("{model}{rope}{mount}{block}");
+            // One mount ends on a moving dry support. Its YAML body is
+            // first even though the floating solver keeps the wet body first.
+            let support = block.split_once("  bodies:\n");
+            let extended = if let Some((joint, body)) = support {
+                let model = model.replacen("  bodies:\n", &format!("  bodies:\n{body}"), 1);
+                format!("{model}{rope}{mount}{joint}")
+            } else {
+                format!("{model}{rope}{mount}{block}")
+            };
             let mut edits = vec![
                 ("mbs_model.yaml", model.as_str(), extended.as_str()),
                 ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
                 ("solver.yaml", "1e-3", "2e-3"),
             ];
-            let guide = has_link && case < 8;
+            let guide = has_link && (case < 8 || case == 27);
             if guide {
                 edits.extend([
                     ("fluid_only.yaml", "mbs_quiet.yaml", "mbs.yaml"),
@@ -1555,7 +1573,7 @@ fn floating_dry_cable() {
             let CoupledSystem::Tdpf(mut t) = parser.create_fsi_system(&sphere).unwrap() else {
                 panic!("not TDPF")
             };
-            assert_eq!(t.system.bodies().len(), 1);
+            assert_eq!(t.system.bodies().len(), 1 + usize::from(support.is_some()));
             let rows = if has_link { &linked } else { &rows };
             let samples = &rows[20 * case..20 * (case + 1)];
             if guide {
@@ -1583,6 +1601,7 @@ fn floating_dry_cable() {
                     .multibody_system(CoupledRef::Tdpf(&t.system))
                     .unwrap();
                 assert_eq!(t.system.time(), state.time());
+                assert_eq!(state.bushing(0).is_some(), has_link && case >= 19);
                 let (f, m) = (load.force, load.torque);
                 let mut values = com_state(&t.system.bodies()[0]).to_vec();
                 values.extend([f.x, f.y, f.z, m.x, m.y, m.z]);
@@ -1592,11 +1611,14 @@ fn floating_dry_cable() {
                     values.extend_from_slice(&q[..3]);
                     values.extend_from_slice(&v[..3]);
                 }
+                if support.is_some() {
+                    values.extend(com_state(&t.system.bodies()[1]));
+                }
                 if step == 1 {
-                    first = Some((t.system.bodies()[0], load, values[19..25].to_vec()));
+                    first = Some((t.system.bodies().to_vec(), load, values[19..25].to_vec()));
                 }
                 let row: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
-                assert_eq!(row.len(), if guide { 57 } else { 39 });
+                assert_eq!(row.len(), values.len() + 2 + if guide { 18 } else { 0 });
                 if guide {
                     assert_eq!(
                         parser
@@ -1607,7 +1629,8 @@ fn floating_dry_cable() {
                 }
                 assert_eq!(row[..2], [case as f64, step as f64]);
                 for (j, (x, &y)) in values.into_iter().zip(&row[2..]).enumerate() {
-                    let tol = limits[match j {
+                    let field = if j >= 37 { j - 37 } else { j };
+                    let tol = limits[match field {
                         0..=2 => 0,
                         3..=5 => 1,
                         6..=9 => 2,
@@ -1637,7 +1660,7 @@ fn floating_dry_cable() {
                 let counts = [6, 5, 5, 3, 4, 2, 1, 4];
                 for (step, frame) in frames.iter().enumerate() {
                     let actual = guide_output(frame);
-                    assert_eq!(actual.len(), 12 + counts[case]);
+                    assert_eq!(actual.len(), 12 + counts[if case == 27 { 2 } else { case }]);
                     if step == 0 || step == 21 {
                         assert_eq!(actual[..12], [0.; 12]);
                         continue;
@@ -1664,7 +1687,11 @@ fn floating_dry_cable() {
                 .unwrap();
             let (q, v) = state.mesh(0).unwrap().node(0).unwrap();
             assert_eq!(
-                Some((t.system.bodies()[0], load, [&q[..3], &v[..3]].concat())),
+                Some((
+                    t.system.bodies().to_vec(),
+                    load,
+                    [&q[..3], &v[..3]].concat()
+                )),
                 first
             );
         }
@@ -1677,7 +1704,7 @@ fn floating_dry_cable() {
         .unwrap();
         assert!(parser.create_fsi_system(&sphere).is_err());
     }
-    eprintln!("540 dry cable records across both modes, peak error {peak:e}");
+    eprintln!("720 dry cable records across both modes, peak error {peak:e}");
 }
 
 /// The hydro load samples the COM, while added mass follows the reference
