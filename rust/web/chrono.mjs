@@ -19154,7 +19154,7 @@ function setScm(wasm, id, options) {
     for (const item of bodies) {
         const { body, mesh, material } = typeof item === "number" ? { body: item } : item ?? {};
         const handle = id(body);
-        const { vertices = [], triangles = [], margin = 0 } = mesh ?? {};
+        const { vertices = [], triangles = [], margin = 0, faceRadii } = mesh ?? {};
         if (mesh !== undefined) {
             check(mesh && Array.isArray(vertices) && vertices.length >= 3);
             check(Array.isArray(triangles) && triangles.length > 0);
@@ -19162,12 +19162,20 @@ function setScm(wasm, id, options) {
             triangleCount += triangles.length;
             check(vertexCount <= limit && triangleCount <= limit);
         }
-        values.push(handle, vertices.length, triangles.length, margin, Number(material !== undefined));
+        const flags = Number(material !== undefined) + (faceRadii === undefined ? 0 : 2);
+        values.push(handle, vertices.length, triangles.length, margin, flags);
         if (material !== undefined) {
             check(material && typeof material === "object" && !Array.isArray(material));
             values.push(material.cohesion, material.frictionDegrees, material.janosi, material.areaRatio);
         }
         appendTriangles(values, vertices, triangles);
+        if (faceRadii !== undefined) {
+            check((Array.isArray(faceRadii) || ArrayBuffer.isView(faceRadii)) && faceRadii.length === triangles.length);
+            for (const radius of faceRadii) {
+                check(Number.isFinite(radius) && radius >= 0);
+                values.push(radius);
+            }
+        }
     }
     values.push(...scmSettingsData(wasm, options));
     // Heights are relative to local origin.z, with the lowest Y row first.

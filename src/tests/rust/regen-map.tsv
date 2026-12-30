@@ -149,6 +149,7 @@ system-output-weld.csv	system-output-connectors	--weld	cpp.csv
 system-output-motor.csv	system-output-motor		cpp.csv
 system-output-setpoint.csv	motor-setpoint-substeps	--output	cpp.csv
 system-items.csv	system-items		system-items.csv
+scm-face-rays.csv	scm-rays		scm-face-rays.csv
 scm-rounded-rays.csv	scm-rounded-rays		cpp.csv
 timestepper-user.csv	timestepper-user		timestepper-user.csv
 vehicle-path.csv	vehicle-path		cpp.csv
