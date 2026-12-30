@@ -65,7 +65,9 @@ public:
 	{
 		CD_STATIC_STATIC_REPORTED = 1,
 		CD_USE_RELATIVE_CONTACT_BREAKING_THRESHOLD = 2,
-		CD_DISABLE_CONTACTPOOL_DYNAMIC_ALLOCATION = 4
+		CD_DISABLE_CONTACTPOOL_DYNAMIC_ALLOCATION = 4,
+		// Chrono: opt in before creating contacts. The default remains GJK.
+		CD_BOX_CYLINDER_FACE = 8
 	};
 
 	int getDispatcherFlags() const

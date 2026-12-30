@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash vehicle-cosim-tracked-steps.sh BUILD OUT [--box-cylinder|--box-cylinder-sweep|--wheel-inputs|--json|--mixed|--rollers|--double-pin|--double-pin-legacy|--two-connectors]
+# Usage: bash vehicle-cosim-tracked-steps.sh BUILD OUT [--box-cylinder-reference|--box-cylinder|--box-cylinder-sweep|--wheel-inputs|--json|--mixed|--rollers|--double-pin|--double-pin-legacy|--two-connectors]
 # --wheel-inputs reuses only the archived F rows as incoming terrain messages. It runs the compiled
 # vehicle without resets and checks its full CSV before exporting pre-projection wheel normals.
 # Each N row records the step, zero-based wheel-contact index in that step, and solver normal xyz.
@@ -10,6 +10,9 @@
 # State 0 is the installed vehicle, 1 the displaced vehicle and 2 the result in vehicle-cosim-tracked-double-pin.csv.
 # --two-connectors repeats that step with separate connector bodies and compliant pins.
 # --double-pin-legacy replays the archived C++ inertia and right-arc call in vehicle-cosim-tracked-double-pin-legacy.csv.
+# --box-cylinder-reference replays the same terrain messages in one executable with stock
+# settings and the optional Bullet face query enabled from construction. The stock result
+# must match the archive. The alternate CSV and pre-projection normals are separate outputs.
 # --box-cylinder runs four isolated #621 replays with identical step 0, changing
 # only body 89 orientation (rotate2) and enabling the test query from step 1 (face).
 # --box-cylinder-sweep additionally checks child identities and idler wrenches in
@@ -55,6 +58,11 @@ trap 'rm -rf -- "$tmp"' EXIT
 
 cat >"$tmp/tracked.cpp" <<'CPP'
 #include <mpi.h>
+#ifdef CH_BOX_CYLINDER_REFERENCE
+#include "chrono/collision/bullet/ChCollisionSystemBullet.h"
+#include "BulletCollision/CollisionDispatch/cbtCollisionDispatcher.h"
+#include "BulletCollision/CollisionDispatch/cbtCollisionWorld.h"
+#endif
 #ifdef CH_BOX_CYLINDER_SWEEP
 #include "chrono/collision/bullet/ChCollisionSystemBullet.h"
 #include "chrono/collision/bullet/ChCollisionModelBullet.h"
@@ -271,6 +279,18 @@ int main(int argc, char** argv) {
         sys->SetSolverType(ChSolver::Type::SPARSE_LU);
         selected = sys->GetSolver();
     }
+#ifdef CH_BOX_CYLINDER_REFERENCE
+    if (car) {
+        auto system = car->GetVehicle()->GetSystem()->GetCollisionSystem();
+        auto world = dynamic_cast<ChCollisionSystemBullet&>(*system).GetBulletCollisionWorld();
+        auto& dispatcher = dynamic_cast<cbtCollisionDispatcher&>(*world->getDispatcher());
+        int flags = dispatcher.getDispatcherFlags();
+        if (flags & cbtCollisionDispatcher::CD_BOX_CYLINDER_FACE)
+            throw std::runtime_error("Unexpected face query in default dispatcher");
+        if (argc == 10 && std::string(argv[9]) == "face")
+            dispatcher.setDispatcherFlags(flags | cbtCollisionDispatcher::CD_BOX_CYLINDER_FACE);
+    }
+#endif
     node->SetVerbose(false);
     node->SetStepSize(step);
     node->SetOutDir(out + "_dir", "");
@@ -463,14 +483,27 @@ if [ ! -d "$obj" ]; then
     mkdir "$obj"
     xargs -a "$tmp/list" -P 4 -I{} sh -c 'o=$1; f=$2; shift 2; exec mpicxx "$@" -c "$f" -o "$o/$(basename "$f").o"' _ "$obj" {} "${flags[@]}"
 fi
-if [[ ${3:-} == --wheel-inputs ]]; then
+if [[ ${3:-} == --wheel-inputs || ${3:-} == --box-cylinder-reference ]]; then
+    if [[ $3 == --box-cylinder-reference ]]; then flags+=(-DCH_BOX_CYLINDER_REFERENCE); fi
     table="$root/rust/tests/vehicle-cosim-tracked-steps.csv"
     mpicxx "${flags[@]}" -DCH_WHEEL_INPUTS "$tmp/tracked.cpp" "$obj"/*.o \
         -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_core -o "$tmp/tracked"
     (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" 36 "$tmp/inputs" \
         "$root/data" "$tmp/vdata" 0 0.59 0 "$table" > "$tmp/inputs.log")
     cmp "$table" "$tmp/inputs.csv"
-    cp "$tmp/inputs-normals.csv" "$out/vehicle-cosim-tracked-wheel-inputs.csv"
+    if [[ $3 == --box-cylinder-reference ]]; then
+        cmp "$root/rust/tests/vehicle-cosim-tracked-wheel-inputs.csv" "$tmp/inputs-normals.csv"
+        (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" 36 "$tmp/face" \
+            "$root/data" "$tmp/vdata" 0 0.59 0 "$table" face > "$tmp/face.log")
+        if cmp -s "$table" "$tmp/face.csv"; then
+            echo "Face query did not change the stock trajectory" >&2
+            exit 1
+        fi
+        cp "$tmp/face.csv" "$out/vehicle-cosim-tracked-face.csv"
+        cp "$tmp/face-normals.csv" "$out/vehicle-cosim-tracked-face-inputs.csv"
+    else
+        cp "$tmp/inputs-normals.csv" "$out/vehicle-cosim-tracked-wheel-inputs.csv"
+    fi
     exit 0
 fi
 if [[ ${3:-} == --box-cylinder || ${3:-} == --box-cylinder-sweep ]]; then
