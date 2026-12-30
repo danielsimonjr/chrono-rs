@@ -40960,6 +40960,17 @@ export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0]
             check((side === 0 || side === 1) && Number.isInteger(shoe) && shoe >= 0 && shoe < 2 ** 31 && vector(force) && vector(moment));
             check(wasm.cosim_tracked_vehicle_shoe_force(side, shoe, ...force, ...moment));
         },
+        // Last accepted solver inputs. contacts() returns the normalized first axis of the contact plane.
+        wheelContactInputs() {
+            const n = wasm.cosim_tracked_vehicle_wheel_contact_inputs();
+            check(n > 0);
+            const v = n === 1 ? [] : Array.from(geometryResult(wasm, n - 1));
+            return Array.from({ length: v.length / 13 }, (_, i) => {
+                const r = v.slice(13 * i, 13 * i + 13);
+                return { a: r[0], b: r[1], point: r.slice(2, 5), pointB: r.slice(5, 8),
+                    normal: r.slice(8, 11), distance: r[11], effectiveRadius: r[12] };
+            });
+        },
         wheelContacts(contacts) {
             check(Array.isArray(contacts) && contacts.length <= 4096);
             const rows = contacts.map(({ a, b, point, normal, distance, pointB = point.map((x, i) => x + distance * normal[i]), effectiveRadius = 0.1 }) => {

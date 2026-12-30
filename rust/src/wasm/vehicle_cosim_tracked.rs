@@ -463,6 +463,28 @@ pub extern "C" fn cosim_tracked_vehicle_shoe_force(
     .is_some()
 }
 
+/// Publish the last accepted wheel inputs in the format of [cosim_tracked_vehicle_wheel_contacts].
+/// Returns the number of values plus one, or zero without a vehicle.
+#[no_mangle]
+pub extern "C" fn cosim_tracked_vehicle_wheel_contact_inputs() -> usize {
+    with_stepped(|node| {
+        let hits = node.vehicle.wheel_contact_inputs();
+        Some(DATA.with_borrow_mut(|data| {
+            data.clear();
+            for h in hits {
+                let c = h.contact;
+                data.extend([h.a as f64, h.b as f64]);
+                for v in [c.point_a, c.point_b, c.normal] {
+                    data.extend([v.x, v.y, v.z]);
+                }
+                data.extend([c.depth, c.effective_radius]);
+            }
+            data.len() + 1
+        }))
+    })
+    .unwrap_or(0)
+}
+
 /// [SteppedTrackedVehicle::set_wheel_contacts] from DATA, 13 values for each contact: the bodies A and B, the
 /// points on A and on B (m), the unit normal from A to B, the distance (m, negative in contact) and the effective
 /// radius (m). The points of a persistent Bullet contact are not exactly the distance along the normal apart. False, with no change, for a list that the vehicle refuses.
