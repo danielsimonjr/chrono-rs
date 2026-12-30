@@ -22,6 +22,7 @@ set(TESTS
     utest_CH_default_vismat_firstaccess
     utest_CH_output_directory
     utest_CH_timestepper_explicit
+    utest_CH_timestepper_implicit
     utest_CH_openmp
 )
 
