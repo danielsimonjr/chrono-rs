@@ -11477,9 +11477,11 @@ and `set_active_domain_mesh_2d` give the nodes of one mesh their own active box.
 and `setActiveDomainMesh2D` of `createSphRun`. `sph-fea-run` replays five runs of the real kernels with two cables and two
 shells: RK2 with averaged directions, the implicit step with given directions, boxes of single meshes, and a Cam-Clay
 block. `add_rigid_body` (`addRigidBody`) is `ChFsiSystemSPH::AddRigidBody` with explicit markers at points in a frame
-relative to the body. A coupling with given directions (EXACT) places the markers on straight elements until the first states with
-directions arrive, because the C++ reads an empty direction array there. The boundary and the direction mode are fixed
-once the run has stepped.
+relative to the body. A coupled SPH `FsiSystem` rejects EXACT without changing either the fluid or the interface,
+even before mesh registration, because FEA slopes are unavailable. Use NONE or AVERAGE.
+In standalone `sph::run::System` and `createSphRun`, the caller can supply explicit directions (EXACT) with
+the mesh states. Markers start on straight elements until the first such states arrive.
+The boundary and the direction mode are fixed once the run has stepped.
 
 `fsi::benchmark` is ChFsiBenchmarkTest and ChFsiBenchmarkFixture: `Benchmark::simulate` takes a batch of steps of a
 `BenchmarkTest` and adds up the timers of the coupling, the fluid and the multibody system, `report` gives the counters in
