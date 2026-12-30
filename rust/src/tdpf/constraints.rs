@@ -313,7 +313,7 @@ pub(super) fn rows(
             joint.update(body_frames(bodies, *ends))?;
             for blocks in joint.jacobians() {
                 let mut row = vec![0.; n6];
-                for (end, block) in ends.iter().zip(blocks.chunks_exact(6)) {
+                for (end, block) in ends.iter().zip(blocks.as_chunks::<6>().0) {
                     if let Some(i) = *end {
                         row[6 * i..6 * i + 6].copy_from_slice(block);
                     }
