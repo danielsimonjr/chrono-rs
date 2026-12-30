@@ -616,17 +616,22 @@ impl Builder<'_> {
         Ok(())
     }
 
-    /// The implicit view supports bilateral models and, with direct HHT or linearized Euler, elastic bushings.
+    /// The implicit view supports bilateral models and, with a direct solve, elastic bushings.
     fn check_implicit_model(&self) -> Result<(), BuildError> {
         let kind = self.system.timestepper_type();
         if kind == Type::EulerImplicitLinearized && self.d.sim.solver.kind != SolverType::SparseQr {
             return Ok(());
         }
-        let stiff = matches!(kind, Type::Hht | Type::EulerImplicitLinearized)
-            && matches!(
-                self.d.sim.solver.kind,
-                SolverType::SparseLu | SolverType::SparseQr
-            );
+        let stiff = matches!(
+            kind,
+            Type::Hht
+                | Type::EulerImplicit
+                | Type::EulerImplicitProjected
+                | Type::EulerImplicitLinearized
+        ) && matches!(
+            self.d.sim.solver.kind,
+            SolverType::SparseLu | SolverType::SparseQr
+        );
         if (!stiff && self.d.joints.iter().any(|(_, j)| j.bushing.is_some()))
             || !self.d.fea_beams.is_empty()
             || !self.d.fea_constraints.is_empty()
@@ -634,7 +639,7 @@ impl Builder<'_> {
             return refuse(
                 Part::Integrator,
                 kind.name(),
-                "requires rigid bodies, with bushings only under direct HHT or linearized Euler",
+                "requires rigid bodies, with bushings only under SPARSE_LU or SPARSE_QR",
             );
         }
         for (_, motor) in &self.d.motors {
