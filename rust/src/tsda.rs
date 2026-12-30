@@ -705,7 +705,10 @@ mod tests {
         offset.rest_length = 0.5;
         close(offset.force(2., 0.), 5.5);
         offset.stops = Some([1., 2.]);
-        assert!(!offset.valid());
+        assert!(offset.valid());
+        close(offset.force(2., 0.), 5.5);
+        close(offset.force(0.99, 0.), 1006.51);
+        close(offset.force(2.01, 0.), -994.51);
         offset.stops = None;
         offset.spring = Response::Linear(1.);
         assert!(!offset.valid());

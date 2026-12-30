@@ -381,7 +381,7 @@ impl ForceFunctor {
                 *part = Response::Linear(0.);
             }
         }
-        if self.kind != ForceFunctorKind::MapSpringDamper && self.stops.is_some() {
+        if self.stops.is_some() {
             law.stops = self.stops;
             law.stop_curves = Some(self.curves.clone());
         }

@@ -6301,7 +6301,7 @@ Each row gives extension from free length in metres or extension speed in m/s, f
 - `Quadratic Spring Coefficient` in N/m² beside `Spring Coefficient` adds `k2 d |d|` to the linear spring force of the compression `d`. It must not be negative and does not combine with a spring curve or force map. The C++ JSON reader has no such key.
 - For the damper of `HMMWV_ShockForce` supply `Midstroke Compression Coefficient`, `Midstroke Rebound Coefficient`, `Bumpstop Compression Coefficient` and `Bumpstop Rebound Coefficient` in N·s/m and `Bumpstop Minimum Length` and `Bumpstop Maximum Length` in metres, and no other key. Between the two lengths, both included, the midstroke rates act, elsewhere the bump rates; the rebound rate acts at zero and positive speed. The C++ JSON reader has no such keys.
 - For a degressive damper supply `Damping Coefficient`, `Degressivity Compression` and `Degressivity Expansion`. The force opposes extension speed and is divided by one plus the stroke’s degressivity times the absolute speed. The port keys `Damping Coefficient Compression` and `Damping Coefficient Expansion` replace `Damping Coefficient` with a coefficient per stroke, as the two- and four-argument constructors of `DegressiveDamperForce`; the degressivities are then optional. The multibody YAML reader takes them as `damping_coefficient_compression` and `damping_coefficient_expansion`. [degressive_damper.rs](tests/degressive_damper.rs) compares the four constructors with C++.
-- For a shock map, supply `Deformation` as increasing lengths in metres and `Map Data` as rows of increasing velocity in m/s followed by one force in newtons per length. Each axis needs at least two entries. The map uses bilinear interpolation and extrapolates from edge cells. The JSON convention sets the free length to zero, so the map uses the actual length. The force equals `Preload` (default zero) minus the mapped value. Omit free length, stop lengths and other force laws for a map.
+- For a shock map, supply `Deformation` as increasing lengths in metres and `Map Data` as rows of increasing velocity in m/s followed by one force in newtons per length. Each axis needs at least two entries. The map uses bilinear interpolation and extrapolates from edge cells. The JSON convention sets the free length to zero, so the map uses the actual length. The force equals `Preload` (default zero) minus the mapped value, plus any enabled stop force. Supply both `Minimum Length` and `Maximum Length` to use the default bump and rebound curves. Omit both for unrestricted travel. Omit free length and other force laws for a map.
 
 ### MacPherson struts and multi-link suspensions
 
@@ -13242,10 +13242,12 @@ console.log(move.evaluate(2.5)); // X position 5.5 and X velocity -1
   `law(rest_length)` gives the `ForceLaw` for `System::add_tsda`.
   `await createForceFunctors(source)` creates them by C++ class name. Set
   other stop curves after `enable_stops`, which adds its default points to
-  the curves and, as in C++, is refused where it would repeat one. As in C++,
-  the stops of a map appear in the JSON but do not act. The replay
-  utils-force-functors checks forces within 1.4e-15 and the texts byte for
-  byte.
+  the curves and, as in C++, is refused where it would repeat one.
+  Mapped springs apply the stop force once, using the absolute length.
+  The map itself uses the displacement from the rest length. Before #804
+  the map ignored enabled stops. The ten unstopped map evaluations in
+  [the reference](tests/utils-force-functors.csv) preserve those forces.
+  Nine of the ten stopped samples now differ. The interior sample is unchanged.
 - `torque_functors::TorqueFunctor` holds the rotational functors of
   ChForceFunctors for a ChLinkRSDA (`linear_spring`, `nonlinear_spring`,
   `linear_damper`, `nonlinear_damper`, `linear_spring_damper`,
