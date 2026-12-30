@@ -55,6 +55,21 @@ impl System {
                     kind,
                 )
             }
+            Joint::RevolutePrismatic {
+                local_a,
+                local_b,
+                slide_a,
+                hinge_a,
+                marker_b: Some(marker),
+                ..
+            } => {
+                let guide = Basis3::from_axis_z(hinge_a, Some(slide_a))?.quaternion();
+                (
+                    Frame::new(local_a, guide),
+                    Frame::new(local_b, marker),
+                    LockType::RevolutePrismatic,
+                )
+            }
             _ => return None,
         };
         let delta = (guide * guide_local).inverse() * (moving * moving_local);
@@ -187,6 +202,10 @@ impl System {
                             marker_b: Some(_),
                             ..
                         }
+                        | Joint::RevolutePrismatic {
+                            marker_b: Some(_),
+                            ..
+                        }
                 ) {
                     let (loads, violations) = self.guide_output(group)?;
                     guides.insert(i, loads);
@@ -280,7 +299,12 @@ impl System {
                         _ => None,
                     };
                     let local_reactions = match (joint, &reaction) {
-                        (Joint::Screw { .. } | Joint::Slide { .. }, _) => guides.remove(&i),
+                        (
+                            Joint::Screw { .. }
+                            | Joint::Slide { .. }
+                            | Joint::RevolutePrismatic { .. },
+                            _,
+                        ) => guides.remove(&i),
                         (Joint::Prismatic { .. } | Joint::LimitedPrismatic { .. }, _) => {
                             let (loads, violations) = joint.prismatic_output(
                                 bodies,

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: bash system-output-slide.sh BUILD OUT
-# kind (point-line, point-plane, cylindrical, planar), sample, active count,
+# kind (point-line, point-plane, cylindrical, planar, two revolute-prismatic mounts), sample, active count,
 # four compact multipliers, forces 1 and 2, torques 1 and 2, four violations.
 # Multipliers and violations are padded with trailing zeros.
 set -euo pipefail
@@ -32,16 +32,21 @@ bool run(int kind, bool plane, bool tilt) {
     a->SetPos({-0.5, 0.25, 0});
     b->SetPos({1, -0.25, 0.5});
     a->SetRot({0.5, 0.5, 0.5, 0.5});
-    b->SetRot({0.5, -0.5, -0.5, -0.5});
+    // Cases 4 and 5 have identical anchors and hinge axes. Only the
+    // initial rotation of B around the hinge differs, by half a turn.
+    const bool rp = kind >= 4;
+    const ChQuaterniond initial(0.5, -0.5, -0.5, -0.5);
+    b->SetRot(kind == 5 ? ChQuaterniond(0.5, 0.5, 0.5, -0.5) : initial);
     sys.AddBody(a);
     sys.AddBody(b);
-    const ChVector3d pivot(0.25, -0.5, 0.125);
+    const auto pivot = rp ? ChVector3d(1.25, -0.25, 0.5) : ChVector3d(0.25, -0.5, 0.125);
     const auto local = b->TransformPointParentToLocal(pivot);
     auto link = chrono_types::make_shared<Link>();
     link->Initialize(b, a, ChFramed(pivot, a->GetRot()));
     link->SetName("slide");
     sys.AddLink(link);
     sys.Setup();
+    b->SetRot(initial);  // identical current poses for both mounts
 
     const int n = (plane ? 1 : 2) + (tilt ? 2 : 0);
     if (sys.GetNumConstraints() != n)
@@ -79,7 +84,7 @@ bool run(int kind, bool plane, bool tilt) {
         ChVectorDynamic<> residual(sys.GetNumCoordsVelLevel());
         residual.setZero();
         sys.LoadResidual_CqL(residual, l, 1.);
-        const auto axis = a->TransformDirectionLocalToParent(kind == 0 ? VECT_X : VECT_Z);
+        const auto axis = a->TransformDirectionLocalToParent(kind == 0 || rp ? VECT_X : VECT_Z);
         const auto u = Vcross(axis, std::abs(axis.x()) < 0.8 ? VECT_X : VECT_Y).GetNormalized();
         const auto v = Vcross(axis, u);
         ChVector3d f(residual(6), residual(7), residual(8));
@@ -90,8 +95,12 @@ bool run(int kind, bool plane, bool tilt) {
             std::cout << ',' << Vdot(f, axis);
         else
             std::cout << ',' << Vdot(f, u) << ',' << Vdot(f, v);
-        if (tilt)
-            std::cout << ',' << Vdot(t, u) << ',' << Vdot(t, v);
+        if (tilt) {
+            // A revolute-prismatic joint slides along X but turns about Z.
+            const auto z = a->TransformDirectionLocalToParent(VECT_Z);
+            const auto h = Vcross(z, std::abs(z.x()) < 0.8 ? VECT_X : VECT_Y).GetNormalized();
+            std::cout << ',' << Vdot(t, h) << ',' << Vdot(t, Vcross(z, h));
+        }
         for (int i = n; i < 4; ++i)
             std::cout << ",0";
 
@@ -124,7 +133,8 @@ bool run(int kind, bool plane, bool tilt) {
 int main() {
     std::cout << std::setprecision(17);
     return !(run<ChLinkLockPointLine>(0, false, false) && run<ChLinkLockPointPlane>(1, true, false) &&
-             run<ChLinkLockCylindrical>(2, false, true) && run<ChLinkLockPlanar>(3, true, true));
+             run<ChLinkLockCylindrical>(2, false, true) && run<ChLinkLockPlanar>(3, true, true) &&
+             run<ChLinkLockRevolutePrismatic>(4, false, true) && run<ChLinkLockRevolutePrismatic>(5, false, true));
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \

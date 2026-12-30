@@ -637,14 +637,27 @@ fn legacy_moving_markers_preserve_their_checkpoint_layout() {
 fn slide_modes_report_moving_and_guide_wrenches() {
     let pivot = Vec3::new(0.25, -0.5, 0.125);
     let mut trace = include_str!("system-output-slide.csv").lines();
-    for (kind, n) in [2, 1, 4, 3].into_iter().enumerate() {
+    for (kind, n) in [2, 1, 4, 3, 4, 4].into_iter().enumerate() {
         let (mut s, mut x) = scene();
+        if kind == 5 {
+            let mut mount = x;
+            mount[10..14].copy_from_slice(&[0.5, 0.5, 0.5, -0.5]);
+            s.state_scatter(&mount, &[0.; 12], 0.).unwrap();
+        }
         // Body A maps its X to world Y and its Z to world X.
         let joint = match kind {
             0 => Joint::point_line(0, 1, pivot, Vec3::Y, s.bodies()),
             1 => Joint::point_plane(0, 1, pivot, Vec3::X, s.bodies()),
             2 => Joint::cylindrical(0, 1, pivot, Vec3::X, s.bodies()),
-            _ => Joint::planar(0, 1, pivot, Vec3::X, s.bodies()),
+            3 => Joint::planar(0, 1, pivot, Vec3::X, s.bodies()),
+            _ => Joint::revolute_prismatic(
+                0,
+                1,
+                Vec3::new(1.25, -0.25, 0.5),
+                Vec3::Y,
+                Vec3::X,
+                s.bodies(),
+            ),
         }
         .unwrap();
         s.joints.push(joint);
@@ -725,4 +738,57 @@ fn unmounted_slide_retains_legacy_tag_and_solver_gaps() {
         restored.output_components().unwrap().joints[0].violations,
         [1., 0.]
     );
+}
+
+// The two C++ mounts in the last 22 records cannot be distinguished by
+// the old tag 9. Hold both current poses and the solver load fixed.
+#[test]
+fn revolute_prismatic_twist_is_absent_from_legacy_records() {
+    let mut legacy = None;
+    for (mount, expected_y) in [([0.5, -0.5, -0.5, -0.5], 1.), ([0.5, 0.5, 0.5, -0.5], -1.)] {
+        let (mut s, mut x) = scene();
+        let mut initial = x;
+        initial[10..14].copy_from_slice(&mount);
+        s.state_scatter(&initial, &[0.; 12], 0.).unwrap();
+        let pivot = Vec3::new(1.25, -0.25, 0.5);
+        s.joints
+            .push(Joint::revolute_prismatic(0, 1, pivot, Vec3::Y, Vec3::X, s.bodies()).unwrap());
+        x[8] += 0.125;
+        s.state_scatter(&x, &[0.; 12], 0.).unwrap();
+        let mut mounted = System::from_checkpoint(&s.checkpoint().unwrap()).unwrap();
+        let lambda = [-1., 0., 0., 0.];
+        mounted.state_scatter_reactions(&lambda).unwrap();
+        let frame = mounted.output_components().unwrap();
+        assert_eq!(frame.joints[0].force1.y, expected_y);
+        assert_eq!(frame.joints[0].force2.y, -1.);
+
+        let Joint::RevolutePrismatic { marker_b, .. } = &mut s.joints[0] else {
+            unreachable!()
+        };
+        *marker_b = None;
+        let bytes = s.checkpoint().unwrap();
+        // Body ids and all five vectors have exactly the original layout.
+        let mut entry = vec![9];
+        entry.extend(0u32.to_le_bytes());
+        entry.extend(1u32.to_le_bytes());
+        for v in [
+            Vec3::new(-0.5, 0.5, 1.75),
+            Vec3::Y * 0.25,
+            Vec3::X,
+            Vec3::Z,
+            Vec3::Y,
+        ] {
+            for x in [v.x, v.y, v.z] {
+                entry.extend(x.to_le_bytes());
+            }
+        }
+        assert!(bytes.windows(entry.len()).any(|block| block == entry));
+        assert_eq!(&bytes, legacy.get_or_insert_with(|| bytes.clone()));
+        let mut restored = System::from_checkpoint(&bytes).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), bytes);
+        restored.state_scatter_reactions(&lambda).unwrap();
+        let frame = restored.output_components().unwrap();
+        assert_eq!(frame.joints[0].force1, Vec3::ZERO);
+        assert_eq!(frame.joints[0].violations, [0.; 4]);
+    }
 }

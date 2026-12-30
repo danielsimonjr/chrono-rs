@@ -2081,6 +2081,21 @@ compute it at assembly. The JS constructors are unchanged. Mounted slides
 write checkpoint tag 18, which needs an updated reader. Legacy tag 5
 records restore with `marker_b: None` and retain the original solver
 gaps and zero marker loads because they contain no moving orientation.
+
+[Revolute-prismatic joints](tests/system-output-slide.csv) use the guide's
+slide axis as X and hinge axis as Z. Output lists the Y and Z displacement
+and the X and Y components of the relative marker quaternion. The last two
+compiled cases put the same anchors, hinge axes and current body poses under
+the same transverse force. Turning B half a revolution before assembly
+changes the Y component measured at its marker from +1 N to −1 N.
+
+Use `Joint::revolute_prismatic` or JS `addRevolutePrismatic` to retain
+that mounting orientation. Rust literals for `Joint::RevolutePrismatic`
+now need `marker_b`, the optional rotation in B's local axes. Checkpoint
+tag 19 preserves it and needs an updated reader. Older tag 9 records
+restore with `marker_b: None`, retaining the solver gaps and zero marker
+loads because the original twist is unknown.
+
 [Screw joints](tests/system-output-screw.csv) report the nut as marker 1
 and the guide as marker 2. Each wrench uses the solver Jacobian at the
 current pose and the stored multipliers, shifted to its attachment. The

@@ -256,14 +256,20 @@ for (const [hand, lead] of [Math.PI / 4, -Math.PI / 4].entries()) {
 const slideTable = (await readFile(new URL("system-output-slide.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
 let slideRow = 0;
-for (const [kind, n] of [2, 1, 4, 3].entries()) {
+for (const [kind, n] of [2, 1, 4, 3, 4, 4].entries()) {
     const world = await createSystem(wasm, [0, 0, 0]);
     world.addBody({});
     world.addBody({});
     const coords = initial.slice();
-    world.stateScatter(coords, v, 0);
-    const add = ["addPointLine", "addPointPlane", "addCylindrical", "addPlanar"][kind];
-    world[add](0, 1, pivot, kind === 0 ? [0, 1, 0] : [1, 0, 0]);
+    const mount = coords.slice();
+    if (kind === 5) mount.splice(10, 4, 0.5, 0.5, 0.5, -0.5);
+    world.stateScatter(mount, v, 0);
+    if (kind >= 4) {
+        world.addRevolutePrismatic(0, 1, [1.25, -0.25, 0.5], [0, 1, 0], [1, 0, 0]);
+    } else {
+        const add = ["addPointLine", "addPointPlane", "addCylindrical", "addPlanar"][kind];
+        world[add](0, 1, pivot, kind === 0 ? [0, 1, 0] : [1, 0, 0]);
+    }
     const item = { kind: "joint", index: 0 };
     world.setItemName(item, "slide");
     for (let sample = 0; sample < 2 * n + 3; ++sample) {
