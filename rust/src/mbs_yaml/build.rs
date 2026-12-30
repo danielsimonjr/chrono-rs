@@ -537,9 +537,10 @@ fn rigid_krylov(integrator: Type, kind: SolverType) -> Option<crate::linear::Ite
     use crate::linear::IterativeLsMethod;
     match (integrator, kind) {
         (Type::EulerImplicitLinearized, SolverType::Bicgstab) => Some(IterativeLsMethod::Bicgstab),
-        (Type::EulerImplicitProjected | Type::EulerImplicitLinearized, SolverType::Minres) => {
-            Some(IterativeLsMethod::Minres)
-        }
+        (
+            Type::EulerImplicit | Type::EulerImplicitProjected | Type::EulerImplicitLinearized,
+            SolverType::Minres,
+        ) => Some(IterativeLsMethod::Minres),
         (Type::EulerImplicitProjected | Type::EulerImplicitLinearized, SolverType::Gmres) => {
             Some(IterativeLsMethod::Gmres)
         }
@@ -658,11 +659,18 @@ impl Builder<'_> {
             SolverType::Psor | SolverType::Apgd | SolverType::BarzilaiBorwein => {}
             SolverType::SparseLu | SolverType::SparseQr if !solver.warm_start => {}
             _ if krylov.is_some() => {}
-            SolverType::Minres | SolverType::Gmres => {
+            SolverType::Minres => {
                 return refuse(
                     Part::Integrator,
                     kind.name(),
-                    format!("{} requires linearized or projected Euler with a cold start", solver.kind.name()),
+                    "MINRES requires implicit, linearized or projected Euler with a cold start",
+                );
+            }
+            SolverType::Gmres => {
+                return refuse(
+                    Part::Integrator,
+                    kind.name(),
+                    "GMRES requires linearized or projected Euler with a cold start",
                 );
             }
             _ => {

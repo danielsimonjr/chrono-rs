@@ -48,7 +48,8 @@ int main(int argc, char** argv) {
     const bool gmres = projected_gmres || linearized_gmres;
     const bool linearized_minres = argc == 5 && std::string(argv[4]) == "--linearized-minres";
     const bool projected_minres = argc == 5 && std::string(argv[4]) == "--projected-minres";
-    const bool minres = projected_minres || linearized_minres;
+    const bool implicit_minres = argc == 5 && std::string(argv[4]) == "--implicit-minres";
+    const bool minres = projected_minres || linearized_minres || implicit_minres;
     const bool projected_bb = argc == 5 && std::string(argv[4]) == "--projected-bb";
     const bool hht_bb = argc == 5 && std::string(argv[4]) == "--hht-bb";
     const bool bb = projected_bb || hht_bb || (argc == 5 && std::string(argv[4]) == "--implicit-bb");
@@ -138,6 +139,9 @@ int main(int argc, char** argv) {
                 continue;
         } else if (projected_minres || projected_gmres) {
             if (m != 2)
+                continue;
+        } else if (implicit_minres) {
+            if (m != 1)
                 continue;
         } else if (bb) {
             if (hht_bb ? (m != 3 && m != 4) : m != (projected_bb ? 2 : 1))
@@ -327,3 +331,6 @@ awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 96) exit 1 }' "$out/mb
 ./reference "$out/mbs-yaml-linearized-gmres.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-linearized-gmres-wrenches.csv" --linearized-gmres
 awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 4284) exit 1 }' "$out/mbs-yaml-linearized-gmres.csv"
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 168) exit 1 }' "$out/mbs-yaml-linearized-gmres-wrenches.csv"
+./reference "$out/mbs-yaml-implicit-minres.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-implicit-minres-wrenches.csv" --implicit-minres
+awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 2234) exit 1 }' "$out/mbs-yaml-implicit-minres.csv"
+awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 96) exit 1 }' "$out/mbs-yaml-implicit-minres-wrenches.csv"

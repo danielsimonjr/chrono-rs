@@ -351,6 +351,43 @@ fn implicit_apgd_matches_cpp() {
 }
 
 #[test]
+fn implicit_minres_matches_cpp() {
+    replay(
+        include_str!("mbs-yaml-implicit-minres.csv"),
+        History::ImplicitMinres,
+    );
+}
+
+#[test]
+fn implicit_minres_observes_the_linear_iteration_budget() {
+    // At the first locked step the converged velocities are close, but
+    // limiting the correction to eight iterations changes the Newton count.
+    for (s, r, count) in [(13, 0, 5), (13, 1, 4), (14, 0, 10), (14, 1, 11)] {
+        let solver = settings(s, 1, r);
+        let mut model = build(&solver, CASES[0], true).unwrap();
+        model.try_step().unwrap();
+        assert_eq!(
+            model.system().implicit_stepper().unwrap().step_counts(),
+            [count; 3]
+        );
+        let mut ordinary = build(&solver, CASES[0], false).unwrap();
+        check_integrator(&ordinary, 1);
+        ordinary.try_step().unwrap();
+    }
+    let solver = settings(13, 1, 0);
+    let err = build(&solver, "bushing_lock", true).unwrap_err();
+    assert!(err.reason.contains("bushings"));
+    for (text, reason) in [
+        (include_str!("mbs-build-compound-model.yaml"), "collision"),
+        (include_str!("mbs-yaml-node-pair.yaml"), "finite elements"),
+    ] {
+        let files = BTreeMap::from([("model", text), ("solver", solver.as_str())]);
+        let err = Model::parse_with(SCENE, &files, true).unwrap_err();
+        assert!(err.reason.contains(reason));
+    }
+}
+
+#[test]
 fn implicit_bb_matches_cpp() {
     replay(
         include_str!("mbs-yaml-implicit-bb.csv"),
@@ -657,15 +694,14 @@ fn krylov_uses_the_requested_settings() {
         let err = build(&linearized, "bushing_lock", true).unwrap_err();
         assert!(err.reason.contains("bushings"));
     }
-    for (full, method) in [(13, "MINRES"), (17, "GMRES")] {
-        for m in [1, 3] {
-            let err = build(&settings(full, m, 0), CASES[0], false).unwrap_err();
-            assert_eq!(err.name, METHODS[m]);
-            assert!(err.reason.contains(method));
-        }
+    for (full, m, method) in [(13, 3, "MINRES"), (17, 1, "GMRES"), (17, 3, "GMRES")] {
+        let err = build(&settings(full, m, 0), CASES[0], false).unwrap_err();
+        assert_eq!(err.name, METHODS[m]);
+        assert!(err.reason.contains(method));
     }
     for (full, m, method) in [
         (13, 0, "MINRES"),
+        (13, 1, "MINRES"),
         (13, 2, "MINRES"),
         (17, 0, "GMRES"),
         (17, 2, "GMRES"),
@@ -726,6 +762,7 @@ enum History {
     LinearizedGmres,
     LinearizedBicgstab,
     ImplicitBb,
+    ImplicitMinres,
     HhtApgd,
     HhtBb,
 }
@@ -756,6 +793,12 @@ fn replay(reference: &str, history: History) {
             2448,
             0,
             include_str!("mbs-yaml-projected-apgd-wrenches.csv"),
+        ),
+        History::ImplicitMinres => (
+            13..17,
+            2234,
+            45,
+            include_str!("mbs-yaml-implicit-minres-wrenches.csv"),
         ),
         History::ImplicitBb => (
             9..13,
@@ -837,7 +880,7 @@ fn replay(reference: &str, history: History) {
         for (m, method) in METHODS.iter().enumerate() {
             if matches!(
                 history,
-                History::ForceSeed | History::Apgd | History::ImplicitBb
+                History::ForceSeed | History::Apgd | History::ImplicitBb | History::ImplicitMinres
             ) {
                 if m != 1 {
                     continue;
@@ -911,6 +954,10 @@ fn replay(reference: &str, history: History) {
                                         || (c == 25 && m == 3))
                                     || (s == 8 && (c == 50 || (c == 25 && m == 3)))
                                     || (history == History::ImplicitBb && s == 12 && c == 50)
+                                    || (history == History::ImplicitMinres
+                                        && s == 14
+                                        && (matches!(c, 25..=29 | 31 | 33 | 35..=37 | 39 | 50)
+                                            || (r == 1 && matches!(c, 24 | 43))))
                                     || m == 5
                                     || legacy && s == 1 && matches!(m, 3 | 4)
                                     || matches!(
@@ -934,7 +981,7 @@ fn replay(reference: &str, history: History) {
                             let failure = model.try_step().unwrap_err();
                             assert_eq!(failure.part, Part::Integrator);
                             assert_eq!(failure.name, *method);
-                            if c >= 26 {
+                            if c >= 26 || history == History::ImplicitMinres {
                                 // Rejected speed integrals and angle samples must not carry into a retry.
                                 assert_eq!(model.try_step().unwrap_err().name, *method);
                             }

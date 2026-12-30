@@ -322,12 +322,20 @@ impl RigidWorld<'_> {
         })
     }
 
+    // ChLinkLock loads its mask at setup. A later trial scatter updates
+    // the link, but the next Cq' L residual still uses these Jacobians.
+    fn cache_lock_mask(&mut self, rows: &[ConstraintRow]) {
+        if matches!(&self.scope, Scope::Yaml { lock_masks, .. } if !lock_masks.is_empty()) {
+            self.mask = rows.to_vec();
+        }
+    }
+
     /// ChIterativeSolverLS applies the full symmetric descriptor to [Dv, -Dl].
     /// Projected Euler solves twice, first for velocity, then for displacement.
     /// Include the auxiliary speed coordinates in both Krylov spaces, since
     /// even uncoupled unit masses affect a finite iteration budget.
     fn rigid_krylov(
-        &self,
+        &mut self,
         options: crate::linear::IterativeLsOptions,
         correction: Correction,
         dv: &mut [f64],
@@ -359,6 +367,10 @@ impl RigidWorld<'_> {
         }
         if n == 0 && rows.is_empty() {
             return Ok(());
+        }
+        // Save public indices before permuting the private descriptor.
+        if self.system.timestepper_type() == Type::EulerImplicit {
+            self.cache_lock_mask(&rows);
         }
         diagonal.resize(n, mass);
         diagonal.resize(n + rows.len(), 0.);
@@ -636,9 +648,7 @@ impl Integrable for RigidWorld<'_> {
                 self.error.set(Some(e));
                 LinearError::InvalidInput
             })?;
-            if matches!(&self.scope, Scope::Yaml { lock_masks, .. } if !lock_masks.is_empty()) {
-                self.mask = rows.clone();
-            }
+            self.cache_lock_mask(&rows);
             if sweep {
                 let inv: Vec<_> = diagonal.iter().map(|m| 1. / m).collect();
                 let free: Vec<_> = system
