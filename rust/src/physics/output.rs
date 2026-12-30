@@ -1,18 +1,88 @@
 //! ChSystem::WriteOutput (ChSystem.cpp). The database receives one set, without channels or mesh nodes.
-use super::{items::Identity, Item, System};
+use super::{items::Identity, rows::JointRow, Item, System};
 use crate::{
+    basis::Basis3,
     chrono_io::{output::*, output_database::OutputDatabase},
     joints::{Joint, Rotation},
-    math::Vec3,
+    math::{Frame, Vec3, Wrench},
     mbs_yaml::output::body_state,
     shaft::Link,
 };
 
 impl System {
+    /// The compact screw solver uses two side forces, two hinge moments and a
+    /// coupled axial force. Apply its actual Cq^T multipliers, including the
+    /// twist couple, before shifting each load to its own attachment.
+    fn screw_output(&self, rows: &[JointRow]) -> Option<([Wrench; 2], [f64; 5])> {
+        let i = rows.first()?.joint;
+        let Joint::Screw {
+            a,
+            b,
+            local_a,
+            local_b,
+            axis_a,
+            relative,
+            lead,
+        } = self.joints[i]
+        else {
+            return None;
+        };
+        let guide = self.body(a)?.frame();
+        let nut = self.body(b)?.frame();
+        let marker = Basis3::from_axis_z(axis_a, None)?.quaternion();
+        let guide_local = Frame::new(local_a, marker);
+        let nut_local = Frame::new(local_b, relative.normalized().conjugate() * marker);
+        let delta = (guide * guide_local).inverse() * (nut * nut_local);
+        // The solver puts travel last and resolves an exact half-turn
+        // towards the negative gap. ChLinkLockScrew retains the lead sign.
+        let axial = rows.get(4)?.gap;
+        let gap = if axial == -0.5 * lead.abs() {
+            0.5 * lead
+        } else {
+            axial
+        };
+        let violations = [
+            delta.position.x,
+            delta.position.y,
+            gap,
+            delta.rotation.x,
+            delta.rotation.y,
+        ];
+        let lambda = self
+            .multipliers
+            .get(i)
+            .and_then(|v| v.of_step())
+            .unwrap_or_default();
+        if lambda.is_empty() {
+            return Some(([Wrench::default(); 2], violations));
+        }
+        if lambda.len() != rows.len() {
+            return None;
+        }
+        let load = |side: usize, body: Frame, local: Frame| {
+            let mut sum = [0.; 6];
+            for (row, l) in rows.iter().zip(lambda) {
+                for (value, coefficient) in sum.iter_mut().zip(row.blocks[side]) {
+                    *value += l * coefficient;
+                }
+            }
+            let [x, y, z, rx, ry, rz] = sum;
+            local.inverse_transform_wrench(Wrench {
+                force: body.inverse_transform_direction(Vec3::new(x, y, z)),
+                torque: Vec3::new(rx, ry, rz),
+            })
+        };
+        Some((
+            [load(1, nut, nut_local), load(0, guide, guide_local)],
+            violations,
+        ))
+    }
+
     /// Snapshot live components in assembly order. Links, shaft couples and bushings take an object ID
     /// and default name on first use. The hierarchy and subsequent frames reuse them. Joint gaps use the solver's row convention
     /// (see [super::ConstraintRow]); reactions use marker axes when stored, the inward X axes of a rod,
     /// the moving frames of revolute-spherical and revolute-translational joints,
+    /// or the guide and moving markers of sliders and screws (with gaps in lock order),
     /// and otherwise world axes at the anchors. System steps retain shaft accelerations.
     /// RotationSpeed, Drive::rotation and angular steering report the measured multi-turn angle.
     /// Steering torque uses the updated frame projection. Linear drives use the stored relative coordinate.
@@ -75,12 +145,22 @@ impl System {
                 });
             }
         }
+        let mut screws = std::collections::BTreeMap::new();
         let mut gaps = vec![Vec::new(); self.joints.len()];
         if !self.joints.is_empty() {
             let frames = bodies.iter().map(|b| b.frame()).collect::<Vec<_>>();
-            for row in self.joint_rows(&frames, self.time()).ok()? {
-                let values = &mut gaps[row.joint];
-                values.push(self.joints[row.joint].output_row_sign(values.len()) * row.gap);
+            let rows = self.joint_rows(&frames, self.time()).ok()?;
+            for group in rows.chunk_by(|a, b| a.joint == b.joint) {
+                let i = group[0].joint;
+                if matches!(self.joints[i], Joint::Screw { .. }) {
+                    let (loads, violations) = self.screw_output(group)?;
+                    screws.insert(i, loads);
+                    gaps[i].extend(violations);
+                } else {
+                    for (k, row) in group.iter().enumerate() {
+                        gaps[i].push(self.joints[i].output_row_sign(k) * row.gap);
+                    }
+                }
             }
         }
         for item in self.links() {
@@ -165,6 +245,7 @@ impl System {
                         _ => None,
                     };
                     let local_reactions = match (joint, &reaction) {
+                        (Joint::Screw { .. }, _) => screws.remove(&i),
                         (Joint::Prismatic { .. } | Joint::LimitedPrismatic { .. }, _) => {
                             let (loads, violations) = joint.prismatic_output(
                                 bodies,

@@ -58,7 +58,7 @@ function checkJoint(text, sample, name, expected) {
     }
     assert.equal(actual.length, expected.length);
     // The C++ generator records 17 digits. Public ASCII output writes six.
-    if (name === "gear" || name === "clearance") expected = expected.map(x => Number(x.toPrecision(6)));
+    if (name === "gear" || name === "clearance" || name === "screw") expected = expected.map(x => Number(x.toPrecision(6)));
     const tolerance = ["spline", "actuator", "pulley", "gear", "clearance"].includes(name) ? 1e-13 : 0;
     for (const [i, value] of actual.entries())
         assert.ok(Math.abs(value - expected[i]) <= tolerance, `sample ${sample} ${name} field ${i}: ${value} vs ${expected[i]}`);
@@ -200,4 +200,54 @@ async function checkMarkers(file, name, rows, install) {
             world.setPrismaticLimits(item.index, { min: -0.25, max: 0.125 });
         }
     }
+}
+
+// Each handedness uses the compact solver inputs recovered from C++ Cq^T L.
+const screws = (await readFile(new URL("system-output-screw.csv", import.meta.url), "utf8")).trim().split("\n");
+assert.equal(screws.length, 26);
+for (const [hand, lead] of [Math.PI / 4, -Math.PI / 4].entries()) {
+    const world = await createSystem(wasm, [0, 0, 0]);
+    world.addBody({});
+    world.addBody({});
+    const coords = initial.slice();
+    world.stateScatter(coords, v, 0);
+    world.addScrew(0, 1, pivot, axis, lead);
+    const item = { kind: "joint", index: 0 };
+    world.setItemName(item, "screw");
+    for (const [sample, line] of screws.slice(hand * 13, hand * 13 + 13).entries()) {
+        const row = line.split(",").map(Number);
+        assert.equal(row.length, 24);
+        assert.deepEqual(row.slice(0, 2), [sample, lead]);
+        if (sample === 1) coords[8] += 0.125;
+        if (sample === 6) {
+            coords.splice(3, 4, 0.5, -0.5, -0.5, -0.5);
+            coords.splice(10, 4, 0, 0, -1, 0);
+        }
+        world.stateScatter(coords, v, sample * 0.125);
+        if (sample === 6) {
+            world.restore(world.checkpoint());
+            world.setItemName(item, "screw");
+        }
+        world.stateScatterReactions(row.slice(2, 7));
+        world.openOutput({ format: "ascii" });
+        assert.equal(world.writeOutput(sample), true);
+        checkJoint(world.finishOutput(), sample, "screw", row.slice(7));
+    }
+}
+
+{
+    // Unit mass and inertia. With pitch 1/8 the axial impulse is -1 N s.
+    const world = await createSystem(wasm, [0, 0, 0]);
+    world.addBody({ fixed: true });
+    world.addBody({ mass: 1 });
+    world.setVelocity(1, [0, 0, 65 / 64]);
+    world.addScrew(0, 1, [0, 0, 0], [0, 0, 1], Math.PI / 4);
+    world.setItemName({ kind: "joint", index: 0 }, "screw");
+    world.step(1 / 64);
+    world.openOutput({ format: "ascii" });
+    assert.equal(world.writeOutput(1), true);
+    const text = world.finishOutput();
+    const pair = label => text.split(label)[1].split("\n")[0].trim().split(/\s+/).filter(t => t !== "|").map(Number);
+    assert.deepEqual(pair("REACTION FORCE 1/2:").map(x => x + 0), [0, 0, -64, 0, 0, 64]);
+    assert.deepEqual(pair("REACTION TORQUE 1/2:").map(x => x + 0), [0, 0, 8, 0, 0, -8]);
 }

@@ -2064,6 +2064,15 @@ Setting a recovery speed selects the five original lock rows.
 Each active stop adds force at the slider origin, so a transverse offset
 can change the guide torque. The world-space `prismaticReactions` query
 keeps the original body order, guide then slider.
+[Screw joints](tests/system-output-screw.csv) report the nut as marker 1
+and the guide as marker 2. Each wrench uses the solver Jacobian at the
+current pose and the stored multipliers, shifted to its attachment. The
+axial force adds a couple proportional to the signed travel per radian.
+Output lists the two transverse gaps, nearest-thread gap and the X and Y
+components of the relative marker quaternion. Both lead signs are checked
+against C++ with parallel axes, offset pivots and a half-turn. A relative
+tilt still uses the solver's projected twist, which can differ from
+ChLinkLockScrew's single-component inverse angle away from alignment.
 [Spherical locks](tests/system-output-spherical.csv) store both marker
 orientations for reaction output. Marker B still sets the axes for the three
 point constraints. Rust code constructing `Rotation::LockSpherical` literals

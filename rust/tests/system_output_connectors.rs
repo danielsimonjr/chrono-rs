@@ -231,6 +231,92 @@ fn free_slider_gives_the_same_output_for_marker_and_mass_center_rows() {
 }
 
 #[test]
+fn screw_output_includes_the_thread_couple() {
+    let table = include_str!("system-output-screw.csv");
+    assert_eq!(table.lines().count(), 26);
+    for (hand, lead) in [std::f64::consts::FRAC_PI_4, -std::f64::consts::FRAC_PI_4]
+        .into_iter()
+        .enumerate()
+    {
+        let (mut system, mut x) = scene();
+        let pivot = Vec3::new(0.25, -0.5, 0.125);
+        system
+            .joints
+            .push(Joint::screw(0, 1, pivot, Vec3::X, lead, system.bodies()).unwrap());
+        let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
+        for (sample, line) in table.lines().skip(hand * 13).take(13).enumerate() {
+            let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
+            assert_eq!(row.len(), 24);
+            assert_eq!(row[..2], [sample as f64, lead]);
+            if sample == 1 {
+                x[8] += 0.125;
+            }
+            if sample == 6 {
+                x[3..7].copy_from_slice(&[0.5, -0.5, -0.5, -0.5]);
+                x[10..14].copy_from_slice(&[0., 0., -1., 0.]);
+            }
+            system
+                .state_scatter(&x, &[0.; 12], sample as f64 * 0.125)
+                .unwrap();
+            if sample == 6 {
+                system = System::from_checkpoint(&system.checkpoint().unwrap()).unwrap();
+            }
+            system.state_scatter_reactions(&row[2..7]).unwrap();
+            let frame = system.output_components().unwrap();
+            let j = &frame.joints[0];
+            let mut actual = Vec::new();
+            for v in [j.force1, j.force2, j.torque1, j.torque2] {
+                actual.extend([v.x, v.y, v.z]);
+            }
+            actual.extend(&j.violations);
+            assert_eq!(actual.len(), 17);
+            for (k, (a, b)) in actual.iter().zip(&row[7..]).enumerate() {
+                assert!(
+                    (a - b).abs() < 1e-13,
+                    "lead {lead} sample {sample} field {k}: {a} vs {b}"
+                );
+            }
+            system.write_output(sample as i32, &mut db).unwrap();
+        }
+    }
+}
+
+#[test]
+fn solved_screw_load_couples_translation_to_twist() {
+    let mut s = System::new(Vec3::ZERO);
+    let mut guide = Body::new(1., Vec3::ZERO).unwrap();
+    guide.fixed = true;
+    let mut nut = Body::new(1., Vec3::ZERO).unwrap();
+    nut.velocity = Vec3::Z * (65. / 64.);
+    s.add_body(guide);
+    s.add_body(nut);
+    s.joints.push(
+        Joint::screw(
+            0,
+            1,
+            Vec3::ZERO,
+            Vec3::Z,
+            std::f64::consts::FRAC_PI_4,
+            s.bodies(),
+        )
+        .unwrap(),
+    );
+    assert_eq!(s.output_components().unwrap().joints[0].force1, Vec3::ZERO);
+    // m = I = 1 and pitch = 1/8. The impulse is -(65/64)/(1+1/64) = -1 N s.
+    s.step(1. / 64.).unwrap();
+    let frame = s.output_components().unwrap();
+    let j = &frame.joints[0];
+    for (v, z) in [
+        (j.force1, -64.),
+        (j.force2, 64.),
+        (j.torque1, 8.),
+        (j.torque2, -8.),
+    ] {
+        assert!((v - Vec3::Z * z).norm() < 1e-11);
+    }
+}
+
+#[test]
 fn solved_slider_reports_loads_at_the_two_updated_anchors() {
     let mut s = System::new(Vec3::ZERO);
     let mut a = Body::new(1., Vec3::ZERO).unwrap();
