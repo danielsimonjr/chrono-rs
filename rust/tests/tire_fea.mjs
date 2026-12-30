@@ -274,7 +274,8 @@ for (let id = 0; id < 5; id++) {
     // A refused tire keeps the mesh.
     const kept = t.nodes().length;
     assert.equal(t.assemble(frame, { contact: { size: -1 } }), null);
-    assert.equal(t.assemble(frame, { contact: { family: 16 } }), null);
+    for (const family of [-1, 15, 16])
+        assert.equal(t.assemble(frame, { contact: { family } }), null);
     assert.equal(t.nodes().length, kept);
     const bare = t.assemble(frame, { pressure: null, contact: null, rim: false });
     assert.deepEqual([bare.pressure, bare.contact, bare.rim], [null, null, []]);

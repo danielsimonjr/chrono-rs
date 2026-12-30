@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash vehicle-cosim-tracked-steps.sh BUILD OUT [--json|--rollers|--double-pin|--double-pin-legacy|--two-connectors]
+# Usage: bash vehicle-cosim-tracked-steps.sh BUILD OUT [--json|--mixed|--rollers|--double-pin|--double-pin-legacy|--two-connectors]
 # --rollers runs one Marder JSON step with six support rollers and simple-map powertrain at Z=1 m,
 # above the terrain. The S rows in vehicle-cosim-tracked-rollers.csv carry this vehicle's shafts.
 # --double-pin places the JSON M113 and offsets each gear 8 mm forward and 30 mm outwards before one step.
@@ -9,6 +9,7 @@
 # --box-cylinder runs four isolated #621 replays with identical step 0, changing
 # only body 89 orientation (rotate2) and enabling the test query from step 1 (face).
 # This option needs a shared build with ELF symbol interposition.
+# --mixed runs the same four steps with each mixed pair of stock M113 powertrain components.
 # --json runs four steps of the three-file constructor, without the guide-pin displacement,
 # in OUT/vehicle-cosim-tracked-json.csv. The other options below describe the class replay.
 # BUILD as for vehicle-cosim-tracked.sh. Steps the two compiled nodes of that script on the terrain:
@@ -257,7 +258,7 @@ flags=(-std=c++17 -O2 -DNDEBUG -I"$root/src" -I"$root/src/chrono/collision/bulle
        -L"$build/lib" -Wl,-rpath,"$build/lib")
 mpi=(mpirun --oversubscribe)
 [ "$(id -u)" = 0 ] && mpi+=(--allow-run-as-root)
-if [[ ${3:-} == --json || ${3:-} == --rollers || ${3:-} == --double-pin || ${3:-} == --double-pin-legacy || ${3:-} == --two-connectors ]]; then
+if [[ ${3:-} == --json || ${3:-} == --mixed || ${3:-} == --rollers || ${3:-} == --double-pin || ${3:-} == --double-pin-legacy || ${3:-} == --two-connectors ]]; then
     vehicle=M113/vehicle/M113_Vehicle_SinglePin.json
     power=M113/powertrain/M113_
     type=Shafts
@@ -272,7 +273,7 @@ if [[ ${3:-} == --json || ${3:-} == --rollers || ${3:-} == --double-pin || ${3:-
         height=1
         steps=1
         name=rollers
-    elif [[ $3 != --json ]]; then
+    elif [[ $3 != --json && $3 != --mixed ]]; then
         vehicle=M113/vehicle/M113_Vehicle_DoublePin.json
         steps=0
         name=${3#--}
@@ -290,6 +291,19 @@ if [[ ${3:-} == --json || ${3:-} == --rollers || ${3:-} == --double-pin || ${3:-
         fi
     fi
     mpicxx "${flags[@]}" -DCH_TRACKED_JSON "$tmp/tracked.cpp" "${callback[@]}" -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_core -o "$tmp/tracked"
+    if [[ $3 == --mixed ]]; then
+        for pair in Shafts-SimpleMap SimpleMap-Shafts Simple-Shafts; do
+            case $pair in
+                Shafts-SimpleMap) name=shaft-engine ;;
+                SimpleMap-Shafts) name=map-engine ;;
+                Simple-Shafts) name=simple-engine ;;
+            esac
+            (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" "$steps" "$tmp/$name" "$root/data" "$tmp/vdata" 0 "$height" 0 \
+                "$vehicle" "${power}Engine${pair%-*}.json" "${power}AutomaticTransmission${pair#*-}.json" > "$tmp/$name.log")
+            cp "$tmp/$name.csv" "$out/vehicle-cosim-tracked-$name.csv"
+        done
+        exit 0
+    fi
     (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" "$steps" "$tmp/json" "$root/data" "$tmp/vdata" 0 "$height" 0 \
         "$vehicle" "${power}Engine${type}.json" "${power}AutomaticTransmission${type}.json" > "$tmp/json.log")
     if [[ $3 == --two-connectors ]]; then

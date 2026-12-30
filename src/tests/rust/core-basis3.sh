@@ -41,7 +41,7 @@ int main() {
         // A nonzero normal, however small, is used if its squared norm survives.
         {VECT_X, {1, 0, 1e-150}}, {VECT_X, {1, 0, 1e-200}}, {{1e-200, 0, 0}, VNULL, true},
         {{-3, 4, 0}, {0, 0, 2}}, {{0, -1, 0}, {-1, 0, 0}}, {{-1, 0, 0}, {0, 0, -1}},
-        // Severe cancellation gives finite but nonorthogonal C++ output.
+        // Severe cancellation requires a new transverse direction.
         {{1, 2, 3}, {1, 2 + 1e-14, 3}},
     };
     for (int axis = 0; axis < 3; ++axis) {
@@ -71,6 +71,9 @@ int main() {
             const bool valid = std::abs(x.Dot(y)) <= 1e-12 && std::abs(y.Dot(z)) <= 1e-12 &&
                                std::abs(z.Dot(x)) <= 1e-12 && std::abs(x.Length2() - 1) <= 1e-12 &&
                                std::abs(y.Length2() - 1) <= 1e-12 && std::abs(z.Length2() - 1) <= 1e-12;
+            const auto& primary = axis == 0 ? x : (axis == 1 ? y : z);
+            if (!valid || (d.Length() > 0 && (primary - d.GetNormalized()).Length() > 1e-12))
+                throw std::runtime_error("invalid rotation or misaligned primary column");
             std::cout << axis << ',' << test.use_default;
             for (const auto& p : {d, h, x, y, z})
                 triple(p);

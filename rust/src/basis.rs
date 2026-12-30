@@ -75,13 +75,28 @@ impl Basis3 {
             if norm < f64::MIN_POSITIVE {
                 continue;
             }
-            let mut axes = UNIT;
-            axes[index] = primary;
-            axes[last] = cross * norm.recip();
-            axes[next] = axes[last].cross(primary);
-            return Some(axes);
+            let normal = cross * norm.recip();
+            if (normal.norm_squared() - 1.).abs() <= 1e-12 && normal.dot(primary).abs() <= 1e-12 {
+                let mut axes = UNIT;
+                axes[index] = primary;
+                axes[last] = normal;
+                axes[next] = normal.cross(primary);
+                return Some(axes);
+            }
         }
-        Some(UNIT)
+        // A unit increment can round away on a large parallel suggestion.
+        // Retain the requested axis and select a well-separated reference.
+        let reference = if primary.x.abs() <= primary.y.abs() {
+            Vec3::X
+        } else {
+            Vec3::Y
+        };
+        let cross = primary.cross(reference);
+        let mut axes = UNIT;
+        axes[index] = primary;
+        axes[last] = cross * cross.norm_squared().sqrt().recip();
+        axes[next] = axes[last].cross(primary);
+        Some(axes)
     }
 
     /// X, Y and Z columns in parent coordinates.
@@ -129,8 +144,7 @@ impl Vec3 {
 impl Matrix33 {
     /// Chrono's direction-axis construction with X, Y or Z as the primary
     /// axis (index 0, 1 or 2). The optional suggestion is for the next
-    /// cyclic axis. Unlike `Basis3`, preserve even non-orthogonal results
-    /// caused by severe cancellation of nearly parallel directions.
+    /// cyclic axis. Uses the same recovered transverse axes as [Basis3].
     pub fn from_raw_axis(index: usize, direction: Vec3, suggestion: Option<Vec3>) -> Option<Self> {
         if index >= 3 {
             return None;
