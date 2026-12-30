@@ -1645,6 +1645,17 @@ world.reportAllContacts(contact => { console.log(contact.force, contact.torque);
 
 `NscContact`, `SmcContact` and `ContactContainer` (`world.createNscContact`, `createSmcContact`, `createContactContainer`) expose contact objects outside the steps. NSC contacts carry constraint rows and descriptor hooks. SMC contacts provide force, generalized forces and Jacobians. Reused and bouncing NSC contacts clear stale compliance. The SMC calculation uses center-of-mass coordinates and rotates both the arm and angular velocity into world axes. `System::set_contact_stiff` (`world.setContactStiff`) adds the stiffness and damping of penalty contacts to the implicit step. A visitor returning false ends the whole report.
 
+For a manually assembled non-stiff SMC contact, pass a single external law sample
+to `ContactContainer::set_smc_wrench(index, force, torque)` or
+`container.setSmcWrench(index, force, torque)` after adding the contact.
+Supply the world force in N and the direct couple in N·m on B. The residual
+adds the moment of the force about the body center. Reports give the
+force and direct couple in the contact basis. Resetting or reusing the
+contact replaces the sample. Contacts with computed stiffness blocks
+reject the edit. This operation does not register a callback on the system.
+The container's compiled compatibility mode reproduces the historical zero
+reported for the SMC couple in [#906](https://github.com/danielsimonjr/chrono-rs/issues/906).
+
 The [contact objects](tests/core-contact-objects.csv) and [body contact](tests/core-contactable.csv) fixtures retain historical C++ output from `47d2a9b0d1` and independent corrected values. `set_compiled_quirks(true)` on a contact replays the older behavior. `CompiledQuirks::inert_contact_stiffness` (`setCompiledQuirks({ inertContactStiffness: true })`) reproduces the older system step that ignored stiff contact. Run `src/tests/rust/core-contact-objects.sh BUILD OUT` and `src/tests/rust/core-contactable.sh BUILD OUT` with a separate output directory to check the current C++ library. These probes check the production point velocity, trial forces and Jacobians against independent calculations.
 
 `physics::Feeder` (ChFeeder, `addFeeder`, `configureFeeder`, `feederState`) drives the NSC contacts of one body: each contact row gets the tangential speed of the screw motion `v + w × r` of the vibration frame at the contact point, with its sign chosen by the normal part, as the compiled `IntLoadConstraint_Ct`. The compiled feeder also writes zero over the gap term of the normal row, so a contact on the feeder neither closes a gap nor recovers an overlap; `compiledQuirks: true` keeps that, and the default keeps the gap term. A checkpoint of the system holds its feeders. The [core-feeder](tests/core-feeder.csv) table compares eight scenes with the compiled feeder. The compiled feeder reads the speed at the witness point of body B and the sign along the normal from A to B, so the port takes the body order of the Bullet manifold: the body that was added first, a compound before a single shape, a capsule before a box. A vibration without a normal part therefore drives the object the other way when the bodies are added in the other order.

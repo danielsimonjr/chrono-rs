@@ -7179,6 +7179,14 @@ Across 1,856 samples the maximum component errors against C++ were below 2.78 ×
 
 ## Stiff smooth contact status
 
+The SMC callback regression in [#906](https://github.com/danielsimonjr/chrono-rs/issues/906)
+compares a centered contact and an oblique contact. The C++ [unit test](../src/tests/unit_tests/physics/utest_CH_smc_report.cpp)
+evaluates a custom law. [Rust](tests/core_contact_objects.rs) and
+[WebAssembly](tests/core_contact_objects.mjs) supply the same force and direct
+couple to a manual container. They check the contact frame, the two body
+residuals, slot reuse and the historical zero-couple report. System-wide
+registration of an arbitrary C++ contact law is outside this comparison.
+
 The C++ stiff-contact path now computes and inserts the stiffness and
 damping matrices directly. Use a solver that supports KRM blocks, such as
 `SPARSE_QR`, for implicit C++ steps. The [C++ generator](../src/tests/rust/core-contact-objects.sh)
