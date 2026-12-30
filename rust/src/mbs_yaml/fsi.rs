@@ -479,27 +479,41 @@ impl FsiDescription {
         self.sph_system_of(None, options)
     }
 
+    fn cable_solver(&self) -> Option<crate::linear::IterativeLsOptions> {
+        use super::description::{IntegratorType, SolverType};
+        use crate::linear::{IterativeLsMethod, IterativeLsOptions};
+        let mbs = &self.mbs;
+        if self.fluid != FluidType::Sph
+            || mbs.fea_beams.is_empty()
+            || mbs.sim.integrator.kind != IntegratorType::EulerImplicitLinearized
+        {
+            return None;
+        }
+        let solver = &mbs.sim.solver;
+        let method = match solver.kind {
+            SolverType::Minres => IterativeLsMethod::Minres,
+            SolverType::Gmres => IterativeLsMethod::Gmres,
+            _ => return None,
+        };
+        Some(IterativeLsOptions {
+            method,
+            max_iterations: Some(solver.max_iterations as usize),
+            tolerance: (solver.tolerance != 0.).then_some(solver.tolerance),
+            precondition: solver.enable_diagonal_preconditioner,
+            warm_start: solver.warm_start,
+            ..Default::default()
+        })
+    }
+
     // ChParserFsiYAML applies only the outer frame to the coupled phases.
     // Keep the nested setting for inspection and standalone participant use.
     pub(super) fn coupled_mbs(&self) -> MbsDescription {
-        use super::description::{IntegratorType, SolverType};
-
         let mut mbs = self.mbs.clone();
         mbs.sim.frame_acceleration = None;
-        // The SPH step assembles the bodies, ANCF nodes and their links into
-        // a single direct mesh solve. The rigid Krylov descriptor has no
-        // nodal rows. Select the mesh path on the working copy only.
-        if matches!(self.fluid_model, FluidModel::Sph(_))
-            && !mbs.fea_beams.is_empty()
-            && mbs.sim.integrator.kind == IntegratorType::EulerImplicitLinearized
-            && matches!(mbs.sim.solver.kind, SolverType::Minres | SolverType::Gmres)
-            && !mbs.sim.solver.warm_start
-            && (1..=crate::linear::ITERATIVE_LS_MAX_ITERATIONS as i32)
-                .contains(&mbs.sim.solver.max_iterations)
-            && mbs.sim.solver.tolerance.is_finite()
-            && mbs.sim.solver.tolerance >= 0.
-        {
-            mbs.sim.solver.kind = SolverType::SparseLu;
+        // Build the joined mesh layout without enabling the rigid Krylov
+        // path. sph_system_of sets the requested solver before any step.
+        if self.cable_solver().is_some() {
+            mbs.sim.solver.kind = super::description::SolverType::SparseLu;
         }
         mbs
     }
@@ -542,6 +556,17 @@ impl FsiDescription {
             }
         }
         let mut system = model.system().clone();
+        if let Some(options) = self.cable_solver() {
+            if options.warm_start
+                || options
+                    .max_iterations
+                    .is_none_or(|n| !(1..=crate::linear::ITERATIVE_LS_MAX_ITERATIONS).contains(&n))
+                || options.tolerance.is_some_and(|t| !t.is_finite() || t < 0.)
+                || system.set_mesh_krylov(options).is_none()
+            {
+                return super::build::refuse(Part::Solver, self.mbs.sim.solver.kind.name(), "SPH cables require a cold start, 1..=100000 iterations and finite nonnegative tolerance");
+            }
+        }
         system.gravity = self.gravity;
         let problem_error = |e: crate::sph::problem::Error| BuildError {
             part: Part::Fluid,

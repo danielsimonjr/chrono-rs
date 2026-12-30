@@ -62,6 +62,7 @@ impl MeshLink {
 /// The meshes of a [System], their links to bodies and links between nodes.
 #[derive(Debug, Default)]
 pub(super) struct MeshItems {
+    krylov: Option<crate::linear::IterativeLsOptions>,
     // None at the index of a removed mesh.
     meshes: Vec<Option<MeshItem>>,
     // None at the index of a removed link.
@@ -79,6 +80,7 @@ impl Clone for MeshItems {
         Self {
             meshes: self.meshes.iter().map(|m| m.as_ref().map(copy)).collect(),
             links: self.links.clone(),
+            krylov: self.krylov,
         }
     }
 }
@@ -397,6 +399,15 @@ impl System {
         })
     }
 
+    /// Use the specified cold Krylov solve for the entire bilateral system.
+    pub(crate) fn set_mesh_krylov(
+        &mut self,
+        options: crate::linear::IterativeLsOptions,
+    ) -> Option<()> {
+        self.meshes.as_mut()?.krylov = Some(options);
+        Some(())
+    }
+
     /// The parts of the meshes and the rows of their links in the step `dt`. The bodies of `next` that the step leaves
     /// out are marked fixed.
     pub(super) fn begin_mesh_step(&mut self, dt: f64) -> Result<Option<MeshStep>, Error> {
@@ -408,7 +419,10 @@ impl System {
         };
         let recovery = self.solver_settings.recovery_speed.unwrap_or(0.6);
         let gravity = self.gravity;
-        let mut block = Block::default();
+        let mut block = Block {
+            krylov: items.krylov,
+            ..Default::default()
+        };
         let mut parts: Vec<(usize, usize, JoinedStep)> = Vec::new();
         let mut stored = 0;
         let mut fail = |id: Option<usize>| {

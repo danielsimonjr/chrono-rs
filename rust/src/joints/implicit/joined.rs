@@ -48,6 +48,7 @@ pub(crate) struct WorldRow {
 /// The unknowns of the meshes in the system of the step.
 #[derive(Default)]
 pub(crate) struct Block {
+    pub krylov: Option<crate::linear::IterativeLsOptions>,
     /// The matrix of each mesh with its first unknown, in order: together they cover all unknowns.
     pub matrices: Vec<(usize, CsrMatrix)>,
     pub rhs: Vec<f64>,
@@ -91,8 +92,9 @@ pub(in crate::joints) struct Joined {
     removed: Vec<usize>,
     /// Unknown of each degree of freedom, `NONE` for a fixed one.
     slot: Vec<usize>,
-    system: Factored,
-    rhs: Vec<f64>,
+    // Without a factorization, the bilateral solution is already final.
+    system: Option<Factored>,
+    rhs_or_solution: Vec<f64>,
 }
 
 const NONE: usize = usize::MAX;
@@ -261,6 +263,41 @@ impl Joined {
             block.matrices.iter().map(|(i, m)| (base + i, m)).collect();
         let matrix = CsrMatrix::bordered(total, &blocks, entries.clone(), MAX_MATRIX_ENTRIES)
             .map_err(failure)?;
+        if let Some(options) = block.krylov {
+            // The response to limits and contacts needs a factored system.
+            // Do not substitute a direct solve for a Krylov request.
+            if !kept.is_empty() {
+                return Err(StepFailure::UnsupportedKrylov);
+            }
+            let inverse =
+                crate::linear::inverse_diagonal(&matrix.diagonal(total), options.precondition);
+            // ChSystem::StateSolveCorrection scatters the last finite
+            // iterate even at the budget limit. solve_operator rejects
+            // non-finite solutions before any speed is changed.
+            let (x, _) = options
+                .solve_operator(
+                    &mut |v, out| {
+                        matrix.multiply(v, out);
+                        Ok(())
+                    },
+                    &rhs,
+                    &inverse,
+                    None,
+                )
+                .map_err(failure)?;
+            for (v, &s) in free.iter_mut().zip(&slot).filter(|(_, &s)| s != NONE) {
+                *v = x[s];
+            }
+            return Ok(Self {
+                rows: Vec::new(),
+                scalar: 0,
+                kept,
+                removed,
+                slot,
+                system: None,
+                rhs_or_solution: x,
+            });
+        }
         let diagonal = matrix.diagonal(size);
         let moved = |row: &Constraint| -> f64 {
             let live = row.jacobian().iter().filter(|e| slot[e.0] != NONE);
@@ -351,8 +388,8 @@ impl Joined {
             kept,
             removed,
             slot,
-            system,
-            rhs,
+            system: Some(system),
+            rhs_or_solution: rhs,
         })
     }
 
@@ -363,7 +400,7 @@ impl Joined {
         velocity: &mut [f64],
         constraints: &mut [Constraint],
     ) -> Option<()> {
-        let mut rhs = self.rhs;
+        let mut rhs = self.rhs_or_solution;
         for (&i, row) in self.kept.iter().zip(&self.rows) {
             constraints[i].lambda = row.lambda;
             for &(j, x) in constraints[i].jacobian() {
@@ -372,7 +409,11 @@ impl Joined {
                 }
             }
         }
-        let solution = self.system.solve(&rhs, 0.)?;
+        let solution = match self.system {
+            Some(system) => system.solve(&rhs, 0.)?,
+            None => rhs,
+        };
+        let first_row = solution.len() - self.removed.len();
         for (v, &s) in velocity
             .iter_mut()
             .zip(&self.slot)
@@ -381,7 +422,7 @@ impl Joined {
             *v = solution[s];
         }
         for (k, &i) in self.removed.iter().enumerate() {
-            constraints[i].lambda = -solution[self.system.first_row + k];
+            constraints[i].lambda = -solution[first_row + k];
         }
         Some(())
     }

@@ -235,6 +235,29 @@ mv sph.base sph.yaml
 awk -F, 'NF != 23 || /nan|inf/ {exit 1} END {if (NR != 40) exit 1}' "$out/parser-fsi-compound.csv"
 OMP_NUM_THREADS=1 ./actual mesh > "$out/parser-fsi-mesh.csv"
 awk -F, 'NF != 4 || /nan|inf/ {exit 1} END {if (NR != 725) exit 1}' "$out/parser-fsi-mesh.csv"
+# Cold cable solvers on the STAR case. Each block contains three nodes
+# at initialization and five steps. The one-iteration samples must use
+# the last finite iterate, even when its residual exceeds the tolerance.
+cp cable.yaml krylov-wrapper.yaml
+cp cable_mbs_solver.yaml krylov-solver.yaml
+for step in 1e-4 5e-5; do
+    sed "s/time_step: 1e-4/time_step: $step/" krylov-wrapper.yaml > cable.yaml
+    for method in MINRES GMRES; do
+        for iterations in 2000 1; do
+            for precondition in true false; do
+                sed -e "s/type: MINRES/type: $method/" \
+                    -e "s/max_iterations: 2000/max_iterations: $iterations/" \
+                    -e "s/enable_diagonal_preconditioner: true/enable_diagonal_preconditioner: $precondition/" \
+                    krylov-solver.yaml > cable_mbs_solver.yaml
+                OMP_NUM_THREADS=1 ./actual cable
+            done
+        done
+    done
+done > "$out/parser-fsi-cable-krylov.csv"
+mv krylov-wrapper.yaml cable.yaml
+mv krylov-solver.yaml cable_mbs_solver.yaml
+awk -F, 'NF != 14 || /nan|inf/ {exit 1} END {if (NR != 288) exit 1}' "$out/parser-fsi-cable-krylov.csv"
+
 # Cable rows are grouped by pattern (STAR then FULL), center removal, then embedded check.
 cp cable.yaml cable.template
 for pattern in STAR FULL; do

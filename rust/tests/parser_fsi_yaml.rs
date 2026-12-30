@@ -2096,6 +2096,42 @@ fn unmatched_cable_names() {
     }
 }
 
+// The one-iteration histories distinguish the last finite iterate
+// from a converged direct solve.
+#[test]
+fn cable_krylov_matrix() {
+    let mut rows = include_str!("parser-fsi-cable-krylov.csv").lines();
+    for step in ["1e-4", "5e-5"] {
+        let yaml = scene("cable.yaml").unwrap().replace("1e-4", step);
+        for method in ["MINRES", "GMRES"] {
+            for iterations in [2000, 1] {
+                for diagonal in [true, false] {
+                    let read = |name: &str| {
+                        let text = scene(name)?;
+                        Some(if name == "cable_mbs_solver.yaml" {
+                            text.replace("MINRES", method)
+                                .replace(
+                                    "max_iterations: 2000",
+                                    &format!("max_iterations: {iterations}"),
+                                )
+                                .replace(
+                                    "enable_diagonal_preconditioner: true",
+                                    &format!("enable_diagonal_preconditioner: {diagonal}"),
+                                )
+                        } else {
+                            text
+                        })
+                    };
+                    let mut parser =
+                        FsiParser::load(&yaml, &read, "scenes", &|_| true, DOCUMENTED).unwrap();
+                    replay_cable(&mut parser, false, &mut rows);
+                }
+            }
+        }
+    }
+    assert!(rows.next().is_none());
+}
+
 #[test]
 fn cable_solver_scope() {
     use chrono_rs::mbs_yaml::description::SolverType;
@@ -2114,6 +2150,20 @@ fn cable_solver_scope() {
         let original = parser.description().mbs.sim.solver.clone();
         assert_eq!(original.kind, kind);
         assert_eq!(original.max_iterations, 2000);
+        for (warm, limit, tolerance) in [
+            (true, 2000, 1e-12),
+            (false, 0, 1e-12),
+            (false, -1, 1e-12),
+            (false, 100_001, 1e-12),
+            (false, 2000, -1.),
+            (false, 2000, f64::NAN),
+        ] {
+            let mut invalid = parser.description().clone();
+            invalid.mbs.sim.solver.warm_start = warm;
+            invalid.mbs.sim.solver.max_iterations = limit;
+            invalid.mbs.sim.solver.tolerance = tolerance;
+            assert!(invalid.sph_system().is_err());
+        }
         let mut direct = parser.description().sph_system().unwrap();
         direct.fsi.step(&mut direct.system, direct.step).unwrap();
         let mut rows = include_str!("parser-fsi-cable.csv").lines();

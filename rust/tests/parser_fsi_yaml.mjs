@@ -745,7 +745,7 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
 
 // Host ChParserFsiYAML cable, same absolute SI limits as cable_exchange.
 {
-    const rows = (await text("parser-fsi-cable.csv")).trim().split("\n").map(line => line.split(",").map(Number));
+    let rows = (await text("parser-fsi-cable.csv")).trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(rows.length, 384);
     let start = 0;
     async function replay(yaml, checked, files, cables = 1, subset = false, options = {}) {
@@ -851,6 +851,31 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
         const invalid = await createFsiYamlParser(source, files[wrapper], files, "scenes");
         assert.throws(() => invalid.createFsiSystem(), /FSI meshes/);
         assert.throws(() => invalid.multibodySystem(), /not created/);
+    }
+    assert.equal(start, rows.length);
+    for (const setting of ["max_iterations: 0", "max_iterations: -1", "max_iterations: 100001",
+        "max_iterations: 2000\n  warm_start: true", "tolerance: -1"]) {
+        const key = setting.startsWith("tolerance") ? "tolerance: 1e-12" : "max_iterations: 2000";
+        const solver = scenes["cable_mbs_solver.yaml"].replace(key, setting);
+        const invalid = await createFsiYamlParser(source, base, { ...scenes, "cable_mbs_solver.yaml": solver }, "scenes");
+        assert.throws(() => invalid.createFsiSystem(), /SPH cables require/);
+        assert.throws(() => invalid.multibodySystem(), /not created/);
+    }
+    rows = (await text("parser-fsi-cable-krylov.csv")).trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(rows.length, 288);
+    start = 0;
+    for (const step of ["1e-4", "5e-5"]) {
+        for (const method of ["MINRES", "GMRES"]) {
+            for (const iterations of [2000, 1]) {
+                for (const diagonal of [true, false]) {
+                    const solver = scenes["cable_mbs_solver.yaml"].replace("MINRES", method)
+                        .replace("max_iterations: 2000", `max_iterations: ${iterations}`)
+                        .replace("enable_diagonal_preconditioner: true", `enable_diagonal_preconditioner: ${diagonal}`);
+                    await replay(base.replace("1e-4", step), false, { ...scenes, "cable_mbs_solver.yaml": solver });
+                    start += 18;
+                }
+            }
+        }
     }
     assert.equal(start, rows.length);
     const absent = base.replace("name: cable", "name: absent");
