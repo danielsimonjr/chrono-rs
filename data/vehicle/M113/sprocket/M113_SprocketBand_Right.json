@@ -40,6 +40,6 @@
 
   "Visualization":
   {
-      "Mesh":              "vehicle/M113/SprocketBand_R.obj"
+      "Mesh":              "M113/meshes/SprocketBand_R.obj"
   }
 }
