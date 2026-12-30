@@ -232,6 +232,7 @@ pub(crate) trait PositionDrive {
 #[derive(Default)]
 pub(crate) struct YamlDrives<'a> {
     pub(crate) bb_diagonal: bool,
+    pub(crate) linear_positions: Vec<usize>,
     pub(crate) legacy_euler_seed_scale: Option<f64>,
     pub(crate) functions: Vec<(usize, LoadFunction)>,
     pub(crate) speeds: &'a mut [SpeedDrive],
@@ -630,7 +631,25 @@ impl Integrable for RigidWorld<'_> {
         );
     }
     fn load_constraint_c(&self, qc: &mut [f64], c: f64, _c_vel: f64, clamp: Option<f64>) {
-        self.record(self.system.load_constraint_c(qc, c, clamp));
+        self.record(self.system.load_constraint_c_with(qc, c, clamp, |rows| {
+            // HHT scales the displacement by 1 / (beta * h²). Use the
+            // C++ motor's marker arithmetic before scaling or clamping.
+            if self.drives.linear_positions.is_empty() {
+                return;
+            }
+            for group in rows.chunk_by_mut(|a, b| a.joint == b.joint) {
+                let id = group[0].joint;
+                if !self.drives.linear_positions.contains(&id) {
+                    continue;
+                }
+                if let Joint::MotionImposed(link) = &self.system.joints[id] {
+                    let gaps = link.linear_position_gaps(self.system.bodies(), self.system.time());
+                    for (row, gap) in group.iter_mut().zip(gaps) {
+                        row.gap = gap;
+                    }
+                }
+            }
+        }));
     }
     fn load_constraint_ct(&self, qc: &mut [f64], c: f64, _c_vel: f64) {
         self.record(self.system.load_constraint_ct(qc, c));

@@ -603,22 +603,13 @@ impl Builder<'_> {
             .map_err(invalid)?;
         let solver = &self.d.sim.solver;
         match solver.kind {
-            SolverType::Psor | SolverType::Apgd => {}
-            SolverType::BarzilaiBorwein
-                if matches!(kind, Type::EulerImplicit | Type::EulerImplicitProjected) => {}
-            SolverType::BarzilaiBorwein => {
-                return refuse(
-                    Part::Integrator,
-                    kind.name(),
-                    "BARZILAI_BORWEIN supports Euler integrators only",
-                )
-            }
+            SolverType::Psor | SolverType::Apgd | SolverType::BarzilaiBorwein => {}
             SolverType::SparseLu | SolverType::SparseQr if !solver.warm_start => {}
             _ => {
                 return refuse(
                     Part::Integrator,
                     kind.name(),
-                    "implicit corrections require PSOR, APGD or cold-start SPARSE_LU or SPARSE_QR",
+                    "implicit corrections require PSOR, APGD, BARZILAI_BORWEIN or cold-start SPARSE_LU or SPARSE_QR",
                 )
             }
         }
@@ -1932,8 +1923,15 @@ impl Model {
             // The remaining prescribed functions live only for this trial solve.
             let mut motor_functions = Vec::new();
             let mut positions = Vec::new();
+            let mut linear_positions = Vec::new();
             let mut speeds = Vec::new();
             for (id, motor) in self.motors.iter().enumerate() {
+                if self.compiled_quirks
+                    && system.timestepper_type() == Type::Hht
+                    && motor.kind == MotorKind::LinearPosition
+                {
+                    linear_positions.push(motor.joint?);
+                }
                 // Linear sine laws are already sampled by the imposed motion
                 // joint. Other time-dependent position commands must be
                 // refreshed when the integrator scatters a trial state.
@@ -1972,6 +1970,7 @@ impl Model {
                     && solver.kind == SolverType::Psor)
                     .then_some(1. / dt),
                 positions: &positions,
+                linear_positions,
                 functions: motor_functions,
                 speeds: &mut speeds,
             };
