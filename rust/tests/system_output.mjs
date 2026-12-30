@@ -250,6 +250,10 @@ for (const [moving, legacy] of [[false, false], [true, false], [true, true]]) {
         assert.equal(world.writeOutput(i), true);
         const match = /ANG\/VEL:\s+(\S+)\s+(\S+)\s+TORQUE:\s+(\S+)/.exec(world.finishOutput());
         assert.ok(match);
-        assert.deepEqual(match.slice(1).map(Number), row.slice(6).map(v => Number(v.toPrecision(6))));
+        // At samples 37 and 53 the C++ and Wasm torques are one ulp apart,
+        // on opposite sides of a six-digit rounding boundary. Compare the
+        // full-precision state to C++ above, then check its ASCII rendering.
+        const fields = [state.angle, row[7], state.torques[1][2]];
+        assert.deepEqual(match.slice(1).map(Number), fields.map(v => Number(v.toPrecision(6))));
     }
 }
