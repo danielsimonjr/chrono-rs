@@ -185,8 +185,10 @@ void ChLinkLockGear::LoadKRMMatrices(double Kfactor, double Rfactor, double Mfac
 
 
 void ChLinkLockGear::Update(double time, UpdateFlags update_flags) {
-    
-    if (has_flag(update_flags, UpdateFlags::VISUAL_ASSETS)) {
+    // The first solve can precede any visual update. A new gear has no pitch radii yet.
+    // Once placed, keep the local tooth frames fixed during solver trials and checkpoint refreshes.
+    const bool first_solve = r1 == 0 && r2 == 0 && has_flag(update_flags, UpdateFlags::UPDATE_ALL_NO_VISUAL);
+    if (first_solve || has_flag(update_flags, UpdateFlags::VISUAL_ASSETS)) {
 
         // Move markers 1 and 2 to align them as gear teeth
         ChVector3d mmark1;

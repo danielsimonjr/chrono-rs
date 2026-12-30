@@ -581,6 +581,91 @@ TEST(LinkLimits, GearVersionZeroRestoresRigidDefaults) {
     EXPECT_DOUBLE_EQ(gear.GetTeethDamping(), 1.);
 }
 
+TEST(LinkLimits, GearTransmitsTheFirstTorqueWithoutAVisualUpdate) {
+    constexpr double dt = 1e-3;
+    for (double ratio : {1.0, 0.5}) {
+        for (double initial : {0.0, 1.0}) {
+            for (auto flags : {UpdateFlags::NONE, UpdateFlags::UPDATE_ALL_NO_VISUAL, UpdateFlags::UPDATE_ALL}) {
+                SCOPED_TRACE(::testing::Message() << ratio << ", " << initial << ", " << static_cast<int>(flags));
+                ChSystemNSC sys;
+                sys.SetGravitationalAcceleration(VNULL);
+                sys.SetTimestepperType(ChTimestepper::Type::EULER_IMPLICIT_LINEARIZED);
+                sys.SetSolverType(ChSolver::Type::PSOR);
+                sys.GetSolver()->AsIterative()->SetMaxIterations(2000);
+                sys.GetSolver()->AsIterative()->SetTolerance(0);
+                auto truss = chrono_types::make_shared<ChBody>();
+                truss->SetFixed(true);
+                sys.AddBody(truss);
+                auto drive = chrono_types::make_shared<ChBody>();
+                auto driven = chrono_types::make_shared<ChBody>();
+                drive->SetMass(2);
+                drive->SetInertiaXX({0.2, 0.2, 0.3});
+                drive->SetAngVelParent({0, 0, initial});
+                driven->SetMass(1);
+                driven->SetInertiaXX({0.1, 0.1, 0.15});
+                driven->SetPos({0.6, 0, 0});
+                for (auto body : {drive, driven}) {
+                    sys.AddBody(body);
+                    auto hinge = chrono_types::make_shared<ChLinkLockRevolute>();
+                    hinge->Initialize(body, truss, ChFramed(body->GetPos()));
+                    sys.AddLink(hinge);
+                }
+                auto gear = chrono_types::make_shared<ChLinkLockGear>();
+                gear->Initialize(drive, driven, ChFramed());
+                gear->SetTransmissionRatio(ratio);
+                gear->SetPressureAngle(0);
+                gear->SetEnforcePhase(true);
+                gear->SetPhase(0.125);
+                gear->SetPhaseAutomatically();
+                sys.AddLink(gear);
+
+                const double r2 = 0.6 / (1 + ratio);
+                if (flags != UpdateFlags::NONE) {
+                    sys.Update(flags);
+                    EXPECT_NEAR(gear->GetRadius1(), ratio * r2, 1e-12);
+                    EXPECT_NEAR(gear->GetRadius2(), r2, 1e-12);
+                    EXPECT_NEAR(gear->GetPhase(), 0, 1e-12);
+                }
+                const auto acc = drive->AddAccumulator();
+                double previous = 0;
+                for (int step = 1; step <= 2; ++step) {
+                    SCOPED_TRACE(step);
+                    drive->EmptyAccumulator(acc);
+                    drive->AccumulateTorque(acc, {0, 0, 2}, false);
+                    ASSERT_TRUE(sys.DoStepDynamics(dt));
+                    // Reflect the second inertia onto the drive shaft and balance its angular impulse.
+                    const double w1 = (0.3 * initial + step * 2 * dt) / (0.3 + 0.15 * ratio * ratio);
+                    const double w2 = -ratio * w1;
+                    EXPECT_NEAR(drive->GetAngVelParent().z(), w1, 1e-11);
+                    EXPECT_NEAR(driven->GetAngVelParent().z(), w2, 1e-11);
+                    EXPECT_NEAR(driven->GetAngVelParent().z() + ratio * drive->GetAngVelParent().z(), 0, 1e-11);
+                    EXPECT_NEAR(gear->GetContactForce(), -0.15 * (w2 - previous) / (dt * r2), 1e-8);
+                    EXPECT_NEAR(gear->GetPhase(), 0, 1e-12);
+                    previous = w2;
+                }
+            }
+        }
+    }
+}
+
+TEST(LinkLimits, GearHoldsTheLocalMarkerDuringSolverUpdates) {
+    Pair pair;
+    pair.base->SetPos({0.6, 0, 0});
+    auto gear = chrono_types::make_shared<ChLinkLockGear>();
+    gear->Initialize(pair.pin, pair.base, ChFramed());
+    pair.sys.AddLink(gear);
+    pair.sys.Update(UpdateFlags::UPDATE_ALL_NO_VISUAL);
+    const auto local = gear->GetMarker1()->GetPos();
+    EXPECT_NEAR(local.x(), 0.3, 1e-12);
+    pair.pin->SetRot(QuatFromAngleZ(0.2));
+    pair.sys.Update(UpdateFlags::UPDATE_ALL_NO_VISUAL);
+    EXPECT_LT((gear->GetMarker1()->GetPos() - local).Length(), 1e-12);
+    EXPECT_NEAR(gear->GetRotation1(), 0, 1e-12);
+    pair.sys.Update();
+    EXPECT_GT((gear->GetMarker1()->GetPos() - local).Length(), 0.05);
+    EXPECT_NEAR(gear->GetRotation1(), -0.2, 1e-12);
+}
+
 TEST(LinkLimits, GearPhaseUsesTheShortestCorrectionBeforeClamping) {
     // External gears with parallel shafts and a 1:1 ratio meet at (0.3, 0, 0).
     // With no pressure or pitch angle the residual is the first marker's Y coordinate.

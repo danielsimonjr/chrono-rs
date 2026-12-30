@@ -358,6 +358,32 @@ fn the_pulley_holds_its_belt_length() {
     }
 }
 
+// A first physics update places the teeth, then solver trials hold the local frames (#788).
+#[test]
+fn gear_places_the_teeth_before_the_first_solve() {
+    let [mut a, mut b] = [Frame::IDENTITY; 2].map(LockBodyState::at_rest);
+    b.position = Vec3::X * 0.6;
+    let mut gear = LinkLockGear::new();
+    assert!(gear.link_mut().initialize(&a, &b, Frame::IDENTITY));
+    assert!(gear.set_spec(GearSpec {
+        phase: 0.125,
+        enforce_phase: true,
+        automatic_phase: true,
+        ..GearSpec::default()
+    }));
+    gear.update(0., &a, &b, false).unwrap();
+    assert_eq!(gear.radii(), [0.3; 2]);
+    assert_eq!(gear.spec().phase, 0.);
+    assert!(!gear.spec().automatic_phase);
+    let markers = gear.link().marker_frames();
+    a.rotation = Quat::from_axis_angle(Vec3::Z, 0.2);
+    gear.update(0.001, &a, &b, false).unwrap();
+    assert_eq!(gear.link().marker_frames(), markers);
+    assert_eq!(gear.rotations(), [0.; 2]);
+    gear.update(0.001, &a, &b, true).unwrap();
+    assert!((gear.rotations()[0] + 0.2).abs() < 1e-12);
+}
+
 // Same two archived tooth laws as LinkLimits.GearArchivePreservesToothLaw (#785).
 #[test]
 fn gear_archive_preserves_tooth_law() {

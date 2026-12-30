@@ -207,8 +207,8 @@ impl LinkLockGear {
             .map_or(0., |(c, c_dt)| c * self.stiffness + c_dt * self.damping)
     }
 
-    /// `Update(time, flags)` at the body states. `visual_assets` is that flag of the C++ update, which a system sets at
-    /// the end of a step: only then the markers move to the present contact point. None, with the gear unchanged, as
+    /// Place the markers on the first physics update and again when `visual_assets` is true at the end of a step.
+    /// Intermediate solver updates keep both local frames fixed. Returns None with the gear unchanged as in
     /// [LinkLock::update], and for a geometry without a contact point (coincident shafts, a shaft along the line between
     /// the shafts, or an internal gear of ratio one).
     pub fn update(
@@ -222,7 +222,7 @@ impl LinkLockGear {
             return None;
         }
         let mut next = self.clone();
-        if visual_assets {
+        if visual_assets || next.state.radii == [0.; 2] {
             next.state.reaction = next.link.react_force.x;
             let frame = |b: &LockBodyState| Frame::new(b.position, b.rotation);
             let markers =
