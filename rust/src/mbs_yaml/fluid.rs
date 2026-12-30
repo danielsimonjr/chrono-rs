@@ -255,8 +255,16 @@ impl FloatingAssembly {
         h: f64,
         added: &crate::tdpf::added_mass::AddedMass,
         loads: &[crate::tdpf::hydro::BodyForce],
+        commands: &FloatingLoads,
         bodies: &mut [FloatingBody],
     ) -> Option<()> {
+        // The mechanical clone already owns the prescribed loads and TSDA
+        // laws. Drive only the time-dependent commands and torque curves
+        // here, leaving the reported fluid wrench independent of them.
+        for (_, _, controller) in &commands.controlled {
+            controller.drive(&mut self.system, self.compiled_quirks)?;
+        }
+        Model::apply_rsda_curves(&mut self.system, &self.curves)?;
         let ids = &self.cable_bodies;
         let load = HydrodynamicLoad::new(added.clone());
         if let Some(id) = self.added_load {
@@ -722,7 +730,8 @@ impl FsiParser {
     /// Both wet and dry bodies may use an offset or rotated COM frame, with a positive-definite inertia tensor in its axes.
     /// Fixed wet bodies retain their state and receive fluid loads without a mechanical equation.
     /// Dry ANCF cables may connect to the bodies through FEA constraints with SPARSE_LU
-    /// and linearized Euler. That path requires a model without additional links, motors or prescribed loads.
+    /// and linearized Euler. They support body loads, load controllers and translational
+    /// or rotational springs, but no additional joints, distance constraints or motors.
     /// Refused for a potential-flow fluid: FSI meshes, frame acceleration,
     /// and any part but the eight rigid joint types, lock, spherical, revolute or universal bushings, distance constraints, validated TSDA and RSDA
     /// laws, body loads and linear or rotary motors. Loads and motors can be prescribed or controlled.
@@ -783,13 +792,9 @@ impl FsiParser {
                 || m.sim.integrator.kind != IntegratorType::EulerImplicitLinearized
                 || !m.joints.is_empty()
                 || !m.constraints.is_empty()
-                || !m.tsdas.is_empty()
-                || !m.rsdas.is_empty()
-                || !m.body_loads.is_empty()
-                || !m.load_controllers.is_empty()
                 || !m.motors.is_empty())
         {
-            return fluid_refusal(f, "dry cables require linearized Euler and SPARSE_LU with only bodies, beams and FEA attachments");
+            return fluid_refusal(f, "dry cables require linearized Euler and SPARSE_LU without joints, distance constraints or motors");
         }
         // The hydrodynamic bodies are those of `fsi_bodies`, in this order.
         let mut bodies = Vec::new();

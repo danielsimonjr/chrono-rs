@@ -104,6 +104,17 @@ int main(int argc, char** argv) {
             return 3;
         const auto& ball = *bodies[0];
         for (int step = 1; step <= 20; ++step) {
+            if (group == "cable" && test >= 6) {
+                if (step == 1 || step == 4 || step == 9 || step == 14) {
+                    double scale = step == 1 ? 0.5 : step == 4 ? 1 : step == 9 ? -0.75 : 0;
+                    parser.GetMbsParser().ApplyLoadControllerLoads({{"push", {3 * scale, -4 * scale, 2 * scale}}});
+                }
+                // Refresh the assembled load in the immediate case. Keep the
+                // compiled parser's one-step delay in the last case.
+                if (test == 6)
+                    parser.GetMultibodySystem()->Update(parser.GetMultibodySystem()->GetChTime(),
+                                                        chrono::UpdateFlags::UPDATE_ALL);
+            }
             fsi->DoStepDynamics(parser.GetTimestep());
             auto p = ball.GetPos();
             auto q = ball.GetRot();
@@ -153,8 +164,8 @@ CPP
 if [[ "${3:-}" == --cable || "${3:-}" == --cable-qr ]]; then
     table=parser-fsi-dry-cable.csv
     if [[ "$3" == --cable-qr ]]; then table=parser-fsi-dry-cable-qr.csv; fi
-    OMP_NUM_THREADS=1 ./reference 3 cable.csv cable
-    awk -F, 'NF != 39 || /nan|inf/ { exit 1 } END { if (NR != 60) exit 1 }' cable.csv
+    OMP_NUM_THREADS=1 ./reference 8 cable.csv cable
+    awk -F, 'NF != 39 || /nan|inf/ { exit 1 } END { if (NR != 160) exit 1 }' cable.csv
     cp cable.csv "$out/$table"
     exit
 fi

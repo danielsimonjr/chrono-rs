@@ -1483,12 +1483,20 @@ fn floating_dry_cable() {
     let model = scene("mbs_model.yaml").unwrap();
     let mut cases = include_str!("parser-fsi-dry-cable.yaml").split("# case ");
     let rope = cases.next().unwrap();
-    assert_eq!(cases.clone().count(), 3);
+    assert_eq!(cases.clone().count(), 8);
+    let rows = include_str!("parser-fsi-dry-cable.csv")
+        .lines()
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 160);
     let mut peak = 0_f64;
     for options in [DOCUMENTED, COMPILED] {
-        let mut rows = include_str!("parser-fsi-dry-cable.csv").lines();
         for (case, entry) in cases.clone().enumerate() {
             let (name, block) = entry.split_once('\n').unwrap();
+            // The final two cases use the same command history with
+            // immediate and delayed updates, respectively.
+            if (case == 6 && options.compiled_quirks) || (case == 7 && !options.compiled_quirks) {
+                continue;
+            }
             let extended = format!("{model}{rope}{block}");
             let mut parser = changed_with(
                 "fluid_only.yaml",
@@ -1505,7 +1513,19 @@ fn floating_dry_cable() {
             };
             assert_eq!(t.system.bodies().len(), 1);
             let mut first = None;
-            for step in 1..=20 {
+            let push = Vec3::new(3., -4., 2.);
+            for (index, line) in rows[20 * case..20 * (case + 1)].iter().enumerate() {
+                let step = index + 1;
+                if case >= 6 && matches!(step, 1 | 4 | 9 | 14) {
+                    let scale = match step {
+                        1 => 0.5,
+                        4 => 1.,
+                        9 => -0.75,
+                        _ => 0.,
+                    };
+                    t.set_load("push", push * scale).unwrap();
+                    assert!(t.system.step(0.).is_none());
+                }
                 let load = t.system.step(0.002).unwrap()[0];
                 let state = parser
                     .multibody_system(CoupledRef::Tdpf(&t.system))
@@ -1523,23 +1543,18 @@ fn floating_dry_cable() {
                 if step == 1 {
                     first = Some((t.system.bodies()[0], load, values[19..25].to_vec()));
                 }
-                let row: Vec<f64> = rows
-                    .next()
-                    .unwrap()
-                    .split(',')
-                    .map(|x| x.parse().unwrap())
-                    .collect();
+                let row: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
                 assert_eq!(row.len(), 39);
-                assert_eq!(row[..2], [case as f64, f64::from(step)]);
+                assert_eq!(row[..2], [case as f64, step as f64]);
                 for (j, (x, &y)) in values.into_iter().zip(&row[2..]).enumerate() {
-                    // Only the freely falling and ball-mounted cable need
+                    // The freely falling and ball-mounted cable use
                     // the C++ LU vs QR bounds documented in rust/README.md.
                     let tol = match j {
-                        6..=9 if case == 2 => 1e-11,
-                        10..=12 if case == 2 => 5e-9,
+                        6..=9 if case >= 2 => 1e-11,
+                        10..=12 if case >= 2 => 5e-9,
                         0..=2 | 6..=9 => 1e-12,
-                        19.. if (j - 19) % 6 < 3 => [5e-12, 1e-12, 2e-11][case],
-                        19.. => [2e-9, 1e-9, 7e-9][case],
+                        19.. if (j - 19) % 6 < 3 => [5e-12, 1e-12, 2e-11][case.min(2)],
+                        19.. => [2e-9, 1e-9, 7e-9][case.min(2)],
                         _ => 1e-9,
                     };
                     let error = (x - y).abs();
@@ -1549,6 +1564,9 @@ fn floating_dry_cable() {
             }
             assert!(t.system.step(f64::NAN).is_none());
             t.system.reset();
+            if case >= 6 {
+                t.set_load("push", push * 0.5).unwrap();
+            }
             let load = t.system.step(0.002).unwrap()[0];
             let state = parser
                 .multibody_system(CoupledRef::Tdpf(&t.system))
@@ -1559,7 +1577,6 @@ fn floating_dry_cable() {
                 first
             );
         }
-        assert!(rows.next().is_none());
         let extended = format!("{model}{rope}");
         let mut parser = changed_with(
             "fluid_only.yaml",
@@ -1569,7 +1586,7 @@ fn floating_dry_cable() {
         .unwrap();
         assert!(parser.create_fsi_system(&sphere).is_err());
     }
-    eprintln!("60 dry cable records in both modes, peak error {peak:e}");
+    eprintln!("160 dry cable records across both modes, peak error {peak:e}");
 }
 
 /// The hydro load samples the COM, while added mass follows the reference
