@@ -209,7 +209,7 @@ async function checkMarkers(file, name, rows, install) {
 
 // Each handedness uses the compact solver inputs recovered from C++ Cq^T L.
 const screws = (await readFile(new URL("system-output-screw.csv", import.meta.url), "utf8")).trim().split("\n");
-assert.equal(screws.length, 26);
+assert.equal(screws.length, 50);
 for (const [hand, lead] of [Math.PI / 4, -Math.PI / 4].entries()) {
     const world = await createSystem(wasm, [0, 0, 0]);
     world.addBody({});
@@ -219,7 +219,7 @@ for (const [hand, lead] of [Math.PI / 4, -Math.PI / 4].entries()) {
     world.addScrew(0, 1, pivot, axis, lead);
     const item = { kind: "joint", index: 0 };
     world.setItemName(item, "screw");
-    for (const [sample, line] of screws.slice(hand * 13, hand * 13 + 13).entries()) {
+    for (const [sample, line] of screws.slice(hand * 25, hand * 25 + 25).entries()) {
         const row = line.split(",").map(Number);
         assert.equal(row.length, 24);
         assert.deepEqual(row.slice(0, 2), [sample, lead]);
@@ -228,8 +228,17 @@ for (const [hand, lead] of [Math.PI / 4, -Math.PI / 4].entries()) {
             coords.splice(3, 4, 0.5, -0.5, -0.5, -0.5);
             coords.splice(10, 4, 0, 0, -1, 0);
         }
+        if (sample >= 13) {
+            const tilted = [
+                [-0.5, -0.5, -0.5, -0.5],
+                [-0.5, -0.5, 0.5, -0.5],
+                [-0.8, -0.4, -0.4, -0.2],
+                [0.8, -0.4, -0.4, -0.2],
+            ];
+            coords.splice(10, 4, ...tilted[Math.floor((sample - 13) / 3)]);
+        }
         world.stateScatter(coords, v, sample * 0.125);
-        if (sample === 6) {
+        if (sample === 6 || sample === 16) {
             world.restore(world.checkpoint());
             world.setItemName(item, "screw");
         }

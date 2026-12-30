@@ -233,7 +233,7 @@ fn free_slider_gives_the_same_output_for_marker_and_mass_center_rows() {
 #[test]
 fn screw_output_includes_the_thread_couple() {
     let table = include_str!("system-output-screw.csv");
-    assert_eq!(table.lines().count(), 26);
+    assert_eq!(table.lines().count(), 50);
     for (hand, lead) in [std::f64::consts::FRAC_PI_4, -std::f64::consts::FRAC_PI_4]
         .into_iter()
         .enumerate()
@@ -244,7 +244,7 @@ fn screw_output_includes_the_thread_couple() {
             .joints
             .push(Joint::screw(0, 1, pivot, Vec3::X, lead, system.bodies()).unwrap());
         let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
-        for (sample, line) in table.lines().skip(hand * 13).take(13).enumerate() {
+        for (sample, line) in table.lines().skip(hand * 25).take(25).enumerate() {
             let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
             assert_eq!(row.len(), 24);
             assert_eq!(row[..2], [sample as f64, lead]);
@@ -255,10 +255,20 @@ fn screw_output_includes_the_thread_couple() {
                 x[3..7].copy_from_slice(&[0.5, -0.5, -0.5, -0.5]);
                 x[10..14].copy_from_slice(&[0., 0., -1., 0.]);
             }
+            if sample >= 13 {
+                // Nut orientations for the four tilted marker pairs in the C++ driver.
+                let tilted = [
+                    [-0.5, -0.5, -0.5, -0.5],
+                    [-0.5, -0.5, 0.5, -0.5],
+                    [-0.8, -0.4, -0.4, -0.2],
+                    [0.8, -0.4, -0.4, -0.2],
+                ];
+                x[10..14].copy_from_slice(&tilted[(sample - 13) / 3]);
+            }
             system
                 .state_scatter(&x, &[0.; 12], sample as f64 * 0.125)
                 .unwrap();
-            if sample == 6 {
+            if sample == 6 || sample == 16 {
                 system = System::from_checkpoint(&system.checkpoint().unwrap()).unwrap();
             }
             system.state_scatter_reactions(&row[2..7]).unwrap();

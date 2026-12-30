@@ -4,10 +4,37 @@ use crate::{
     basis::Basis3,
     chrono_io::{output::*, output_database::OutputDatabase},
     joints::{Joint, LockType, Rotation},
-    math::{Frame, Vec3, Wrench},
+    math::{Frame, Quat, Vec3, Wrench},
     mbs_yaml::output::body_state,
     shaft::Link,
 };
+
+/// ChLinkLockScrew::UpdateState uses a single quaternion component for
+/// the axial row. Return its nearest-thread gap and the projection of
+/// its angular derivative on the direction free of the two tilt rows.
+fn screw_output_terms(q: Quat, travel: f64, lead: f64) -> Option<(f64, f64)> {
+    use std::f64::consts::{PI, TAU};
+
+    let pitch = lead / TAU;
+    // Match the literal branch threshold and quadrant choices in Chrono.
+    #[allow(clippy::approx_constant)]
+    let (half, projected) = if q.w.abs() < 0.707 {
+        let angle = q.w.acos();
+        let half = if q.z < 0. { -angle } else { angle };
+        (half, q.z.abs() / (1. - q.w * q.w).sqrt())
+    } else {
+        let angle = q.z.asin();
+        let half = if q.w < 0. { PI - angle } else { angle };
+        (half, q.w.abs() / (1. - q.z * q.z).sqrt())
+    };
+    let mut gap = travel - 2. * pitch * half;
+    gap -= lead * (gap / lead).floor();
+    let shifted = gap - lead * (gap / lead).ceil();
+    if shifted.abs() < gap.abs() {
+        gap = shifted;
+    }
+    gap.is_finite().then_some((gap, -pitch * projected))
+}
 
 impl System {
     /// Apply the compact solver's Cq^T multipliers before shifting the moment
@@ -76,16 +103,13 @@ impl System {
         let p = delta.position;
         let q = delta.rotation;
         let mut coords = [p.x, p.y, p.z, q.w, q.x, q.y, q.z];
-        if let Joint::Screw { lead, .. } = joint {
-            // Screw uses the revolute mask with travel replaced by the thread gap.
-            // Its solver row comes last. At a half-turn C++ retains the lead sign.
-            let axial = rows.get(4)?.gap;
-            coords[2] = if axial == -0.5 * lead.abs() {
-                0.5 * lead
-            } else {
-                axial
-            };
-        }
+        let screw_projection = if let Joint::Screw { lead, .. } = joint {
+            let (gap, projection) = screw_output_terms(q, p.z, lead)?;
+            coords[2] = gap;
+            Some(projection)
+        } else {
+            None
+        };
         let violations = coords
             .into_iter()
             .zip(kind.lock_mask())
@@ -115,10 +139,27 @@ impl System {
                 torque: Vec3::new(rx, ry, rz),
             })
         };
-        Some((
-            [load(1, moving, moving_local), load(0, guide, guide_local)],
-            violations,
-        ))
+        let mut nut = load(1, moving, moving_local);
+        let mut support = load(0, guide, guide_local);
+        if let Some(projection) = screw_projection {
+            // In guide axes, the two tilt rows are proportional to (w,z,-y)
+            // and (-z,w,x). Their cross product n cancels both multipliers.
+            // The C++ axial row uses either d(w) or d(z), whose projections
+            // on n are -z/2 and w/2. Preserve the transverse moments from
+            // the compact rows and solve for just the missing axial couple.
+            let n = Vec3::new(
+                q.w * q.y + q.z * q.x,
+                q.z * q.y - q.w * q.x,
+                q.w * q.w + q.z * q.z,
+            );
+            let correction = (projection * lambda[4] - n.dot(q.rotate(nut.torque))) / n.z;
+            if !correction.is_finite() {
+                return None;
+            }
+            support.torque.z -= correction;
+            nut.torque += q.conjugate().rotate(Vec3::Z * correction);
+        }
+        Some(([nut, support], violations))
     }
 
     /// Snapshot live components in assembly order. Links, shaft couples and bushings take an object ID
