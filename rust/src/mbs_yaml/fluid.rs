@@ -676,7 +676,13 @@ impl FloatingLoads {
 
     // Add the world force and body-local moment to the mechanical RHS.
     // Leave the hydrodynamic output untouched, including on dry payloads.
-    pub(crate) fn add_to(&self, bodies: &[FloatingBody], time: f64, rhs: &mut [f64]) -> Option<()> {
+    pub(crate) fn add_to(
+        &self,
+        bodies: &[FloatingBody],
+        time: f64,
+        at_step_start: bool,
+        rhs: &mut [f64],
+    ) -> Option<()> {
         let mut add = |i: usize, load: BodyLoad, scale: f64| {
             let b = &bodies[i];
             let (f, torque) = load.wrench_at(b.position, b.rotation, scale)?;
@@ -699,7 +705,9 @@ impl FloatingLoads {
         for (i, load, c) in &self.controlled {
             if let Some(i) = i {
                 let mut command = *load;
-                c.drive_load(&mut command, self.compiled_quirks);
+                // The compiled parser still has the last command in the
+                // assembled load at step start. A Newton trial refreshes it.
+                c.drive_load(&mut command, self.compiled_quirks && at_step_start);
                 add(*i, command, 1.)?;
             }
         }

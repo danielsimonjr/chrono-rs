@@ -506,7 +506,10 @@ impl FloatingSystem {
             applied[..residual.len()].copy_from_slice(&residual);
         }
         constraints::spring_forces(&self.links, bodies, &mut applied);
-        self.yaml_loads.add_to(bodies, time, &mut applied)?;
+        // HHT also evaluates the force at the accepted state before
+        // scattering any trials. Only that first evaluation uses the old load.
+        self.yaml_loads
+            .add_to(bodies, time, time == self.time, &mut applied)?;
         Some((rhs, applied))
     }
 

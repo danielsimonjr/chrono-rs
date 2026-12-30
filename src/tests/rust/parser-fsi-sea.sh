@@ -150,7 +150,8 @@ int main(int argc, char** argv) {
                     parser.GetMbsParser().ApplyLoadControllerLoads({{"push", {3 * scale, -4 * scale, 2 * scale}}});
                 }
                 // Refresh the assembled load in the immediate case. Keep the
-                // compiled parser's one-step delay in the last case.
+                // existing assembled load in the last case. An implicit
+                // trial updates that load during the step.
                 if (test == 6)
                     parser.GetMultibodySystem()->Update(parser.GetMultibodySystem()->GetChTime(),
                                                         chrono::UpdateFlags::UPDATE_ALL);
