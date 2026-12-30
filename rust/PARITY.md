@@ -52,17 +52,24 @@ open counts above include the remaining work in each area.
 | [Two HMMWV advances](https://github.com/danielsimonjr/chrono-rs/pull/934) | `dfe9b015d` tests | The same 20 wheel records passed in native Rust at `77ea39994` and WebAssembly at `10abe46b5`. The Full and Reduced models kept four stock tires in contact on both advances. The mixed-resolution check covers one advance. |
 | [ANCF track initialization](https://github.com/danielsimonjr/chrono-rs/pull/925) | `09cc21f19` | Both targets matched both 14-record exchanges with C++ at time zero. All eight native tests passed. The WebAssembly packet differences stayed below 1 × 10⁻¹². The comparison stops before stepping the belt. |
 | [Warm MINRES](https://github.com/danielsimonjr/chrono-rs/pull/916) | `7375a7d46` | Both targets passed 12 suites. The linearized Euler comparison included 408 solver histories. |
+| [Warm GMRES](https://github.com/danielsimonjr/chrono-rs/pull/933) | `b671d9028` | All 107 native tests and the 13 WebAssembly suites passed. Linearized Euler matched 714 histories, including 4,284 C++ steps and 168 marker wrench pairs. |
+| [Projected warm MINRES](https://github.com/danielsimonjr/chrono-rs/pull/941) | `9042f58e7` | All 103 native tests passed across 12 suites, including 38 integrator tests. For the 408 new histories, the largest velocity error was 1.91 × 10⁻⁹ against a 2 × 10⁻⁹ limit. The WebAssembly comparison is pending. |
 | [Distance link output](https://github.com/danielsimonjr/chrono-rs/pull/919) | `eb072cdc8` | Both targets passed seven suites, including 13 frames with two reads per frame, edits and a checkpoint. |
 | [Clutch and freewheel output](https://github.com/danielsimonjr/chrono-rs/pull/936) | `2a5f69d31` tests | All 18 native system output tests passed at `77ea39994`. The release WebAssembly suite at `c7777d24c` also matched the 18 new C++ frames. The clutch slips immediately on load reversal. The freewheel engages one frame later. |
 | [Auxiliary body output](https://github.com/danielsimonjr/chrono-rs/pull/937) | `d86118d54` tests | Both ports matched all 38 COM and reference fields on six frames. The original C++ reference acceleration lagged by one frame. After #913 the reference and COM both reported −2, 4, 0 m/s². The remounted frame reported an X velocity of −3 m/s while COM stayed at 1 m/s. |
+| [Mixed system output](https://github.com/danielsimonjr/chrono-rs/pull/940) | `ce68961b2` tests | Both targets checked all nine component categories in each of five frames. Each frame contains 203 numeric fields. After a restart and motor reversal, the force and torque were −24 N and −24 N·m. |
 | [Tracked vehicle output](https://github.com/danielsimonjr/chrono-rs/pull/920) | `586b4a7a2` | Two WebAssembly suites matched the four post-step output records. The same test sources passed 27 native tests in the combined build at `c7777d24c`. |
 
 The combined output tests at `3fad803de` used the native library at
 `77ea39994` and release WebAssembly at `c7777d24c`. All 85 native tests
 and seven JavaScript suites passed. They cover system output, connector
 reactions, steering, motor setpoints, HDF5, output limits and ASCII
-checkpoints. The system output declaration remains open for integrated
-comparisons.
+checkpoints. Adding the mixed scene at `1f8b1fc53` brought the system
+output tests to 21. All 21 and the corresponding WebAssembly suite
+passed with the same libraries. The comparison used sparse LU in C++
+because a zero-coefficient bushing still registers a stiffness matrix.
+The ports used PSOR on these independent constraints. The final
+integrated build still needs verification.
 
 ### Dry cable comparisons
 
@@ -88,8 +95,18 @@ preceding force command throughout the solve.
 720 current and 180 historical C++ records twice. Its first remaining
 difference occurred at the same command change. In C++, implicit Euler
 refreshes the force during the solve. HHT also uses the previous force
-in its history term. Revision `553510fa3` applies this distinction. Both
-methods still need verification in Rust and WebAssembly.
+in its history term. Revision `553510fa3` applies this distinction. All 44
+native parser tests passed at `ad838705c`. Each solver compared 720
+records per method across both parser modes. These are the largest
+absolute differences across the measured fields. Each field retains
+its own acceptance bound.
+
+| Method | Sparse LU | Sparse QR |
+| --- | ---: | ---: |
+| Fully implicit Euler | 1.53 × 10⁻⁹ | 2.14 × 10⁻⁹ |
+| HHT | 1.23 × 10⁻¹¹ | 9.02 × 10⁻¹² |
+
+The WebAssembly comparison of these two methods is pending.
 
 ### Tracked vehicle checks
 
@@ -104,7 +121,14 @@ WebAssembly replay passed. With automatic contacts and with supplied
 solver normals, peak M113 position errors were 1.1 × 10⁻¹¹ m for the
 default query and 3.9 × 10⁻¹³ m for the optional face query. These
 comparisons cover the guide-pin displacement and the Marder roller
-control. Inertia and other post-step outputs need their own comparisons.
+control.
+
+The [live inertia replay](https://github.com/danielsimonjr/chrono-rs/pull/932)
+at `57d8eb787` checks the initial state and four advances. Both targets
+gave the same peak errors for the center of mass and normalized inertia
+tensor. They were 1.54 × 10⁻¹³ against the corrected C++ results and
+2.42 × 10⁻¹⁴ against the historical results. All 18 native tests and
+both WebAssembly suites passed, including ten synchronization cases.
 
 ### Freewheel regression checks
 
@@ -182,6 +206,7 @@ coverage of untested C++ behavior.
 | [#818](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696558395) · `eacf606c40` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696558395/job/163085656262) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696558395/job/163194516601) | **1,231 (100.00%)** |
 | [#820](https://github.com/danielsimonjr/chrono-rs/actions/runs/52673737808) · `ee3f9e1f11` | 1,228 | [1,228 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52673737808/job/163010919795) | [1,228 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52673737808/job/163100490891) | **1,228 (100.00%)** |
 | [#821](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696560753) · `08302c332d` | 1,232 | [1,232 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696560753/job/163085668011) | [1,232 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696560753/job/163188215010) | **1,232 (100.00%)** |
+| [#822](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711593445) · `ecf7b8c92f` | 1,241 | [1,241 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711593445/job/163135074896) | [1,241 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711593445/job/163294768481) | **1,241 (100.00%)** |
 | [#823](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696559374) · `704f2607b2` | 1,233 | [1,233 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696559374/job/163085660009) | [1,233 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696559374/job/163196619383) | **1,233 (100.00%)** |
 | [#824](https://github.com/danielsimonjr/chrono-rs/actions/runs/52676669581) · `7407c2e417` | 1,228 | [1,228 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52676669581/job/163020544654) | [1,228 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52676669581/job/163135886616) | **1,228 (100.00%)** |
 | [#825](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711768776) · `0dab388cb9` | 1,243 | [1,243 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711768776/job/163135526186) | [1,243 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711768776/job/163281947498) | **1,243 (100.00%)** |
@@ -195,7 +220,7 @@ coverage of untested C++ behavior.
 | [#854](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709103134) · `c43844f2c7` | 1,220 | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709103134/job/163126662909) | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709103134/job/163214268963) | **1,220 (100.00%)** |
 
 Each row uses the fixture inventory from the commit checked out by both
-jobs. The main row covers the push that merged #674. The 52 PR rows
+jobs. The main row covers the push that merged #674. The 53 PR rows
 below it identify temporary merge commits tested by Actions. Each pair
 verifies one revision. A combined build needs its own paired measurement. From #534 onward, the report
 pairs Cargo target names and test summaries in order within each output
