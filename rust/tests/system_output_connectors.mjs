@@ -106,6 +106,11 @@ await checkMarkers("system-output-universal.csv", "cardan", 4, world => {
 await checkMarkers("system-output-actuator.csv", "actuator", 1,
     world => world.addLinActuator(0, 1, [0.25, -0.5, 1.625], [0.25, -0.125, 1.625],
         { kind: "ramp", intercept: 0.25, slope: 0.5 }, 0.125));
+await checkMarkers("system-output-prismatic.csv", "prismatic", 7, world => {
+    const handle = world.addPrismatic(0, 1, pivot, [1, 0, 0]);
+    world.setPrismaticLimits(handle, { min: -0.25, max: 0.125 });
+    return handle;
+});
 await checkMarkers("system-output-clearance.csv", "clearance", 3,
     world => world.addClearance(0, 1, { position: pivot, rotation: [1, 0, 0, 0] },
         { position: [0.125, -0.5, -0.25], rotation: [1, 0, 0, 0] }, 0.125));
@@ -136,7 +141,8 @@ async function checkMarkers(file, name, rows, install) {
     assert.equal(trace.length, 2 * rows + 3);
     for (const [sample, line] of trace.entries()) {
         const row = line.split(",").map(Number);
-        assert.equal(row.length, 13 + 2 * rows - Number(name === "clearance"));
+        const gaps = name === "prismatic" ? 5 : name === "clearance" ? 2 : rows;
+        assert.equal(row.length, 13 + rows + gaps);
         assert.equal(row[0], sample);
         if (sample === 1) coords[8] += 0.125;
         if (sample === rows + 1) {
@@ -160,5 +166,15 @@ async function checkMarkers(file, name, rows, install) {
         world.openOutput({ format: "ascii" });
         assert.equal(world.writeOutput(sample), true);
         checkJoint(world.finishOutput(), sample, name, row.slice(rows + 1));
+        if (name === "prismatic" && (lambda[5] === 1 || lambda[6] === 1)) {
+            const lower = lambda[5] === 1;
+            world.setPrismaticLimits(item.index, lower ? { min: -0.25 } : { max: 0.125 });
+            lambda.splice(lower ? 6 : 5, 1);
+            world.stateScatterReactions(lambda);
+            world.openOutput({ format: "ascii" });
+            assert.equal(world.writeOutput(sample), true);
+            checkJoint(world.finishOutput(), sample, name, row.slice(rows + 1));
+            world.setPrismaticLimits(item.index, { min: -0.25, max: 0.125 });
+        }
     }
 }

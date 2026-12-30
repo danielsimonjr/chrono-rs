@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash system-output-connectors.sh BUILD OUT [--trajectory|--spherical|--revolute|--universal|--weld|--actuator|--spline|--pulley|--gear|--clearance]
+# Usage: bash system-output-connectors.sh BUILD OUT [--trajectory|--spherical|--revolute|--universal|--weld|--actuator|--spline|--pulley|--gear|--clearance|--prismatic]
 # cpp.csv: sample, six multipliers, then the revolute-translational and revolute-spherical
 # reactions (force 1, force 2, torque 1, torque 2, each xyz) and violations (4 then 2).
 # Sample 0 combines all rows. Samples 1-6 isolate each row after a 1/8 m slide.
@@ -19,6 +19,7 @@
 # then physics-only updates carry them with the two bodies.
 # --clearance: two rotation rows and the upper stop. The C++ solver has an
 # extra unused lower stop. GetConstraintViolation includes only the mask rows.
+# --prismatic: five alignment rows and both travel stops. The guide is marker 2.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -37,11 +38,12 @@ case ${3:-} in
     --universal) mode=(universal) ;;
     --actuator) mode=(actuator) ;;
     --spline) mode=(spline) ;;
+    --prismatic) mode=(prismatic) ;;
     --clearance) mode=(clearance) ;;
     --gear) mode=(gear) ;;
     --pulley) mode=(pulley) ;;
     --weld) mode=(weld) ;;
-    *) echo "Expected --trajectory, --spherical, --revolute, --universal, --weld, --actuator, --spline, --pulley, --gear, --clearance or no option" >&2; exit 1 ;;
+    *) echo "Expected --trajectory, --spherical, --revolute, --universal, --weld, --actuator, --spline, --pulley, --gear, --clearance, --prismatic or no option" >&2; exit 1 ;;
 esac
 cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/core/ChRotation.h"
@@ -74,9 +76,10 @@ int main(int argc, char** argv) {
     const bool actuator = argc == 2 && std::string(argv[1]) == "actuator";
     const bool spline = argc == 2 && std::string(argv[1]) == "spline";
     const bool pulley = argc == 2 && std::string(argv[1]) == "pulley";
+    const bool prismatic = argc == 2 && std::string(argv[1]) == "prismatic";
     const bool clearance = argc == 2 && std::string(argv[1]) == "clearance";
     const bool gear = argc == 2 && std::string(argv[1]) == "gear";
-    const bool repeat_rows = spherical || revolute || weld || universal || actuator || spline || pulley || gear || clearance;
+    const bool repeat_rows = spherical || revolute || weld || universal || actuator || spline || pulley || gear || clearance || prismatic;
     const bool single = argc == 2;
     const bool trajectory = single && !repeat_rows;
     ChSystemNSC sys;
@@ -99,6 +102,16 @@ int main(int argc, char** argv) {
         link->SetActuatorFunction(chrono_types::make_shared<ChFunctionRamp>(0.25, 0.5));
         link->SetDistanceOffset(0.125);
         link->SetName("actuator");
+        sys.AddLink(link);
+    } else if (prismatic) {
+        auto link = chrono_types::make_shared<ChLinkLockPrismatic>();
+        // Rust installs the guide on A and the slider on B. Chrono takes the slider first.
+        link->Initialize(b, a, ChFramed({0.25, -0.5, 0.125}, a->GetRot()));
+        auto& stop = link->LimitZ();
+        stop.SetMin(-0.25);
+        stop.SetMax(0.125);
+        stop.SetActive(true);
+        link->SetName("prismatic");
         sys.AddLink(link);
     } else if (clearance) {
         auto link = chrono_types::make_shared<ChLinkLockClearance>();
@@ -173,7 +186,7 @@ int main(int argc, char** argv) {
     }
     sys.Setup();
     std::cout << std::setprecision(17);
-    const int rows = !single || weld ? 6 : revolute ? 5 : universal ? 4 : spline ? 2 : (actuator || pulley || gear) ? 1 : 3;
+    const int rows = prismatic ? 7 : !single || weld ? 6 : revolute ? 5 : universal ? 4 : spline ? 2 : (actuator || pulley || gear) ? 1 : 3;
     const int samples = repeat_rows ? 2 * rows + 3 : trajectory ? 6 : 8;
     for (int sample = 0; sample < samples; ++sample) {
         if (single) {
@@ -199,6 +212,8 @@ int main(int argc, char** argv) {
                 L.tail(2) << -7, -4;
             if (universal)
                 L(3) = -7;
+            if (prismatic)
+                L.tail(4) << -7, -4, 3, 11;
             if (rows == 6)
                 L.tail(3) << -7, -4, 3;
         } else if (sample <= rows) {
@@ -222,11 +237,11 @@ int main(int argc, char** argv) {
         for (int i = 0; i < rows; ++i)
             std::cout << ',' << L(i);
         for (int j = 0; j < (single ? 1 : 2); ++j) {
-            const int count = clearance ? 2 : single ? rows : (j == 0 ? 4 : 2);
+            const int count = clearance ? 2 : prismatic ? 5 : single ? rows : (j == 0 ? 4 : 2);
             const char* name = weld ? "'weld'" : revolute ? "'hinge'" : spherical ? "'pivot'" :
                                universal ? "'cardan'" : actuator ? "'actuator'" : spline ? "'spline'" :
                                pulley ? "'pulley'" : gear ? "'gear'" : clearance ? "'clearance'" :
-                               single ? "'path'" : (j == 0 ? "'slide'" : "'ball'");
+                               prismatic ? "'prismatic'" : single ? "'path'" : (j == 0 ? "'slide'" : "'ball'");
             std::string key;
             while (text >> key && key != "Joint") {}
             if (!(text >> key >> key) || key != name)
