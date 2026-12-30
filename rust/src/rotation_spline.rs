@@ -34,10 +34,14 @@ pub(crate) fn rot_vec(q: Quat) -> Vec3 {
 }
 
 pub(crate) fn from_rot_vec(axis: Vec3) -> Quat {
+    from_rot_vec_with(axis, f64::sin_cos)
+}
+
+pub(crate) fn from_rot_vec_with(axis: Vec3, sin_cos: fn(f64) -> (f64, f64)) -> Quat {
     let theta2 = axis.norm_squared();
     let (w, scale) = if theta2 > 1e-30 {
         let theta = theta2.sqrt();
-        let (s, c) = (theta * 0.5).sin_cos();
+        let (s, c) = sin_cos(theta * 0.5);
         (c, s / theta)
     } else {
         (1., 0.5)
