@@ -239,10 +239,26 @@ pub(crate) struct YamlDrives<'a> {
     pub(crate) krylov: Option<crate::linear::IterativeLsOptions>,
     pub(crate) bb_diagonal: bool,
     pub(crate) linear_positions: Vec<usize>,
+    pub(crate) force_guides: Vec<usize>,
     pub(crate) legacy_euler_seed_scale: Option<f64>,
     pub(crate) functions: Vec<(usize, LoadFunction)>,
     pub(crate) speeds: &'a mut [SpeedDrive],
     pub(crate) positions: &'a [(usize, &'a dyn PositionDrive)],
+}
+
+impl YamlDrives<'_> {
+    // A speed drive subtracts its auxiliary coordinate. Force and torque
+    // motors carry the unchanged ChLinkMateGeneric guide at both frames.
+    fn guide_offset(&self, id: usize) -> Option<f64> {
+        if self.force_guides.contains(&id) {
+            Some(0.)
+        } else {
+            self.speeds
+                .iter()
+                .find(|d| d.linear && d.joint == id)
+                .map(|d| d.state[0])
+        }
+    }
 }
 
 /// ChIntegrableIIorder of the rigid world: the bodies with quaternion positions, the rods as bilateral constraints
@@ -307,11 +323,9 @@ impl RigidWorld<'_> {
         }
         for group in rows.chunk_by_mut(|a, b| a.joint == b.joint) {
             let id = group[0].joint;
-            if !self.drives.slots.is_empty()
-                && self.drives.speeds.iter().any(|d| d.linear && d.joint == id)
-            {
+            if !self.drives.slots.is_empty() && self.drives.guide_offset(id).is_some() {
                 if let Joint::MotionImposed(link) = &self.system.joints[id] {
-                    link.linear_speed_jacobians(self.system.bodies(), group);
+                    link.guide_jacobians(self.system.bodies(), group);
                 }
             }
         }
@@ -792,19 +806,20 @@ impl Integrable for RigidWorld<'_> {
                 }
                 _ => &[],
             };
-            let speeds: &[SpeedDrive] = if self.drives.krylov.is_some() {
-                self.drives.speeds
-            } else {
-                &[]
-            };
-            if speeds.is_empty() && locks.is_empty() && self.drives.linear_positions.is_empty() {
+            let guides = self.drives.krylov.is_some()
+                && (!self.drives.speeds.is_empty() || !self.drives.force_guides.is_empty());
+            if !guides && locks.is_empty() && self.drives.linear_positions.is_empty() {
                 return;
             }
             for group in rows.chunk_by_mut(|a, b| a.joint == b.joint) {
                 let id = group[0].joint;
                 if let Joint::MotionImposed(link) = &self.system.joints[id] {
-                    if let Some(drive) = speeds.iter().find(|d| d.linear && d.joint == id) {
-                        let gaps = link.linear_speed_gaps(self.system.bodies(), drive.state[0]);
+                    if let Some(offset) = self
+                        .drives
+                        .krylov
+                        .and_then(|_| self.drives.guide_offset(id))
+                    {
+                        let gaps = link.guide_gaps(self.system.bodies(), offset);
                         for (row, gap) in group.iter_mut().zip(gaps) {
                             row.gap = gap;
                         }

@@ -57,7 +57,7 @@ impl MotionImposedLink {
         (self.p2, self.q2) = local(self.b);
     }
 
-    fn speed_markers(&self, bodies: &[crate::physics::Body]) -> [(Vec3, Quat); 2] {
+    fn guide_markers(&self, bodies: &[crate::physics::Body]) -> [(Vec3, Quat); 2] {
         use crate::{joints::lock::cross_q, mbd_matrix::Matrix, rotation::raw_quat_matrix};
         let world = |index: usize, point: Vec3, axis: Quat| {
             let b = &bodies[index];
@@ -73,10 +73,10 @@ impl MotionImposedLink {
         ]
     }
 
-    /// ChLinkMateGeneric::Update for the unshifted speed guide. Use the
+    /// ChLinkMateGeneric::Update for a motor guide. Use the
     /// marker matrices that generated the gap, including the local frame
     /// for Jr2 and the relative-quaternion projection for Jw1 and Jw2.
-    pub(crate) fn linear_speed_jacobians(
+    pub(crate) fn guide_jacobians(
         &self,
         bodies: &[crate::physics::Body],
         rows: &mut [crate::physics::ConstraintRow],
@@ -88,7 +88,7 @@ impl MotionImposedLink {
         };
         let a = &bodies[self.a];
         let b = &bodies[self.b];
-        let [(p1, q1), (p2, q2)] = self.speed_markers(bodies);
+        let [(p1, q1), (p2, q2)] = self.guide_markers(bodies);
         let ra = Matrix(raw_quat_matrix(a.raw_quaternion().unwrap_or(a.orientation)));
         let rb = Matrix(raw_quat_matrix(b.raw_quaternion().unwrap_or(b.orientation)));
         let x = Matrix(raw_quat_matrix(q2)).transpose();
@@ -132,13 +132,13 @@ impl MotionImposedLink {
 
     /// ChLinkMotorLinearSpeed::Update subtracts the auxiliary state directly
     /// from the third mate coordinate, including during stabilization.
-    pub(crate) fn linear_speed_gaps(
+    pub(crate) fn guide_gaps(
         &self,
         bodies: &[crate::physics::Body],
         aux: f64,
     ) -> impl Iterator<Item = f64> {
         use crate::{joints::lock::cross_q, mbd_matrix::Matrix, rotation::raw_quat_matrix};
-        let [(p1, q1), (p2, q2)] = self.speed_markers(bodies);
+        let [(p1, q1), (p2, q2)] = self.guide_markers(bodies);
         let dp = Matrix(raw_quat_matrix(q2)).transpose() * (p1 - p2);
         let dq = cross_q(q2.conjugate(), q1);
         [dp.x, dp.y, dp.z - aux, dq.x, dq.y, dq.z]

@@ -461,6 +461,14 @@ fn projected_minres_matches_cpp() {
 }
 
 #[test]
+fn linearized_minres_matches_cpp() {
+    replay(
+        include_str!("mbs-yaml-linearized-minres.csv"),
+        History::LinearizedMinres,
+    );
+}
+
+#[test]
 fn linearized_bicgstab_matches_cpp() {
     replay(
         include_str!("mbs-yaml-linearized-bicgstab.csv"),
@@ -589,10 +597,12 @@ fn projected_gmres_fixed_guide_preserves_body_ids() {
 #[test]
 fn linearized_motor_frames_are_independent_of_projected_solver_settings() {
     let case = "motor_linear_speed_constant";
-    let baseline = settings(13, 0, 1);
+    let direct = build(&settings(0, 0, 1), case, true).unwrap();
+    let baseline = settings(18, 0, 1);
     let solver = 17;
     let mut control = build(&baseline, case, true).unwrap();
     let mut model = build(&settings(solver, 0, 1), case, true).unwrap();
+    assert_eq!(model.system().joints, direct.system().joints);
     assert_eq!(model.system().joints, control.system().joints);
     assert_eq!(
         model.constraint_state().unwrap(),
@@ -607,7 +617,7 @@ fn linearized_motor_frames_are_independent_of_projected_solver_settings() {
 }
 
 #[test]
-fn projected_krylov_uses_the_requested_settings() {
+fn krylov_uses_the_requested_settings() {
     for (s, vx) in [
         (13, 0.02910802692989692),
         (14, 0.03397951025167981),
@@ -622,16 +632,36 @@ fn projected_krylov_uses_the_requested_settings() {
         model.try_step().unwrap();
         assert!((model.system().bodies()[1].velocity.x - vx).abs() <= BOUNDS[1]);
     }
+    let linearized = settings(13, 0, 0);
+    let collision = include_str!("mbs-build-compound-model.yaml");
+    let files = BTreeMap::from([("model", collision), ("solver", linearized.as_str())]);
+    let err = Model::parse_with(SCENE, &files, true).unwrap_err();
+    assert_eq!(err.part, Part::Solver);
+    assert_eq!(err.name, "MINRES");
+    let cables = include_str!("mbs-yaml-node-pair.yaml");
+    let files = BTreeMap::from([("model", cables), ("solver", linearized.as_str())]);
+    let err = Model::parse_with(SCENE, &files, true).unwrap_err();
+    assert!(err.reason.contains("finite elements"));
+    let err = build(&linearized, "bushing_lock", true).unwrap_err();
+    assert!(err.reason.contains("bushings"));
+    for (s, vx) in [(13, 0.02910802692989692), (14, 0.03397951025167981)] {
+        let mut model = build(&settings(s, 0, 0), CASES[0], true).unwrap();
+        assert_eq!(model.max_iterations(), Some(if s == 13 { 100 } else { 8 }));
+        model.try_step().unwrap();
+        assert!((model.system().bodies()[1].velocity.x - vx).abs() <= BOUNDS[1]);
+    }
     for (full, method) in [(13, "MINRES"), (17, "GMRES")] {
         for m in [1, 3] {
             let err = build(&settings(full, m, 0), CASES[0], false).unwrap_err();
             assert_eq!(err.name, METHODS[m]);
             assert!(err.reason.contains(method));
         }
-        let solver = settings(full, 2, 0);
+    }
+    for (full, m, method) in [(13, 0, "MINRES"), (13, 2, "MINRES"), (17, 2, "GMRES")] {
+        let solver = settings(full, m, 0);
         let warm = format!("{solver}  warm_start: true\n");
         let err = build(&warm, CASES[0], true).unwrap_err();
-        assert_eq!(err.name, METHODS[2]);
+        assert_eq!(err.name, METHODS[m]);
         assert!(err.reason.contains("cold start"));
         for invalid in [
             solver.replace("iterations: 100", "iterations: 0"),
@@ -679,6 +709,7 @@ enum History {
     ProjectedApgd,
     ProjectedBb,
     ProjectedMinres,
+    LinearizedMinres,
     ProjectedGmres,
     LinearizedBicgstab,
     ImplicitBb,
@@ -730,6 +761,12 @@ fn replay(reference: &str, history: History) {
             2448,
             0,
             include_str!("mbs-yaml-projected-minres-wrenches.csv"),
+        ),
+        History::LinearizedMinres => (
+            13..17,
+            2448,
+            0,
+            include_str!("mbs-yaml-linearized-minres-wrenches.csv"),
         ),
         History::LinearizedBicgstab => (
             24..28,
@@ -799,7 +836,10 @@ fn replay(reference: &str, history: History) {
                 if !matches!(m, 3 | 4) {
                     continue;
                 }
-            } else if history == History::LinearizedBicgstab {
+            } else if matches!(
+                history,
+                History::LinearizedBicgstab | History::LinearizedMinres
+            ) {
                 if m != 0 {
                     continue;
                 }
@@ -890,7 +930,11 @@ fn replay(reference: &str, history: History) {
                         // Reject a bad command just before the reversal, then retry
                         // against the original C++ row with the same controller.
                         if controller
-                            && (m > 0 || history == History::LinearizedBicgstab)
+                            && (m > 0
+                                || matches!(
+                                    history,
+                                    History::LinearizedBicgstab | History::LinearizedMinres
+                                ))
                             && model.system().time() == 0.002
                         {
                             let command =
@@ -1114,6 +1158,10 @@ fn reject_invalid_settings_and_unsupported_models_by_method() {
 fn sparse_qr_requires_independent_rows_and_uses_its_own_factors() {
     let (head, _) = MODELS.split_once("\n# case ").unwrap();
     let linearized = settings(4, 0, 0);
+    let cables = include_str!("mbs-yaml-node-pair.yaml");
+    let files = BTreeMap::from([("model", cables), ("solver", linearized.as_str())]);
+    let err = Model::parse_with(SCENE, &files, true).unwrap_err();
+    assert!(err.reason.contains("finite elements"));
     let err = build(&linearized, "bushing_lock", true).unwrap_err();
     assert_eq!(err.part, Part::Integrator);
     assert!(err.reason.contains("bushings"));
