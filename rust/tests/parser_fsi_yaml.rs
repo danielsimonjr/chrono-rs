@@ -1152,11 +1152,13 @@ fn floating_spring_refusals() {
     assert!(spring_input(duplicate)
         .unwrap_err()
         .contains("point already exists"));
-    let map = "      deformation: [0, 1]\n      map_data: [[-1, -10, 20], [1, 10, 40]]\n";
+    let map = "      deformation: [1, 0]\n      map_data: [[-1, -10, 20], [1, 10, 40]]\n";
     let mut parser = spring_input(map).unwrap();
     let e = parser.create_fsi_system(&sphere).unwrap_err().to_string();
-    assert!(e.contains("force maps"), "{e}");
+    assert!(e.contains("invalid force law"), "{e}");
 }
+
+const SPRING_MAP: &str = "      free_length: 0.4\n      preload: 7\n      deformation: [0.4, 0.55, 0.7]\n      map_data: [[-1, -70, -20, 10], [0, -30, 0, 40], [1, -10, 20, 80]]\n";
 
 fn spring_wrapper(case: usize) -> FsiParser {
     let k =
@@ -1169,6 +1171,8 @@ fn spring_wrapper(case: usize) -> FsiParser {
         9 => return spring_input(c).unwrap(),
         10 => return spring_input(degressive).unwrap(),
         11 | 12 => return spring_input(&format!("      free_length: 0.43\n      preload: -8\n{k}{c}      minimum_length: 0.5585\n      maximum_length: 0.9\n{other}{degressive}")).unwrap(),
+        13 => return spring_input(SPRING_MAP).unwrap(),
+        14 => return spring_input("      preload: 7\n      deformation: [0.25, 0.5]\n      map_data: [[0, -30, 15], [0.5, -10, 70]]\n").unwrap(),
         _ => {}
     }
     let (rest, preload, damping) = [
@@ -1196,7 +1200,7 @@ fn spring_wrapper(case: usize) -> FsiParser {
 fn floating_spring_motion() {
     let mut rows = include_str!("parser-fsi-springs.csv").lines();
     let mut loads = include_str!("parser-fsi-spring-loads.txt").split_whitespace();
-    for case in 0..13 {
+    for case in 0..15 {
         let (h, steps) = match case {
             11 => (0.001, 5),
             12 => (0.0005, 10),

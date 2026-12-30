@@ -482,8 +482,8 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     // Off-axis ChLinkTSDA under compression or tension, including signed preload.
     const springRows = (await text("parser-fsi-springs.csv")).trim().split("\n");
     const springLoads = (await text("parser-fsi-spring-loads.txt")).trim().split("\n");
-    assert.equal(springRows.length, 70);
-    assert.equal(springLoads.length, 70);
+    assert.equal(springRows.length, 80);
+    assert.equal(springLoads.length, 80);
     const spring = law => changed("fluid_only.yaml", [["mbs_model.yaml", "  bodies:\n",
         "  tsdas:\n    - name: s\n      type: TSDA\n      body1: ball\n      body2: floor\n" +
         "      point1: [0.05, 0.1, 0.3]\n      point2: [0.3, 0.1, -0.2]\n" + law + "  bodies:\n"]]);
@@ -494,8 +494,8 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     const reversed = await spring(linear(0.4, 0, true) + limits(0.9, 0.1));
     assert.throws(() => reversed.createFsiSystem(), /invalid force law/);
     await assert.rejects(spring("      damping_curve_data: [[0, 1], [0, 2]]\n"), /point already exists/);
-    const map = await spring("      deformation: [0, 1]\n      map_data: [[-1, -10, 20], [1, 10, 40]]\n");
-    assert.throws(() => map.createFsiSystem(), /force maps/);
+    const badMap = await spring("      deformation: [1, 0]\n      map_data: [[-1, -10, 20], [1, 10, 40]]\n");
+    assert.throws(() => badMap.createFsiSystem(), /invalid force law/);
     const laws = [linear(0.4, 0, true), linear(0.65, 0, false), linear(0.4, 25, true), linear(0.65, -15, false)];
     const stopped = [limits(0.56, 0.9), limits(0.1, 0.558), limits(0.1, 0.9), limits(0.5585, 0.9)];
     const k = "      spring_curve_data: [[-0.2, -250], [-0.05, -35], [0, 0], [0.08, 60], [0.2, 280]]\n";
@@ -504,8 +504,12 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     const other = "    - name: other\n      type: TSDA\n      body1: floor\n      body2: ball\n" +
         "      point1: [0.3, 0.1, 0.8]\n      point2: [0.05, 0.1, 0.3]\n";
     const combined = "      free_length: 0.43\n      preload: -8\n" + k + c + limits(0.5585, 0.9) + other + degressive;
+    const map = "      free_length: 0.4\n      preload: 7\n      deformation: [0.4, 0.55, 0.7]\n" +
+        "      map_data: [[-1, -70, -20, 10], [0, -30, 0, 40], [1, -10, 20, 80]]\n";
+    const outside = "      preload: 7\n      deformation: [0.25, 0.5]\n      map_data: [[0, -30, 15], [0.5, -10, 70]]\n";
     const cases = [...laws, ...laws.map((law, i) => law + stopped[i]),
-        "      free_length: 0.65\n      preload: 12\n" + k, c, degressive, combined, combined];
+        "      free_length: 0.65\n      preload: 12\n" + k, c, degressive, combined, combined, map, outside];
+    let sample = 0;
     for (const [test, law] of cases.entries()) {
         const system = (await spring(law)).createFsiSystem();
         const h = test === 12 ? 0.0005 : test === 11 ? 0.001 : 0.002;
@@ -514,7 +518,7 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
             const state = system.step(h);
             first ??= state;
             const { force, torque } = state.loads[0];
-            const index = 5 * test + step - 1;
+            const index = sample++;
             const expected = springLoads[index].split(" ").map(Number);
             [...force, ...torque].forEach((x, i) => assert.ok(Math.abs(x - expected[i]) < 1e-9));
             const row = springRows[index].split(",").map(Number);

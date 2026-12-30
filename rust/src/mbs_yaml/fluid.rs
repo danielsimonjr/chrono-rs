@@ -8,7 +8,7 @@
 //!
 //! Units: m, s, kg, N.
 use super::build::{refuse, BuildError, Model, Part};
-use super::description::{IntegratorSettings, JointType, SolverSettings, TsdaForce};
+use super::description::{IntegratorSettings, JointType, SolverSettings};
 use super::fsi::{fluid_refusal, FluidModel, FluidType, FsiDescription, SphFsi};
 use super::sph::{ReadOptions, SphDescription};
 use super::tdpf::TdpfDescription;
@@ -384,7 +384,7 @@ impl FsiParser {
     ///
     /// Refused for a potential-flow fluid: FSI meshes and a frame acceleration, as in C++; a free body that is no FSI body, a
     /// fixed FSI body, a body whose mass centre or principal axes are not its reference frame, and any part but the joints of
-    /// [`LockKind`] and TSDA laws other than force maps. The steps take the linearized implicit Euler
+    /// [`LockKind`] and validated TSDA laws. The steps take the linearized implicit Euler
     /// integrator and a direct solve, whatever the solver file of the multibody model names.
     pub fn create_fsi_system(&mut self, files: &Files) -> Result<CoupledSystem, BuildError> {
         let mut d = self.description.mbs.clone();
@@ -511,13 +511,6 @@ impl FsiParser {
         }
         let mut springs = Vec::new();
         for (i, (name, s)) in m.tsdas.iter().enumerate() {
-            if matches!(s.force, Some(TsdaForce::MapSpringDamper { .. })) {
-                return refuse(
-                    Part::Tsda,
-                    name,
-                    "force maps are not supported in potential flow",
-                );
-            }
             // The model was built from this description, in declaration order and without a prefix.
             let Some(law) = model
                 .tsdas

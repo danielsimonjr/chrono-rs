@@ -31,7 +31,7 @@ int main(int argc, char**) {
         for (int j = 0; j < 6; j++)
             std::cin >> am(i, j);
     std::cout << std::setprecision(17);
-    for (int test = 0; test < (springs ? 13 : 6); test++) {
+    for (int test = 0; test < (springs ? 15 : 6); test++) {
         ChSystemNSC sys;
         sys.SetSolver(chrono_types::make_shared<ChSolverSparseLU>());
         sys.SetGravitationalAcceleration({0, 0, -9.8});
@@ -65,6 +65,22 @@ int main(int argc, char**) {
                     case 5: law->enable_stops(0.1, 0.558); break;   // rebound
                     case 6: law->enable_stops(0.1, 0.9); break;     // free
                     case 7: law->enable_stops(0.5585, 0.9); break;  // enters bump on step 3
+                }
+                spring->RegisterForceFunctor(law);
+            } else if (test >= 13) {
+                // ChParserMbsYAML::ReadTSDAFunctor leaves free_length at zero for maps.
+                spring->SetRestLength(0);
+                auto law = chrono_types::make_shared<utils::MapSpringDamperForce>(7);
+                if (test == 14) {
+                    // Beyond the highest deformation and below the lowest velocity.
+                    law->set_deformations({0.25, 0.5});
+                    law->add_pointC(0, {-30, 15});
+                    law->add_pointC(0.5, {-10, 70});
+                } else {
+                    law->set_deformations({0.4, 0.55, 0.7});
+                    law->add_pointC(-1, {-70, -20, 10});
+                    law->add_pointC(0, {-30, 0, 40});
+                    law->add_pointC(1, {-10, 20, 80});
                 }
                 spring->RegisterForceFunctor(law);
             } else {
@@ -172,4 +188,4 @@ eigen=$(sed -n 's/^EIGEN3_INCLUDE_DIR:[^=]*=//p' "$build/CMakeCache.txt")
 awk -F, 'NF != 20 || /nan|inf/ { exit 1 } END { if (NR != 120) exit 1 }' "$out/parser-fsi-reactions.csv"
 { head -n 1 "$root/rust/tests/parser-fsi-loads.txt"; cat "$root/rust/tests/parser-fsi-spring-loads.txt"; } |
     ./reference springs > "$out/parser-fsi-springs.csv"
-awk -F, 'NF != 15 || /nan|inf/ { exit 1 } END { if (NR != 70) exit 1 }' "$out/parser-fsi-springs.csv"
+awk -F, 'NF != 15 || /nan|inf/ { exit 1 } END { if (NR != 80) exit 1 }' "$out/parser-fsi-springs.csv"
