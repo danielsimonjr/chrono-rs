@@ -97,6 +97,8 @@ pub enum Joint {
         axis_a: Vec3,
         axis_b: Option<Vec3>,
         plane: bool,
+        /// Moving marker orientation in B's axes for joint output. Older records omit it.
+        marker_b: Option<Quat>,
     },
     /// A point on B slides along A's guide and B can rotate only about
     /// the perpendicular hinge axis. All stored axes are body-local.

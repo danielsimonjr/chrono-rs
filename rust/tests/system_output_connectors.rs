@@ -632,3 +632,97 @@ fn legacy_moving_markers_preserve_their_checkpoint_layout() {
     assert_eq!(restored.joints, s.joints);
     assert_eq!(restored.checkpoint().unwrap(), saved);
 }
+
+#[test]
+fn slide_modes_report_moving_and_guide_wrenches() {
+    let pivot = Vec3::new(0.25, -0.5, 0.125);
+    let mut trace = include_str!("system-output-slide.csv").lines();
+    for (kind, n) in [2, 1, 4, 3].into_iter().enumerate() {
+        let (mut s, mut x) = scene();
+        // Body A maps its X to world Y and its Z to world X.
+        let joint = match kind {
+            0 => Joint::point_line(0, 1, pivot, Vec3::Y, s.bodies()),
+            1 => Joint::point_plane(0, 1, pivot, Vec3::X, s.bodies()),
+            2 => Joint::cylindrical(0, 1, pivot, Vec3::X, s.bodies()),
+            _ => Joint::planar(0, 1, pivot, Vec3::X, s.bodies()),
+        }
+        .unwrap();
+        s.joints.push(joint);
+        let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
+        for sample in 0..2 * n + 3 {
+            let row: Vec<f64> = trace
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|v| v.parse().unwrap())
+                .collect();
+            assert_eq!(row.len(), 23);
+            assert_eq!(row[..3], [kind as f64, sample as f64, n as f64]);
+            if sample == 1 {
+                x[8] += 0.125;
+            }
+            if sample == n + 1 {
+                x[3..7].copy_from_slice(&[0.5, -0.5, -0.5, -0.5]);
+                x[10..14].copy_from_slice(&[0., 0., -1., 0.]);
+            }
+            if sample == 2 * n + 2 {
+                x[10..14].copy_from_slice(&[0.5; 4]);
+            }
+            s.state_scatter(&x, &[0.; 12], sample as f64 * 0.125)
+                .unwrap();
+            if sample == n + 1 {
+                let saved = s.checkpoint().unwrap();
+                s = System::from_checkpoint(&saved).unwrap();
+                assert_eq!(s.joints[0], joint);
+                assert_eq!(s.checkpoint().unwrap(), saved);
+            }
+            s.state_scatter_reactions(&row[3..3 + n]).unwrap();
+            let frame = s.output_components().unwrap();
+            let j = &frame.joints[0];
+            let mut actual = Vec::new();
+            for v in [j.force1, j.force2, j.torque1, j.torque2] {
+                actual.extend([v.x, v.y, v.z]);
+            }
+            actual.extend(&j.violations);
+            assert_eq!(actual, row[7..19 + n], "mode {kind} sample {sample}");
+            s.write_output(sample as i32, &mut db).unwrap();
+        }
+    }
+    assert!(trace.next().is_none());
+}
+
+#[test]
+fn unmounted_slide_retains_legacy_tag_and_solver_gaps() {
+    let mut s = System::new(Vec3::ZERO);
+    for _ in 0..2 {
+        s.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    }
+    s.joints.push(Joint::Slide {
+        a: 0,
+        b: 1,
+        local_a: Vec3::ZERO,
+        local_b: Vec3::Y,
+        axis_a: Vec3::Z,
+        axis_b: None,
+        plane: false,
+        marker_b: None,
+    });
+    let bytes = s.checkpoint().unwrap();
+    let mut entry = vec![5];
+    entry.extend(0u32.to_le_bytes());
+    entry.extend(1u32.to_le_bytes());
+    for v in [Vec3::ZERO, Vec3::Y, Vec3::Z] {
+        for x in [v.x, v.y, v.z] {
+            entry.extend(x.to_le_bytes());
+        }
+    }
+    entry.extend([0, 0]);
+    assert!(bytes.windows(entry.len()).any(|block| block == entry));
+    let restored = System::from_checkpoint(&bytes).unwrap();
+    assert_eq!(restored.checkpoint().unwrap(), bytes);
+    assert_eq!(restored.joints, s.joints);
+    assert_eq!(
+        restored.output_components().unwrap().joints[0].violations,
+        [1., 0.]
+    );
+}

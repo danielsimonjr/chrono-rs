@@ -2064,6 +2064,23 @@ Setting a recovery speed selects the five original lock rows.
 Each active stop adds force at the slider origin, so a transverse offset
 can change the guide torque. The world-space `prismaticReactions` query
 keeps the original body order, guide then slider.
+[Point-line, point-plane, cylindrical and planar joints](tests/system-output-slide.csv)
+report loads in the moving marker on B and the guide marker on A, in that
+order. The guide uses the direction supplied at assembly as X for a line
+and Z for the other three joints. Its remaining axes follow the default
+`Basis3` convention in body A. The moving marker starts aligned with it.
+Output uses the C++ lock mask to select the translation and quaternion
+gaps. As with screw joints, the loads use the solver Jacobians. The
+cylindrical and planar comparisons apply loads with parallel axes and
+check the tilt gaps separately on release.
+
+Rust callers constructing `Joint::Slide` literals must now specify
+`marker_b`, the optional orientation of the moving marker in B's axes.
+Use `Joint::point_line`, `point_plane`, `cylindrical` or `planar` to
+compute it at assembly. The JS constructors are unchanged. Mounted slides
+write checkpoint tag 18, which needs an updated reader. Legacy tag 5
+records restore with `marker_b: None` and retain the original solver
+gaps and zero marker loads because they contain no moving orientation.
 [Screw joints](tests/system-output-screw.csv) report the nut as marker 1
 and the guide as marker 2. Each wrench uses the solver Jacobian at the
 current pose and the stored multipliers, shifted to its attachment. The

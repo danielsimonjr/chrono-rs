@@ -251,3 +251,42 @@ for (const [hand, lead] of [Math.PI / 4, -Math.PI / 4].entries()) {
     assert.deepEqual(pair("REACTION FORCE 1/2:").map(x => x + 0), [0, 0, -64, 0, 0, 64]);
     assert.deepEqual(pair("REACTION TORQUE 1/2:").map(x => x + 0), [0, 0, 8, 0, 0, -8]);
 }
+
+// Moving marker 1 on B and guide marker 2 on A, including a restart after a half-turn.
+const slideTable = (await readFile(new URL("system-output-slide.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+let slideRow = 0;
+for (const [kind, n] of [2, 1, 4, 3].entries()) {
+    const world = await createSystem(wasm, [0, 0, 0]);
+    world.addBody({});
+    world.addBody({});
+    const coords = initial.slice();
+    world.stateScatter(coords, v, 0);
+    const add = ["addPointLine", "addPointPlane", "addCylindrical", "addPlanar"][kind];
+    world[add](0, 1, pivot, kind === 0 ? [0, 1, 0] : [1, 0, 0]);
+    const item = { kind: "joint", index: 0 };
+    world.setItemName(item, "slide");
+    for (let sample = 0; sample < 2 * n + 3; ++sample) {
+        const row = slideTable[slideRow++];
+        assert.equal(row.length, 23);
+        assert.deepEqual(row.slice(0, 3), [kind, sample, n]);
+        if (sample === 1) coords[8] += 0.125;
+        if (sample === n + 1) {
+            coords.splice(3, 4, 0.5, -0.5, -0.5, -0.5);
+            coords.splice(10, 4, 0, 0, -1, 0);
+        }
+        if (sample === 2 * n + 2) coords.splice(10, 4, 0.5, 0.5, 0.5, 0.5);
+        world.stateScatter(coords, v, sample * 0.125);
+        if (sample === n + 1) {
+            const saved = world.checkpoint();
+            world.restore(saved);
+            assert.deepEqual(world.checkpoint(), saved);
+            world.setItemName(item, "slide");
+        }
+        world.stateScatterReactions(row.slice(3, 3 + n));
+        world.openOutput({ format: "ascii" });
+        assert.equal(world.writeOutput(sample), true);
+        checkJoint(world.finishOutput(), sample, "slide", row.slice(7, 19 + n));
+    }
+}
+assert.equal(slideRow, slideTable.length);
