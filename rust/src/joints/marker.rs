@@ -78,11 +78,8 @@ pub enum MarkerRule {
     /// belt. The row holds the belt length: the speeds of the two tangent
     /// points along the belt are equal.
     ///
-    /// C++ never holds that length. `ChLinkLockLock::UpdateTime` resets
-    /// `deltaC.pos` to the motion function (zero) after
-    /// `ChLinkLockPulley::Update` sets it to minus the belt length, so the
-    /// compiled link drives the tangent points together at the recovery speed.
-    /// This rule implements the documented constraint.
+    /// Since #507 the C++ link preserves the tangent span during UpdateTime.
+    /// This rule uses the unphased belt. See [super::LinkLockPulley] for phase control.
     Pulley {
         shaft_a: Vec3,
         axis_a: Vec3,
@@ -163,6 +160,16 @@ impl MarkerLink {
             (MarkerRule::Actuator { .. }, &[x]) => {
                 let axis = (p - b.point_to_world(self.p2)).normalized();
                 (axis * x, Vec3::X * x, Vec3::ZERO)
+            }
+            (MarkerRule::Pulley { .. }, &[x]) => {
+                // Both markers are reoriented along the upper belt tangent.
+                // Their separation is parallel to the force, so there is no
+                // moment at either tangent point, even for unequal radii.
+                let force = Vec3::X * x;
+                return Some([force, -force].map(|force| Wrench {
+                    force,
+                    torque: Vec3::ZERO,
+                }));
             }
             (MarkerRule::PointSpline { line, tolerance }, &[y, z]) => {
                 let local = b.point_to_local(p);
