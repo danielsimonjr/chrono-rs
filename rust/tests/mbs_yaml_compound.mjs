@@ -87,26 +87,63 @@ function bindingInput(i) {
     return { model, settings, reversed };
 }
 
-const isolated = bindingInput(0);
-const extra = head.replace("name: probe", "name: other") + probes[1];
-await assert.rejects(load(isolated.model + extra, isolated.settings),
-    { name: "RangeError", message: "contact 'block': NSC cylinder contact requires at most two bodies per model" });
-
-for (let i = 0; i < 14; ++i) {
-    const { model, settings, reversed } = bindingInput(i);
-    const sim = await load(model, settings);
-    assert.deepEqual(sim.bodies.map(b => b.name), reversed ? ["probe", "block"] : ["block", "probe"]);
+function compareBinding(sim, rows, i, block) {
     for (let step = 0; step <= 100; ++step) {
         const state = step ? sim.step() : sim.state();
-        const row = binding[i * 101 + step].split(",").map(Number);
+        const row = rows[i * 101 + step].split(",").map(Number);
         assert.equal(row.length, 17);
         assert.deepEqual(row.slice(0, 4), [i, step, sim.contactCount(), state.time]);
-        const b = state.bodies[Number(reversed)];
+        const b = state.bodies[block];
         const values = [...b.position, ...b.rotation, ...b.velocity, ...b.angularVelocity];
         values.forEach((x, j) => assert.ok(Math.abs(x - row[j + 4]) <= 1e-12,
             `binding ${i}, step ${step}, field ${j}: ${x} vs ${row[j + 4]}`));
     }
 }
+
+for (let i = 0; i < 14; ++i) {
+    const { model, settings, reversed } = bindingInput(i);
+    const sim = await load(model, settings);
+    assert.deepEqual(sim.bodies.map(b => b.name), reversed ? ["probe", "block"] : ["block", "probe"]);
+    compareBinding(sim, binding, i, Number(reversed));
+}
+
+const proxies = (await read("mbs-yaml-proxies.csv")).trim().split("\n");
+assert.equal(proxies.length, 1818);
+for (let i = 0; i < 18; ++i) {
+    const count = [3, 4, 13, 14, 29, 30][i % 6];
+    const { model, settings } = bindingInput(2 * Math.floor(i / 6));
+    const probe = model.slice(model.indexOf("    - name: probe"));
+    let text = model;
+    for (let k = 2; k < count; ++k) {
+        const name = k === 2 ? "other" : `fixed_${k}`;
+        text += probe.replace("name: probe", `name: ${name}`)
+            .replace("location: [-1, 0, -0.297]", `location: [${k === 2 ? 1 : 2 * k}, 0, -0.297]`);
+    }
+    if (count === 4) text = text.replace("name: probe", "name: near").replace("name: other", "name: probe");
+    const sim = await load(text, settings);
+    assert.equal(sim.bodies.length, count);
+    assert.equal(sim.bodies[0].name, "block");
+    assert.equal(sim.bodies[count === 4 ? 2 : 1].name, "probe");
+    compareBinding(sim, proxies, i, 0);
+    if (i === 2) {
+        const pair = await createMbsYamlParser(source, { simulation: scene, solver: settings, model: text });
+        pair.populate();
+        pair.populate({ position: [0, 4, 0] }, "second_");
+        assert.deepEqual(pair.findBodiesByName("block"), [0, 13]);
+        pair.step();
+        const spin = proxies[i * 101 + 1].split(",").slice(-3).map(Number);
+        const state = pair.state();
+        state.bodies[0].angularVelocity.forEach((v, j) => assert.ok(Math.abs(v - spin[j]) <= 1e-12));
+        // Translating both witnesses changes Bullet's single-precision rounding.
+        // Compare the shifted instance with a single model at the same position.
+        const alone = await createMbsYamlParser(source, { simulation: scene, solver: settings, model: text });
+        alone.populate({ position: [0, 4, 0] });
+        alone.step();
+        assert.deepEqual(state.bodies[13], alone.state().bodies[0]);
+    }
+}
+console.log(`mbs_yaml_proxies: ${proxies.length} samples`);
+
 // Removed instances retain their body slots. A new pair uses its own proxy IDs.
 const { model, settings } = bindingInput(8);
 const parser = await createMbsYamlParser(source, { simulation: scene, solver: settings, model });

@@ -182,7 +182,9 @@ impl LinkLock {
             return None;
         };
         let (kind, qa, qb) = match rotation {
-            Rotation::LockSpherical { marker_b } => (LockKind::Spherical, Quat::IDENTITY, marker_b),
+            Rotation::LockSpherical { marker_a, marker_b } => {
+                (LockKind::Spherical, marker_a, marker_b)
+            }
             Rotation::LockRevolute { marker_a, marker_b } => {
                 (LockKind::Revolute, marker_a, marker_b)
             }

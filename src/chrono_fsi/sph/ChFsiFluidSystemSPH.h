@@ -747,6 +747,9 @@ class CH_FSI_API ChFsiFluidSystemSPH : public ChFsiFluidSystem {
 
     // ----------
 
+    /// SPH accepts spheres, boxes, cylinders and triangle meshes. Reject any other component of a compound body.
+    void ValidateRigidBodyGeometry(const ChBodyGeometry& geometry) const override;
+
     /// SPH solver-specific actions taken when a rigid solid is added as an FSI object.
     virtual void OnAddRigidBody(std::shared_ptr<FsiBody> fsi_body, bool check_embedded) override;
 

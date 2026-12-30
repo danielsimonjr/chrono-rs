@@ -286,6 +286,7 @@ impl Sweep {
                 &mut self.trial_order,
                 &mut self.trial_removed,
                 nsc,
+                None,
             )?;
             self.pairs.extend(
                 tree.retained_pairs(bodies, &self.trial_order)
