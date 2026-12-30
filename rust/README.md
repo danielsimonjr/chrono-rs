@@ -2135,7 +2135,13 @@ and revolute joints, output transfers the opposite wrench from A to B
 as in ChLinkLock. A transverse offset of 0.125 m under a 1 N force adds
 0.125 N·m to the reported moment on B. An offset along the force adds
 no moment. The compact solver still applies each force at its own anchor.
-Its Jacobian, generalized forces and hinge tilt in radians are unchanged.
+When two hinge axes tilt apart, the pure couple is perpendicular to
+their sum in ChLinkLock. Output retains the two transverse solver
+components and recovers the axial component on the first hinge axis.
+At opposed axes the transverse components cannot determine the axial
+couple, so output keeps the solver couple. This changes only the two
+reported moments. The compact Jacobian, generalized forces and tilt
+gaps in radians are unchanged.
 Use `addLockSpherical` or `addLockRevolute` for the rotating marker rows.
 
 Rack coordinate output still needs a C++ comparison. See
