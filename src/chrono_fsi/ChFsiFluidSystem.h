@@ -113,6 +113,9 @@ class CH_FSI_API ChFsiFluidSystem {
   protected:
     ChFsiFluidSystem();
 
+    /// Reject unsupported geometry before the interface allocates a body index or force accumulator.
+    virtual void ValidateRigidBodyGeometry(const ChBodyGeometry& geometry) const {}
+
     /// Solver-specific actions taken when a rigid solid is added as an FSI object.
     virtual void OnAddRigidBody(std::shared_ptr<FsiBody> fsi_body, bool check_embedded) {}
 

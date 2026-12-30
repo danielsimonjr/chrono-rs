@@ -20,7 +20,7 @@ const METHODS: [&str; 6] = [
     "HHT",
     "EULER_IMPLICIT",
 ];
-const CASES: [&str; 13] = [
+const CASES: [&str; 15] = [
     "joint_lock",
     "motor_rotation_force_constant",
     "motor_rotation_force_sine",
@@ -34,6 +34,8 @@ const CASES: [&str; 13] = [
     "joint_point_line",
     "joint_point_plane",
     "joint_cylindrical",
+    "joint_prismatic",
+    "joint_universal",
 ];
 
 #[derive(Default)]
@@ -169,7 +171,8 @@ fn replay(reference: &str, legacy: bool) {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), if legacy { 208 } else { 1980 });
+    assert_eq!(rows.len(), if legacy { 208 } else { 2280 });
+    let mut wrenches = include_str!("mbs-yaml-joint-wrenches.csv").lines();
     let mut worst = [0f64; 4];
     let mut failures = 0;
     let mut index = 0;
@@ -285,13 +288,43 @@ fn replay(reference: &str, legacy: bool) {
                                 check(usize::from(k > 6), x, 9 + 13 * b + k);
                             }
                         }
-                        let gaps = system.load_constraint_jacobians().unwrap();
-                        let reactions = system.state_gather_reactions().unwrap();
+                        let (gaps, reactions) = model.constraint_state().unwrap();
                         assert_eq!(gaps.len(), row[35] as usize);
                         assert_eq!(reactions.len(), gaps.len());
                         for (i, (gap, reaction)) in gaps.iter().zip(reactions).enumerate() {
-                            check(2, gap.gap, 36 + i);
+                            check(2, *gap, 36 + i);
                             check(3, reaction, 42 + i);
+                        }
+                        if c >= 13 {
+                            let expected: Vec<f64> = wrenches
+                                .next()
+                                .unwrap()
+                                .split(',')
+                                .map(|s| s.parse().unwrap())
+                                .collect();
+                            assert_eq!(expected.len(), 17);
+                            assert_eq!(expected[..5], row[..5]);
+                            for components in [
+                                system.output_components().unwrap(),
+                                model.output_components().unwrap(),
+                            ] {
+                                assert_eq!(components.joints.len(), 1);
+                                let joint = &components.joints[0];
+                                assert_eq!(joint.violations.len(), gaps.len());
+                                for (i, gap) in joint.violations.iter().enumerate() {
+                                    check(2, *gap, 36 + i);
+                                }
+                                let values =
+                                    [joint.force1, joint.torque1, joint.force2, joint.torque2]
+                                        .into_iter()
+                                        .flat_map(|v| [v.x, v.y, v.z]);
+                                for (i, (actual, want)) in values.zip(&expected[5..]).enumerate() {
+                                    assert!(
+                                        (actual - want).abs() <= BOUNDS[3],
+                                        "row {index} output {i}: {actual} vs {want}"
+                                    );
+                                }
+                            }
                         }
                     }
                 }
@@ -300,8 +333,11 @@ fn replay(reference: &str, legacy: bool) {
     }
     assert_eq!(
         (index, failures),
-        (rows.len(), if legacy { 16 } else { 72 })
+        (rows.len(), if legacy { 16 } else { 84 })
     );
+    if !legacy {
+        assert!(wrenches.next().is_none());
+    }
     println!("pose, velocity, gap, multiplier errors {worst:?}");
 }
 
@@ -399,15 +435,7 @@ fn reject_invalid_settings_and_unsupported_models_by_method() {
         build(&settings(2, 3, 0), CASES[0], false).unwrap_err().part,
         Part::Integrator
     );
-    for case in ["joint_prismatic", "joint_universal"] {
-        for m in [1, 2, 3] {
-            let err = build(&settings(0, m, 0), case, false).unwrap_err();
-            assert_eq!(err.part, Part::Integrator);
-            assert_eq!(err.name, METHODS[m]);
-        }
-    }
     for case in [
-        "bushing_lock",
         "motor_rotation_speed_revolute",
         "motor_rotation_speed_controller",
         "motor_linear_position_controller",

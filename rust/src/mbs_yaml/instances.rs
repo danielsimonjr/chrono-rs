@@ -4,7 +4,7 @@
 //! A name without a prefix is that of the model file. An instance of None is the current one, the last that
 //! [`Model::populate`] made.
 use super::build::{refuse, BuildError, Model, Part};
-use super::description::{FeaBeam, OutputNodes};
+use super::description::{FeaBeam, JointType, OutputNodes};
 use super::output::{body_state, joint_state};
 use super::utils::FunctionSpec;
 use super::ParserYaml;
@@ -719,10 +719,18 @@ impl Model {
         for (k, ((_, joint), mount)) in self.joints.iter().zip(&self.mounts).enumerate() {
             let ends = system.joints.get(*joint)?.bodies();
             let bodies = [system.body(ends[0])?, system.body(ends[1])?];
+            // Reconstruct ChLinkLockPrismatic at the scatter pose. For projected
+            // Euler the stored loads already include the subsequent projection.
+            let slider;
             let (loads, rows) = if let Some(all) = multipliers {
                 let (rows, rest) = all.split_at_checked(mount.constraint_violation().len())?;
                 multipliers = Some(rest);
                 (None, Some(rows))
+            } else if mount.kind() == JointType::Prismatic
+                && system.timestepper_type() != crate::timestepper::Type::EulerImplicitProjected
+            {
+                slider = system.link_reaction(*joint);
+                (None, slider.as_ref().map(|r| r.multipliers.as_slice()))
             } else {
                 (reactions(system, *joint), None)
             };
