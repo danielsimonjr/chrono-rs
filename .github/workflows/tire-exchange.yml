@@ -25,6 +25,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Prepare worker-local Rust toolchain
+        if: runner.environment == 'self-hosted'
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/runner-rust.sh"
       - name: Build the Wasm runtime
         run: |
           rustup target add wasm32-unknown-unknown

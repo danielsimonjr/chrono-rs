@@ -32,6 +32,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Prepare worker-local Rust toolchain
+        if: runner.environment == 'self-hosted'
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/runner-rust.sh"
       - name: Build the shared C++ core
         run: |
           bash "$GITHUB_WORKSPACE/.github/scripts/install-apt.sh" libeigen3-dev libgtest-dev ninja-build

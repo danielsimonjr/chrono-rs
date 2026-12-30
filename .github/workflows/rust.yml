@@ -21,6 +21,9 @@ jobs:
     runs-on: ${{ github.event.pull_request.head.repo.full_name && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare worker-local Rust toolchain
+        if: runner.environment == 'self-hosted'
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/runner-rust.sh"
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo fmt --check
       - name: Check native code and all test targets first
@@ -36,6 +39,9 @@ jobs:
     runs-on: ${{ github.event.pull_request.head.repo.full_name && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare worker-local Rust toolchain
+        if: runner.environment == 'self-hosted'
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/runner-rust.sh"
       - name: Check declaration audits against the source tree
         run: node rust/check-parity.mjs --rows
       - run: rustup target add wasm32-unknown-unknown
@@ -54,6 +60,9 @@ jobs:
     runs-on: ${{ github.event.pull_request.head.repo.full_name && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare worker-local Rust toolchain
+        if: runner.environment == 'self-hosted'
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/runner-rust.sh"
       - name: Run all native tests
         run: node rust/check-cargo.mjs test --locked --no-fail-fast
       - name: Measure native build size
@@ -63,6 +72,9 @@ jobs:
     runs-on: ${{ github.event.pull_request.head.repo.full_name && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare worker-local Rust toolchain
+        if: runner.environment == 'self-hosted'
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/runner-rust.sh"
       - name: Replay the Python rigid-body binding
         run: |
           cargo build --locked --lib
@@ -85,6 +97,9 @@ jobs:
     runs-on: ${{ github.event.pull_request.head.repo.full_name && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare worker-local Rust toolchain
+        if: runner.environment == 'self-hosted'
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/runner-rust.sh"
       - run: rustup target add wasm32-unknown-unknown
       - run: sh rust/package.sh --runtime
       - uses: actions/upload-artifact@v4
@@ -107,6 +122,9 @@ jobs:
     runs-on: ${{ github.event.pull_request.head.repo.full_name && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare worker-local Rust toolchain
+        if: runner.environment == 'self-hosted'
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/runner-rust.sh"
       - uses: actions/download-artifact@v4
         with:
           name: chrono-wasm-runtime
@@ -363,6 +381,9 @@ jobs:
         working-directory: rust/net
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare worker-local Rust toolchain
+        if: runner.environment == 'self-hosted'
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/runner-rust.sh"
       - run: cargo fmt --check
       - run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
       - run: cargo clippy --locked --all-targets -- -D warnings
