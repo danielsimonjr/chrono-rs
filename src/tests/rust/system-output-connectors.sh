@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash system-output-connectors.sh BUILD OUT [--trajectory|--spherical|--revolute|--universal|--weld|--actuator|--spline|--pulley]
+# Usage: bash system-output-connectors.sh BUILD OUT [--trajectory|--spherical|--revolute|--universal|--weld|--actuator|--spline|--pulley|--gear]
 # cpp.csv: sample, six multipliers, then the revolute-translational and revolute-spherical
 # reactions (force 1, force 2, torque 1, torque 2, each xyz) and violations (4 then 2).
 # Sample 0 combines all rows. Samples 1-6 isolate each row after a 1/8 m slide.
@@ -15,6 +15,8 @@
 # --spline: two transverse rows for a follower on a straight line segment.
 # Exercise every row of these six cases before and after rotating both bodies.
 # --pulley: one belt row between unequal radii with offset, rotating shafts.
+# --gear: a phased tooth row. A visual update places the two markers once,
+# then physics-only updates carry them with the two bodies.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -33,9 +35,10 @@ case ${3:-} in
     --universal) mode=(universal) ;;
     --actuator) mode=(actuator) ;;
     --spline) mode=(spline) ;;
+    --gear) mode=(gear) ;;
     --pulley) mode=(pulley) ;;
     --weld) mode=(weld) ;;
-    *) echo "Expected --trajectory, --spherical, --revolute, --universal, --weld, --actuator, --spline, --pulley or no option" >&2; exit 1 ;;
+    *) echo "Expected --trajectory, --spherical, --revolute, --universal, --weld, --actuator, --spline, --pulley, --gear or no option" >&2; exit 1 ;;
 esac
 cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/core/ChRotation.h"
@@ -45,6 +48,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/physics/ChLinkLock.h"
 #include "chrono/physics/ChLinkLockLinActuator.h"
 #include "chrono/physics/ChLinkLockPointSpline.h"
+#include "chrono/physics/ChLinkLockGear.h"
 #include "chrono/physics/ChLinkLockPulley.h"
 #include "chrono/physics/ChLinkLockTrajectory.h"
 #include "chrono/physics/ChLinkRevoluteSpherical.h"
@@ -66,7 +70,8 @@ int main(int argc, char** argv) {
     const bool actuator = argc == 2 && std::string(argv[1]) == "actuator";
     const bool spline = argc == 2 && std::string(argv[1]) == "spline";
     const bool pulley = argc == 2 && std::string(argv[1]) == "pulley";
-    const bool repeat_rows = spherical || revolute || weld || universal || actuator || spline || pulley;
+    const bool gear = argc == 2 && std::string(argv[1]) == "gear";
+    const bool repeat_rows = spherical || revolute || weld || universal || actuator || spline || pulley || gear;
     const bool single = argc == 2;
     const bool trajectory = single && !repeat_rows;
     ChSystemNSC sys;
@@ -89,6 +94,18 @@ int main(int argc, char** argv) {
         link->SetActuatorFunction(chrono_types::make_shared<ChFunctionRamp>(0.25, 0.5));
         link->SetDistanceOffset(0.125);
         link->SetName("actuator");
+        sys.AddLink(link);
+    } else if (gear) {
+        auto link = chrono_types::make_shared<ChLinkLockGear>();
+        link->Initialize(a, b, ChFramed(a->GetPos()));
+        link->SetFrameShaft1(ChFramed(VNULL, a->GetRot().GetConjugate()));
+        link->SetFrameShaft2(ChFramed(VNULL, b->GetRot().GetConjugate()));
+        link->SetTransmissionRatio(0.5);
+        link->SetPhase(0.3);
+        link->SetPressureAngle(0.2);
+        link->SetPitchAngle(-0.15);
+        link->SetEnforcePhase(true);
+        link->SetName("gear");
         sys.AddLink(link);
     } else if (pulley) {
         auto link = chrono_types::make_shared<ChLinkLockPulley>();
@@ -145,7 +162,7 @@ int main(int argc, char** argv) {
     }
     sys.Setup();
     std::cout << std::setprecision(17);
-    const int rows = !single || weld ? 6 : revolute ? 5 : universal ? 4 : spline ? 2 : (actuator || pulley) ? 1 : 3;
+    const int rows = !single || weld ? 6 : revolute ? 5 : universal ? 4 : spline ? 2 : (actuator || pulley || gear) ? 1 : 3;
     const int samples = repeat_rows ? 2 * rows + 3 : trajectory ? 6 : 8;
     for (int sample = 0; sample < samples; ++sample) {
         if (single) {
@@ -157,11 +174,11 @@ int main(int argc, char** argv) {
         }
         if (sample == 1)
             b->SetPos({1, -0.125, 0.5});
-        sys.Update(UpdateFlags::UPDATE_ALL);
+        sys.Update(gear && sample ? UpdateFlags::UPDATE_ALL_NO_VISUAL : UpdateFlags::UPDATE_ALL);
         ChVectorDynamic<> L(rows);
         L.setZero();
         if (!sample || (single && sample == rows + 1)) {
-            if (actuator || pulley)
+            if (actuator || pulley || gear)
                 L(0) = -4;
             else if (spline)
                 L << -3, 5;
@@ -190,7 +207,7 @@ int main(int argc, char** argv) {
             const int count = single ? rows : (j == 0 ? 4 : 2);
             const char* name = weld ? "'weld'" : revolute ? "'hinge'" : spherical ? "'pivot'" :
                                universal ? "'cardan'" : actuator ? "'actuator'" : spline ? "'spline'" :
-                               pulley ? "'pulley'" : single ? "'path'" : (j == 0 ? "'slide'" : "'ball'");
+                               pulley ? "'pulley'" : gear ? "'gear'" : single ? "'path'" : (j == 0 ? "'slide'" : "'ball'");
             std::string key;
             while (text >> key && key != "Joint") {}
             if (!(text >> key >> key) || key != name)

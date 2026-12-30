@@ -142,6 +142,7 @@ system-output-universal.csv	system-output-connectors	--universal	cpp.csv
 system-output-actuator.csv	system-output-connectors	--actuator	cpp.csv
 system-output-spline.csv	system-output-connectors	--spline	cpp.csv
 system-output-pulley.csv	system-output-connectors	--pulley	cpp.csv
+system-output-gear.csv	system-output-connectors	--gear	cpp.csv
 system-output-weld.csv	system-output-connectors	--weld	cpp.csv
 system-output-motor.csv	system-output-motor		cpp.csv
 system-output-setpoint.csv	motor-setpoint-substeps	--output	cpp.csv

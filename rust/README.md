@@ -14482,6 +14482,13 @@ teeth are not ported. The [replay](tests/joint_lock_gear.rs) covers eleven scene
 A phase error below -pi is corrected the short way. `CompiledQuirks::gear_phase` (`gearPhase`) takes a turn off an
 error above pi only, as the compiled gear does (ChLinkLockGear.cpp:323).
 
+System output expresses the two forces and moments in their respective gear marker frames.
+When a phase correction separates the two markers, the force on marker 2 produces a moment
+from that separation. The [output replay](tests/system-output-gear.csv) checks both frames
+after an independent rotation of each body, a checkpoint restart and unloading.
+New gear checkpoints keep both marker rotations. Older records retain their original
+output convention until the next marker update supplies both rotations.
+
 ### Revolute-translational joint
 
 `world.addRevoluteTranslational(a, b, {pivot, axis, point, directionX, directionY, distance})`
