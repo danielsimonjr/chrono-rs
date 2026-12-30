@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: bash mbs-yaml-bushings.sh BUILD OUT [--qr]
 # Generate the committed LU comparison, or measure factorization sensitivity with --qr.
-# Method (0 full HHT, 1 adaptive HHT).
+# Method (0 full HHT, 1 adaptive HHT, 4 linearized Euler).
 # Step and solver counts followed by pose, velocity and world spin of arm and tip.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/mbs-yaml-prelude.sh"
@@ -36,15 +36,17 @@ int main(int argc, char** argv) {
         else
             (name.empty() ? head : texts[name]) += line + "\n";
     }
-    const std::vector<std::string> cases = {"bushing_lock", "bushing_revolute", "bushing_spherical", "bushing_universal", "fixed_a", "fixed_b"};
-    for (int m = 0; m < 2; ++m)
-    for (size_t c = 0; c < cases.size(); ++c)
+    const std::vector<std::string> cases = {"bushing_lock", "bushing_revolute", "bushing_spherical", "bushing_universal", "fixed_a", "fixed_b", "guided_arm"};
+    // Keep the two HHT histories first. Only the linearized comparison has a rigid guide.
+    for (int m : {0, 1, 4})
+    for (size_t c = 0; c < (m == 4 ? cases.size() : 6); ++c)
     for (int r = 0; r < 2; ++r) {
         ChParserMbsYAML parser;
         parser.LoadSimData(YAML::Load("simulation:\n  end_time: 1\n  gravity: [0.5, -1, -9.81]\n"));
+        std::string method = m == 4 ? "EULER_IMPLICIT_LINEARIZED" : "HHT";
         std::string toggle = m == 1 ? "true" : "false";
         parser.LoadSolverData(YAML::Load(
-            "chrono-version: 11.0\ncontact_method: NSC\nintegrator:\n  type: HHT\n  time_step: " + std::string(r ? "5e-4" : "1e-3") + "\n  max_iterations: 16"
+            "chrono-version: 11.0\ncontact_method: NSC\nintegrator:\n  type: " + method + "\n  time_step: " + std::string(r ? "5e-4" : "1e-3") + "\n  max_iterations: 16"
             "\n  rel_tolerance: 1e-6\n  abs_tolerance_states: 1e-9\n  abs_tolerance_multipliers: 1e-7\n"
             "  use_stepsize_control: " + toggle + "\n  use_modified_newton: " + toggle +
             "\nsolver:\n  type: " + solver + "\n  max_iterations: 100\n"));
@@ -55,7 +57,7 @@ int main(int argc, char** argv) {
         for (int step = 1; step <= (r ? 8 : 4); ++step) {
             parser.DoStepDynamics();
             if (!it || it->GetNumTerminated())
-                throw std::runtime_error("bushing HHT failed");
+                throw std::runtime_error("bushing step failed for " + method);
             out << c << ',' << m << ',' << r << ',';
             out << step << ',' << sys->GetChTime() << ',' << it->GetNumStepIterations() << ','
                 << it->GetNumStepSetupCalls() << ',' << it->GetNumStepSolveCalls();
@@ -76,4 +78,4 @@ int main(int argc, char** argv) {
 CPP
 mbs_yaml_build
 ./reference "$out/$table" "$root/rust/tests/mbs-yaml-bushings.yaml" "$solver"
-awk -F, 'NF != 34 || /nan|inf/ { exit 1 } END { if (NR != 144) exit 1 }' "$out/$table"
+awk -F, 'NF != 34 || /nan|inf/ { exit 1 } END { if (NR != 228) exit 1 }' "$out/$table"

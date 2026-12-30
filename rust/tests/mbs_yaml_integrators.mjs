@@ -287,7 +287,7 @@ for (const [warm, count] of [[false, 9], [true, 13]]) {
 }
 assert.equal((await load(settings(4, 3, 0), "bushing_lock", false)).step().time, 1e-3);
 {
-    await assert.rejects(load(settings(4, 0, 0), "bushing_lock"), /EULER_IMPLICIT_LINEARIZED.*bushings/);
+    assert.equal((await load(settings(4, 0, 0), "bushing_lock")).step().time, 1e-3);
     const collision = await read("mbs-build-compound-model.yaml");
     await assert.rejects(parseMbsYaml(source, scene, { model: collision, solver: settings(4, 0, 0) }),
         /SPARSE_QR.*collision geometry/);

@@ -9,7 +9,7 @@ use crate::{
     timestepper::ConstraintPenalty,
 };
 
-/// Factors for the same symmetric, full-rank KKT equations. Keep the
+/// Factors for the same full-rank KKT equations. Keep the
 /// selected method across modified Newton iterations and never fall back.
 pub(super) enum CorrectionFactors {
     Lu(SparseLu),
@@ -157,10 +157,12 @@ impl System {
     /// the implicit corrections. The right hand side is now [M v_free, -bias]
     /// and the multiplier is an impulse. Fixed bodies have zero inverse mass
     /// and contribute no columns, just as in load_constraint_jacobians.
+    /// Bushings replace the diagonal mass block by M + h R + h² K.
     pub(crate) fn solve_linearized_qr(
         inverse: &[f64],
         free: &[f64],
         rows: &mut [Constraint],
+        stiffness: Option<&crate::joints::implicit::Stiffness>,
     ) -> Result<Vec<f64>, Error> {
         let mut columns = vec![None; inverse.len()];
         let mut mass = Vec::new();
@@ -177,7 +179,14 @@ impl System {
                 .iter()
                 .filter_map(|&(j, value)| columns[j].map(|column| (column, value)))
         });
-        let factors = Self::factor_rigid(mass, jacobians, true, |_| Ok(()))?;
+        let factors = Self::factor_rigid(mass, jacobians, true, |entries| {
+            if let Some(loads) = stiffness {
+                loads
+                    .append_to_descriptor(&columns, &mut momentum, entries)
+                    .ok_or(Error::ConstraintFailure)?;
+            }
+            Ok(())
+        })?;
         let bias: Vec<_> = rows.iter().map(|row| row.bias).collect();
         let (velocity, impulses) = Self::solve_correction(&factors, &momentum, &bias)?;
         for (row, impulse) in rows.iter_mut().zip(impulses) {
