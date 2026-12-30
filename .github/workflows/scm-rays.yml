@@ -6,6 +6,7 @@ on:
       - 'src/chrono_vehicle/terrain/SCM*'
       - 'src/chrono_vehicle/terrain/gpu/**'
       - 'src/tests/rust/scm-rays*'
+      - 'rust/tests/scm-face-rays.csv'
   workflow_dispatch:
 
 permissions:
@@ -34,4 +35,6 @@ jobs:
             -DEIGEN3_INCLUDE_DIR=/usr/include/eigen3
           cmake --build "$RUNNER_TEMP/cpp" --target Chrono_core --parallel 3
       - name: Run both precisions with 256 synchronized host threads
-        run: bash src/tests/rust/scm-rays.sh "$RUNNER_TEMP/cpp"
+        run: bash src/tests/rust/scm-rays.sh "$RUNNER_TEMP/cpp" "$RUNNER_TEMP/host"
+      - name: Compare the generated rows with the Rust and WebAssembly fixture
+        run: python3 src/tests/rust/scm-rays-compare.py "$RUNNER_TEMP/host/scm-face-rays.csv"
