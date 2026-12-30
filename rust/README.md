@@ -14396,6 +14396,13 @@ and the axis choice copy `ChLine` and `ChVector3::GetDirectionAxesAsX`. Only a s
 `Joint` is `Copy`, so Bezier and path lines need a separate table (open). The
 [replay](tests/joint_marker_lines.rs) covers six scenes and the multipliers and loads of both links.
 
+For an actuator or point-on-spline link, system output reports each force and torque in its
+marker frame. Marker 1 starts parallel to the world axes and turns with body A. Marker 2 aims
+along the actuator or follows the nearest point on the segment. The [output tests](tests/system_output_connectors.rs)
+check both marker frames before and after a restart. Checkpoints store the initial local rotation
+of marker 1 when it differs from identity. Those records use tags 6 and 7 and require a current
+reader. Older records with tags 0 and 2 keep the body A axes and their original byte layout.
+
 ### Imposed motion link
 
 `world.addMotionImposed(a, b, frameA, frameB, position, angles, sequence)` follows `ChLinkMotionImposed`. Each frame
