@@ -87,6 +87,7 @@ pub struct SteppedTrackedVehicle {
     unsynchronized: Option<TrackedSystems>,
     wheel_contacts: Option<Vec<Hit>>,
     fixed: bool,
+    box_cylinder_faces: bool,
     time: f64,
 }
 
@@ -123,8 +124,24 @@ impl SteppedTrackedVehicle {
             unsynchronized: None,
             wheel_contacts: None,
             fixed: false,
+            box_cylinder_faces: false,
             time: 0.,
         })
+    }
+
+    /// Select the optional scalar Bullet interior-face query before the first
+    /// synchronization. Supplied contacts still use the caller's geometry.
+    pub fn set_box_cylinder_faces(&mut self, enabled: bool) -> bool {
+        if self.time != 0. || self.unsynchronized.is_some() {
+            return false;
+        }
+        if let Some(s) = &mut self.systems {
+            if !s.world.set_box_cylinder_faces(enabled) {
+                return false;
+            }
+        }
+        self.box_cylinder_faces = enabled;
+        true
     }
 
     /// The motion of the bodies and the shafts; None before the node places the vehicle.
@@ -232,6 +249,7 @@ impl SteppedTrackedVehicle {
 
     fn build(&self, pose: Frame) -> Option<TrackedSystems> {
         let mut world = System::new(Vec3::new(0., 0., -9.81));
+        world.set_box_cylinder_faces(self.box_cylinder_faces);
         world.joint_solver = Solver::ChronoBb;
         let ready = world.set_smc(Some(Smc::default()))
             && world.set_bb_contact_settings(BbContactSettings {

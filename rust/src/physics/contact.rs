@@ -275,6 +275,7 @@ pub(super) struct Dispatch {
     pub solver: Option<crate::joints::Solver>,
     pub smc: bool,
     pub mesh_mode: MeshContactMode,
+    pub box_cylinder_faces: bool,
 }
 
 impl Dispatch {
@@ -390,8 +391,14 @@ pub(super) fn detect(
             if transposed {
                 state.transpose_compounds();
             }
-            let found = shape_list::contacts(&first, &second, &mut state, &mut remaining)
-                .ok_or(Error::InvalidBody)?;
+            let found = shape_list::contacts(
+                &first,
+                &second,
+                &mut state,
+                dispatch.box_cylinder_faces,
+                &mut remaining,
+            )
+            .ok_or(Error::InvalidBody)?;
             if transposed {
                 state.transpose_compounds();
             }
@@ -666,16 +673,16 @@ pub(super) fn detect(
                 .filter(|_| !rebound(a) && !rebound(b))
                 .map(|state| state.direct.clone())
                 .unwrap_or_default();
-            let contacts = first
-                .scalar_direct_in(
-                    second,
-                    [bodies[a].object_frame(), bodies[b].object_frame()],
-                    [bodies[a].compound_child(), bodies[b].compound_child()],
-                    [envelope(a), envelope(b)],
-                    [bodies[a].scalar_margin(), bodies[b].scalar_margin()],
-                    &mut direct,
-                )
-                .ok_or(Error::InvalidBody)?;
+            let contacts = Primitive::scalar_direct_in(
+                [first, second],
+                [bodies[a].object_frame(), bodies[b].object_frame()],
+                [bodies[a].compound_child(), bodies[b].compound_child()],
+                [envelope(a), envelope(b)],
+                [bodies[a].scalar_margin(), bodies[b].scalar_margin()],
+                dispatch.box_cylinder_faces,
+                &mut direct,
+            )
+            .ok_or(Error::InvalidBody)?;
             if !direct.points().is_empty() {
                 active.insert(
                     key,
@@ -824,6 +831,7 @@ mod tests {
             solver,
             smc,
             mesh_mode,
+            box_cylinder_faces: false,
         };
         find_pairs(sweep, bodies, dispatch)?;
         detect(sweep, bodies, hits, dispatch, previous)

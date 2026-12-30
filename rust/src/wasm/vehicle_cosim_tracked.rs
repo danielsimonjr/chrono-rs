@@ -347,6 +347,12 @@ pub extern "C" fn cosim_tracked_vehicle_body_count() -> usize {
     with_stepped(|node| Some(node.vehicle.state()?.bodies.len())).unwrap_or_default()
 }
 
+/// Select the optional box-cylinder interior-face query before stepping.
+#[no_mangle]
+pub extern "C" fn cosim_tracked_vehicle_set_box_cylinder_faces(enabled: bool) -> bool {
+    with_stepped(|node| node.vehicle.set_box_cylinder_faces(enabled).then_some(())).is_some()
+}
+
 /// Apply `SetChassisFixed` to the stepped node and its installed chassis before stepping.
 #[no_mangle]
 pub extern "C" fn cosim_tracked_vehicle_set_chassis_fixed(fixed: bool) -> bool {

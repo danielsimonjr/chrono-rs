@@ -6180,6 +6180,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isFinite(threshold) && wasm.set_contact_breaking_threshold(threshold));
         },
         contactBreakingThreshold: () => wasm.contact_breaking_threshold(),
+        // Select before staging contacts or creating persistent manifolds. Stored in checkpoints.
+        setBoxCylinderFaces(enabled) {
+            check(typeof enabled === "boolean" && wasm.set_box_cylinder_faces(enabled));
+        },
+        boxCylinderFaces: () => !!wasm.box_cylinder_faces(),
         // World force and direct rolling/spinning couple on B at the last accepted step.
         contactReports() { return readContacts(wasm.contact_reports(), 19); },
         // ReportAllContacts of ChContactContainer for the last accepted step: visit(contact) gets each contact with its
@@ -40891,8 +40896,8 @@ export async function createCosimTrackedRank(source, trace, rank, vehicleJSON, f
 // shoe with two connector bodies requires bushing data in each track assembly.
 // compiledQuirks replays the archived double-pin connector inertia and skipped right arc.
 export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0], yaw = 0, terrainHeight = 0, compiledQuirks = false, chassisFixed = false,
-    vehicleJSON, engineJSON, transmissionJSON, files } = {}) {
-    check(typeof chassisFixed === "boolean");
+    boxCylinderFaces = false, vehicleJSON, engineJSON, transmissionJSON, files } = {}) {
+    check(typeof chassisFixed === "boolean" && typeof boxCylinderFaces === "boolean");
     check(Array.isArray(location) && location.length === 3 && [...location, yaw, terrainHeight].every(Number.isFinite) && typeof compiledQuirks === "boolean");
     const wasm = await instantiate(source);
     if ([vehicleJSON, engineJSON, transmissionJSON, files].every(v => v === undefined)) {
@@ -40906,6 +40911,7 @@ export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0]
         check(wasm.cosim_tracked_vehicle_open_json(...location, yaw, terrainHeight, compiledQuirks));
     }
     const count = wasm.cosim_tracked_vehicle_body_count();
+    if (boxCylinderFaces) check(wasm.cosim_tracked_vehicle_set_box_cylinder_faces(true));
     if (chassisFixed) check(wasm.cosim_tracked_vehicle_set_chassis_fixed(true));
     const vector = v => Array.isArray(v) && v.length === 3;
     return {
