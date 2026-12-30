@@ -51,6 +51,38 @@ const before = copy.checkpoint();
 assert.throws(() => copy.restore(bytes.slice(0, bytes.length - 1)));
 assert.deepEqual(copy.checkpoint(), before);
 
+// #922. Save after retreating from an established record, including a real zero.
+// Check the same tooth, violation and 1 ms recovery as the C++ Setup control.
+for (const forward of [true, false]) {
+    const sign = forward ? 1 : -1;
+    for (const compiledQuirks of [false, true]) {
+        for (const [record, angle, tooth, gap] of [
+            [2.375, 2.375, 2, 0], [2.375, 2.125, 2, 0],
+            [2.375, 1.875, 2, -0.125], [0, -0.125, 0, -0.125]
+        ]) {
+            const live = await createShaftSystem(module);
+            const a = live.addShaft({ inertia: 1, angle: sign * record });
+            const b = live.addShaft({ inertia: 1 });
+            const id = live.addFreewheel(a, b, { forward, pitch: 1, compiledQuirks });
+            live.setShaftMotion(a, { angle: sign * angle });
+            const restored = await createShaftSystem(module);
+            restored.restore(live.checkpoint());
+            for (const wheel of [live, restored]) {
+                const q = wheel.freewheelQuery(id);
+                assert.equal(q.maxReached + 0, sign * record + 0);
+                assert.equal(q.teethVane, sign * tooth + 0);
+                assert.equal(q.violation, sign * gap + 0);
+                wheel.step(DT);
+                const speed = gap < 0 ? sign * 0.6 : 0;
+                const sa = wheel.state(a), sb = wheel.state(b);
+                assert.ok(Math.abs(sa.speed - sb.speed - speed) < 1e-10);
+                assert.ok(Math.abs(sa.angle - sb.angle - (sign * angle + DT * speed)) < 1e-10);
+            }
+            assert.deepEqual(restored.checkpoint(), live.checkpoint());
+        }
+    }
+}
+
 // Shaft-body rotation and translation and both gearboxes, through system.checkpoint() and system.restore(bytes).
 async function coupled() {
     const s = await createShaftCoupledSystem(module, [0, 0, -9.81]), { world, train: tr } = s;
