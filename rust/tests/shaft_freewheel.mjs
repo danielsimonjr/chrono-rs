@@ -49,6 +49,23 @@ assert.throws(() => train.freewheelQuery(gear), RangeError);
 assert.throws(() => train.addFreewheel(a, b, { teeth: 0 }), RangeError);
 assert.throws(() => train.addFreewheel(a, b, { teeth: 2 ** 32 }), RangeError);
 assert.throws(() => train.addFreewheel(a, b, { compiledQuirks: 1 }), RangeError);
+for (const compiledQuirks of [false, true]) {
+    for (const options of [
+        { teeth: -2 }, { pitch: -0.25 }, { pitch: Number.MIN_VALUE },
+        { pitch: Infinity }, { pitch: -Infinity }, { pitch: NaN },
+        { phase: Infinity }, { phase: -Infinity }, { phase: NaN }
+    ]) {
+        assert.throws(() => train.addFreewheel(a, b, { ...options, compiledQuirks }), RangeError);
+    }
+}
+// Invalid requests leave the next link slot free. Zero pitch explicitly selects jamming.
+const jam = train.addFreewheel(a, b, { pitch: 0, phase: -0.125, forward: false });
+assert.equal(jam, gear + 1);
+const state = train.freewheelQuery(jam);
+assert.equal(state.jamming, true);
+assert.equal(state.ratcheting, false);
+assert.equal(state.teethVane, 0);
+assert.equal(state.violation, 0);
 // The largest count is accepted.
 assert.equal(train.freewheelQuery(train.addFreewheel(a, b, { teeth: 2 ** 32 - 1 })).ratchetingStep, 2 * Math.PI / (2 ** 32 - 1));
 // The default keeps a tooth at 0.3 rad that the compiled floor loses.

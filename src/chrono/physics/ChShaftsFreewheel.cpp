@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 
 #include "chrono/input_output/ChCheckpointBlock.h"
 #include "chrono/physics/ChShaft.h"
@@ -76,13 +77,22 @@ ChShaftsFreewheel::ChShaftsFreewheel(const ChShaftsFreewheel& other) : ChShaftsC
 }
 
 void ChShaftsFreewheel::SetRatchetingModeStep(double mt) {
+    if (!std::isnormal(mt) || mt <= 0)
+        throw std::invalid_argument("Ratcheting step must be positive and normal. Use SetJammingMode for zero spacing.");
     step = mt;
     jamming_mode = false;
 }
 
 void ChShaftsFreewheel::SetRatchetingModeTeeth(int n_teeth) {
-    step = (CH_2PI) / n_teeth;
-    jamming_mode = false;
+    if (n_teeth <= 0)
+        throw std::invalid_argument("Ratcheting tooth count must be positive.");
+    SetRatchetingModeStep(CH_2PI / n_teeth);
+}
+
+void ChShaftsFreewheel::SetPhase(double p) {
+    if (!std::isfinite(p))
+        throw std::invalid_argument("Freewheel phase must be finite.");
+    phase = p;
 }
 
 void ChShaftsFreewheel::SetJammingMode() {

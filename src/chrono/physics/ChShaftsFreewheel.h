@@ -50,13 +50,13 @@ class ChApi ChShaftsFreewheel : public ChShaftsCouple {
     virtual unsigned int GetNumConstraintsBilateral() override { return 1; }
 
     /// Set if you want the clutch to work in "ratcheting mode", here defined via an
-    /// angular step in [rad].
+    /// angular step in [rad]. Throws std::invalid_argument unless the step is positive and normal.
     /// When in ratcheting mode, there is a periodic "backward backlash", like in bicycle
     /// freewheels.
     void SetRatchetingModeStep(double mt);
 
     /// Set if you want the clutch to work in "ratcheting mode", here defined via a
-    /// number of teeth.
+    /// number of teeth. Throws std::invalid_argument for a nonpositive count.
     /// When in ratcheting mode, there is a periodic "backward backlash", like in bicycle
     /// freewheels.
     void SetRatchetingModeTeeth(int n_teeth);
@@ -91,8 +91,8 @@ class ChApi ChShaftsFreewheel : public ChShaftsCouple {
     /// Use SetFreeForward() or SetFreeBackward() to change this mode.
     bool IsFreeForward() const { return free_forward; }
 
-    /// If in "ratcheting mode", this is the phase of the first tooth respect to zero rotation of shaft 1. Default 0.
-    void SetPhase(double p) { phase = p; }
+    /// Set the first tooth phase in radians (default 0). Throws std::invalid_argument for a nonfinite phase.
+    void SetPhase(double p);
 
     /// If in "ratcheting mode", this is the phase of the first tooth respect to zero rotation of shaft 1.
     double GetPhase() const { return this->phase; }

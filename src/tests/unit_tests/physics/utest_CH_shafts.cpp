@@ -16,6 +16,9 @@
 //
 // =============================================================================
 
+#include <cmath>
+#include <limits>
+#include <stdexcept>
 #include <string>
 
 #include "chrono/core/ChDataPath.h"
@@ -635,6 +638,69 @@ const double freewheel_tolerance = 3 * 1e-3 * 30;
 
 // Angle between two teeth of the ratcheting freewheel
 const double tooth_step = CH_2PI / 24;
+
+TEST(ChShaftsFreewheelGeometry, RejectInvalidEditsBeforeChangingState) {
+    const double inf = std::numeric_limits<double>::infinity();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    for (bool forward : {true, false}) {
+        for (bool jammed : {false, true}) {
+            SCOPED_TRACE(forward);
+            SCOPED_TRACE(jammed);
+            ChSystemNSC sys;
+            auto a = chrono_types::make_shared<ChShaft>();
+            auto b = chrono_types::make_shared<ChShaft>();
+            sys.AddShaft(a);
+            sys.AddShaft(b);
+            a->SetPos(0.375);
+            auto wheel = chrono_types::make_shared<ChShaftsFreewheel>();
+            wheel->Initialize(a, b);
+            sys.Add(wheel);
+            wheel->SetRatchetingModeStep(0.25);
+            wheel->SetPhase(0.0625);
+            if (!forward)
+                wheel->SetFreeBackward();
+            if (jammed)
+                wheel->SetJammingMode();
+            sys.DoStepDynamics(0.001);
+
+            auto check = [&]() {
+                EXPECT_EQ(wheel->GetRatchetingStep(), jammed ? 0 : 0.25);
+                EXPECT_EQ(wheel->GetPhase(), 0.0625);
+                EXPECT_EQ(wheel->IsModeJamming(), jammed);
+                EXPECT_EQ(wheel->IsModeRatcheting(), !jammed);
+                EXPECT_EQ(wheel->IsFreeForward(), forward);
+                EXPECT_EQ(wheel->GetMaxReachedRelativeRotation(), 0.375);
+                EXPECT_EQ(wheel->GetCurrentTeethVane(), jammed ? 0 : (forward ? 1 : 2));
+                EXPECT_EQ(wheel->GetConstraintViolation(), 0);
+            };
+            check();
+            for (int teeth : {0, -2}) {
+                EXPECT_THROW(wheel->SetRatchetingModeTeeth(teeth), std::invalid_argument);
+                check();
+            }
+            for (double step : {0., -0.25, std::numeric_limits<double>::denorm_min(), inf, -inf, nan}) {
+                EXPECT_THROW(wheel->SetRatchetingModeStep(step), std::invalid_argument);
+                check();
+            }
+            for (double phase : {inf, -inf, nan}) {
+                EXPECT_THROW(wheel->SetPhase(phase), std::invalid_argument);
+                check();
+            }
+
+            wheel->SetRatchetingModeTeeth(16);
+            EXPECT_EQ(wheel->GetRatchetingStep(), CH_2PI / 16);
+            EXPECT_TRUE(wheel->IsModeRatcheting());
+            wheel->SetPhase(-0.125);
+            EXPECT_EQ(wheel->GetPhase(), -0.125);
+            sys.DoStepDynamics(0.001);
+            EXPECT_TRUE(std::isfinite(wheel->GetConstraintViolation()));
+            EXPECT_TRUE(std::isfinite(wheel->GetReaction1()));
+            wheel->SetJammingMode();
+            EXPECT_EQ(wheel->GetCurrentTeethVane(), 0);
+            EXPECT_EQ(wheel->GetConstraintViolation(), 0);
+        }
+    }
+}
 
 TEST_P(ChShaftsFreewheelTest, jamming) {
     FreewheelModel m(GetParam(), true);
