@@ -40,3 +40,21 @@ const drift = await createSpringNetwork(module, { masses: [1], springs: [] });
 drift.step(2 ** 52);
 assert.equal(drift.stepControlled(1.4, [1], { stepSize: 0.35 }).accepted, 4);
 assert.ok(Math.abs(drift.state().velocity[0] - 0.7) < 1e-14);
+
+// Compare the two accepted solves with an independent linear load ramp,
+// both with a short tail and with room for the full first step.
+for (const [dt, first, load] of [[0.025, 0.0125, 0.5], [0.03125, 0.02, 0.64]]) {
+    const net = await createSpringNetwork(module, {
+        masses: [1], springs: [{ a: 0, stiffness: 30, cubic: 1e5, damping: 0.5 }],
+        hhtAlpha: -0.2, tolerance: 1e-10, maxIterations: 4,
+    });
+    net.initialize({ velocity: [2] });
+    const result = net.stepControlled(dt, [1], { stepSize: 0.01, successfulSteps: 5 });
+    assert.deepEqual([result.accepted, result.rejected, result.stepSize], [2, 0, 0.02]);
+    const trial = net.state();
+    assert.equal(trial.time, dt);
+    net.initialize({ velocity: [2] });
+    net.step(first, [load]);
+    net.step(dt - first, [1]);
+    assert.ok(Math.abs(net.state().displacement[0] - trial.displacement[0]) < 1e-10);
+}
