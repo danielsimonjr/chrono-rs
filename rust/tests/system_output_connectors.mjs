@@ -291,7 +291,8 @@ for (const [kind, n] of [2, 1, 4, 3, 4, 4].entries()) {
     }
     const item = { kind: "joint", index: 0 };
     world.setItemName(item, "slide");
-    for (let sample = 0; sample < 2 * n + 3; ++sample) {
+    const last = (kind < 2 ? 2 : 4) * (n + 1);
+    for (let sample = 0; sample <= last; ++sample) {
         const row = slideTable[slideRow++];
         assert.equal(row.length, 23);
         assert.deepEqual(row.slice(0, 3), [kind, sample, n]);
@@ -301,8 +302,10 @@ for (const [kind, n] of [2, 1, 4, 3, 4, 4].entries()) {
             coords.splice(10, 4, 0, 0, -1, 0);
         }
         if (sample === 2 * n + 2) coords.splice(10, 4, 0.5, 0.5, 0.5, 0.5);
+        if (sample === 3 * n + 3) coords.splice(10, 4, 0.5, -0.5, 0.5, 0.5);
+        if (sample === 4 * n + 4) coords.splice(10, 4, 0, 1, 0, 0);
         world.stateScatter(coords, v, sample * 0.125);
-        if (sample === n + 1) {
+        if (sample === n + 1 || sample === 3 * n + 3) {
             const saved = world.checkpoint();
             world.restore(saved);
             assert.deepEqual(world.checkpoint(), saved);

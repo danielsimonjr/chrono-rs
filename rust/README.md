@@ -2070,9 +2070,14 @@ order. The guide uses the direction supplied at assembly as X for a line
 and Z for the other three joints. Its remaining axes follow the default
 `Basis3` convention in body A. The moving marker starts aligned with it.
 Output uses the C++ lock mask to select the translation and quaternion
-gaps. The slide loads use the solver Jacobians. The
-cylindrical and planar comparisons apply loads with parallel axes and
-check the tilt gaps separately on release.
+gaps. The slide loads use the solver Jacobians. With tilted cylindrical,
+planar or revolute-prismatic markers, the two compact angular rows give
+the moments transverse to guide Z. Output uses the two quaternion tilt
+rows of the C++ lock to recover the axial moment. It applies equal and
+opposite corrections in the marker frames. At opposed axes, the transverse
+moments cannot determine that axial moment. Output keeps the compact
+loads when the squared projection `w² + z²` of the relative quaternion
+is at most machine epsilon. The solver rows are unchanged.
 
 Rust callers constructing `Joint::Slide` literals must now specify
 `marker_b`, the optional orientation of the moving marker in B's axes.

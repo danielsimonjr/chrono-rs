@@ -672,7 +672,8 @@ fn slide_modes_report_moving_and_guide_wrenches() {
         .unwrap();
         s.joints.push(joint);
         let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
-        for sample in 0..2 * n + 3 {
+        let last = if kind < 2 { 2 } else { 4 } * (n + 1);
+        for sample in 0..=last {
             let row: Vec<f64> = trace
                 .next()
                 .unwrap()
@@ -691,9 +692,15 @@ fn slide_modes_report_moving_and_guide_wrenches() {
             if sample == 2 * n + 2 {
                 x[10..14].copy_from_slice(&[0.5; 4]);
             }
+            if sample == 3 * n + 3 {
+                x[10..14].copy_from_slice(&[0.5, -0.5, 0.5, 0.5]);
+            }
+            if sample == 4 * n + 4 {
+                x[10..14].copy_from_slice(&[0., 1., 0., 0.]);
+            }
             s.state_scatter(&x, &[0.; 12], sample as f64 * 0.125)
                 .unwrap();
-            if sample == n + 1 {
+            if sample == n + 1 || sample == 3 * n + 3 {
                 let saved = s.checkpoint().unwrap();
                 s = System::from_checkpoint(&saved).unwrap();
                 assert_eq!(s.joints[0], joint);
