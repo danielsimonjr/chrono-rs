@@ -99,8 +99,8 @@ impl MotionImposedLink {
         );
         let residual = cross_q(q2.conjugate(), q1);
         let mut p = star33(residual.vector() * 0.5);
-        for i in 0..3 {
-            p.0[i][i] = residual.w * 0.5;
+        for (i, row) in p.0.iter_mut().enumerate() {
+            row[i] = residual.w * 0.5;
         }
         let proj = packet(p.transpose(), x);
         let w1 = mul(proj, ra);

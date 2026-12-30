@@ -323,7 +323,7 @@ impl RigidWorld<'_> {
         if !slots.is_empty() {
             let pack = |x: &mut [f64]| {
                 let saved = x[..bodies].to_vec();
-                for (&slot, block) in slots.iter().zip(saved.chunks_exact(6)) {
+                for (&slot, block) in slots.iter().zip(saved.as_chunks::<6>().0) {
                     x[6 * slot..6 * slot + 6].copy_from_slice(block);
                 }
             };
@@ -352,7 +352,7 @@ impl RigidWorld<'_> {
         // at the budget limit. Never replace it with a direct correction.
         let (solution, _) = options.solve_operator(&mut apply, &rhs, &inv, None)?;
         dv.copy_from_slice(&solution[..n]);
-        for (&slot, block) in slots.iter().zip(dv.chunks_exact_mut(6)) {
+        for (&slot, block) in slots.iter().zip(dv.as_chunks_mut::<6>().0) {
             block.copy_from_slice(&solution[6 * slot..6 * slot + 6]);
         }
         for (value, minus_lambda) in lambda.iter_mut().zip(&solution[n..]) {
@@ -396,7 +396,7 @@ impl Integrable for RigidWorld<'_> {
                         .bodies()
                         .iter()
                         .filter(|b| b.is_active())
-                        .zip(v.chunks_exact_mut(6))
+                        .zip(v.as_chunks_mut::<6>().0)
                     {
                         if let Some((q, rate)) = body.rotation_state() {
                             let w = crate::mbd_matrix::gl_times_q(q, rate);
