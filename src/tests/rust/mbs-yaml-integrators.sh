@@ -48,9 +48,11 @@ int main(int argc, char** argv) {
     const bool linearized_gmres = warm_gmres || (argc == 5 && std::string(argv[4]) == "--linearized-gmres");
     const bool implicit_gmres = argc == 5 && std::string(argv[4]) == "--implicit-gmres";
     const bool gmres = projected_gmres || linearized_gmres || implicit_gmres;
-    const bool warm_minres = argc == 5 && std::string(argv[4]) == "--linearized-minres-warm";
-    const bool linearized_minres = warm_minres || (argc == 5 && std::string(argv[4]) == "--linearized-minres");
-    const bool projected_minres = argc == 5 && std::string(argv[4]) == "--projected-minres";
+    const bool projected_warm_minres = argc == 5 && std::string(argv[4]) == "--projected-minres-warm";
+    const bool linearized_warm_minres = argc == 5 && std::string(argv[4]) == "--linearized-minres-warm";
+    const bool warm_minres = projected_warm_minres || linearized_warm_minres;
+    const bool linearized_minres = linearized_warm_minres || (argc == 5 && std::string(argv[4]) == "--linearized-minres");
+    const bool projected_minres = projected_warm_minres || (argc == 5 && std::string(argv[4]) == "--projected-minres");
     const bool implicit_minres = argc == 5 && std::string(argv[4]) == "--implicit-minres";
     const bool minres = projected_minres || linearized_minres || implicit_minres;
     const bool projected_bb = argc == 5 && std::string(argv[4]) == "--projected-bb";
@@ -329,6 +331,9 @@ awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 192) exit 1 }' "$out/m
 ./reference "$out/mbs-yaml-projected-minres.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-projected-minres-wrenches.csv" --projected-minres
 awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 2448) exit 1 }' "$out/mbs-yaml-projected-minres.csv"
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 96) exit 1 }' "$out/mbs-yaml-projected-minres-wrenches.csv"
+./reference "$out/mbs-yaml-projected-minres-warm.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-projected-minres-warm-wrenches.csv" --projected-minres-warm
+awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 2448) exit 1 }' "$out/mbs-yaml-projected-minres-warm.csv"
+awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 96) exit 1 }' "$out/mbs-yaml-projected-minres-warm-wrenches.csv"
 ./reference "$out/mbs-yaml-projected-gmres.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-projected-gmres-wrenches.csv" --projected-gmres
 awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 4284) exit 1 }' "$out/mbs-yaml-projected-gmres.csv"
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 168) exit 1 }' "$out/mbs-yaml-projected-gmres-wrenches.csv"
