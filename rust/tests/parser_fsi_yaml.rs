@@ -1,7 +1,7 @@
 //! The parsers of fluid files and FSI wrappers (`mbs_yaml::fluid`) against the calls that the real ChParserSphYAML,
 //! ChParserTdpfYAML and ChParserFsiYAML make on stand-in Chrono::FSI headers (rust/tests/parser-fsi-yaml.csv, made by
-//! src/tests/rust/parser-fsi-yaml.sh). The record holds every call with all its arguments, and nothing of a fluid: the fluids
-//! behind the parsers have their own references, but no reference of a TDPF fluid exists (SEA-Stack is not in the tree).
+//! src/tests/rust/parser-fsi-yaml.sh). For coupled potential flow, parser-fsi-sea.csv comes from the real
+//! ChParserFsiYAML and SEA-Stack solving both the fluid and the multibody system (parser-fsi-sea.sh).
 //!
 //! Tolerances, declared before the comparison: text, flags, counts, frames and output lines are equal; numbers are equal to
 //! 1e-15 relative (absolute below one), as in parser_fluid_yaml.rs. The state of a marker is linear in its height, and is
@@ -1954,6 +1954,70 @@ fn a_phase_with_visualization_is_drawn() {
     assert!(!p.cfd_parser().parser().visual.render);
     let set = p.set_output_dir("run", |_| true).unwrap();
     assert_eq!(set.create, ["run/images", "run/mbs", "run/fluid"]);
+}
+
+/// The C++ wrapper reads the same BEMIO file and evolves its own loads.
+/// The free sphere, eight joint types and six motors all start with the same
+/// initial velocity and spin. Use the joint replay tolerances.
+#[test]
+fn tdpf_with_sea_stack() {
+    let cases = include_str!("parser-fsi-sea.yaml").split("# case ").skip(1);
+    assert_eq!(cases.clone().count(), 15);
+    for options in [DOCUMENTED, COMPILED] {
+        let mut rows = include_str!("parser-fsi-sea.csv").lines();
+        let mut peak = 0.0_f64;
+        for (case, entry) in cases.clone().enumerate() {
+            let (name, block) = entry.split_once('\n').unwrap();
+            let mut parser = changed_with(
+                "fluid_only.yaml",
+                &[
+                    (
+                        "mbs_model.yaml",
+                        "  bodies:\n",
+                        &format!("{block}  bodies:\n"),
+                    ),
+                    ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
+                    ("solver.yaml", "1e-3", "2e-3"),
+                ],
+                options,
+            )
+            .unwrap();
+            let CoupledSystem::Tdpf(mut coupled) = parser.create_fsi_system(&sphere).unwrap()
+            else {
+                panic!("expected TDPF for {name}")
+            };
+            for step in 1..=20 {
+                let row: Vec<f64> = rows
+                    .next()
+                    .unwrap()
+                    .split(',')
+                    .map(|x| x.parse().unwrap())
+                    .collect();
+                assert_eq!(row.len(), 21);
+                assert_eq!(row[..2], [case as f64, f64::from(step)]);
+                let load = coupled.system.step(0.002).unwrap()[0];
+                let b = &coupled.system.bodies()[0];
+                let (p, v, q, w) = (b.position, b.velocity, b.rotation, b.angular_velocity);
+                let (f, t) = (load.force, load.torque);
+                let values = [
+                    p.x, p.y, p.z, v.x, v.y, v.z, q.w, q.x, q.y, q.z, w.x, w.y, w.z, f.x, f.y, f.z,
+                    t.x, t.y, t.z,
+                ];
+                for (j, (x, &y)) in values.into_iter().zip(&row[2..]).enumerate() {
+                    let tol = if matches!(j, 0..=2 | 6..=9) {
+                        1e-12
+                    } else {
+                        1e-9
+                    };
+                    let error = (x - y).abs();
+                    assert!(error < tol, "{name} step {step} field {j}: {x} vs {y}");
+                    peak = peak.max(error);
+                }
+            }
+        }
+        assert!(rows.next().is_none());
+        eprintln!("300 SEA-Stack records, peak error {peak:e}");
+    }
 }
 
 /// Compare both marker wrenches and violations against ChSystemNSC/SparseLU

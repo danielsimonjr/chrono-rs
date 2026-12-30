@@ -434,6 +434,40 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
         }
         return createFsiYamlParser(source, all[name], all, "scenes", { data, compiledQuirks });
     };
+    // Independent C++ fluid and multibody integration with the pinned SEA-Stack.
+    const seaCases = (await text("parser-fsi-sea.yaml")).split(/^# case /m).slice(1);
+    const sea = (await text("parser-fsi-sea.csv")).trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(seaCases.length, 15);
+    assert.equal(sea.length, 300);
+    for (const compiledQuirks of [false, true]) {
+        let peak = 0;
+        for (const [test, entry] of seaCases.entries()) {
+            const name = entry.slice(0, entry.indexOf("\n"));
+            const block = entry.slice(entry.indexOf("\n") + 1);
+            const wrapper = await changed("fluid_only.yaml", [
+                ["mbs_model.yaml", "  bodies:\n", block + "  bodies:\n"],
+                ["solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"],
+                ["solver.yaml", "1e-3", "2e-3"],
+            ], compiledQuirks);
+            const system = wrapper.createFsiSystem();
+            for (let step = 1; step <= 20; ++step) {
+                const row = sea[test * 20 + step - 1];
+                assert.equal(row.length, 21);
+                assert.deepEqual(row.slice(0, 2), [test, step]);
+                const { bodies: [b], loads: [{ force, torque }] } = system.step(0.002);
+                const values = [...b.position, ...b.velocity, ...b.rotation, ...b.angularVelocity, ...force, ...torque];
+                assert.equal(values.length, 19);
+                values.forEach((x, j) => {
+                    const y = row[j + 2], error = Math.abs(x - y);
+                    const tolerance = j < 3 || (j >= 6 && j < 10) ? 1e-12 : 1e-9;
+                    assert.ok(error < tolerance, `${name} step ${step} field ${j}: ${x} vs ${y}`);
+                    peak = Math.max(peak, error);
+                });
+            }
+        }
+        console.log("300 SEA-Stack records, peak error", peak);
+    }
+
     // One hydrodynamic sphere and a dry payload. Multibody declaration
     // order is the reverse of the order in the floating system.
     const dryRows = (await text("parser-fsi-dry.csv")).trim().split("\n").map(line => line.split(",").map(Number));

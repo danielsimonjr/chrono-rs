@@ -926,6 +926,13 @@ mbs-yaml-kinds.csv	mbs-yaml-kinds		mbs-yaml-kinds.csv
 mbs-yaml-map-forces.csv	mbs-yaml-kinds		mbs-yaml-map-forces.csv
 mbs-yaml-solvers.csv	mbs-yaml-solvers		mbs-yaml-solvers.csv
 parser-fluid-yaml.csv	parser-fluid-yaml		parser-fluid-yaml.csv
+parser-fsi-body-loads.csv	parser-fsi-reactions		parser-fsi-body-loads.csv
+parser-fsi-dry.csv	parser-fsi-reactions		parser-fsi-dry.csv
+parser-fsi-joints.csv	parser-fsi-reactions		parser-fsi-joints.csv
+parser-fsi-reactions.csv	parser-fsi-reactions		parser-fsi-reactions.csv
+parser-fsi-springs.csv	parser-fsi-reactions		parser-fsi-springs.csv
+parser-fsi-tdpf-motors.csv	parser-fsi-reactions		parser-fsi-tdpf-motors.csv
+parser-fsi-sea.csv	parser-fsi-sea	?	-
 parser-fsi-commands.csv	parser-fsi-motors		parser-fsi-commands.csv
 parser-fsi-cable.csv	parser-fsi-motors		parser-fsi-cable.csv
 parser-fsi-compound.csv	parser-fsi-motors		parser-fsi-compound.csv
