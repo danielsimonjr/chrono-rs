@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash system-output-connectors.sh BUILD OUT [--trajectory|--spherical|--revolute|--universal|--weld|--actuator|--spline|--pulley|--gear]
+# Usage: bash system-output-connectors.sh BUILD OUT [--trajectory|--spherical|--revolute|--universal|--weld|--actuator|--spline|--pulley|--gear|--clearance]
 # cpp.csv: sample, six multipliers, then the revolute-translational and revolute-spherical
 # reactions (force 1, force 2, torque 1, torque 2, each xyz) and violations (4 then 2).
 # Sample 0 combines all rows. Samples 1-6 isolate each row after a 1/8 m slide.
@@ -17,6 +17,8 @@
 # --pulley: one belt row between unequal radii with offset, rotating shafts.
 # --gear: a phased tooth row. A visual update places the two markers once,
 # then physics-only updates carry them with the two bodies.
+# --clearance: two rotation rows and the upper stop. The C++ solver has an
+# extra unused lower stop. GetConstraintViolation includes only the mask rows.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -35,10 +37,11 @@ case ${3:-} in
     --universal) mode=(universal) ;;
     --actuator) mode=(actuator) ;;
     --spline) mode=(spline) ;;
+    --clearance) mode=(clearance) ;;
     --gear) mode=(gear) ;;
     --pulley) mode=(pulley) ;;
     --weld) mode=(weld) ;;
-    *) echo "Expected --trajectory, --spherical, --revolute, --universal, --weld, --actuator, --spline, --pulley, --gear or no option" >&2; exit 1 ;;
+    *) echo "Expected --trajectory, --spherical, --revolute, --universal, --weld, --actuator, --spline, --pulley, --gear, --clearance or no option" >&2; exit 1 ;;
 esac
 cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/core/ChRotation.h"
@@ -48,6 +51,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/physics/ChLinkLock.h"
 #include "chrono/physics/ChLinkLockLinActuator.h"
 #include "chrono/physics/ChLinkLockPointSpline.h"
+#include "chrono/physics/ChLinkLockClearance.h"
 #include "chrono/physics/ChLinkLockGear.h"
 #include "chrono/physics/ChLinkLockPulley.h"
 #include "chrono/physics/ChLinkLockTrajectory.h"
@@ -70,8 +74,9 @@ int main(int argc, char** argv) {
     const bool actuator = argc == 2 && std::string(argv[1]) == "actuator";
     const bool spline = argc == 2 && std::string(argv[1]) == "spline";
     const bool pulley = argc == 2 && std::string(argv[1]) == "pulley";
+    const bool clearance = argc == 2 && std::string(argv[1]) == "clearance";
     const bool gear = argc == 2 && std::string(argv[1]) == "gear";
-    const bool repeat_rows = spherical || revolute || weld || universal || actuator || spline || pulley || gear;
+    const bool repeat_rows = spherical || revolute || weld || universal || actuator || spline || pulley || gear || clearance;
     const bool single = argc == 2;
     const bool trajectory = single && !repeat_rows;
     ChSystemNSC sys;
@@ -94,6 +99,12 @@ int main(int argc, char** argv) {
         link->SetActuatorFunction(chrono_types::make_shared<ChFunctionRamp>(0.25, 0.5));
         link->SetDistanceOffset(0.125);
         link->SetName("actuator");
+        sys.AddLink(link);
+    } else if (clearance) {
+        auto link = chrono_types::make_shared<ChLinkLockClearance>();
+        link->Initialize(a, b, false, ChFramed({0.25, -0.5, 0.125}), ChFramed({0.125, -0.5, -0.25}));
+        link->SetClearance(0.125);
+        link->SetName("clearance");
         sys.AddLink(link);
     } else if (gear) {
         auto link = chrono_types::make_shared<ChLinkLockGear>();
@@ -195,7 +206,14 @@ int main(int argc, char** argv) {
         } else if (repeat_rows && sample < samples - 1) {
             L(sample - rows - 2) = 1;
         }
-        sys.StateScatterReactions(L);
+        if (clearance) {
+            // The lower limit at -1000 m never carries load on this cylindrical wall.
+            ChVectorDynamic<> limits(4);
+            limits << L(0), L(1), 0, L(2);
+            sys.StateScatterReactions(limits);
+        } else {
+            sys.StateScatterReactions(L);
+        }
         std::stringstream text;
         text << std::setprecision(17);
         ChOutputASCII db(text, ChOutput::Mode::FRAMES);
@@ -204,10 +222,11 @@ int main(int argc, char** argv) {
         for (int i = 0; i < rows; ++i)
             std::cout << ',' << L(i);
         for (int j = 0; j < (single ? 1 : 2); ++j) {
-            const int count = single ? rows : (j == 0 ? 4 : 2);
+            const int count = clearance ? 2 : single ? rows : (j == 0 ? 4 : 2);
             const char* name = weld ? "'weld'" : revolute ? "'hinge'" : spherical ? "'pivot'" :
                                universal ? "'cardan'" : actuator ? "'actuator'" : spline ? "'spline'" :
-                               pulley ? "'pulley'" : gear ? "'gear'" : single ? "'path'" : (j == 0 ? "'slide'" : "'ball'");
+                               pulley ? "'pulley'" : gear ? "'gear'" : clearance ? "'clearance'" :
+                               single ? "'path'" : (j == 0 ? "'slide'" : "'ball'");
             std::string key;
             while (text >> key && key != "Joint") {}
             if (!(text >> key >> key) || key != name)

@@ -114,6 +114,9 @@ impl System {
                 }
                 Item::Joint(i) => {
                     let joint = self.joints.get(i)?;
+                    if matches!(joint, Joint::Marker(link) if link.has_clearance_stop()) {
+                        gaps[i].truncate(2);
+                    }
                     let reaction = self.link_reaction(i);
                     let motor = match joint {
                         Joint::RotationSpeed(link) => Some((
