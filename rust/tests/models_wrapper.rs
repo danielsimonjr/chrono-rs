@@ -1004,3 +1004,56 @@ fn check_shell_model(
         }
     }
 }
+
+#[test]
+fn hmmwv_stock_contacts() {
+    use chrono_rs::tire_fea::links::{ContactSettings, ContactSurfaceType};
+    let rows = include_str!("models-hmmwv-stock.csv");
+    assert_eq!(rows.lines().count(), 24);
+    for (index, line) in rows.lines().enumerate() {
+        let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
+        let [class, full, triangles, raised] = [index / 8, index / 4 % 2, index / 2 % 2, index % 2];
+        assert_eq!(row.len(), 8);
+        assert_eq!(row[..4], [class, full, triangles, raised].map(|i| i as f64));
+        let mut model = VehicleModel::new(["HMMWV_Reduced", "HMMWV_Full"][full]).unwrap();
+        model.set_tire_type([TireKind::Ancf4Lumped, TireKind::Ancf, TireKind::Reissner][class]);
+        model.set_contact_method(ContactMethod::Smc);
+        model.set_compiled_quirks(true);
+        assert!(model.set_tire_contact_surface_type(ContactSettings {
+            family: 7,
+            surface: [
+                ContactSurfaceType::NodeCloud,
+                ContactSurfaceType::TriangleMesh
+            ][triangles],
+            ..Default::default()
+        }));
+        let ground = (
+            Vec3::new(-1., 0., [-0.1, 0.45][raised]),
+            Vec3::new(10., 10., 0.2),
+        );
+        let result = model.initial_tire_contacts(&|_| None, ground).unwrap();
+        assert!(result.iter().all(|t| (t.contacts > 0) == (raised == 1)));
+        assert_eq!(
+            result.iter().map(|t| t.contacts).sum::<usize>() as f64,
+            row[4]
+        );
+        for axis in 0..3 {
+            let total = result.iter().map(|t| t.ground_force[axis]).sum::<f64>();
+            assert!(
+                (total - row[5 + axis]).abs() < 1e-3,
+                "case {index} axis {axis}: {total} vs {}",
+                row[5 + axis]
+            );
+        }
+        if index == 1 {
+            assert!(model.set_tire_ground_exclusion(Some(7)));
+            let filtered = model.initial_tire_contacts(&|_| None, ground).unwrap();
+            assert!(filtered
+                .iter()
+                .all(|t| t.contacts == 0 && t.ground_force == [0.; 3]));
+            assert!(model
+                .initial_tire_contacts(&|_| None, (ground.0, Vec3::ZERO))
+                .is_err());
+        }
+    }
+}

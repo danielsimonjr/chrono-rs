@@ -4,7 +4,8 @@ use super::{
     Vec3, VehicleModel, WheeledVehicle,
 };
 use crate::{
-    ancf_core::{ContactMaterial, ContactSettings as MeshContact},
+    ancf_core::{ContactMaterial, ContactSettings as MeshContact, Mesh},
+    fea::step::Element,
     physics::{HertzMaterial, Material, SmcMaterial},
     tire_fea::{
         links::{ContactSettings, ContactSurface, TireAssembly, TireOptions},
@@ -36,7 +37,7 @@ impl VehicleModel {
         true
     }
 
-    /// Exclude one collision family on the fixed box in coupled HMMWV tire runs
+    /// Exclude one collision family on the fixed box in HMMWV tire contact queries and runs
     /// (`ChCollisionModel::DisallowCollisionsWith`). None restores the default
     /// unfiltered box. A refused setting leaves the previous filter intact.
     pub fn set_tire_ground_exclusion(&mut self, family: Option<u8>) -> bool {
@@ -128,7 +129,106 @@ pub struct CoupledTire {
     pub ground_node: usize,
 }
 
+/// Initial contact of one mounted tire with the stationary box.
+#[derive(Clone, Copy, Debug)]
+pub struct InitialTireContact {
+    pub contacts: usize,
+    /// Force on the box in world axes (N).
+    pub ground_force: [f64; 3],
+}
+
 impl VehicleModel {
+    /// Evaluate SMC contact on the four stock tires, in the order of
+    /// [Self::initialize_deformable_tires], without stepping the vehicle.
+    /// Ground is the box of [Self::initialize_ancf4_tires]. The contact law
+    /// uses the initial ChSystem step (0.04 s). No structural solve is made.
+    pub fn initial_tire_contacts(
+        &self,
+        files: &dyn Fn(&str) -> Option<String>,
+        ground: (Vec3, Vec3),
+    ) -> Result<[InitialTireContact; 4], ModelError> {
+        let mut results = Vec::with_capacity(4);
+        for tire in self.initialize_deformable_tires(files)? {
+            let mut assembly = tire.assembly;
+            let mut mesh = assembly
+                .shell_nodes(Vec3::ZERO)
+                .map_err(|_| ModelError::Invalid)?;
+            let id = self.install_tire_contact(&mut mesh, &mut assembly, ground)?;
+            mesh.evaluate_tire_contacts(0.04)
+                .map_err(|_| ModelError::Invalid)?;
+            results.push(InitialTireContact {
+                contacts: mesh.contacts().len(),
+                ground_force: mesh.contact_force(id).ok_or(ModelError::Invalid)?.0,
+            });
+        }
+        results.try_into().map_err(|_| ModelError::Invalid)
+    }
+
+    fn install_tire_contact(
+        &self,
+        mesh: &mut Mesh<Element>,
+        assembly: &mut TireAssembly,
+        (centre, lengths): (Vec3, Vec3),
+    ) -> Result<usize, ModelError> {
+        let smc = Default::default();
+        let mut ground = crate::collision::CollisionModel::default();
+        ground.set_family_mask(self.tire_ground_mask);
+        let enabled = ground
+            .collides_with(self.tire_surface.family.into())
+            .ok_or(ModelError::Invalid)?;
+        let refused = |_| ModelError::Invalid;
+        let m = assembly.contact_material.ok_or(ModelError::Invalid)?;
+        let material = ContactMaterial {
+            material: Material {
+                friction: Some(m.friction.static_friction.into()),
+                restitution: Some(m.friction.restitution.into()),
+                ..Default::default()
+            },
+            hertz: HertzMaterial {
+                young: m.young_modulus.into(),
+                poisson: m.poisson_ratio.into(),
+            },
+            smc: SmcMaterial {
+                kn: m.kn.into(),
+                kt: m.kt.into(),
+                gn: m.gn.into(),
+                gt: m.gt.into(),
+                ..Default::default()
+            },
+        };
+        mesh.set_contact(MeshContact {
+            smc,
+            envelope: 0.,
+            margin: 0.01,
+        })
+        .map_err(refused)?;
+        match assembly.contact.take().ok_or(ModelError::Invalid)? {
+            ContactSurface::Nodes(radius) => {
+                let ids: Vec<_> = (0..assembly.mesh.nodes.len()).collect();
+                mesh.add_node_cloud(&ids, radius, material)
+                    .map_err(refused)?;
+            }
+            ContactSurface::Faces(faces, radius) => {
+                mesh.add_tire_triangles(faces, radius, material)
+                    .map_err(refused)?;
+            }
+        }
+        let ground_node = mesh
+            .add_rotation_node(
+                [centre.x, centre.y, centre.z],
+                [1., 0., 0., 0.],
+                [0.; 3],
+                [0.; 3],
+                true,
+            )
+            .map_err(refused)?;
+        mesh.set_node_mass(ground_node, 1., [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]])
+            .map_err(refused)?;
+        mesh.add_tire_ground(ground_node, [lengths.x, lengths.y, lengths.z], enabled)
+            .map_err(refused)?;
+        Ok(ground_node)
+    }
+
     /// Lumped-only variant of [Self::initialize_ancf4_tires].
     pub fn initialize_lumped_tires(
         &self,
@@ -178,7 +278,7 @@ impl VehicleModel {
         &self,
         files: &dyn Fn(&str) -> Option<String>,
         [circ, bead, side, tread]: [usize; 4],
-        (centre, lengths): (Vec3, Vec3),
+        ground: (Vec3, Vec3),
         shell: Shell,
     ) -> Result<(ModelVehicle, [CoupledTire; 4]), ModelError> {
         let mut spec = self
@@ -228,72 +328,18 @@ impl VehicleModel {
             });
         }
         let tires = self.mount_deformable_tires(&world, &vehicle, &spec)?;
-        let mut ground = crate::collision::CollisionModel::default();
-        ground.set_family_mask(self.tire_ground_mask);
-        let enabled = ground
-            .collides_with(self.tire_surface.family.into())
-            .ok_or(ModelError::Invalid)?;
         let mut installed = Vec::new();
         let hubs = vehicle.axles().flat_map(|a| a.spindles());
         for (hub, tire) in hubs.zip(tires) {
-            let refused = |_| ModelError::Invalid;
-            let m = tire.assembly.contact_material.ok_or(ModelError::Invalid)?;
-            let material = ContactMaterial {
-                material: Material {
-                    friction: Some(m.friction.static_friction.into()),
-                    restitution: Some(m.friction.restitution.into()),
-                    ..Default::default()
-                },
-                hertz: HertzMaterial {
-                    young: m.young_modulus.into(),
-                    poisson: m.poisson_ratio.into(),
-                },
-                smc: SmcMaterial {
-                    kn: m.kn.into(),
-                    kt: m.kt.into(),
-                    gn: m.gn.into(),
-                    gt: m.gt.into(),
-                    ..Default::default()
-                },
-            };
-            let mut mesh = tire
-                .assembly
+            let mut assembly = tire.assembly;
+            let mut mesh = assembly
                 .shell_mesh(world.gravity, self.compiled_quirks)
                 .map_err(|_| ModelError::Invalid)?;
             // Replay the compiled Euler damping convention only when requested.
             mesh.set_compiled_quirks(self.compiled_quirks);
-            mesh.set_contact(MeshContact {
-                smc,
-                envelope: 0.,
-                margin: 0.01,
-            })
-            .map_err(refused)?;
-            match tire.assembly.contact.ok_or(ModelError::Invalid)? {
-                ContactSurface::Nodes(radius) => {
-                    let ids: Vec<_> = (0..tire.assembly.mesh.nodes.len()).collect();
-                    mesh.add_node_cloud(&ids, radius, material)
-                        .map_err(refused)?;
-                }
-                ContactSurface::Faces(faces, radius) => {
-                    mesh.add_tire_triangles(faces, radius, material)
-                        .map_err(refused)?;
-                }
-            }
-            let ground_node = mesh
-                .add_rotation_node(
-                    [centre.x, centre.y, centre.z],
-                    [1., 0., 0., 0.],
-                    [0.; 3],
-                    [0.; 3],
-                    true,
-                )
-                .map_err(refused)?;
-            mesh.set_node_mass(ground_node, 1., [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]])
-                .map_err(refused)?;
-            mesh.add_tire_ground(ground_node, [lengths.x, lengths.y, lengths.z], enabled)
-                .map_err(refused)?;
+            let ground_node = self.install_tire_contact(&mut mesh, &mut assembly, ground)?;
             let mesh = world.add_mesh(mesh).ok_or(ModelError::Invalid)?;
-            for c in tire.assembly.rim {
+            for c in assembly.rim {
                 if c.fixed {
                     let link = world
                         .mate_fix_link(mesh, c.node, hub)

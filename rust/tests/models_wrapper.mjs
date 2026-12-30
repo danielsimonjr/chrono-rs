@@ -364,3 +364,34 @@ function checkShellModel(name, resolution, type, rows, run, filtered = false) {
         }
     }
 }
+
+// Unstepped stock meshes, C++ ComputeCollisions + ComputeContactForces.
+{
+    const models = await createVehicleModels(module);
+    const rows = (await readFile(new URL("models-hmmwv-stock.csv", import.meta.url), "utf8"))
+        .trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(rows.length, 24);
+    for (const [i, row] of rows.entries()) {
+        const [kind, full, triangles, raised] = [i >> 3, (i >> 2) & 1, (i >> 1) & 1, i & 1];
+        assert.equal(row.length, 8);
+        assert.deepEqual(row.slice(0, 4), [kind, full, triangles, raised]);
+        const run = (changes = {}) => models.initialTireContacts(full ? "HMMWV_Full" : "HMMWV_Reduced", {
+            tire: ["ancfLumped", "ancf", "reissner"][kind], contactMethod: "smc", compiledQuirks: true,
+            tireContactSurface: { type: triangles ? "triangleMesh" : "nodeCloud", family: 7 },
+            ground: { center: [-1, 0, raised ? 0.45 : -0.1], lengths: [10, 10, 0.2], ...changes },
+        });
+        const tires = run();
+        assert.equal(tires.length, 4);
+        assert.ok(tires.every(t => (t.contacts > 0) === Boolean(raised)));
+        assert.equal(tires.reduce((sum, t) => sum + t.contacts, 0), row[4]);
+        for (let axis = 0; axis < 3; axis++) {
+            const total = tires.reduce((sum, t) => sum + t.groundForce[axis], 0);
+            assert.ok(Math.abs(total - row[5 + axis]) < 1e-3, `case ${i} axis ${axis}: ${total} vs ${row[5 + axis]}`);
+        }
+        if (i === 1) {
+            assert.ok(run({ excludeFamily: 7 }).every(t => t.contacts === 0 && t.groundForce.every(f => f === 0)));
+            assert.throws(() => run({ excludeFamily: 7, lengths: [0, 0, 0] }), RangeError);
+            assert.throws(() => run({ excludeFamily: 15 }), RangeError);
+        }
+    }
+}

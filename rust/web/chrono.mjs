@@ -46136,21 +46136,25 @@ export async function createVehicleModels(source) {
     }
     // SetMeshResolution and a coupled, zero-input HMMWV run on a fixed SMC box.
     // Ground force is the tire's contribution in world axes. Distances in m, times in s.
-    const tireSteps = (run, tireClass) => (name, { resolution, ground, dt, steps = 1, tireContactSurface = {}, ...options }) => {
+    const tireBox = (tireContactSurface, ground) => {
         const { type = "nodeCloud", size = 0.01, family = 13 } = tireContactSurface;
         check((type === "nodeCloud" || type === "triangleMesh") && Number.isFinite(size) && size > 0
             && Number.isInteger(family) && family >= 0 && family < 15);
-        check(Array.isArray(resolution) && resolution.length === 4
-            && resolution.every(x => Number.isInteger(x) && x > 0 && x <= 1024));
         check(ground && [ground.center, ground.lengths].every(v =>
             Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)));
         check(ground.lengths.every(x => x > 0));
+        const excluded = ground.excludeFamily;
+        check(excluded === undefined || (Number.isInteger(excluded) && excluded >= 0 && excluded < 15));
+        return { size, family, type, excluded };
+    };
+    const tireSteps = (run, tireClass) => (name, { resolution, ground, dt, steps = 1, tireContactSurface = {}, ...options }) => {
+        const { size, family, type, excluded } = tireBox(tireContactSurface, ground);
+        check(Array.isArray(resolution) && resolution.length === 4
+            && resolution.every(x => Number.isInteger(x) && x > 0 && x <= 1024));
         check(Number.isFinite(dt) && dt > 0 && Number.isInteger(steps) && steps >= 1 && steps <= 64);
         writeText(wasm, wrapperText(name, options));
         const args = [...resolution, size, family, ...ground.center,
             ...ground.lengths, dt, steps, Number(type === "triangleMesh")];
-        const excluded = ground.excludeFamily;
-        check(excluded === undefined || (Number.isInteger(excluded) && excluded >= 0 && excluded < 15));
         const n = excluded === undefined ? run(...args)
             : wasm.vehicle_model_filtered_tire_steps(...args, tireClass, excluded);
         check(n > 0);
@@ -46403,6 +46407,18 @@ export async function createVehicleModels(source) {
             return JSON.parse(pathString(wasm, n));
         },
         tir(file) { return get(2, file); },
+        // Stock mesh contact with a stationary box before structural integration.
+        initialTireContacts(name, { ground, tireContactSurface = {}, ...options }) {
+            const { size, family, type, excluded } = tireBox(tireContactSurface, ground);
+            writeText(wasm, wrapperText(name, options));
+            const n = wasm.vehicle_model_initial_tire_contacts(size, family, Number(type === "triangleMesh"),
+                excluded ?? -1, ...ground.center, ...ground.lengths);
+            check(n === 16);
+            const data = geometryResult(wasm, n);
+            return Array.from({ length: 4 }, (_, i) => ({
+                contacts: data[i * 4], groundForce: Array.from(data.subarray(i * 4 + 1, i * 4 + 4)),
+            }));
+        },
         lumpedTireSteps: tireSteps(wasm.vehicle_model_lumped_surface_steps, 0),
         reissnerTireSteps: tireSteps(wasm.vehicle_model_reissner_steps, 2),
         ancf4TireSteps: tireSteps((...args) => wasm.vehicle_model_ancf4_steps(...args, false), 1),

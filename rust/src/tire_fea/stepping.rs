@@ -26,12 +26,9 @@ fn list(v: Vec3) -> [f64; 3] {
 }
 
 impl TireAssembly {
-    /// Build the tire before attaching it to a free or installed spindle.
-    pub(crate) fn shell_mesh(
-        &self,
-        of_mesh: Vec3,
-        compiled_quirks: bool,
-    ) -> Result<Mesh<Element>, Error> {
+    /// Install just the nodes, keeping the local rotation of each Reissner
+    /// node for the Bullet contact manifold even without a structural solve.
+    pub(crate) fn shell_nodes(&self, of_mesh: Vec3) -> Result<Mesh<Element>, Error> {
         let refused = |_| Error::Element;
         let tire = &self.mesh;
         let mut mesh = Mesh::new_mixed(list(of_mesh)).map_err(refused)?;
@@ -62,6 +59,18 @@ impl TireAssembly {
             }
             .map_err(refused)?;
         }
+        Ok(mesh)
+    }
+
+    /// Build the tire before attaching it to a free or installed spindle.
+    pub(crate) fn shell_mesh(
+        &self,
+        of_mesh: Vec3,
+        compiled_quirks: bool,
+    ) -> Result<Mesh<Element>, Error> {
+        let refused = |_| Error::Element;
+        let tire = &self.mesh;
+        let mut mesh = self.shell_nodes(of_mesh)?;
         let materials = layer_materials(tire, compiled_quirks);
         for e in &tire.elements {
             let element = if e.region == Region::Lug {

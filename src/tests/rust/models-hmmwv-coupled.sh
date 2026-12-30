@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Usage: bash models-hmmwv-coupled.sh BUILD OUT [--filters] (requires Chrono_vehicle and FEA)
+# Usage: bash models-hmmwv-coupled.sh BUILD OUT [--filters|--stock] (requires Chrono_vehicle and FEA)
+# --stock uses the unmodified tire classes and only computes initial contact.
+# Fields: 0 lumped / 1 layered / 2 Reissner, full, triangles, raised, count, ground Fxyz (N).
 # --filters requires the #735 FEA family fix. It verifies the three filtered
 # replay cases against the checked-in rows and leaves the full CSV unchanged.
 # For each grid (lumped 5/1/1/2 and 10/1/2/2, layered ANCF4 then Reissner 5/1/1/1), HMMWV_Reduced then HMMWV_Full (16 rows each).
@@ -9,7 +11,7 @@
 # ground Fz (N), xyz vectors for hub position, hub velocity, rim node 0 velocity,
 # lowest node position and velocity, all in world axes (m, m/s).
 set -euo pipefail
-[[ $# == 2 || ( $# == 3 && $3 == --filters ) ]] || exit 2
+[[ $# == 2 || ( $# == 3 && ( $3 == --filters || $3 == --stock ) ) ]] || exit 2
 build=$(realpath "${1:?Provide the shared Chrono build directory with Chrono_vehicle}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
@@ -30,7 +32,7 @@ cat > "$tmp/main.cpp" <<'CPP'
 using namespace chrono;
 using namespace chrono::vehicle;
 template <class T, class Node>
-void run(bool hit, bool triangles, TireModelType kind, int excluded = -1) {
+void run(bool hit, bool triangles, TireModelType kind, int excluded = -1, int stock = -1) {
     T model;
     model.SetContactMethod(ChContactMethod::SMC);
     model.SetTireType(kind);
@@ -56,6 +58,15 @@ void run(bool hit, bool triangles, TireModelType kind, int excluded = -1) {
     if (excluded >= 0)
         ground->GetCollisionModel()->DisallowCollisionsWith(excluded);
     sys->AddBody(ground);
+    if (stock >= 0) {
+        model.Synchronize(0., DriverInputs{}, terrain);
+        sys->ComputeCollisions();
+        sys->GetContactContainer()->ComputeContactForces();
+        const auto force = ground->GetContactForce();
+        std::printf("%d,%d,%d,%d,%d,%.17g,%.17g,%.17g\n", stock / 2, stock % 2, int(triangles), int(hit),
+                    int(sys->GetNumContacts()), force.x(), force.y(), force.z());
+        return;
+    }
     for (int k = 1; k <= 2; ++k) {
         model.Synchronize(sys->GetChTime(), DriverInputs{}, terrain);
         model.Advance(1e-5);
@@ -95,7 +106,16 @@ void check_filters(bool triangles, TireModelType kind) {
 
 int main(int argc, char** argv) {
     SetVehicleDataPath(std::string(argv[1]) + "/data/vehicle/");
-    if (argc > 2 && std::string(argv[2]) == "--filters") {
+    if (argc == 5) {
+        int index = std::stoi(argv[2]);
+        bool triangles = std::stoi(argv[3]);
+        bool hit = std::stoi(argv[4]);
+        TireModelType kinds[] = {TireModelType::ANCF_LUMPED, TireModelType::ANCF, TireModelType::REISSNER};
+        if (index % 2)
+            run<hmmwv::HMMWV_Full, fea::ChNodeFEAxyz>(hit, triangles, kinds[index / 2], -1, index);
+        else
+            run<hmmwv::HMMWV_Reduced, fea::ChNodeFEAxyz>(hit, triangles, kinds[index / 2], -1, index);
+    } else if (argc > 2 && std::string(argv[2]) == "--filters") {
         check_filters<hmmwv::HMMWV_Reduced, fea::ChNodeFEAxyz>(false, TireModelType::ANCF_LUMPED);
         check_filters<hmmwv::HMMWV_Full, fea::ChNodeFEAxyz>(true, TireModelType::ANCF);
         check_filters<hmmwv::HMMWV_Full, fea::ChNodeFEAxyzrot>(true, TireModelType::REISSNER);
@@ -114,7 +134,7 @@ for f in "$tmp/main.cpp" "$models"/hmmwv/*.cpp "$models"/hmmwv/*/*.cpp; do
     # Neither multilayer class has a resolution setter. Override just the four
     # division constants in a temporary source file. Keep all plies, materials
     # and inflation pressure intact. The lumped cases use a different class.
-    if [[ "$f" == "$models/hmmwv/tire/HMMWV_ANCFTire.cpp" || "$f" == "$models/hmmwv/tire/HMMWV_ReissnerTire.cpp" ]]; then
+    if [[ ${3:-} != --stock ]] && [[ "$f" == "$models/hmmwv/tire/HMMWV_ANCFTire.cpp" || "$f" == "$models/hmmwv/tire/HMMWV_ReissnerTire.cpp" ]]; then
         sed -E 's/(::m_num_elements_([bst]|bead|sidewall|tread) = )[246];/\11;/; s/::m_div_circumference = 90;/::m_div_circumference = 5;/' \
             "$f" > "$tmp/${f##*/}"
         f="$tmp/${f##*/}"
@@ -124,6 +144,20 @@ for f in "$tmp/main.cpp" "$models"/hmmwv/*.cpp "$models"/hmmwv/*/*.cpp; do
     "${CXX:-$compiler}" "${flags[@]}" -c "$f" -o "$obj"
     objects+=("$obj")
 done
+if [[ ${3:-} == --stock ]]; then
+    "${CXX:-$compiler}" "${flags[@]}" "$models/hmmwv/HMMWV.cpp" "${objects[@]}" \
+        -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/run"
+    for model in {0..5}; do
+        for triangles in 0 1; do
+            for hit in 0 1; do
+                "$tmp/run" "$root" "$model" "$triangles" "$hit"
+            done
+        done
+    done | grep -E '^[0-2],' > "$tmp/stock.csv"
+    test "$(wc -l < "$tmp/stock.csv")" = 24
+    cp "$tmp/stock.csv" "$out/models-hmmwv-stock.csv"
+    exit
+fi
 # The wrapper does not expose the tire resolution. Set it between tire
 # construction and InitializeTire in a temporary copy, leaving all other
 # wrapper choices and the Chrono vehicle/FEA implementations unchanged.

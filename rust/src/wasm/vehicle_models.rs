@@ -1647,6 +1647,66 @@ enum TireClass {
     Reissner,
 }
 
+fn configure_tire_box(
+    model: &mut crate::vehicle_models::wrapper::VehicleModel,
+    (size, family, surface): (f64, u32, u32),
+    excluded: Option<u8>,
+) -> Option<()> {
+    use crate::tire_fea::links::{ContactSettings, ContactSurfaceType};
+    let surface = match surface {
+        0 => ContactSurfaceType::NodeCloud,
+        1 => ContactSurfaceType::TriangleMesh,
+        _ => return None,
+    };
+    model
+        .set_tire_contact_surface_type(ContactSettings {
+            size,
+            family: family.try_into().ok()?,
+            surface,
+        })
+        .then_some(())?;
+    model.set_tire_ground_exclusion(excluded).then_some(())
+}
+
+/// Initial stock SMC contacts without stepping. DATA per wheel: count and
+/// force on the box in world axes. Exclusion -1 permits all families.
+#[no_mangle]
+pub extern "C" fn vehicle_model_initial_tire_contacts(
+    size: f64,
+    family: u32,
+    surface: u32,
+    excluded: i32,
+    cx: f64,
+    cy: f64,
+    cz: f64,
+    lx: f64,
+    ly: f64,
+    lz: f64,
+) -> usize {
+    use crate::math::Vec3;
+    let result = INPUT.with_borrow(|bytes| {
+        let (mut model, files) = read_model_files(std::str::from_utf8(bytes).ok()?)?;
+        let excluded = if excluded == -1 {
+            None
+        } else {
+            Some(excluded.try_into().ok()?)
+        };
+        configure_tire_box(&mut model, (size, family, surface), excluded)?;
+        let load = |file: &str| files.get(file).map(|t| (*t).to_owned());
+        model
+            .initial_tire_contacts(&load, (Vec3::new(cx, cy, cz), Vec3::new(lx, ly, lz)))
+            .ok()
+    });
+    let Some(tires) = result else { return 0 };
+    contact_output(16, |out| {
+        for tire in tires {
+            out.push(tire.contacts as f64);
+            out.extend(tire.ground_force);
+        }
+        Some(())
+    })
+}
+
 fn coupled_tire_steps(
     class: TireClass,
     resolution: [usize; 4],
@@ -1656,30 +1716,14 @@ fn coupled_tire_steps(
     dt: f64,
     steps: usize,
 ) -> usize {
-    use crate::{
-        math::Vec3,
-        tire_fea::links::{ContactSettings, ContactSurfaceType},
-        wheel::Side,
-    };
-    let surface = match surface {
-        0 => ContactSurfaceType::NodeCloud,
-        1 => ContactSurfaceType::TriangleMesh,
-        _ => return 0,
-    };
+    use crate::{math::Vec3, wheel::Side};
     if !(1..=64).contains(&steps) || !(dt.is_finite() && dt > 0.) {
         return 0;
     }
     let installed = INPUT.with_borrow(|bytes| {
         let (mut model, files) = read_model_files(std::str::from_utf8(bytes).ok()?)?;
-        model
-            .set_tire_contact_surface_type(ContactSettings {
-                size,
-                family: family.try_into().ok()?,
-                surface,
-            })
-            .then_some(())?;
+        configure_tire_box(&mut model, (size, family, surface), excluded)?;
         let load = |file: &str| files.get(file).map(|t| (*t).to_owned());
-        model.set_tire_ground_exclusion(excluded).then_some(())?;
         let ground = (Vec3::new(cx, cy, cz), Vec3::new(lx, ly, lz));
         match class {
             TireClass::Lumped => model.initialize_lumped_tires(&load, resolution, ground),

@@ -56,7 +56,7 @@ pub use super::{car_wrappers::ArtcarOptions, trucks::TireOperation, BrakeType};
 
 mod contact;
 mod deformable;
-pub use deformable::{CoupledTire, MountedTire};
+pub use deformable::{CoupledTire, InitialTireContact, MountedTire};
 mod visual;
 pub use visual::{VehiclePart, VehicleShape, VehicleShapes, VehicleVisualization};
 
