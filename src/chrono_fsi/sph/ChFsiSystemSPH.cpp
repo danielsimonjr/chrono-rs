@@ -52,6 +52,13 @@ ChFsiFluidSystemSPH& ChFsiSystemSPH::GetFluidSystemSPH() const {
     return *m_sysSPH;
 }
 
+std::shared_ptr<FsiBody> ChFsiSystemSPH::AddRigidBody(std::shared_ptr<ChBody> body, std::shared_ptr<ChBodyGeometry> geometry, bool check_embedded, bool use_grid_bce) {
+    ChAssertAlways(m_sysSPH);
+    auto fsi_body = RegisterRigidBody(body, geometry, check_embedded);
+    m_sysSPH->OnAddRigidBody(fsi_body, check_embedded, use_grid_bce);
+    return fsi_body;
+}
+
 std::shared_ptr<FsiBody> ChFsiSystemSPH::AddRigidBody(std::shared_ptr<ChBody> body, const std::vector<ChVector3d>& bce, const ChFrame<>& rel_frame, bool check_embedded) {
     ChAssertAlways(m_sysSPH);
 

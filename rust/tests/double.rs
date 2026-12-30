@@ -110,7 +110,7 @@ fn mirrored_arm_axes_and_pivots_follow_a_moving_chassis() {
                 b,
                 local_a,
                 local_b,
-                rotation: Rotation::LockSpherical { marker_b },
+                rotation: Rotation::LockSpherical { marker_b, .. },
             } = world.joints[axle.balls[i][j]]
             else {
                 panic!("missing upright ball joint")
@@ -297,7 +297,7 @@ fn rigid_tierods(world: &System, axle: &DoubleAxle) {
             } else {
                 // ChDoubleWishbone.cpp:271: ChJoint SPHERICAL, a ChLinkLockSpherical(upright, tierod) on the
                 // chassis rotation.
-                let Rotation::LockSpherical { marker_b } = rotation else {
+                let Rotation::LockSpherical { marker_b, .. } = rotation else {
                     panic!("expected a lock spherical at the upright")
                 };
                 let chassis = world.body(0).unwrap().orientation;
