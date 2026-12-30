@@ -14540,8 +14540,12 @@ radii, markers, marker axis and shaft 1 of the last update. Bevel gears settle a
 point away from the common apex; with both axes toward the apex the radii are negative and shaft 1 moves back and
 forth at every step, in the C++ as here. An internal gear of ratio one has no radius and is rejected. The compliant
 teeth are not ported. The [replay](tests/joint_lock_gear.rs) covers eleven scenes of 80 steps.
-A phase error below -pi is corrected the short way. `CompiledQuirks::gear_phase` (`gearPhase`) takes a turn off an
-error above pi only, as the compiled gear does (ChLinkLockGear.cpp:323).
+For an enforced phase, all three implementations wrap the error into (−π, π] before
+limiting the applied correction to ±π/4. Equivalent starting phases that differ by whole
+turns give the same contact point. To replay [the original 80 steps](tests/joint-lock-gear-archive.csv)
+of scene 10 before [#780](https://github.com/danielsimonjr/chrono-rs/issues/780), use
+`CompiledQuirks::gear_phase` (`gearPhase` in JavaScript). That version only subtracted
+one turn for errors above π and left errors below −π unchanged before clamping.
 
 ### Revolute-translational joint
 
