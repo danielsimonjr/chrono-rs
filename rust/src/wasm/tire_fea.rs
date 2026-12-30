@@ -443,7 +443,7 @@ pub extern "C" fn tire_fea_assemble(compiled_quirks: bool) -> usize {
         2. => Some(ContactSurfaceType::TriangleMesh),
         _ => return 0,
     };
-    if !(0. ..=15.).contains(&family) || family.fract() != 0. {
+    if !(0. ..15.).contains(&family) || family.fract() != 0. {
         return 0;
     }
     let options = TireOptions {

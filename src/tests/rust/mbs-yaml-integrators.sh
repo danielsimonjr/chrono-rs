@@ -3,6 +3,9 @@
 # Reference for #554. Rows are solver, method, case, refinement, step, time,
 # iteration/setup/solve counts, followed by both bodies (p,q,v,w_world),
 # row count, constraint violations and multipliers (both padded to six).
+# Additional joint wrenches for prismatic and universal joints are grouped by
+# solver, method, case, refinement and step, then force and torque on body 1
+# and on body 2 in their respective link frames.
 # A step of -1 indicates the parser/stepper threw, -2 exhausted Newton iterations.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/mbs-yaml-prelude.sh"
@@ -10,7 +13,9 @@ mbs_yaml_init "$@"
 cat > reference.cpp <<'CPP'
 #include "chrono_parsers/yaml/ChParserMbsYAML.h"
 #include "chrono/timestepper/ChTimestepperImplicit.h"
+#include "chrono/input_output/ChOutputASCII.h"
 #include <fstream>
+#include <sstream>
 #include <iomanip>
 #include <map>
 
@@ -38,6 +43,8 @@ struct Drive : ChMotorController, ChLoadController {
 int main(int, char** argv) {
     std::ofstream out(argv[1]);
     out << std::setprecision(17);
+    std::ofstream wrenches(argv[3]);
+    wrenches << std::setprecision(17);
     std::ifstream file(argv[2]);
     std::string head, line, name;
     std::map<std::string, std::string> texts;
@@ -53,13 +60,16 @@ int main(int, char** argv) {
     const std::vector<std::string> cases = {"joint_lock", "motor_rotation_force_constant", "motor_rotation_force_sine", "motor_linear_force_sine",
                                             "motor_rotation_force_controller", "motor_linear_force_controller",
                                             "controller_force_true", "controller_force_false",
-                                            "controller_torque_true", "controller_torque_false"};
+                                            "controller_torque_true", "controller_torque_false",
+                                            "joint_point_line", "joint_point_plane", "joint_cylindrical",
+                                            "joint_prismatic", "joint_universal"};
+    const std::vector<int> rows = {6, 5, 5, 5, 5, 5, 6, 6, 6, 6, 2, 1, 4, 5, 4};
     for (size_t s = 0; s < solvers.size(); ++s)
     for (size_t m = 0; m < methods.size(); ++m)
     for (size_t c = 0; c < cases.size(); ++c)
     for (int r = 0; r < 2; ++r) {
         // #582: 15 warm PSOR sweeps converge for both Euler variants.
-        // Five warm sweeps exhaust the Newton budget for implicit Euler.
+        // At five warm sweeps the Newton outcome depends on the joint.
         if ((s == 2 && m != 1 && m != 2) || (s == 3 && m != 1))
             continue;
         ChParserMbsYAML parser;
@@ -74,14 +84,15 @@ int main(int, char** argv) {
             (s == 3 ? "5" : s == 2 ? "15" : "100") + (s >= 2 ? "\n  warm_start: true\n" : "\n")));
         // Controller cases include a lock so a change of frame or timing
         // also changes the constraints and reactions.
-        auto model = head + (c >= 6 ? texts.at("joint_lock") : "") + texts.at(cases[c]);
+        const bool controller = c >= 4 && c < 10;
+        auto model = head + (controller && c >= 6 ? texts.at("joint_lock") : "") + texts.at(cases[c]);
         parser.LoadModelData(YAML::Load(model));
         auto sys = parser.CreateSystem();
         parser.Populate(*sys);
         auto drive = std::make_shared<Drive>();
-        if (c >= 6)
+        if (controller && c >= 6)
             parser.AttachLoadController(drive, "c", 0);
-        else if (c >= 4)
+        else if (controller)
             parser.AttachMotorController(drive, "m", 0);
         auto it = std::dynamic_pointer_cast<ChTimestepperImplicit>(sys->GetTimestepper());
         for (int step = 1; step <= (r ? 8 : 4); ++step) {
@@ -93,7 +104,7 @@ int main(int, char** argv) {
             } catch (const std::runtime_error&) {
                 threw = true;
             }
-            if (c >= 4 && (drive->calls != step || drive->start != start ||
+            if (controller && (drive->calls != step || drive->start != start ||
                            drive->elapsed != start + (r ? 5e-4 : 1e-3)))
                 throw std::runtime_error("unexpected controller timing");
             if (threw || (it && it->GetNumTerminated())) {
@@ -115,10 +126,46 @@ int main(int, char** argv) {
                     << q.e2() << ',' << q.e3() << ',' << v.x() << ',' << v.y() << ',' << v.z() << ','
                     << w.x() << ',' << w.y() << ',' << w.z();
             }
-            auto gaps = sys->GetLinks().at(0)->GetConstraintViolation();
+            auto link = sys->GetLinks().at(0);
+            if (c >= 13) {
+                wrenches << s << ',' << m << ',' << c << ',' << r << ',' << step;
+                std::stringstream text;
+                text << std::setprecision(17);
+                ChOutputASCII db(text, ChOutput::Mode::FRAMES);
+                sys->WriteOutput(step, db);
+                std::string key;
+                while (text >> key && key != "Joint") {}
+                int id;
+                if (!(text >> id >> key) || id != link->GetIdentifier())
+                    throw std::runtime_error("missing joint in ChSystem::WriteOutput");
+                auto first = link->GetReaction1();
+                auto second = link->GetReaction2();
+                for (auto label : {"FORCE", "TORQUE"}) {
+                    std::string field;
+                    if (!(text >> key >> field >> key) || field != label || key != "1/2:")
+                        throw std::runtime_error("missing reaction");
+                    int side = 0;
+                    for (const auto& load : {first, second}) {
+                        if (side++ && (!(text >> key) || key != "|"))
+                            throw std::runtime_error("missing second reaction");
+                        const auto& vector = field == "FORCE" ? load.force : load.torque;
+                        for (double x : {vector.x(), vector.y(), vector.z()}) {
+                            double value;
+                            if (!(text >> value) || value != x)
+                                throw std::runtime_error("unexpected joint component");
+                        }
+                    }
+                }
+                for (const auto& load : {first, second}) {
+                    for (const auto& vector : {load.force, load.torque})
+                        wrenches << ',' << vector.x() << ',' << vector.y() << ',' << vector.z();
+                }
+                wrenches << '\n';
+            }
+            auto gaps = link->GetConstraintViolation();
             ChVectorDynamic<> reactions(sys->GetNumConstraints());
             sys->StateGatherReactions(reactions);
-            if (gaps.size() != reactions.size() || gaps.size() != (c && c < 6 ? 5 : 6))
+            if (gaps.size() != reactions.size() || gaps.size() != rows.at(c))
                 throw std::runtime_error("unexpected constraint layout");
             out << ',' << reactions.size();
             for (int j = 0; j < 6; ++j)
@@ -131,5 +178,6 @@ int main(int, char** argv) {
 }
 CPP
 mbs_yaml_build
-./reference "$out/mbs-yaml-integrators.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml"
+./reference "$out/mbs-yaml-integrators.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-joint-wrenches.csv"
 awk -F, 'NF != 48 || /nan|inf/ { exit 1 }' "$out/mbs-yaml-integrators.csv"
+awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 288) exit 1 }' "$out/mbs-yaml-joint-wrenches.csv"

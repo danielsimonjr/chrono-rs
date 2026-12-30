@@ -246,9 +246,9 @@ pub(super) fn unwrap(old: f64, md: Vec3) -> f64 {
     }
 }
 
-/// The rotation of pulley or gear 1 (rad) that corrects the phase error `error`: the way that is shorter, within an eighth of
-/// a turn. The compiled ChLinkLockGear::Update and ChLinkLockPulley::Update mean the same range of half a turn to each
-/// side, but take a turn off an error above π only, so an error below -π turns the wheel the long way.
+/// Phase correction of pulley or gear 1 in radians, limited to an eighth of a turn.
+/// The historical C++ updates before #507 (pulley) and #780 (gear) subtracted at most
+/// one turn and did not wrap errors below -pi.
 pub(super) fn phase_correction(error: f64, compiled: bool) -> f64 {
     let turns = (error / TAU - 0.5).ceil();
     let turns = if compiled { turns.clamp(0., 1.) } else { turns };
