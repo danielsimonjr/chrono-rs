@@ -4,6 +4,8 @@
 # cpp.csv has the sample, signed lead, angle, speed, acceleration and offsets in
 # axial position, speed and acceleration. Each of the five rows then contributes
 # C, C_dt, C_dtdt, Ct, Qc, Cq1[7], Cq2[7], Cqw1[6] and Cqw2[6].
+# loads.csv has the sample, ratio, initial marker frame, body poses 1 and 2
+# (each XYZ then WXYZ), five multipliers, both local wrenches and Cq^T L.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -21,8 +23,81 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include <iostream>
 using namespace chrono;
 
-int main() {
+
+void Emit(const ChVector3d& v) {
+    std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
+}
+
+void Emit(const ChFramed& frame) {
+    Emit(frame.GetPos());
+    const auto& q = frame.GetRot();
+    std::cout << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3();
+}
+
+void EmitLoads() {
+    int sample = 0;
+    for (double tau : {0.1, -0.1}) {
+        for (bool offset : {false, true}) {
+            ChSystemNSC sys;
+            auto a = chrono_types::make_shared<ChBody>();
+            auto b = chrono_types::make_shared<ChBody>();
+            sys.AddBody(a);
+            sys.AddBody(b);
+            auto joint = chrono_types::make_shared<ChLinkLockScrew>();
+            joint->SetTransmissionRatio(tau);
+            const ChFramed marker = offset ? ChFramed({0.2, -0.3, 0.4}, QuatFromAngleY(0.7)) : ChFramed();
+            joint->Initialize(a, b, marker);
+            sys.AddLink(joint);
+            sys.Setup();
+            const ChFramed guide(VNULL, offset ? QuatFromAngleX(-0.4) : QUNIT);
+            b->SetRot(guide.GetRot());
+            for (double angle : {0., 0.8, 2.2, -2.2, 5.5}) {
+                ChFramed relative({0., 0., tau * angle}, QuatFromAngleZ(angle));
+                if (offset) {
+                    relative.SetPos({0.03, -0.04, tau * angle});
+                    relative.SetRot(relative.GetRot() * QuatFromAngleX(0.06));
+                }
+                const ChFramed pose = guide * marker * relative * marker.GetInverse();
+                a->SetPos(pose.GetPos());
+                a->SetRot(pose.GetRot());
+                sys.Update(0., UpdateFlags::UPDATE_ALL);
+                sys.DescriptorPrepareInject();
+                sys.LoadConstraintJacobians();
+                for (int load = 0; load < 3; ++load) {
+                    ChVectorDynamic<> lambda(5), residual(12);
+                    lambda.setZero();
+                    if (load == 0)
+                        lambda(2) = 20;
+                    if (load == 1)
+                        lambda << 3, -4, -12, 5, -6;
+                    residual.setZero();
+                    sys.LoadResidual_CqL(residual, lambda, 1.);
+                    sys.StateScatterReactions(lambda);
+                    std::cout << sample++ << ',' << tau;
+                    Emit(marker);
+                    Emit(pose);
+                    Emit(guide);
+                    for (int i = 0; i < 5; ++i)
+                        std::cout << ',' << lambda(i);
+                    for (const auto& wrench : {joint->GetReaction1(), joint->GetReaction2()}) {
+                        Emit(wrench.force);
+                        Emit(wrench.torque);
+                    }
+                    for (int i = 0; i < 12; ++i)
+                        std::cout << ',' << residual(i);
+                    std::cout << '\n';
+                }
+            }
+        }
+    }
+}
+
+int main(int argc, char**) {
     std::cout << std::setprecision(17);
+    if (argc > 1) {
+        EmitLoads();
+        return 0;
+    }
     int sample = 0;
     for (double lead : {0.2 * CH_PI, -0.4}) {
         ChSystemNSC sys;
@@ -78,3 +153,5 @@ CPP
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
 "$tmp/reference" > "$out/cpp.csv"
 awk -F, 'NF != 163 || /nan|inf/ {exit 1} END {if (NR != 108) exit 1}' "$out/cpp.csv"
+"$tmp/reference" loads > "$out/loads.csv"
+awk -F, 'NF != 52 || /nan|inf/ {exit 1} END {if (NR != 60) exit 1}' "$out/loads.csv"

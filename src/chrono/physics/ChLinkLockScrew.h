@@ -49,6 +49,13 @@ class ChApi ChLinkLockScrew : public ChLinkLock {
 
     /// Method to allow deserialization of transient data from archives.
     virtual void ArchiveIn(ChArchiveIn& archive_in) override;
+
+  protected:
+    void IntStateScatterReactions(const unsigned int off_L, const ChVectorDynamic<>& L) override;
+    void ConstraintsFetch_react(double factor = 1) override;
+
+  private:
+    void AddThreadTorque();
 };
 
 CH_CLASS_VERSION(ChLinkLockScrew, 0)

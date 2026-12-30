@@ -520,6 +520,9 @@ pub struct LinkLock {
     broken: bool,
     compiled_quirks: bool,
     state: LockState,
+    // Additional torque on body 2 per unit axial multiplier, in body axes.
+    // Ordinary locks have a pure Z force at marker 1.
+    axial_couple: Vec3,
     react: Vec<f64>,
     limit_reactions: [[f64; 2]; 6],
     react_force: Vec3,
@@ -553,6 +556,7 @@ impl LinkLock {
             broken: false,
             compiled_quirks: false,
             state: LockState::default(),
+            axial_couple: Vec3::ZERO,
             react: Vec::new(),
             limit_reactions: [[0.; 2]; 6],
             react_force: Vec3::ZERO,
@@ -572,6 +576,7 @@ impl LinkLock {
     /// `BuildLink()`: size the vectors of the active rows; reactions zero.
     fn build_link(&mut self) {
         let n = self.mask.active();
+        self.axial_couple = Vec3::ZERO;
         self.react = vec![0.; n];
         self.limit_reactions = [[0.; 2]; 6];
         self.state.c = vec![0.; n];
@@ -1009,6 +1014,16 @@ impl LinkLock {
         &self.react
     }
 
+    /// `GetReaction1`: transfer the opposite wrench to marker 1 in its local axes.
+    pub fn reaction1(&self) -> (Vec3, Vec3) {
+        let rel = self.state.rel_m;
+        let to_first = rel.rot.conjugate();
+        (
+            to_first.rotate(-self.react_force),
+            to_first.rotate(rel.pos.cross(self.react_force) - self.react_torque),
+        )
+    }
+
     /// `GetReaction2`: the reaction force and torque on body 2 at marker 2, in marker 2 axes, from the last
     /// [Self::int_state_scatter_reactions].
     pub fn reaction2(&self) -> (Vec3, Vec3) {
@@ -1115,9 +1130,10 @@ impl LinkLock {
         let mut next = self.clone();
         before(&mut next)?;
         let known = next.update_rel_marker_coords(body1, body2);
+        next.axial_couple = Vec3::ZERO;
         next.update_state(body1, body2, known);
         forces(&mut next);
-        next.state.is_finite().then(|| *self = next)
+        (next.state.is_finite() && next.axial_couple.is_finite()).then(|| *self = next)
     }
 
     /// `UpdateRelMarkerCoords` of ChLinkMarkers, with markers fixed on their bodies.
@@ -1394,6 +1410,7 @@ impl LinkLock {
                     force.z = -r;
                     torque.x += -p.y * r;
                     torque.y += p.x * r;
+                    torque_l += self.axial_couple * r;
                 }
                 3..=6 => {
                     let row = s.cqw2[k];

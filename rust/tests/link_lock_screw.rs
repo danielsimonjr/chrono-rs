@@ -95,3 +95,48 @@ fn offset_axis_and_compressed_row() {
     assert_eq!(s.cqw1, [[1., 0., 0., -0.125, 0., -1.]]);
     assert_eq!(s.cqw2, [[-1., 0., 0., 0.125, 0., 1.]]);
 }
+
+#[test]
+fn marker_wrenches_match_both_body_loads() {
+    let fixed = LockBodyState::at_rest(Frame::IDENTITY);
+    let mut screw = LinkLockScrew::new();
+    let mut peak = 0_f64;
+    let table = include_str!("link-lock-screw-loads.csv");
+    assert_eq!(table.lines().count(), 60);
+    for (sample, line) in table.lines().enumerate() {
+        let v: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
+        assert_eq!(v.len(), 52);
+        assert_eq!(v[0], sample as f64);
+        let frame = |i: usize| {
+            Frame::new(
+                Vec3::new(v[i], v[i + 1], v[i + 2]),
+                Quat::new(v[i + 3], v[i + 4], v[i + 5], v[i + 6]),
+            )
+        };
+        if sample % 15 == 0 {
+            assert!(screw.set_transmission_ratio(v[1]));
+            assert!(screw.link_mut().initialize(&fixed, &fixed, frame(2)));
+        }
+        let a = LockBodyState::at_rest(frame(9));
+        let b = LockBodyState::at_rest(frame(16));
+        screw.update(0., &a, &b).unwrap();
+        let l = &v[23..28];
+        let link = screw.link_mut();
+        let residual = link.int_load_residual_cql(l, 1., &a, &b).unwrap();
+        for _ in 0..2 {
+            assert!(link.int_state_scatter_reactions(l));
+            let (f1, t1) = link.reaction1();
+            let (f2, t2) = link.reaction2();
+            let actual = [f1, t1, f2, t2]
+                .into_iter()
+                .flat_map(|v| [v.x, v.y, v.z])
+                .chain(residual.into_iter().flatten());
+            for (j, (x, y)) in actual.zip(&v[28..]).enumerate() {
+                let diff = (x - y).abs();
+                assert!(diff <= 1e-12, "{sample} field {j}: {x} vs {y}");
+                peak = peak.max(diff);
+            }
+        }
+    }
+    eprintln!("60 screw reaction samples, peak error {peak:e}");
+}

@@ -75,3 +75,34 @@ const axial = copy.rows();
 assert.equal(axial.length, 1);
 assert.deepEqual(axial[0].cqw1.map(x => x + 0), [1, 0, 0, -0.125, 0, -1]);
 assert.deepEqual(axial[0].cqw2.map(x => x + 0), [-1, 0, 0, 0.125, 0, 1]);
+
+const loads = (await readFile(new URL("link-lock-screw-loads.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+const screw = await createLinkLockScrew(source);
+assert.equal(loads.length, 60);
+let wrenchPeak = 0;
+for (const [sample, v] of loads.entries()) {
+    assert.equal(v.length, 52);
+    assert.equal(v[0], sample);
+    const pose = i => ({ position: v.slice(i, i + 3), rotation: v.slice(i + 3, i + 7) });
+    if (sample % 15 === 0) {
+        screw.setTransmissionRatio(v[1]);
+        screw.setBodies(fixed, fixed);
+        screw.initialize(pose(2));
+    }
+    screw.setBodies(pose(9), pose(16));
+    screw.update(0);
+    for (let repeat = 0; repeat < 2; ++repeat) {
+        const out = screw.loads(v.slice(23, 28));
+        const first = screw.reaction1();
+        const actual = [...first.force, ...first.torque, ...out.reactionForce, ...out.reactionTorque, ...out.residualCqL];
+        assert.equal(actual.length, 24);
+        actual.forEach((x, j) => {
+            const y = v[28 + j];
+            const diff = Math.abs(x - y);
+            assert.ok(diff <= 1e-12, `${sample} field ${j}: ${x} vs ${y}`);
+            wrenchPeak = Math.max(wrenchPeak, diff);
+        });
+    }
+}
+console.log("60 screw reaction samples, peak error", wrenchPeak);

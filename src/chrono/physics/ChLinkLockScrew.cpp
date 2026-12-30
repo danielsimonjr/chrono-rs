@@ -120,6 +120,28 @@ void ChLinkLockScrew::UpdateState() {
     Ct(2) = scr_Ct;
 }
 
+void ChLinkLockScrew::IntStateScatterReactions(const unsigned int off_L, const ChVectorDynamic<>& L) {
+    ChLinkLock::IntStateScatterReactions(off_L, L);
+    AddThreadTorque();
+}
+
+void ChLinkLockScrew::ConstraintsFetch_react(double factor) {
+    ChLinkLock::ConstraintsFetch_react(factor);
+    AddThreadTorque();
+}
+
+void ChLinkLockScrew::AddThreadTorque() {
+    if (!mask.Constr_Z().IsActive())
+        return;
+
+    // The base class already includes the arm of the axial force. Isolate
+    // the twist derivative added by UpdateState, including any marker tilt.
+    const auto twist = Cq2.block<1, 4>(2, 3) - Cq2_temp.block<1, 4>(2, 3);
+    const ChGlMatrix34<> gl(m_body2->GetRot());
+    const ChVector3d couple(0.25 * react(2) * gl * twist.transpose());
+    react_torque += marker2->GetRotMat().transpose() * couple;
+}
+
 void ChLinkLockScrew::ArchiveOut(ChArchiveOut& archive_out) {
     // version number
     archive_out.VersionWrite<ChLinkLockScrew>();
