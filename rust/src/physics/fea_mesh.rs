@@ -408,13 +408,21 @@ impl System {
     /// The parts of the meshes and the rows of their links in the step `dt`. The bodies of `next` that the step leaves
     /// out are marked fixed.
     pub(super) fn begin_mesh_step(&mut self, dt: f64) -> Result<Option<MeshStep>, Error> {
+        self.assemble_mesh_step(dt, false)
+    }
+
+    fn assemble_mesh_step(&mut self, dt: f64, project: bool) -> Result<Option<MeshStep>, Error> {
         if self.mesh_count() == 0 {
             return Ok(None);
         }
         let Some(mut items) = self.meshes.clone() else {
             return Ok(None);
         };
-        let recovery = self.solver_settings.recovery_speed.unwrap_or(0.6);
+        let recovery = if project {
+            f64::INFINITY
+        } else {
+            self.solver_settings.recovery_speed.unwrap_or(0.6)
+        };
         let gravity = self.gravity;
         let mut block = Block {
             use_qr: items.use_qr,
@@ -436,7 +444,12 @@ impl System {
             };
             item.mesh.set_gravity(gravity).map_err(|_| fail(Some(id)))?;
             let first = block.rhs.len();
-            let (mut part, matrix) = match item.mesh.begin_joined(dt, recovery) {
+            let assembled = if project {
+                item.mesh.joined_mass()
+            } else {
+                item.mesh.begin_joined(dt, recovery)
+            };
+            let (mut part, matrix) = match assembled {
                 Ok(found) => found,
                 Err(crate::ancf_core::Error::SolveFailed) => return Err(fail(None)),
                 Err(_) => return Err(fail(Some(id))),
@@ -486,7 +499,11 @@ impl System {
             if !mesh.joined_link_valid(body_link) {
                 return Err(fail(Some(link.mesh)));
             }
-            let inactive = self.next[body].fixed;
+            let inactive = if project {
+                !self.bodies[body].is_active()
+            } else {
+                self.next[body].fixed
+            };
             if inactive && mesh.node_fixed(node) == Some(true) {
                 link_rows.push(0);
                 continue;
@@ -510,6 +527,72 @@ impl System {
             link_rows,
             block: Some(block),
         }))
+    }
+
+    /// One projected Euler correction on a trial TDPF system. Assemble
+    /// [M Jᵀ; J 0] at the tentative pose with right hand side [0; -C].
+    /// No velocity, acceleration, reaction or motor clock takes a second step.
+    pub(crate) fn project_floating_cables(&mut self, load: usize) -> Option<()> {
+        let mut step = self.assemble_mesh_step(1., true).ok()??;
+        let mut block = step.take_block();
+        // The public Jacobian packs active bodies. WorldRow retains every
+        // body slot, including a fixed support before a moving body.
+        let active: Vec<_> = self
+            .bodies
+            .iter()
+            .enumerate()
+            .filter_map(|(i, b)| b.is_active().then_some(i))
+            .collect();
+        for mut row in self.load_constraint_jacobians().ok()? {
+            if row.unilateral {
+                return None;
+            }
+            for (column, _) in &mut row.jacobian {
+                *column = 6 * active.get(*column / 6)? + *column % 6;
+            }
+            block.rows.push(WorldRow {
+                world: row.jacobian,
+                block: Vec::new(),
+                bias: row.gap,
+            });
+        }
+        if block.rows.is_empty() {
+            return Some(());
+        }
+        let mut inverse = Vec::with_capacity(6 * self.bodies.len());
+        for b in &self.bodies {
+            if b.is_active() {
+                let m = b.mass().recip();
+                let i = b.inertia;
+                inverse.extend([m, m, m, i.x.recip(), i.y.recip(), i.z.recip()]);
+            } else {
+                inverse.extend([0.; 6]);
+            }
+        }
+        let mass = self.projection_added_mass(load)?;
+        let delta = block.position_delta(&mass, inverse)?;
+        let (rigid, nodes) = delta.split_at(6 * self.bodies.len());
+        for (b, d) in self.bodies.iter_mut().zip(rigid.as_chunks::<6>().0) {
+            if !b.is_active() {
+                continue;
+            }
+            b.position += Vec3::new(d[0], d[1], d[2]);
+            let dq = crate::math::Quat::from_rotation_vector(Vec3::new(d[3], d[4], d[5]))?;
+            b.orientation = (b.orientation * dq).normalized();
+            if !b.position.is_finite() || !b.orientation.is_finite() {
+                return None;
+            }
+        }
+        for (id, start, _) in step.parts {
+            let mesh = &mut step.items.meshes[id].as_mut()?.mesh;
+            let (x, v) = mesh.state();
+            let x = mesh
+                .increment_state(&x, nodes.get(start..start + v.len())?)
+                .ok()?;
+            mesh.set_state(&x, &v).ok()?;
+        }
+        self.meshes = Some(step.items);
+        Some(())
     }
 
     /// The items at the end of the step, from the solution of the block.

@@ -65,6 +65,22 @@ pub(crate) struct BlockSolution {
 }
 
 impl Block {
+    /// Solve the bilateral position correction with the same sparse
+    /// factorization and independent-row checks as the velocity solve.
+    pub(crate) fn position_delta(
+        &self,
+        mass: &Stiffness,
+        mut inverse: Vec<f64>,
+    ) -> Option<Vec<f64>> {
+        let first = inverse.len();
+        let mut delta = vec![0.; first];
+        let mut rows = Vec::new();
+        self.append(&mut inverse, &mut delta, &mut rows);
+        // All rows are bilateral, so the first solution is final.
+        Joined::new(mass, self, first, (&inverse, &mut delta), &rows, rows.len()).ok()?;
+        delta.iter().all(|v| v.is_finite()).then_some(delta)
+    }
+
     /// Put the unknowns after the degrees of freedom of the world. Their inverse mass is zero: only the responses of
     /// [`Joined`] move them.
     pub(in crate::joints) fn append(

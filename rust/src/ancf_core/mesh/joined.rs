@@ -42,7 +42,7 @@ pub(crate) struct JoinedStep {
     offsets: Vec<Option<usize>>,
     size: usize,
     dt: f64,
-    pending: Pending,
+    pending: Option<Pending>,
     pub rhs: Vec<f64>,
 }
 
@@ -93,15 +93,40 @@ impl<E: Element> Mesh<E> {
             offsets,
             size,
             dt,
-            pending: step.pending,
+            pending: Some(step.pending),
             rhs: step.rhs,
         };
         Ok((part, matrix))
     }
 
+    /// Position correction for external cable attachments. There is no
+    /// time advance or force evaluation in this mass-only solve.
+    pub(crate) fn joined_mass(&self) -> Result<(JoinedStep, CsrMatrix), Error> {
+        if !self.rows().is_empty() {
+            return Err(Error::InvalidInput);
+        }
+        let (offsets, size) = self.offsets();
+        let mut mass = self.system(&offsets, size, &[], true)?;
+        self.assemble(&offsets, [0., 0., 1.], &mut mass)?;
+        let part = JoinedStep {
+            offsets,
+            size,
+            dt: 0.,
+            pending: None,
+            rhs: vec![0.; size],
+        };
+        Ok((part, mass.into_csr()?))
+    }
+
     /// Move the mesh to the end of the step with its part `v` of the solution.
     pub(crate) fn finish_joined(&mut self, step: JoinedStep, v: &[f64]) -> Result<(), Error> {
-        self.commit_implicit(&step.offsets, step.size, step.dt, step.pending, v)
+        self.commit_implicit(
+            &step.offsets,
+            step.size,
+            step.dt,
+            step.pending.ok_or(Error::InvalidInput)?,
+            v,
+        )
     }
 
     /// The rows of `link` between its node and a body of the world at `pose`.

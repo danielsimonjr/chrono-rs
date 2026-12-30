@@ -1492,23 +1492,34 @@ const CABLE_REACTION: f64 = 5e-6;
 /// hydrodynamic file. An attachment to the ball must feed back into its motion.
 #[test]
 fn floating_dry_cable() {
-    compare_floating_cable("SPARSE_LU");
+    compare_floating_cable("SPARSE_LU", false);
 }
 
 #[test]
 fn floating_dry_cable_qr() {
-    compare_floating_cable("SPARSE_QR");
+    compare_floating_cable("SPARSE_QR", false);
 }
 
-fn compare_floating_cable(solver: &str) {
+#[test]
+fn floating_dry_cable_projected() {
+    for solver in ["SPARSE_LU", "SPARSE_QR"] {
+        compare_floating_cable(solver, true);
+    }
+}
+
+fn compare_floating_cable(solver: &str, projected: bool) {
     use chrono_rs::mbs_yaml::fluid::CoupledRef;
     let model = scene("mbs_model.yaml").unwrap();
     let mut cases = include_str!("parser-fsi-dry-cable.yaml").split("# case ");
     let rope = cases.next().unwrap();
     assert_eq!(cases.clone().count(), 8);
-    let rows = include_str!("parser-fsi-dry-cable.csv")
-        .lines()
-        .collect::<Vec<_>>();
+    let rows = if projected {
+        include_str!("parser-fsi-dry-cable-projected.csv")
+    } else {
+        include_str!("parser-fsi-dry-cable.csv")
+    }
+    .lines()
+    .collect::<Vec<_>>();
     assert_eq!(rows.len(), 160);
     let anchor = cases
         .clone()
@@ -1528,14 +1539,22 @@ fn compare_floating_cable(solver: &str) {
         .chain(&sea[28..36])
         .copied()
         .chain(std::iter::once(mixed.as_str()));
-    let linked = include_str!("parser-fsi-cable-links.csv")
-        .lines()
-        .collect::<Vec<_>>();
+    let linked = if projected {
+        include_str!("parser-fsi-cable-links-projected.csv")
+    } else {
+        include_str!("parser-fsi-cable-links.csv")
+    }
+    .lines()
+    .collect::<Vec<_>>();
     assert_eq!(guides.clone().count(), 28);
     assert_eq!(linked.len(), 560);
-    let legacy = include_str!("parser-fsi-cable-links-legacy.csv")
-        .lines()
-        .collect::<Vec<_>>();
+    let legacy = if projected {
+        include_str!("parser-fsi-cable-links-projected-legacy.csv")
+    } else {
+        include_str!("parser-fsi-cable-links-legacy.csv")
+    }
+    .lines()
+    .collect::<Vec<_>>();
     assert_eq!(legacy.len(), 180);
     let mut peak = 0_f64;
     for options in [DOCUMENTED, COMPILED] {
@@ -1574,6 +1593,13 @@ fn compare_floating_cable(solver: &str) {
                 ("solver.yaml", "BARZILAI_BORWEIN", solver),
                 ("solver.yaml", "1e-3", "2e-3"),
             ];
+            if projected {
+                edits.push((
+                    "solver.yaml",
+                    "EULER_IMPLICIT_LINEARIZED",
+                    "EULER_IMPLICIT_PROJECTED",
+                ));
+            }
             let guide = has_link && (case < 8 || case == 27);
             if guide {
                 edits.extend([
@@ -1736,7 +1762,7 @@ fn compare_floating_cable(solver: &str) {
         .unwrap();
         assert!(parser.create_fsi_system(&sphere).is_err());
     }
-    eprintln!("{solver}: 720 dry cable records across both modes, peak error {peak:e}");
+    eprintln!("{solver} projected={projected}, 720 dry cable records across both modes, peak error {peak:e}");
 }
 
 // Two identical locks are consistent but have dependent rows. LU can

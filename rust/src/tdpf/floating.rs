@@ -528,7 +528,14 @@ impl FloatingSystem {
         if let Some(coupled) = self.assembly.as_ref().filter(|a| a.has_cables()) {
             let mut trial = coupled.clone();
             let mut bodies = self.bodies.clone();
-            trial.step_cables(h, &self.added, &loads, &self.yaml_loads, &mut bodies)?;
+            trial.step_cables(
+                h,
+                &self.added,
+                self.projected,
+                &loads,
+                &self.yaml_loads,
+                &mut bodies,
+            )?;
             self.yaml_loads.commit();
             self.assembly = Some(trial);
             self.bodies = bodies;

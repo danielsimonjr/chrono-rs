@@ -255,6 +255,7 @@ impl FloatingAssembly {
         &mut self,
         h: f64,
         added: &crate::tdpf::added_mass::AddedMass,
+        projected: bool,
         loads: &[crate::tdpf::hydro::BodyForce],
         commands: &FloatingLoads,
         bodies: &mut [FloatingBody],
@@ -287,6 +288,9 @@ impl FloatingAssembly {
                 }
             })
             .ok()?;
+        if projected {
+            self.system.project_floating_cables(self.added_load?)?;
+        }
         // The multibody step has advanced each speed motor. Only command
         // history and the unwrapped rotation remain on the YAML side.
         for motor in &mut self.motors {
@@ -810,14 +814,14 @@ impl FsiParser {
     /// Both wet and dry bodies may use an offset or rotated COM frame, with a positive-definite inertia tensor in its axes.
     /// Fixed wet bodies retain their state and receive fluid loads without a mechanical equation.
     /// Dry ANCF cables may connect to the bodies through FEA constraints with SPARSE_LU or SPARSE_QR
-    /// and linearized Euler. Dry cables support rigid joints, distance constraints, motors,
+    /// and linearized or projected Euler. Dry cables support rigid joints, distance constraints, motors,
     /// elastic bushings, translational and rotational springs and body loads.
     /// Refused for a potential-flow fluid: FSI meshes, frame acceleration,
     /// and any part but the eight rigid joint types, lock, spherical, revolute or universal bushings, distance constraints, validated TSDA and RSDA
     /// laws, body loads and linear or rotary motors. Loads and motors can be prescribed or controlled.
     /// The floating step uses a direct solve. Rigid models requesting projected Euler also
     /// apply a position correction. Fully implicit Euler and HHT iterate the mechanical
-    /// solve at a fixed fluid exchange. Dry cables require linearized Euler.
+    /// solve at a fixed fluid exchange. Projected cables use the coupled mass matrix at the trial pose.
     /// Models with bushings require a solver that accepts stiffness and damping matrices.
     pub fn create_fsi_system(&mut self, files: &Files) -> Result<CoupledSystem, BuildError> {
         let mut d = self.description.mbs.clone();
@@ -874,11 +878,14 @@ impl FsiParser {
             && (!matches!(
                 m.sim.solver.kind,
                 SolverType::SparseLu | SolverType::SparseQr
-            ) || m.sim.integrator.kind != IntegratorType::EulerImplicitLinearized)
+            ) || !matches!(
+                m.sim.integrator.kind,
+                IntegratorType::EulerImplicitLinearized | IntegratorType::EulerImplicitProjected
+            ))
         {
             return fluid_refusal(
                 f,
-                "dry cables require linearized Euler and SPARSE_LU or SPARSE_QR",
+                "dry cables require linearized or projected Euler and SPARSE_LU or SPARSE_QR",
             );
         }
         // The hydrodynamic bodies are those of `fsi_bodies`, in this order.
@@ -1069,6 +1076,10 @@ impl FsiParser {
             let mut cable_bodies = Vec::new();
             if cables {
                 mechanical.gravity = d.gravity;
+                if system.projected {
+                    // The projected step uses C/h without the linearized recovery cap.
+                    mechanical.set_max_penetration_recovery_speed(Some(f64::MAX));
+                }
                 // Model keeps elastic mounts separately. The mechanical step
                 // assembles their forces and tangent blocks alongside the
                 // cable, so only kinematic joints consume a joint index.

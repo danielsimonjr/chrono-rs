@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Usage: bash src/tests/rust/parser-fsi-sea.sh BUILD OUT [--projected|--implicit|--implicit-legacy|--hht|--hht-legacy|--legacy|--anchored|--inertia|--cable|--cable-qr|--cable-legacy]
+# Usage: bash src/tests/rust/parser-fsi-sea.sh BUILD OUT [--projected|--implicit|--implicit-legacy|--hht|--hht-legacy|--legacy|--anchored|--inertia|--cable|--cable-qr|--cable-projected|--cable-projected-legacy|--cable-legacy]
 # --projected, --implicit and --hht select the corresponding stepper for the rigid SEA-Stack cases.
+# --cable-projected selects projected Euler for the dry cable and linked cases.
+# Use --cable-projected-legacy on the historical build for the corresponding bushing rows.
 # --anchored and --inertia each run only their respective fixture.
 # Both include fixed wet bodies and require the inactive-body
 # residual fix in #838 and the empty SparseLU solve from #523.
@@ -48,7 +50,7 @@ bodies, *inertias = (folder / 'parser-fsi-inertia.yaml').read_text().split('# ca
 runs.extend(('inertia', i, entry) for i, entry in enumerate(inertias))
 rope, *attachments = (folder / 'parser-fsi-dry-cable.yaml').read_text().split('# case ')
 runs.extend(('cable', i, entry) for i, entry in enumerate(attachments))
-if sys.argv[3] in ('--cable', '--cable-qr', '--cable-legacy'):
+if sys.argv[3].removesuffix('-legacy') in ('--cable', '--cable-qr', '--cable-projected'):
     ball, anchor = attachments[2].split('\n', 1)
     assert ball == 'ball' and cases[19].startswith('rod and torque\n')
     assert cases[28].startswith('bushing_lock\n') and cases[33].startswith('bushing_dry_first\n')
@@ -88,7 +90,9 @@ for group, i, entry in runs:
         if name == 'solver.yaml':
             solver = 'SPARSE_QR' if group in ('cable', 'linked') and sys.argv[3] == '--cable-qr' else 'SPARSE_LU'
             text = text.replace('BARZILAI_BORWEIN', solver).replace('1e-3', '2e-3')
-            if group == 'hht':
+            if group in ('cable', 'linked') and sys.argv[3].removesuffix('-legacy') == '--cable-projected':
+                text = text.replace('EULER_IMPLICIT_LINEARIZED', 'EULER_IMPLICIT_PROJECTED')
+            elif group == 'hht':
                 text = text.replace('EULER_IMPLICIT_LINEARIZED', 'HHT')
             elif group in ('projected', 'implicit'):
                 method = 'EULER_IMPLICIT_PROJECTED' if group == 'projected' else 'EULER_IMPLICIT'
@@ -108,16 +112,16 @@ cat >reference.cpp <<'CPP'
 #include "chrono_parsers/yaml/ChParserMbsYAML.h"
 
 int main(int argc, char** argv) {
-    if (argc != 3 && argc != 4)
+    if (argc < 3 || argc > 5)
         return 1;
-    std::string group = argc == 4 ? argv[3] : "";
+    std::string group = argc >= 4 ? argv[3] : "";
     bool fixed = group == "fixed";
     std::ofstream csv(argv[2]);
     csv << std::setprecision(17);
     for (int test = 0; test < std::stoi(argv[1]); ++test) {
         chrono::parsers::ChParserFsiYAML parser(group + std::to_string(test) + "/fluid_only.yaml");
         parser.CreateFsiSystem();
-        if (group == "projected" &&
+        if ((group == "projected" || (argc == 5 && std::string(argv[4]) == "--cable-projected")) &&
             parser.GetMultibodySystem()->GetTimestepperType() != chrono::ChTimestepper::Type::EULER_IMPLICIT_PROJECTED)
             return 5;
         if (group == "implicit" &&
@@ -221,16 +225,20 @@ if [[ "${3:-}" == --projected || "${3:-}" == --implicit || "${3:-}" == --implici
     fi
     exit
 fi
-if [[ "${3:-}" == --cable || "${3:-}" == --cable-qr || "${3:-}" == --cable-legacy ]]; then
+mode=${3:-}
+mode=${mode%-legacy}
+if [[ "$mode" == --cable || "$mode" == --cable-qr || "$mode" == --cable-projected ]]; then
     table=parser-fsi-dry-cable.csv
     if [[ "$3" == --cable-qr ]]; then table=parser-fsi-dry-cable-qr.csv; fi
-    OMP_NUM_THREADS=1 ./reference 8 cable.csv cable
+    if [[ "$mode" == --cable-projected ]]; then table=parser-fsi-dry-cable-projected.csv; fi
+    OMP_NUM_THREADS=1 ./reference 8 cable.csv cable "$mode"
     awk -F, 'NF != 39 || /nan|inf/ { exit 1 } END { if (NR != 160) exit 1 }' cable.csv
-    OMP_NUM_THREADS=1 ./reference 28 linked.csv linked
+    OMP_NUM_THREADS=1 ./reference 28 linked.csv linked "$mode"
     awk -F, 'NF != ($1 < 8 || $1 == 27 ? 57 : $1 == 24 ? 52 : 39) || /nan|inf/ { exit 1 } END { if (NR != 560) exit 1 }' linked.csv
-    if [[ "$3" == --cable-legacy ]]; then
+    if [[ "$3" == *-legacy ]]; then
         # Scenes 19 through 27 are the only ones with bushing damping.
-        tail -n 180 linked.csv > "$out/parser-fsi-cable-links-legacy.csv"
+        name=${table/dry-cable/cable-links}
+        tail -n 180 linked.csv > "$out/${name%.csv}-legacy.csv"
         exit
     fi
     cp cable.csv "$out/$table"
