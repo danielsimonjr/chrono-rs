@@ -36,7 +36,7 @@ struct RigidStep<'a> {
     layout: StateLayout,
     tangent: Option<Tangent>,
     constraints: usize,
-    locks: usize,
+    lock_rows: Vec<bool>,
     lock_mask: Vec<Vec<f64>>,
     trial: Option<Trial>,
 }
@@ -53,7 +53,23 @@ impl FloatingSystem {
         controls: ImplicitControls,
     ) -> Option<()> {
         let (mut rows, mut gaps) = constraints::rows(&self.links, &self.bodies, 1., f64::INFINITY)?;
-        let locks = rows.len();
+        let link_rows = rows.len();
+        let mut lock_rows = Vec::with_capacity(link_rows);
+        for link in &self.links {
+            let (lock, count) = match link {
+                constraints::Compiled::Lock { mask, .. } => {
+                    (true, mask.iter().filter(|&&enabled| enabled).count())
+                }
+                constraints::Compiled::Universal { link, .. } => {
+                    (false, link.num_constraints_bilateral())
+                }
+                constraints::Compiled::Spring { .. } => continue,
+            };
+            lock_rows.extend(std::iter::repeat_n(lock, count));
+        }
+        if lock_rows.len() != link_rows {
+            return None;
+        }
         if let Some(state) = self.assembly.as_deref() {
             state
                 .clone()
@@ -71,7 +87,7 @@ impl FloatingSystem {
             source: self,
             loads,
             constraints: rows.len(),
-            locks,
+            lock_rows,
             lock_mask: Vec::new(),
             trial: None,
         };
@@ -110,7 +126,7 @@ impl FloatingSystem {
         if let Some(state) = &mut assembly {
             state.finish_trial(&lambda)?;
         }
-        lambda.truncate(locks);
+        lambda.truncate(link_rows);
         self.multipliers = lambda;
         self.hht = history;
         self.assembly = assembly;
@@ -234,7 +250,7 @@ impl Integrable for RigidStep<'_> {
     }
     fn load_constraint_jacobians(&mut self) {
         if let Some(t) = &self.trial {
-            self.lock_mask = t.rows[..self.locks].to_vec();
+            self.lock_mask = t.rows[..self.lock_rows.len()].to_vec();
         }
     }
 
@@ -262,9 +278,15 @@ impl Integrable for RigidStep<'_> {
     fn load_residual_cql(&self, r: &mut [f64], l: &[f64], c: f64) {
         if let Some(t) = &self.trial {
             // ChLinkLock::IntLoadResidual_CqL reads the mask from the last
-            // correction. Rods and motors update their rows on every scatter.
-            let rows = self.lock_mask.iter().chain(&t.rows[self.lock_mask.len()..]);
-            for (row, l) in rows.zip(l) {
+            // correction. ChLinkUniversal::Update writes directly into the
+            // constraints, so universal rows follow each scatter like rods
+            // and motors, even between modified Newton corrections.
+            for (i, (row, l)) in t.rows.iter().zip(l).enumerate() {
+                let row = if i < self.lock_mask.len() && self.lock_rows[i] {
+                    &self.lock_mask[i]
+                } else {
+                    row
+                };
                 for (out, k) in r.iter_mut().zip(row) {
                     *out += c * k * l;
                 }
@@ -291,7 +313,7 @@ impl Integrable for RigidStep<'_> {
         // Modified Newton reuses the correction matrix and its constraint
         // rows, while the residual always uses the current physical mass.
         if system.setup || self.tangent.is_none() {
-            self.lock_mask = t.rows[..self.locks].to_vec();
+            self.lock_mask = t.rows[..self.lock_rows.len()].to_vec();
             let mut matrix = t.mass.iter().map(|x| x * cm).collect::<Vec<_>>();
             if let Some(state) = &t.assembly {
                 state
