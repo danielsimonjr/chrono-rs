@@ -47,6 +47,7 @@ void ChLinkLockScrew::UpdateState() {
     ChMatrixNM<double, 1, 7> scr_Cq2;
     double Crz;
 
+    // For each angular branch the curvature term in d²f(q)/dt² is f''(q) * q_dot².
     if (fabs(relM.rot.e0()) < 0.707) {
         Crz = relM.rot.e0();  // cos(alpha/2)
         msign = +1;
@@ -67,10 +68,12 @@ void ChLinkLockScrew::UpdateState() {
         coeffa = +2.0 * tau * msign * 1 / (std::sqrt(1 - std::pow(Crz, 2.0)));
         coeffb = +2.0 * tau * msign * Crz / (std::pow((1 - std::pow(Crz, 2)), 3.0 / 2.0));
 
-        scr_C_dt = relM_dt.pos.z() + relM_dt.rot.e0() * coeffa;
-        scr_C_dtdt = relM_dtdt.pos.z() + relM_dt.rot.e0() * coeffb + relM_dtdt.rot.e0() * coeffa;
+        const double rate = relM_dt.rot.e0();
+        const double curvature = coeffb * rate * rate;
+        scr_C_dt = relM_dt.pos.z() + rate * coeffa;
+        scr_C_dtdt = relM_dtdt.pos.z() + curvature + relM_dtdt.rot.e0() * coeffa;
         scr_Ct = Ct_temp.pos.z() + coeffa * Ct_temp.rot.e0();
-        scr_Qc = Q_c_temp(2) + coeffa * Q_c_temp(3) - relM_dt.rot.e0() * coeffb;
+        scr_Qc = Q_c_temp(2) + coeffa * Q_c_temp(3) - curvature;
         scr_Cq1.setZero();
         scr_Cq2.setZero();
         scr_Cq1.block(0, 3, 1, 4) = coeffa * Cq1_temp.block(3, 3, 1, 4);
@@ -95,10 +98,12 @@ void ChLinkLockScrew::UpdateState() {
         coeffa = -2.0 * tau * msign * 1 / (std::sqrt(1 - std::pow(Crz, 2.0)));
         coeffb = -2.0 * tau * msign * Crz / (std::pow((1 - std::pow(Crz, 2)), 3.0 / 2.0));
 
-        scr_C_dt = relM_dt.pos.z() + relM_dt.rot.e3() * coeffa;
-        scr_C_dtdt = relM_dtdt.pos.z() + relM_dt.rot.e3() * coeffb + relM_dtdt.rot.e3() * coeffa;
+        const double rate = relM_dt.rot.e3();
+        const double curvature = coeffb * rate * rate;
+        scr_C_dt = relM_dt.pos.z() + rate * coeffa;
+        scr_C_dtdt = relM_dtdt.pos.z() + curvature + relM_dtdt.rot.e3() * coeffa;
         scr_Ct = Ct_temp.pos.z() + coeffa * Ct_temp.rot.e3();
-        scr_Qc = Q_c_temp(2) + coeffa * Q_c_temp(6) - relM_dt.rot.e3() * coeffb;
+        scr_Qc = Q_c_temp(2) + coeffa * Q_c_temp(6) - curvature;
         scr_Cq1.setZero();
         scr_Cq2.setZero();
         scr_Cq1.block(0, 3, 1, 4) = coeffa * Cq1_temp.block(6, 3, 1, 4);
