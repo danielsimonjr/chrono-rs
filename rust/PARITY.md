@@ -53,6 +53,7 @@ open counts above include the remaining work in each area.
 | [ANCF track initialization](https://github.com/danielsimonjr/chrono-rs/pull/925) | `09cc21f19` | Both targets matched both 14-record exchanges with C++ at time zero. All eight native tests passed. The WebAssembly packet differences stayed below 1 × 10⁻¹². The comparison stops before stepping the belt. |
 | [Warm MINRES](https://github.com/danielsimonjr/chrono-rs/pull/916) | `7375a7d46` | Both targets passed 12 suites. The linearized Euler comparison included 408 solver histories. |
 | [Distance link output](https://github.com/danielsimonjr/chrono-rs/pull/919) | `eb072cdc8` | Both targets passed seven suites, including 13 frames with two reads per frame, edits and a checkpoint. |
+| [Clutch and freewheel output](https://github.com/danielsimonjr/chrono-rs/pull/936) | `2a5f69d31` tests | All 18 native system output tests passed at `77ea39994`. The release WebAssembly suite at `c7777d24c` also matched the 18 new C++ frames. The clutch slips immediately on load reversal. The freewheel engages one frame later. |
 | [Tracked vehicle output](https://github.com/danielsimonjr/chrono-rs/pull/920) | `586b4a7a2` | Two WebAssembly suites matched the four post-step output records. The same test sources passed 27 native tests in the combined build at `c7777d24c`. |
 
 ### Dry cable comparisons
@@ -61,14 +62,19 @@ open counts above include the remaining work in each area.
 preserves body-local spin and transfers the opposite reaction at the
 projected anchors. In the native build at `41f7beb64`, both sparse LU
 and sparse QR passed all 720 records in both parser modes. The same
-build passed the other 41 existing parser tests. The WebAssembly check
-is pending.
+build passed the other 41 existing parser tests. The WebAssembly parser
+suite passed at `0a3e3c9cc` with a maximum projected cable error of
+2.52 × 10⁻⁸.
 
 [Fully implicit Euler](https://github.com/danielsimonjr/chrono-rs/pull/935)
 has 720 current C++ records and 180 historical bushing records. Two
 independent runs reproduced the same bytes. The initial native build
 requested the cable mass matrix before evaluating the element forces.
-Revision `c32cddbd6` reverses that order and awaits numerical checks.
+Revision `c32cddbd6` reverses that order. The first moving attachment
+then differed from C++ by 2.86 × 10⁻⁹ m, above the 10⁻¹² m limit.
+Matching the timing of the constraint Jacobian update is under test.
+The HHT generator also reproduced its 720 current and 180 historical
+records twice. Both numerical comparisons remain open.
 
 ### Tracked vehicle checks
 
@@ -133,6 +139,7 @@ coverage of untested C++ behavior.
 | [#756](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709875897) · `fc6e1093db` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709875897/job/163129206894) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709875897/job/163239654771) | **1,231 (100.00%)** |
 | [#759](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710334142) · `5de597d8cd` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710334142/job/163130717854) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710334142/job/163244185528) | **1,231 (100.00%)** |
 | [#760](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641710659) · `cf491c139e` | 1,219 | [1,219 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641710659/job/162905016121) | [1,219 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641710659/job/163005535764) | **1,219 (100.00%)** |
+| [#761](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710439209) · `b33606b66d` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710439209/job/163131070775) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710439209/job/163249833422) | **1,231 (100.00%)** |
 | [#763](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641710516) · `1c6a89c0e4` | 1,219 | [1,219 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641710516/job/162904885223) | [1,219 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641710516/job/162962926448) | **1,219 (100.00%)** |
 | [#766](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710748287) · `38f5521999` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710748287/job/163132089305) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710748287/job/163259178578) | **1,231 (100.00%)** |
 | [#771](https://github.com/danielsimonjr/chrono-rs/actions/runs/52639621090) · `705c37fdf2` | 1,223 | [1,223 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52639621090/job/162897878190) | [1,223 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52639621090/job/162939459548) | **1,223 (100.00%)** |
@@ -149,6 +156,7 @@ coverage of untested C++ behavior.
 | [#795](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656599676) · `7b5cb90664` | 1,221 | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656599676/job/162954442550) | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656599676/job/163050149781) | **1,221 (100.00%)** |
 | [#796](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656980835) · `0f1028a303` | 1,224 | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656980835/job/162955697078) | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656980835/job/163032631502) | **1,224 (100.00%)** |
 | [#799](https://github.com/danielsimonjr/chrono-rs/actions/runs/52658461284) · `9ac1869f68` | 1,221 | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52658461284/job/162960548010) | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52658461284/job/163050121821) | **1,221 (100.00%)** |
+| [#801](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711201651) · `b4071baf4d` | 1,235 | [1,235 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711201651/job/163133729178) | [1,235 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711201651/job/163280574750) | **1,235 (100.00%)** |
 | [#802](https://github.com/danielsimonjr/chrono-rs/actions/runs/52660798692) · `a041cf412e` | 1,221 | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52660798692/job/162968363713) | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52660798692/job/163060844233) | **1,221 (100.00%)** |
 | [#805](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696557453) · `2adbdddcce` | 1,224 | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696557453/job/163085775882) | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696557453/job/163186653031) | **1,224 (100.00%)** |
 | [#806](https://github.com/danielsimonjr/chrono-rs/actions/runs/52663404148) · `c2f45e21b1` | 1,221 | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52663404148/job/162977043187) | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52663404148/job/163113551582) | **1,221 (100.00%)** |
@@ -160,6 +168,7 @@ coverage of untested C++ behavior.
 | [#821](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696560753) · `08302c332d` | 1,232 | [1,232 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696560753/job/163085668011) | [1,232 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696560753/job/163188215010) | **1,232 (100.00%)** |
 | [#823](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696559374) · `704f2607b2` | 1,233 | [1,233 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696559374/job/163085660009) | [1,233 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696559374/job/163196619383) | **1,233 (100.00%)** |
 | [#824](https://github.com/danielsimonjr/chrono-rs/actions/runs/52676669581) · `7407c2e417` | 1,228 | [1,228 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52676669581/job/163020544654) | [1,228 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52676669581/job/163135886616) | **1,228 (100.00%)** |
+| [#825](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711768776) · `0dab388cb9` | 1,243 | [1,243 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711768776/job/163135526186) | [1,243 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711768776/job/163281947498) | **1,243 (100.00%)** |
 | [#827](https://github.com/danielsimonjr/chrono-rs/actions/runs/52699745372) · `b12af19601` | 1,229 | [1,229 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52699745372/job/163096000048) | [1,229 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52699745372/job/163200382295) | **1,229 (100.00%)** |
 | [#832](https://github.com/danielsimonjr/chrono-rs/actions/runs/52684720456) · `a9754ae584` | 1,224 | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52684720456/job/163046996447) | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52684720456/job/163153621187) | **1,224 (100.00%)** |
 | [#838](https://github.com/danielsimonjr/chrono-rs/actions/runs/52688535398) · `0f387153aa` | 1,225 | [1,225 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52688535398/job/163059446743) | [1,225 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52688535398/job/163151693226) | **1,225 (100.00%)** |
@@ -170,7 +179,7 @@ coverage of untested C++ behavior.
 | [#854](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709103134) · `c43844f2c7` | 1,220 | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709103134/job/163126662909) | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709103134/job/163214268963) | **1,220 (100.00%)** |
 
 Each row uses the fixture inventory from the commit checked out by both
-jobs. The main row covers the push that merged #674. The 48 PR rows
+jobs. The main row covers the push that merged #674. The 51 PR rows
 below it identify temporary merge commits tested by Actions. Each pair
 verifies one revision. A combined build needs its own paired measurement. From #534 onward, the report
 pairs Cargo target names and test summaries in order within each output
@@ -190,11 +199,9 @@ suites. On #796 the 1,224 tables have 971,810 rows and map to 936 native
 test files and 936 Wasm test files. The #820 inventory has 961,368 rows
 in 1,228 tables, linked to 936 native and 936 Wasm test files.
 On #838 the 1,225 tables contain 971,828 rows across 936 native and
-936 Wasm test files. The most tables were tested on #823 with
-973,624 recorded rows in 1,233 tables. Both targets passed every table
-across 936 native and 936 Wasm test files. The largest row count was
-981,277 on both #772 and #789. On each of those revisions both targets
-passed all 1,231 tables across 938 native and 938 Wasm files. Each branch has its own fixtures.
+936 Wasm test files. The largest paired run was #825. Both targets
+passed all 1,243 tables on that revision. The inventory lists 997,237
+recorded rows across 938 native and 938 Wasm test files. Each branch has its own fixtures.
 These results cover the native and Wasm jobs. The separate browser checks
 are outside this measurement.
 
