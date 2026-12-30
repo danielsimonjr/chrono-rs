@@ -36,7 +36,7 @@ Run `node rust/check-parity.mjs --open` to list the source signatures.
 | [Tracked vehicle initialization](audits/TrackedVehicle.h.tsv) | 1 | Exercise full-resolution flexible belts and their contacts through `Initialize`. |
 | [HMMWV tire surfaces](audits/HMMWV.h.tsv) | 1 | Compare stock tire contact surfaces on the Reduced and Full vehicles through sustained motion. |
 | [Multibody YAML](audits/ChParserMbsYAML.h.tsv) | 1 | Check `Populate` with beam attachments, controllers and solver histories across integration methods. |
-| [Fluid–structure YAML](audits/ChParserFsiYAML.h.tsv) | 1 | Complete the dry cable comparisons in `CreateFsiSystem` for projected Euler, fully implicit Euler and HHT. |
+| [Fluid–structure YAML](audits/ChParserFsiYAML.h.tsv) | 1 | Verify the combined `CreateFsiSystem` changes against the full parser suite on both targets. |
 | [Vehicle YAML](audits/ChParserVehicleYAML.h.tsv) | 1 | Compare `CreateVehicle` with full-resolution belt contacts. |
 | [Terrain GPU ray casting](audits/SCMRaycastGpuKernels.cu.tsv) | 1 | Compare single and double precision with the CUDA kernel on hardware. |
 
@@ -50,6 +50,7 @@ open counts above include the remaining work in each area.
 | [HMMWV Reduced tires](https://github.com/danielsimonjr/chrono-rs/pull/908) | `74669726f` | Both targets passed all 408 rows, including the first step with four stock tires. Longer trajectories still need testing. |
 | [HMMWV Full tires](https://github.com/danielsimonjr/chrono-rs/pull/930) | `10abe46b5` | Both targets passed all 12 wheel records for the Full, Reduced and mixed-resolution configurations. The Full model matched the C++ count of 148 contacts on the first step. |
 | [Two HMMWV advances](https://github.com/danielsimonjr/chrono-rs/pull/934) | `dfe9b015d` tests | The same 20 wheel records passed in native Rust at `77ea39994` and WebAssembly at `10abe46b5`. The Full and Reduced models kept four stock tires in contact on both advances. The mixed-resolution check covers one advance. |
+| [Swept triangle tires](https://github.com/danielsimonjr/chrono-rs/pull/938) | `ec1979454` | Native Rust matched 16 C++ wheel records over two steps. The Reduced model reported 280 contacts per step and the Full model reported 392. The WebAssembly replay is pending. |
 | [ANCF track initialization](https://github.com/danielsimonjr/chrono-rs/pull/925) | `09cc21f19` | Both targets matched both 14-record exchanges with C++ at time zero. All eight native tests passed. The WebAssembly packet differences stayed below 1 × 10⁻¹². The comparison stops before stepping the belt. |
 | [Warm MINRES](https://github.com/danielsimonjr/chrono-rs/pull/916) | `7375a7d46` | Both targets passed 12 suites. The linearized Euler comparison included 408 solver histories. |
 | [Warm GMRES](https://github.com/danielsimonjr/chrono-rs/pull/933) | `b671d9028` | All 107 native tests and the 13 WebAssembly suites passed. Linearized Euler matched 714 histories, including 4,284 C++ steps and 168 marker wrench pairs. |
@@ -68,8 +69,9 @@ checkpoints. Adding the mixed scene at `1f8b1fc53` brought the system
 output tests to 21. All 21 and the corresponding WebAssembly suite
 passed with the same libraries. The comparison used sparse LU in C++
 because a zero-coefficient bushing still registers a stiffness matrix.
-The ports used PSOR on these independent constraints. The final
-integrated build still needs verification.
+The ports used PSOR on these independent constraints. The integrated native build
+at `b8b1963f3` passed all 86 tests across the seven output suites.
+The same build still needs verification in WebAssembly.
 
 ### Dry cable comparisons
 
@@ -106,7 +108,11 @@ its own acceptance bound.
 | Fully implicit Euler | 1.53 × 10⁻⁹ | 2.14 × 10⁻⁹ |
 | HHT | 1.23 × 10⁻¹¹ | 9.02 × 10⁻¹² |
 
-The WebAssembly comparison of these two methods is pending.
+The complete WebAssembly parser suite also passed at `ad838705c`.
+The largest absolute errors across the two solvers were 2.14 × 10⁻⁹
+for fully implicit Euler and 1.23 × 10⁻¹¹ for HHT. These runs include
+the controller command change, the moving cable attachment and the
+historical bushing cases. The combined build still needs a full replay.
 
 ### Tracked vehicle checks
 
@@ -202,6 +208,7 @@ coverage of untested C++ behavior.
 | [#806](https://github.com/danielsimonjr/chrono-rs/actions/runs/52663404148) · `c2f45e21b1` | 1,221 | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52663404148/job/162977043187) | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52663404148/job/163113551582) | **1,221 (100.00%)** |
 | [#807](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696559840) · `a01c649ca9` | 1,230 | [1,230 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696559840/job/163085780763) | [1,230 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696559840/job/163201567067) | **1,230 (100.00%)** |
 | [#810](https://github.com/danielsimonjr/chrono-rs/actions/runs/52665712553) · `425b037a7e` | 1,224 | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52665712553/job/162984675223) | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52665712553/job/163097880677) | **1,224 (100.00%)** |
+| [#811](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711225900) · `7a012db0c8` | 1,237 | [1,237 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711225900/job/163133815566) | [1,237 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711225900/job/163300572798) | **1,237 (100.00%)** |
 | [#816](https://github.com/danielsimonjr/chrono-rs/actions/runs/52669863899) · `1327525319` | 1,227 | [1,227 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52669863899/job/162998252267) | [1,227 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52669863899/job/163093475764) | **1,227 (100.00%)** |
 | [#818](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696558395) · `eacf606c40` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696558395/job/163085656262) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696558395/job/163194516601) | **1,231 (100.00%)** |
 | [#820](https://github.com/danielsimonjr/chrono-rs/actions/runs/52673737808) · `ee3f9e1f11` | 1,228 | [1,228 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52673737808/job/163010919795) | [1,228 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52673737808/job/163100490891) | **1,228 (100.00%)** |
@@ -218,9 +225,10 @@ coverage of untested C++ behavior.
 | [#848](https://github.com/danielsimonjr/chrono-rs/actions/runs/52699370394) · `182f5851be` | 1,220 | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52699370394/job/163094763657) | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52699370394/job/163200877691) | **1,220 (100.00%)** |
 | [#850](https://github.com/danielsimonjr/chrono-rs/actions/runs/52704023749) · `219ac7a7a0` | 1,220 | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52704023749/job/163110009069) | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52704023749/job/163205965812) | **1,220 (100.00%)** |
 | [#854](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709103134) · `c43844f2c7` | 1,220 | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709103134/job/163126662909) | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709103134/job/163214268963) | **1,220 (100.00%)** |
+| [#855](https://github.com/danielsimonjr/chrono-rs/actions/runs/52713056435) · `a9cf37b0b2` | 1,233 | [1,233 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52713056435/job/163139787995) | [1,233 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52713056435/job/163305583537) | **1,233 (100.00%)** |
 
 Each row uses the fixture inventory from the commit checked out by both
-jobs. The main row covers the push that merged #674. The 53 PR rows
+jobs. The main row covers the push that merged #674. The 55 PR rows
 below it identify temporary merge commits tested by Actions. Each pair
 verifies one revision. A combined build needs its own paired measurement. From #534 onward, the report
 pairs Cargo target names and test summaries in order within each output
