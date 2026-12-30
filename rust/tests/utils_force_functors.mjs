@@ -2,7 +2,7 @@
 // exportJSON byte for byte and the text of print_data.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createForceFunctors } from "../web/chrono.mjs";
+import { createForceFunctors, createSystem } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -115,3 +115,34 @@ for (let i = 0; i < 256; i++) t.linearDamperForce(i);
 assert.throws(() => t.linearDamperForce(1), RangeError);
 console.log(`utils_force_functors: ${forces} forces, ${texts} texts, largest error ${largest.toExponential(3)}, `
     + `largest memory ${(memory / 2 ** 20).toFixed(1)} MiB`);
+
+// The map uses deformation. The custom travel limits use absolute length.
+t.clear();
+const combined = t.mapSpringDamperForce([-0.125, 0.125], [-1, 1], [[-3, -1], [1, 3]], 7);
+combined.enableStops(0.375, 0.625);
+combined.setStops([[0, 0], [0.25, 60]], [[0, 0], [0.25, 100]]);
+for (const [length, stop] of [[0.25, 30], [0.375, 0], [0.5, 0], [0.625, 0], [0.75, -50]]) {
+    for (const speed of [-2, -0.5, 0, 0.5, 2]) {
+        const expected = 7 - 8 * (length - 0.5) - 2 * speed + stop;
+        assert.equal(combined.evaluate(0, 0.5, length, speed), expected);
+    }
+}
+
+const spec = JSON.stringify({ Preload: 7, Deformation: [0, 1], "Map Data": [[-1, 0, 0], [1, 0, 0]],
+    "Minimum Length": 0.4, "Maximum Length": 0.6 });
+const near = (value, expected) => assert.ok(Math.abs(value - expected) < 1e-8, `${value} vs ${expected}`);
+for (const [length, force] of [[0.39, 1007], [0.4, 7], [0.5, 7], [0.6, 7], [0.61, -993]]) {
+    const world = await createSystem(module, [0, 0, 0]);
+    world.addBody({ mass: 4 });
+    world.addBody({ mass: 2, position: [length, 0, 0] });
+    const id = world.addTsda(0, 1, [0, 1, 0], [0, 1, 0], spec);
+    near(world.springState(id).force, force);
+    world.restore(world.checkpoint());
+    near(world.springState(id).force, force);
+    const dt = 0.001;
+    world.step(dt);
+    near(world.state(0).velocity[0], -force * dt / 4);
+    near(world.state(1).velocity[0], force * dt / 2);
+    near(world.state(0).angularVelocity[2], force * dt);
+    near(world.state(1).angularVelocity[2], -force * dt);
+}
