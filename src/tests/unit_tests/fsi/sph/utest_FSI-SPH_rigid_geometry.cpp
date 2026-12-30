@@ -54,7 +54,7 @@ int main() {
             if (direct)
                 system->AddRigidBody(body, geometry, false);
             else
-                problem.AddRigidBody(body, geometry, true);
+                problem.AddRigidBody(body, geometry, true, mixed);
         } catch (const std::invalid_argument& error) {
             return std::string(error.what()).find(cone ? "cone" : "hull") != std::string::npos &&
                    system->GetFsiInterface().GetNumBodies() == 0 && !problem.IsFsiSolid(body);
@@ -100,6 +100,22 @@ int main() {
     problem.AddRigidBody(cloud, std::vector<ChVector3d>{VECT_X, VECT_Z}, ChFramed(), false);
     if (problem.GetNumBCE(cloud) != 2 || bodies.size() != 3 || bodies[2]->index != 2) {
         std::cerr << "Explicit markers changed\n";
+        return 1;
+    }
+
+    // Cartesian sampling is local to one registration, including when the same geometry is shared (#741).
+    auto grid = chrono_types::make_shared<ChBody>();
+    auto cylinder = chrono_types::make_shared<ChBody>();
+    auto polar = chrono_types::make_shared<ChBody>();
+    mbs.AddBody(grid);
+    mbs.AddBody(cylinder);
+    mbs.AddBody(polar);
+    problem.AddRigidBody(grid, geometry, false, true);
+    problem.AddRigidBodyCylinderX(cylinder, ChFramed(), 0.75, 1.5, true);
+    problem.AddRigidBody(polar, geometry, false);
+    if (problem.GetNumBCE(body) != 122 || problem.GetNumBCE(grid) != 150 || problem.GetNumBCE(cylinder) != 200 ||
+        problem.GetNumBCE(polar) != 122 || bodies.size() != 6 || bodies[5]->index != 5) {
+        std::cerr << "Per-body Cartesian marker selection changed another registration\n";
         return 1;
     }
     return 0;
