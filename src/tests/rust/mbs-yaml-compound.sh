@@ -179,3 +179,33 @@ done
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 }
          $2 == 1 && $3 != ($1 >= 11 ? 1 : $1 >= 8 ? 2 : ($1 % 2 ? 3 : 1)) { exit 1 }
          END { if (NR != 1414) exit 1 }' "$out/mbs-yaml-binding.csv"
+
+# Match libstdc++'s first two rehashes and both bucket and declaration
+# order effects. The cylinder and offset sphere touch separate fixed bodies.
+# More distant probes also register proxies but never touch the compound.
+cases=()
+for solver in PSOR Barzilai_Borwein APGD; do
+    for count in 3 4 13 14 29 30; do
+        d="proxies-$solver-$count"
+        mkdir "$d"
+        cp "$solver-3"/{scene,solver}.yaml "$d/"
+        {
+            cat 3/model.yaml
+            for ((k=2; k<count; ++k)); do
+                awk -v i="$k" '
+                    /^    - name: probe/ { probe=1 }
+                    probe {
+                        sub(/name: probe/, "name: " (i == 2 ? "other" : "fixed_" i))
+                        sub(/location: \[-1, 0, -0.297\]/, "location: [" (i == 2 ? 1 : 2*i) ", 0, -0.297]")
+                        print
+                    }' 3/model.yaml
+            done
+        } | awk -v n="$count" '
+            n == 4 { sub(/name: probe/, "name: near"); sub(/name: other/, "name: probe") }
+            { print }' > "$d/model.yaml"
+        cases+=("$PWD/$d/scene.yaml")
+    done
+done
+./reference "$out/mbs-yaml-proxies.csv" "${cases[@]}"
+awk -F, 'NF != 17 || /nan|inf/ || ($2 == 1 && $3 != 2) { exit 1 }
+         END { if (NR != 1818) exit 1 }' "$out/mbs-yaml-proxies.csv"
