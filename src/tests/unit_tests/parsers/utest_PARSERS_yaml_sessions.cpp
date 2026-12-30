@@ -19,12 +19,15 @@
 #include "gtest/gtest.h"
 #include "chrono_parsers/yaml/ChParserYAML.h"
 
-#ifdef CHRONO_FSI_SPH
+#if defined(CHRONO_FSI_SPH) || defined(CHRONO_FSI_TDPF)
     #include "chrono_parsers/yaml/ChParserFsiYAML.h"
-    #include "chrono_parsers/yaml/ChParserSphYAML.h"
     #ifndef CH_WAVE_TANK_DIR
         #define CH_WAVE_TANK_DIR "data/yaml/fsi/wave_tank"
     #endif
+#endif
+
+#ifdef CHRONO_FSI_SPH
+    #include "chrono_parsers/yaml/ChParserSphYAML.h"
 #endif
 
 namespace chrono {
@@ -125,6 +128,48 @@ TEST(YamlSessions, IndependentImagesAndReload) {
     std::filesystem::remove_all(root);
 }
 
+#if defined(CHRONO_FSI_SPH) || defined(CHRONO_FSI_TDPF)
+static void CheckNewFsiSystem(const std::string& file, const std::string& name) {
+    ChParserFsiYAML parser(file);
+    parser.CreateFsiSystem();
+    auto& mbs = parser.GetMbsParser();
+    auto first_system = parser.GetMultibodySystem();
+    auto first_fluid = parser.GetFluidSystem();
+    auto first_fsi = parser.GetFsiSystem();
+    auto first_body = mbs.FindBodyByName(name);
+    const auto& output = mbs.GetOutputComponents();
+    const auto bodies = output.bodies.size();
+    const auto joints = output.joints.size();
+    const auto springs = output.tsdas.size();
+    ASSERT_EQ(first_fsi->GetBodies().size(), 1u);
+    ASSERT_GT(bodies, 0u);
+
+    parser.CreateFsiSystem();
+    EXPECT_EQ(&mbs, &parser.GetMbsParser());
+    EXPECT_NE(first_system, parser.GetMultibodySystem());
+    EXPECT_NE(first_fluid, parser.GetFluidSystem());
+    EXPECT_NE(first_fsi, parser.GetFsiSystem());
+    EXPECT_EQ(first_body->GetSystem(), first_system.get());
+    EXPECT_EQ(first_fsi->GetBodies().size(), 1u);
+    EXPECT_EQ(parser.GetFsiSystem()->GetBodies().size(), 1u);
+    EXPECT_EQ(mbs.GetNumInstances(), 1);
+    EXPECT_EQ(mbs.FindBodiesByName(name).size(), 1u);
+    EXPECT_NE(first_body, mbs.FindBodyByName(name));
+    EXPECT_EQ(mbs.FindBodyByName(name)->GetSystem(), parser.GetMultibodySystem().get());
+    EXPECT_EQ(output.bodies.size(), bodies);
+    EXPECT_EQ(output.joints.size(), joints);
+    EXPECT_EQ(output.tsdas.size(), springs);
+    for (const auto& body : output.bodies)
+        EXPECT_EQ(body->GetSystem(), parser.GetMultibodySystem().get());
+}
+#endif
+
+#ifdef CHRONO_FSI_TDPF
+TEST(YamlSessions, RecreatePotentialFlowSystem) {
+    CheckNewFsiSystem(CH_WAVE_TANK_DIR "/../sphere_regular_waves/fsi_sphere_regular_waves.yaml", "body1");
+}
+#endif
+
 #ifdef CHRONO_FSI_SPH
 
 class FsiOutputFixture {
@@ -147,6 +192,10 @@ class FsiOutputFixture {
     std::shared_ptr<OutputProbe<ChParserMbsYAML>> bodies;
     std::shared_ptr<OutputProbe<ChParserSphYAML>> water;
 };
+
+TEST(YamlSessions, RecreateWaveTankSystem) {
+    CheckNewFsiSystem(CH_WAVE_TANK_DIR "/fsi_wave_tank.yaml", "ball");
+}
 
 TEST(YamlSessions, CoupledOutput) {
     const auto root = std::filesystem::temp_directory_path() / ("chrono_fsi_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));

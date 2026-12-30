@@ -4,6 +4,7 @@ on:
     paths:
       - '.github/workflows/yaml-sessions.yml'
       - 'data/yaml/fsi/wave_tank/**'
+      - 'data/yaml/fsi/sphere_regular_waves/**'
       - 'src/chrono_parsers/yaml/ChParserYAML.*'
       - 'src/chrono_parsers/yaml/ChParserFsiYAML.*'
       - 'src/chrono_parsers/yaml/ChParserSphYAML.*'
