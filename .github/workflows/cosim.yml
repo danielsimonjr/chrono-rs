@@ -31,7 +31,7 @@ concurrency:
 
 jobs:
   mpi:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:

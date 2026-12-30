@@ -18,7 +18,7 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
 jobs:
   lint:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - run: rustup target add wasm32-unknown-unknown
@@ -33,7 +33,7 @@ jobs:
           node rust/check-wasm.test.mjs
           node rust/check-ci.test.mjs
   portable:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Check declaration audits against the source tree
@@ -51,7 +51,7 @@ jobs:
           name: chrono-rust-source
           path: chrono-rust-src.tar.gz
   native:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Run all native tests
@@ -60,7 +60,7 @@ jobs:
         if: always()
         run: if [ -d target ]; then du -sh target; fi
   bindings:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Replay the Python rigid-body binding
@@ -82,7 +82,7 @@ jobs:
             dotnet run --project "$project" -- "$table"
           done
   runtime:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - run: rustup target add wasm32-unknown-unknown
@@ -93,7 +93,7 @@ jobs:
           path: dist-runtime/
   wasm:
     needs: runtime
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -104,7 +104,7 @@ jobs:
         run: sh rust/check-wasm.sh dist-runtime
   package:
     needs: runtime
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -357,7 +357,7 @@ jobs:
           WGPU_BACKEND: ${{ matrix.backend }}
         run: cargo test --locked -- --nocapture
   net:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: rust/net
@@ -376,7 +376,7 @@ jobs:
           path: rust/net/target/debug/examples/net_peer
   browser:
     needs: [runtime, package, net]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:
