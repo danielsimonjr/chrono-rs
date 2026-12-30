@@ -43,7 +43,8 @@ bool run(int kind, int n) {
     sys.Setup();
     if (sys.GetNumConstraints() != n)
         return false;
-    for (int sample = 0; sample < n + 4; ++sample) {
+    const int samples = n + (kind == 2 ? 4 : 8);
+    for (int sample = 0; sample < samples; ++sample) {
         if (sample == 1) {
             // Turn both bodies about the common pivot. World Z becomes X.
             ChQuaterniond turn(0.5, 0.5, 0.5, 0.5);
@@ -54,16 +55,24 @@ bool run(int kind, int n) {
         }
         if (sample == n + 2)
             b->SetPos(b->GetPos() + ChVector3d(0, 0.125, 0));
+        // Reverse an oblique separation under the same combined load, then
+        // put the offset along the force to check that its moment vanishes.
+        if (sample == n + 4)
+            b->SetPos({0.875, 0.125, 0.75});
+        if (sample == n + 5)
+            b->SetPos({0.375, 0.375, 0});
+        if (sample == n + 6)
+            b->SetPos({0.625, 0.25, 0.75});
         sys.Update(UpdateFlags::UPDATE_ALL);
         ChVectorDynamic<> l(n);
         l.setZero();
-        if (sample < 2) {
+        if (sample < 2 || sample == n + 4 || sample == n + 5) {
             const double combined[] = {2, -3, 5, -7, 4};
             for (int i = 0; i < n; ++i)
                 l(i) = combined[i];
         } else if (sample < n + 2)
             l(sample - 2) = 1;
-        else if (sample == n + 2)
+        else if (sample == n + 2 || sample == n + 6)
             l(kind == 2 ? 2 : 1) = 1;
         sys.StateScatterReactions(l);
         std::stringstream text;

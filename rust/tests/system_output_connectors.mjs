@@ -315,12 +315,16 @@ for (const [kind, n] of [3, 5, 4].entries()) {
     if (kind === 1) world.addRevolute(0, 1, pivot, [0, 0, 1]);
     if (kind === 2) world.addUniversal(0, 1, pivot, [1, 0, 0], [0, 1, 0]);
     let coords = initial.slice();
-    for (let sample = 0; sample < n + 4; ++sample) {
+    const samples = n + (kind === 2 ? 4 : 8);
+    for (let sample = 0; sample < samples; ++sample) {
         const row = compact[compactRow++];
         assert.equal(row.length, 25);
         assert.deepEqual(row.slice(0, 3), [kind, sample, n]);
         if (sample === 1) coords = [0.125, -1.25, 0.875, -0.5, 0.5, 0.5, 0.5, 0.625, 0.25, 0.375, 1, 0, 0, 0];
         if (sample === n + 2) coords[8] += 0.125;
+        if (sample === n + 4) coords.splice(7, 3, 0.875, 0.125, 0.75);
+        if (sample === n + 5) coords.splice(7, 3, 0.375, 0.375, 0);
+        if (sample === n + 6) coords.splice(7, 3, 0.625, 0.25, 0.75);
         world.stateScatter(coords, v, sample * 0.125);
         if (sample === 1) world.restore(world.checkpoint());
         world.setItemName({ kind: "joint", index: 0 }, "compact");
@@ -331,12 +335,12 @@ for (const [kind, n] of [3, 5, 4].entries()) {
         assert.equal(actual.length, 12 + n);
         for (const [i, value] of actual.entries()) {
             const cpp = row[8 + i];
-            if (kind < 2 && sample === n + 2 && i === 9) {
-                // At separation only the rotating C++ point rows have the extra lever on B.
-                assert.deepEqual([value + 0, cpp], [0, 0.125]);
-            } else {
-                assert.equal(value + 0, cpp + 0);
-            }
+            assert.equal(value + 0, cpp + 0, `kind ${kind}, sample ${sample}, field ${i}`);
+        }
+        if (kind < 2 && sample === n + 2) {
+            const residual = world.loadResidualCqL(Array(12).fill(0), row.slice(3, 3 + n), 1);
+            assert.deepEqual(residual.slice(9), [0.75, -0.375, 0]);
+            assert.equal(actual[9], 0.125);
         }
     }
 }

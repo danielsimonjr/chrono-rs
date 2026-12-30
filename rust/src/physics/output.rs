@@ -126,7 +126,9 @@ impl System {
     /// (see [super::ConstraintRow]); reactions use marker axes when stored, the inward X axes of a rod,
     /// the moving frames of revolute-spherical and revolute-translational joints,
     /// or the guide and moving markers of mounted slides, sliders and screws (with gaps in lock order),
-    /// and otherwise world axes at the anchors. System steps retain shaft accelerations.
+    /// and otherwise world axes at the anchors. Compact spherical and revolute output
+    /// transfers the opposite wrench from the first anchor to the second as in ChLinkLock.
+    /// System steps retain shaft accelerations.
     /// RotationSpeed, Drive::rotation and angular steering report the measured multi-turn angle.
     /// Steering torque uses the updated frame projection. Linear drives use the stored relative coordinate.
     /// A rack actuator is a joint with a signed distance violation and marker-frame forces.
@@ -374,7 +376,7 @@ impl System {
                             },
                             Some(lambda),
                         ) if !lambda.is_empty() => {
-                            Some(joint.compact_anchor_loads(bodies, lambda)?)
+                            Some(joint.compact_output_loads(bodies, lambda)?)
                         }
                         (loads, _, _) => loads,
                     };

@@ -806,7 +806,8 @@ fn compact_anchors_report_world_loads_after_scatter() {
         };
         s.joints.push(joint.unwrap());
         let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
-        for sample in 0..n + 4 {
+        let samples = n + if kind == 2 { 4 } else { 8 };
+        for sample in 0..samples {
             let row: Vec<f64> = trace
                 .next()
                 .unwrap()
@@ -822,6 +823,12 @@ fn compact_anchors_report_world_loads_after_scatter() {
             }
             if sample == n + 2 {
                 x[8] += 0.125;
+            } else if sample == n + 4 {
+                x[7..10].copy_from_slice(&[0.875, 0.125, 0.75]);
+            } else if sample == n + 5 {
+                x[7..10].copy_from_slice(&[0.375, 0.375, 0.]);
+            } else if sample == n + 6 {
+                x[7..10].copy_from_slice(&[0.625, 0.25, 0.75]);
             }
             s.state_scatter(&x, &[0.; 12], sample as f64 * 0.125)
                 .unwrap();
@@ -836,14 +843,15 @@ fn compact_anchors_report_world_loads_after_scatter() {
                 actual.extend([v.x, v.y, v.z]);
             }
             actual.extend(&j.violations);
+            assert_eq!(actual, row[8..20 + n], "mode {kind} sample {sample}");
             if kind < 2 && sample == n + 2 {
-                // A rotating point constraint adds a lever on B at separation.
-                // The compact world rows apply each force at its own anchor.
-                assert_eq!((actual[9], row[17]), (0., 0.125));
-                assert_eq!(actual[..9], row[8..17]);
-                assert_eq!(actual[10..], row[18..20 + n]);
-            } else {
-                assert_eq!(actual, row[8..20 + n], "mode {kind} sample {sample}");
+                // The compact solver still applies the force at B's anchor.
+                // Its moment about B's mass center excludes the output lever.
+                let mut residual = [0.; 12];
+                s.load_residual_cql(&mut residual, &row[3..3 + n], 1.)
+                    .unwrap();
+                assert_eq!(residual[9..], [0.75, -0.375, 0.]);
+                assert_eq!(j.torque2, Vec3::X * 0.125);
             }
             s.write_output(sample as i32, &mut db).unwrap();
         }

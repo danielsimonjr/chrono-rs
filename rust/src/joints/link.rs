@@ -52,10 +52,9 @@ pub(super) struct LinkRows {
 }
 
 impl Joint {
-    /// Compact point rows are in world axes, with force on A. Unlike
-    /// rotating marker rows, they act at each body's own anchor even
-    /// when the two anchors separate. Angular rows give the couple on B.
-    pub(crate) fn compact_anchor_loads(
+    /// ChSystem::WriteOutput uses the rotating lock markers for spherical
+    /// and revolute joints. Keep the compact solver's world basis here.
+    pub(crate) fn compact_output_loads(
         self,
         bodies: &[Body],
         lambda: &[f64],
@@ -85,21 +84,18 @@ impl Joint {
             (Rotation::Locked(_), [x, y, z]) => Vec3::new(*x, *y, *z),
             _ => return None,
         };
+        let pa = first.point_to_world(local_a);
+        let pb = second.point_to_world(local_b);
+        // ChLinkLock reports the opposite wrench about marker B, with
+        // the force acting at A. Only transport the reported moment.
+        // The older locked rows retain their independent point loads.
+        let moment_b = match rotation {
+            Rotation::Free | Rotation::Hinge { .. } => couple + (pb - pa).cross(force),
+            _ => couple,
+        };
         Some([
-            AnchorReaction::new(
-                first.point_to_world(local_a),
-                first.position,
-                force,
-                -couple,
-            )
-            .ok()?,
-            AnchorReaction::new(
-                second.point_to_world(local_b),
-                second.position,
-                -force,
-                couple,
-            )
-            .ok()?,
+            AnchorReaction::new(pa, first.position, force, -couple).ok()?,
+            AnchorReaction::new(pb, second.position, -force, moment_b).ok()?,
         ])
     }
 
