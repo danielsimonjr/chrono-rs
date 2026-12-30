@@ -456,7 +456,7 @@ impl FloatingSystem {
         let mut rhs = vec![0.; n6];
         self.hold_fixed(&mut mass, &mut rhs, &mut cq);
         let (delta, _) = solve_saddle(&mass, &rhs, &cq, &gaps)?;
-        for (i, (b, du)) in bodies.iter_mut().zip(delta.chunks_exact(6)).enumerate() {
+        for (i, (b, du)) in bodies.iter_mut().zip(delta.as_chunks::<6>().0).enumerate() {
             if self.fixed.contains(&i) {
                 continue;
             }
