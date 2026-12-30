@@ -24,7 +24,8 @@ impl System {
         let n = self.active_count() * 6;
         let diagonal = self.mass_diagonal(&vec![0.; n], 1.)?;
         let rows = self.load_constraint_jacobians()?;
-        Self::factor_correction(diagonal, &rows, true).map(|_| ())
+        self.factor_correction(diagonal, &rows, [0.; 2], true)
+            .map(|_| ())
     }
 
     /// Unilateral distance limits require projection. Contact and actuator
@@ -109,23 +110,46 @@ impl System {
                 vec![],
             ));
         }
-        let lu = Self::factor_correction(diagonal, &self.load_constraint_jacobians()?, false)?;
+        let lu =
+            self.factor_correction(diagonal, &self.load_constraint_jacobians()?, [0.; 2], false)?;
         Self::solve_correction(&lu, r, qc)
     }
 
-    /// Factor `[c_a M, Cqᵀ; Cq, 0]` at the current pose from the scaled mass diagonal `c_a M` (ChSystem::
-    /// StateSolveCorrection with a direct solver: LoadConstraintJacobians and LoadKRMMatrices, then the set-up of the
-    /// factors). The rigid bodies, rods and non-stiff forces of [Self::check_rigid_solve] add no stiffness or damping
-    /// matrix, so `c_v` and `c_x` have no term.
+    /// Factor the correction at the current pose. Elastic bushings contribute
+    /// `-c_v R - c_x K` to the scaled mass block because their Jacobians are
+    /// stored as the negative derivatives of the generalized force.
     pub(super) fn factor_correction(
+        &self,
         diagonal: Vec<f64>,
         rows: &[super::ConstraintRow],
+        [c_v, c_x]: [f64; 2],
         use_qr: bool,
     ) -> Result<CorrectionFactors, Error> {
         Self::factor_rigid(
             diagonal,
             rows.iter().map(|row| row.jacobian.iter().copied()),
             use_qr,
+            |entries| {
+                if !self.bushings.is_empty() && (c_v != 0. || c_x != 0.) {
+                    let offsets = self.velocity_offsets();
+                    for mount in &self.bushings {
+                        let jac = mount.jacobians(&self.bodies).ok_or(Error::InvalidBody)?;
+                        // A fixed end has no solver rows, but still owns its six
+                        // local rows and columns in the twelve-coordinate block.
+                        let active = [mount.a, mount.b].map(|id| offsets[id]);
+                        let indices = (0..12).filter_map(|j| active[j / 6].map(|o| (j, o + j % 6)));
+                        for (i, row) in indices.clone() {
+                            for (j, col) in indices.clone() {
+                                let value = -c_v * jac.damping[i][j] - c_x * jac.stiffness[i][j];
+                                if value != 0. {
+                                    entries.push((row, col, value));
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            },
         )
     }
 
@@ -153,7 +177,7 @@ impl System {
                 .iter()
                 .filter_map(|&(j, value)| columns[j].map(|column| (column, value)))
         });
-        let factors = Self::factor_rigid(mass, jacobians, true)?;
+        let factors = Self::factor_rigid(mass, jacobians, true, |_| Ok(()))?;
         let bias: Vec<_> = rows.iter().map(|row| row.bias).collect();
         let (velocity, impulses) = Self::solve_correction(&factors, &momentum, &bias)?;
         for (row, impulse) in rows.iter_mut().zip(impulses) {
@@ -169,6 +193,7 @@ impl System {
         diagonal: Vec<f64>,
         rows: impl ExactSizeIterator<Item = R>,
         use_qr: bool,
+        add_bushings: impl FnOnce(&mut Vec<(usize, usize, f64)>) -> Result<(), Error>,
     ) -> Result<CorrectionFactors, Error> {
         let n = diagonal.len();
         let m = rows.len();
@@ -182,6 +207,7 @@ impl System {
             .enumerate()
             .map(|(i, m)| (i, i, m))
             .collect();
+        add_bushings(&mut entries)?;
         for (i, row) in rows.enumerate() {
             for (j, value) in row {
                 entries.extend([(n + i, j, value), (j, n + i, value)]);
