@@ -17,7 +17,7 @@ use super::utils::{
     Res, Rows, VisualSettings,
 };
 use crate::fsi::FrameAcceleration as CoupledFrame;
-use crate::math::Vec3;
+use crate::math::{Quat, Vec3};
 use crate::tdpf::{Heave, HeaveConfig, HeaveModel};
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
@@ -403,6 +403,16 @@ pub struct SphFsi {
 }
 
 impl SphFsi {
+    /// Absolute rotation of the declared COM frame, by multibody index.
+    /// The mechanical solver keeps principal axes internally for inertia products.
+    pub fn com_rotation(&self, id: usize) -> Option<Quat> {
+        let body = self.system.body(id)?;
+        Some(match self.fsi.yaml_com.get(id) {
+            Some(Some(rot)) => body.reference_moving_frame().frame.rotation * *rot,
+            _ => body.orientation,
+        })
+    }
+
     /// Set a CONTROLLER motor by name at the current multibody time. Its setpoint and
     /// derivatives are held until the next call, including across fractional substeps.
     /// Unknown or prescribed motors and invalid commands return None without changing the state.
@@ -660,6 +670,19 @@ impl FsiDescription {
         }
         s.fsi.yaml_motors = Rc::from(model.motors.as_slice());
         s.fsi.yaml_loads = Rc::from(model.controllers.as_slice());
+        if self
+            .mbs
+            .bodies
+            .iter()
+            .any(|(_, b)| b.inertia_products != Vec3::ZERO)
+        {
+            s.fsi.yaml_com = self
+                .mbs
+                .bodies
+                .iter()
+                .map(|(_, b)| (b.inertia_products != Vec3::ZERO).then_some(b.com.rotation))
+                .collect();
+        }
         // ChParserFsiYAML applies the frame after the initial fluid pressure is set.
         if let Some(frame) = &self.frame_acceleration {
             let spec = frame.function.clone();

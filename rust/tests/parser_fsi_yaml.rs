@@ -1714,14 +1714,29 @@ fn compound_mesh_exchange() {
     let rows = include_str!("parser-fsi-compound.csv")
         .lines()
         .collect::<Vec<_>>();
-    assert_eq!(rows.len(), 25);
+    assert_eq!(rows.len(), 35);
     for options in [DOCUMENTED, COMPILED] {
-        for (rates, block) in ["moving", "both", "linear", "spin", "rest"]
-            .into_iter()
-            .zip(rows.as_chunks::<5>().0)
+        for (rates, block) in [
+            "moving", "both", "linear", "spin", "rest", "tensor", "rotated",
+        ]
+        .into_iter()
+        .zip(rows.as_chunks::<5>().0)
         {
             let mut model = scene("mbs_model.yaml").unwrap();
-            if rates != "moving" {
+            let scene_name = if rates == "rotated" {
+                "centered.yaml"
+            } else {
+                "compound.yaml"
+            };
+            if matches!(rates, "tensor" | "rotated") {
+                model = model.replace("products: [0, 0, 0]", "products: [0.001, 0.002, -0.003]");
+                if rates == "rotated" {
+                    model = model.replace(
+                        "    - name: ball\n",
+                        "    - name: ball\n      com:\n        orientation: [45, 0, 0]\n",
+                    );
+                }
+            } else if rates != "moving" {
                 model = model.replace(
                     "    - name: ball\n",
                     "    - name: ball\n      fixed: true\n",
@@ -1734,7 +1749,7 @@ fn compound_mesh_exchange() {
                 model = model.replace("      initial_angular_velocity: [0, 0, 1]\n", "");
             }
             let mut parser = FsiParser::load(
-                &scene("compound.yaml").unwrap(),
+                &scene(scene_name).unwrap(),
                 &|name| match name {
                     "mbs_model.yaml" => Some(model.clone()),
                     _ => scene(name.strip_prefix("scenes/./").unwrap_or(name)),
@@ -1744,6 +1759,7 @@ fn compound_mesh_exchange() {
                 options,
             )
             .unwrap();
+            parser.set_output_dir("run", |_| true).unwrap();
             let CoupledSystem::Sph(mut s) = parser.create_fsi_system(&|_| None).unwrap() else {
                 panic!("expected SPH")
             };
@@ -1759,7 +1775,32 @@ fn compound_mesh_exchange() {
                 );
                 assert!((s.system.time() - expected[3]).abs() < 1e-15);
                 let body = s.system.body(s.bodies[0].1).unwrap();
-                let q = body.orientation;
+                let q = s.com_rotation(s.bodies[0].1).unwrap();
+                if i == 0 {
+                    let state = chrono_rs::mbs_yaml::fluid::CoupledRef::Sph(&s);
+                    parser.output(s.system.time(), state).unwrap();
+                    let (_, bytes) = parser.mbs_parser().output_file().unwrap().unwrap();
+                    let text = std::str::from_utf8(&bytes).unwrap();
+                    let line = text
+                        .split_once("'ball'\n")
+                        .unwrap()
+                        .1
+                        .lines()
+                        .next()
+                        .unwrap();
+                    let com: Vec<_> = line
+                        .split_once('|')
+                        .unwrap()
+                        .1
+                        .split_whitespace()
+                        .map(|x| x.parse::<f64>().unwrap())
+                        .collect();
+                    assert_eq!(com.len(), 4);
+                    // The ASCII writer uses six significant digits.
+                    for (actual, want) in com.iter().zip(&expected[4..8]) {
+                        assert!((actual - want).abs() <= 5e-7);
+                    }
+                }
                 let (force, torque) = s.fsi.body_load(0).unwrap();
                 for (actual, want) in [q.w, q.x, q.y, q.z].into_iter().zip(&expected[4..8]) {
                     assert!((actual - want).abs() < 1e-10);

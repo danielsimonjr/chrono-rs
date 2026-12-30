@@ -13,6 +13,7 @@
 # Compound fields: step, solid/particle counts, time, rotation (wxyz), position, linear
 # velocity, angular velocity, force and torque (vectors in absolute axes, SI).
 # Five steps for each of moving, fixed with both rates, linear only, spin only, and at rest.
+# Then five steps with a full inertia tensor, and five with a full tensor and rotated COM on a centered sphere.
 # Mesh fixture fields are group (0 fluid, 1 solid), X, Y and Z after pruning.
 set -euo pipefail
 build=$(realpath "${1:?Provide the shared Chrono build directory}")
@@ -178,8 +179,15 @@ done | grep -E '^[0-7],' > "$out/parser-fsi-commands.csv"
 awk -F, 'NF != 8 || /nan|inf/ {exit 1} END {if (NR != 40) exit 1}' "$out/parser-fsi-commands.csv"
 
 cp mbs_model.yaml moving.yaml
-for rates in moving both linear spin rest; do
-    if [[ "$rates" != moving ]]; then
+for rates in moving both linear spin rest tensor rotated; do
+    if [[ "$rates" == tensor || "$rates" == rotated ]]; then
+        awk -v mode="$rates" '
+            /^    - name: ball$/ && mode == "rotated" {print; print "      com:\n        orientation: [45, 0, 0]"; next}
+            /products: / {$0 = "        products: [0.001, 0.002, -0.003]"}
+            {print}
+        ' moving.yaml > mbs_model.yaml
+        if [[ "$rates" == rotated ]]; then cp centered.yaml compound.yaml; fi
+    elif [[ "$rates" != moving ]]; then
         awk -v mode="$rates" '
             /^    - name: ball$/ {print; print "      fixed: true"; next}
             /initial_linear_velocity:/ && (mode == "spin" || mode == "rest") {next}
@@ -190,7 +198,7 @@ for rates in moving both linear spin rest; do
     OMP_NUM_THREADS=1 ./actual compound
 done > "$out/parser-fsi-compound.csv"
 mv moving.yaml mbs_model.yaml
-awk -F, 'NF != 23 || /nan|inf/ {exit 1} END {if (NR != 25) exit 1}' "$out/parser-fsi-compound.csv"
+awk -F, 'NF != 23 || /nan|inf/ {exit 1} END {if (NR != 35) exit 1}' "$out/parser-fsi-compound.csv"
 OMP_NUM_THREADS=1 ./actual mesh > "$out/parser-fsi-mesh.csv"
 awk -F, 'NF != 4 || /nan|inf/ {exit 1} END {if (NR != 725) exit 1}' "$out/parser-fsi-mesh.csv"
 # Cable rows are grouped by pattern (STAR then FULL), center removal, then embedded check.

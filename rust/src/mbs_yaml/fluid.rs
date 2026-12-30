@@ -606,9 +606,17 @@ impl FsiParser {
             let Some(model) = self.model_of(coupled) else {
                 return refuse(Part::Input, "output", "not a system of this parser");
             };
-            let Some(components) = model.output_with_multipliers(rows) else {
+            let Some(mut components) = model.output_with_multipliers(rows) else {
                 return refuse(Part::Input, "output", "the state is not finite");
             };
+            if let CoupledRef::Sph(s) = coupled {
+                for (id, body) in components.bodies.iter_mut().enumerate() {
+                    let Some(rotation) = s.com_rotation(id) else {
+                        return refuse(Part::Input, "output", "missing SPH multibody state");
+                    };
+                    body.com.rot = rotation;
+                }
+            }
             self.mbs
                 .write_output(frame, time, &[&components], &[])
                 .or_else(|e| refuse(Part::Input, "output", format!("{e:?}")))?;

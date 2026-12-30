@@ -11532,6 +11532,9 @@ natively): the multibody model of the wrapper, the explicit step of its fluid fi
 `sphere_drop`, `dam_break`, `baffle_flow` and `cylinder_drop` build at the spacings in `data/yaml/fsi`.
 For a fixed SPH body, `initial_linear_velocity` is the stored world COM velocity and `initial_angular_velocity`
 is the spin in COM axes. These rates affect marker velocities and the fluid wrench while the pose stays fixed.
+With nonzero inertia products the solver uses principal axes. Rust `SphFsi::com_rotation(id)` accepts a multibody
+index and returns the declared COM rotation in world axes. The JavaScript `state()` and `multibodySystem()` body
+rotations and the parser's COM output use that same frame. Linear and angular velocities remain in world axes.
 The explicit coupled builder allows up to 131,072 markers in Wasm, including walls and solid markers.
 Above 32,768 markers it reserves scratch space before replacing the current system and allows
 8,388,608 neighbor entries per search. A dense model can still exceed that limit during a step.

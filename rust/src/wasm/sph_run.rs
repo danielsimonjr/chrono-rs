@@ -704,7 +704,12 @@ pub extern "C" fn sph_fsi_state() -> i32 {
         for (i, id) in f.fsi.bodies().enumerate() {
             let b = f.system.body(id)?;
             let (force, torque) = f.fsi.body_load(i)?;
-            let (p, q, v, w) = (b.position, b.orientation, b.velocity, b.angular_velocity);
+            let (p, q, v, w) = (
+                b.position,
+                f.com_rotation(id)?,
+                b.velocity,
+                b.angular_velocity,
+            );
             out.extend([id as f64, p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z]);
             out.extend([
                 w.x, w.y, w.z, force.x, force.y, force.z, torque.x, torque.y, torque.z,

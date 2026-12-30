@@ -177,7 +177,13 @@ pub extern "C" fn fluid_parser_multibody() -> isize {
             let mut out = vec![system.time()];
             for id in 0.. {
                 let Some(b) = system.body(id) else { break };
-                let (p, q, v, w) = (b.position, b.orientation, b.velocity, b.angular_velocity);
+                let (p, v, w) = (b.position, b.velocity, b.angular_velocity);
+                let q = match coupled {
+                    CoupledRef::Sph(s) => {
+                        s.com_rotation(id).ok_or("missing SPH multibody state")?
+                    }
+                    CoupledRef::Tdpf(_) => b.orientation,
+                };
                 out.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
                 out.extend([v.x, v.y, v.z, w.x, w.y, w.z]);
             }

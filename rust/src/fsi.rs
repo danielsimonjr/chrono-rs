@@ -464,6 +464,8 @@ pub struct FsiSystem<F: FluidPhase = run::System> {
     pub(crate) yaml_motors: Rc<[BuiltMotor]>,
     /// Held force and torque commands of the associated YAML model.
     pub(crate) yaml_loads: Rc<[BuiltController]>,
+    /// Declared COM rotation in REF for bodies stored in principal axes, in multibody order.
+    pub(crate) yaml_com: Rc<[Option<crate::math::Quat>]>,
     yaml_cables: Vec<Cable>,
     scheme: CouplingScheme,
     step_cfd: f64,
@@ -499,6 +501,7 @@ impl<F: FluidPhase + PartialEq> PartialEq for FsiSystem<F> {
             && self.motors == o.motors
             && self.yaml_motors == o.yaml_motors
             && self.yaml_loads == o.yaml_loads
+            && self.yaml_com == o.yaml_com
             && self.yaml_cables == o.yaml_cables
             && self.scheme == o.scheme
             && self.step_cfd == o.step_cfd
@@ -571,6 +574,7 @@ impl<F: FluidPhase> FsiSystem<F> {
             motors: Vec::new(),
             yaml_motors: Rc::default(),
             yaml_loads: Rc::default(),
+            yaml_com: Rc::default(),
             yaml_cables: Vec::new(),
             scheme: CouplingScheme::Concurrent,
             step_cfd,

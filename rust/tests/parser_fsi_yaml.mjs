@@ -659,20 +659,36 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
 // Compound closed OBJ + sphere, using the same absolute limits as compound_mesh_exchange.
 {
     const rows = (await text("parser-fsi-compound.csv")).trim().split("\n").map(row => row.split(",").map(Number));
-    assert.equal(rows.length, 25);
+    assert.equal(rows.length, 35);
     for (const compiledQuirks of [false, true]) {
-        for (const [group, rates] of ["moving", "both", "linear", "spin", "rest"].entries()) {
+        for (const [group, rates] of ["moving", "both", "linear", "spin", "rest", "tensor", "rotated"].entries()) {
             let model = scenes["mbs_model.yaml"];
-            if (rates !== "moving") model = model.replace("    - name: ball\n", "    - name: ball\n      fixed: true\n");
+            if (rates === "tensor" || rates === "rotated") {
+                model = model.replace("products: [0, 0, 0]", "products: [0.001, 0.002, -0.003]");
+                if (rates === "rotated") model = model.replace("    - name: ball\n", "    - name: ball\n      com:\n        orientation: [45, 0, 0]\n");
+            } else if (rates !== "moving") model = model.replace("    - name: ball\n", "    - name: ball\n      fixed: true\n");
             if (rates === "spin" || rates === "rest") model = model.replace(/ +initial_linear_velocity:.*\n/, "");
             if (rates === "linear" || rates === "rest") model = model.replace(/ +initial_angular_velocity:.*\n/, "");
             const files = { ...scenes, "scenes/./cuboid.obj": scenes["cuboid.obj"], "mbs_model.yaml": model };
-            const parser = await createFsiYamlParser(source, scenes["compound.yaml"], files, "scenes", { compiledQuirks });
+            const wrapper = scenes[rates === "rotated" ? "centered.yaml" : "compound.yaml"];
+            const parser = await createFsiYamlParser(source, wrapper, files, "scenes", { compiledQuirks });
+            parser.setOutputDir("run");
             const system = parser.createFsiSystem();
             rows.slice(5 * group, 5 * (group + 1)).forEach((row, i) => {
                 system.step();
                 const { time, fluid, bodies: [b] } = system.state();
                 assert.equal(row.length, 23);
+                const mbs = parser.multibodySystem().bodies[b.id];
+                assert.deepEqual(mbs.rotation, b.rotation);
+                assert.deepEqual(mbs.angularVelocity, b.angularVelocity);
+                if (i === 0) {
+                    parser.output(time);
+                    const text = new TextDecoder().decode(parser.outputFiles().mbs.bytes);
+                    const com = text.split("'ball'\n")[1].split("\n")[0].split("|")[1].trim().split(/\s+/).map(Number);
+                    assert.equal(com.length, 4);
+                    // The ASCII writer uses six significant digits.
+                    com.forEach((x, j) => assert.ok(Math.abs(x - row[4 + j]) <= 5e-7));
+                }
                 assert.deepEqual(row.slice(0, 3), [i + 1, system.numBce(b.id), fluid]);
                 assert.ok(Math.abs(row[3] - time) < 1e-15);
                 let index = 4;

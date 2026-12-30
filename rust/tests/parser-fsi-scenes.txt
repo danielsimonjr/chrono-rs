@@ -854,3 +854,23 @@ integrator:
   time_step: 2.5e-4
 solver:
   type: SPARSE_LU
+=== centered.yaml
+chrono-version: 11.0
+type: FSI
+mbs: "mbs.yaml"
+fluid: "sph.yaml"
+fsi:
+  name: Tensor sphere
+  angle_degrees: true
+  data_path:
+    type: RELATIVE
+    root: "."
+  fsi_bodies:
+    - name: ball
+      shapes:
+        - type: SPHERE
+          location: [0, 0, 0]
+          radius: 0.053
+simulation:
+  time_step: 1e-4
+  gravity: [0, 0, -9]
