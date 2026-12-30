@@ -195,6 +195,15 @@ fn compare_motor_output(compact: bool) {
 
 #[test]
 fn shaft_output_tracks_acceleration_across_restart_and_load_reversal() {
+    replay_shafts(false);
+}
+
+#[test]
+fn shaft_spring_output_follows_the_last_update() {
+    replay_shafts(true);
+}
+
+fn replay_shafts(spring: bool) {
     let mut s = System::default();
     let a = s
         .add_shaft(Shaft {
@@ -203,9 +212,16 @@ fn shaft_output_tracks_acceleration_across_restart_and_load_reversal() {
         })
         .unwrap();
     let b = s.add_shaft(Shaft::default()).unwrap();
-    s.add_shaft_link(Link::Gear { a, b, ratio: 2. }).unwrap();
-    let trace = include_str!("system-output-shafts.csv");
-    assert_eq!(trace.lines().count(), 9);
+    let trace = if spring {
+        let link = Link::torsion_load(a, b, 12., 1., &s.shaft_train().unwrap().shafts).unwrap();
+        assert_eq!(s.add_shaft_link(link), Some(0));
+        include_str!("system-output-shaft-spring.csv")
+    } else {
+        s.add_shaft_link(Link::Gear { a, b, ratio: 2. }).unwrap();
+        include_str!("system-output-shafts.csv")
+    };
+    let frames = if spring { 12 } else { 9 };
+    assert_eq!(trace.lines().count(), frames);
     let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
     for (i, row) in trace.lines().enumerate() {
         if i == 4 {
@@ -217,13 +233,48 @@ fn shaft_output_tracks_acceleration_across_restart_and_load_reversal() {
                 }
             ));
         }
-        if i > 0 {
+        if i == 9 {
+            // Two setters before Update must retain the original torque.
+            let mut live = s.clone();
+            live.set_compiled_quirks(Default::default());
+            for world in [&mut live, &mut s] {
+                let mut shaft = *world.shaft(a).unwrap();
+                shaft.angle = 0.25;
+                assert!(world.set_shaft(a, shaft));
+                shaft.speed = 0.5;
+                assert!(world.set_shaft(a, shaft));
+            }
+            let state = live.shaft_train().unwrap().torque_state(0).unwrap();
+            assert_eq!(
+                live.output_components().unwrap().couples[0].reaction1,
+                state.reactions[0]
+            );
+            assert_ne!(
+                s.output_components().unwrap().couples[0].reaction1,
+                state.reactions[0]
+            );
+        }
+        if i == 10 {
+            assert!(s.step(0.).is_err());
+        }
+        if (1..=8).contains(&i) || i == 11 {
             s.step(0.125).unwrap();
         }
         if i == 3 {
             s = System::from_checkpoint(&s.checkpoint().unwrap()).unwrap();
+            if spring {
+                s.set_compiled_quirks(chrono_rs::physics::CompiledQuirks {
+                    cached_loads: true,
+                    ..Default::default()
+                });
+            }
         }
         let frame = s.output_components().unwrap();
+        if spring && i == 1 {
+            // The integrator used the old torque. Output reports the new one.
+            assert_eq!(s.shaft_train().unwrap().reactions[0], 0.);
+            assert_eq!(frame.couples[0].reaction1, -1.5625);
+        }
         let [x, y] = &frame.shafts[..] else {
             panic!("expected two shafts")
         };
@@ -255,8 +306,12 @@ fn shaft_output_tracks_acceleration_across_restart_and_load_reversal() {
         s.write_output(i as i32, &mut db).unwrap();
     }
     let ascii = String::from_utf8(db.finish().unwrap()).unwrap();
-    assert_eq!(ascii.matches("  REL POS/VEL/ACC: ").count(), 9);
-    assert!(ascii.contains("  REL POS/VEL/ACC: -0.109375 -0.125 2\n"));
+    assert_eq!(ascii.matches("  REL POS/VEL/ACC: ").count(), frames);
+    if spring {
+        assert!(ascii.contains("  REACTION 1/2:    -1.5625 1.5625\n"));
+    } else {
+        assert!(ascii.contains("  REL POS/VEL/ACC: -0.109375 -0.125 2\n"));
+    }
 }
 
 #[test]

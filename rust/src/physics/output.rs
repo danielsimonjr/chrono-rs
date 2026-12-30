@@ -53,8 +53,11 @@ impl System {
                     Link::CompliantGear { a, b, .. } => {
                         ([a, b], link.compliant_gear_state(&train.shafts)?.torques)
                     }
+                    Link::TorsionLoad { a, b, .. } => {
+                        let torque = self.shaft_spring_output(i)?;
+                        ([a, b], [torque, -torque])
+                    }
                     Link::Motor { a, b, .. }
-                    | Link::TorsionLoad { a, b, .. }
                     | Link::Torsion { a, b, .. }
                     | Link::Freewheel { a, b, .. }
                     | Link::ControlledClutch { a, b, .. }

@@ -2053,6 +2053,16 @@ shaft states, their relative acceleration and gear reactions, including
 the restored frame and a load reversal. Standalone trains still use
 optional motion tracking.
 
+The [shaft spring reference](tests/system-output-shaft-spring.csv) uses
+`Link::torsion_load` in Rust and `system.addShaftTorsionLoad(a, b, stiffness, damping)`
+in JavaScript. The explicit spring applies the torque from the beginning
+of the step. Output reports the updated reaction on each shaft. With
+`cached_loads` (JavaScript `cachedLoads`), editing the shaft angle or speed
+between steps retains the stored torque for output and the next solve.
+The default evaluates the law on the edited state. The test restarts
+before enabling cached loads. As with other compiled quirks, checkpoints
+are unavailable while the option is active.
+
 The [rotated mate reference](tests/system-output-mate.csv) compares both
 reaction wrenches in their marker axes and checks that the output link ID
 matches the hierarchy. Links assigned identities by `set_item_name` or

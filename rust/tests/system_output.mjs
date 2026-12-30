@@ -78,31 +78,51 @@ for (const compact of [false, true]) {
     }
 }
 
-// A System records acceleration for its shafts and their gear without
+// A System records acceleration for its shafts and their gear or spring without
 // requiring separate motion controls. Read the restored frame before stepping.
-{
+for (const spring of [false, true]) {
     const world = await createSystem(await readFile(process.argv[2]));
     const input = world.addShaft({ torque: 5 }), output = world.addShaft();
-    world.addShaftGear(input, output, 2);
-    const csv = await readFile(new URL("system-output-shafts.csv", import.meta.url), "utf8");
+    if (spring) {
+        for (const args of [[input, input, 12, 1], [input, 9, 12, 1], [input, output, -1, 0], [input, output, 2, NaN]])
+            assert.throws(() => world.addShaftTorsionLoad(...args), RangeError);
+        assert.equal(world.addShaftTorsionLoad(input, output, 12, 1), 0);
+    } else {
+        world.addShaftGear(input, output, 2);
+    }
+    const file = spring ? "system-output-shaft-spring.csv" : "system-output-shafts.csv";
+    const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trimEnd().split("\n");
-    assert.equal(rows.length, 9);
+    assert.equal(rows.length, spring ? 12 : 9);
     for (const [i, row] of rows.entries()) {
         if (i === 4) world.setSystemShaft(input, { torque: -10 });
-        if (i > 0) world.step(0.125);
-        if (i === 3) world.restore(world.checkpoint());
+        if (i === 9) {
+            world.setSystemShaft(input, { angle: 0.25 });
+            world.setSystemShaft(input, { speed: 0.5 });
+        }
+        if (i === 10) assert.throws(() => world.step(0));
+        if ((i > 0 && i <= 8) || i === 11) world.step(0.125);
+        if (i === 3) {
+            world.restore(world.checkpoint());
+            if (spring) world.setCompiledQuirks({ cachedLoads: true });
+        }
         world.openOutput({ format: "ascii" });
         assert.equal(world.writeOutput(i), true);
         const text = world.finishOutput();
         const shafts = [...text.matchAll(/  POS\/VEL\/ACC: (\S+) (\S+) (\S+)\s+LOAD: +(\S+)/g)];
-        const gear = /REL POS\/VEL\/ACC: (\S+) (\S+) (\S+)\s+REACTION 1\/2: +(\S+) (\S+)/.exec(text);
+        const couple = /REL POS\/VEL\/ACC: (\S+) (\S+) (\S+)\s+REACTION 1\/2: +(\S+) (\S+)/.exec(text);
         assert.equal(shafts.length, 2);
-        assert.ok(gear);
-        const values = [i, ...[...shafts, gear].flatMap(match => match.slice(1).map(Number))];
+        assert.ok(couple);
+        const values = [i, ...[...shafts, couple].flatMap(match => match.slice(1).map(Number))];
         const expected = row.split(",").map(Number);
         assert.equal(expected.length, values.length);
-        for (const [k, value] of values.entries())
-            assert.ok(Math.abs(value - expected[k]) < 1e-12, `step ${i} field ${k}: ${value} vs ${expected[k]}`);
+        for (const [k, value] of values.entries()) {
+            // The spring trace has 17 significant digits, while ASCII prints six.
+            const rounding = spring && expected[k] !== 0
+                ? 0.5 * 10 ** (Math.floor(Math.log10(Math.abs(expected[k]))) - 5) : 0;
+            assert.ok(Math.abs(value - expected[k]) < 1e-12 + rounding,
+                `step ${i} field ${k}: ${value} vs ${expected[k]}`);
+        }
     }
 }
 

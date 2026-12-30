@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
-# Usage: bash system-output-shafts.sh BUILD OUT
+# Usage: bash system-output-shafts.sh BUILD OUT [--torsion]
 # C++ ChSystem::WriteOutput, ASCII frames. Columns are step, position,
 # speed, acceleration and torque for each shaft, relative position, speed
-# and acceleration, then the two gear reactions.
+# and acceleration, then both reactions of a gear or an explicit spring.
+# In the spring case, frames 9 and 10 sample a shaft edit before the
+# next update. Frame 11 reads the next accepted step.
 set -euo pipefail
+case "${3:-}" in
+    "") mode=gear ;;
+    --torsion) mode=torsion ;;
+    *) echo "Unknown output case $3" >&2; exit 2 ;;
+esac
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
@@ -15,15 +22,18 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/system-output-shafts.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/physics/ChShaftsGear.h"
+#include "chrono/physics/ChShaftsTorsionSpring.h"
 #include "chrono/physics/ChSystemNSC.h"
 #include "chrono/input_output/ChOutputASCII.h"
 #include <iomanip>
 #include <sstream>
 #include <iostream>
+#include <string>
 
 using namespace chrono;
 
-int main() {
+int main(int argc, char* argv[]) {
+    const bool torsion = argc == 2 && std::string(argv[1]) == "torsion";
     ChSystemNSC sys;
     sys.SetGravitationalAcceleration(VNULL);
     sys.SetTimestepperType(ChTimestepper::Type::EULER_IMPLICIT_LINEARIZED);
@@ -37,16 +47,28 @@ int main() {
     input->SetAppliedLoad(5);
     sys.AddShaft(input);
     sys.AddShaft(output);
-    auto gear = chrono_types::make_shared<ChShaftsGear>();
-    gear->Initialize(input, output);
-    gear->SetTransmissionRatio(2);
-    gear->AvoidPhaseDrift(false);
-    sys.Add(gear);
+    if (torsion) {
+        auto spring = chrono_types::make_shared<ChShaftsTorsionSpring>();
+        spring->Initialize(input, output);
+        spring->SetTorsionalStiffness(12);
+        spring->SetTorsionalDamping(1);
+        sys.Add(spring);
+    } else {
+        auto gear = chrono_types::make_shared<ChShaftsGear>();
+        gear->Initialize(input, output);
+        gear->SetTransmissionRatio(2);
+        gear->AvoidPhaseDrift(false);
+        sys.Add(gear);
+    }
     std::cout << std::setprecision(17);
-    for (int i = 0; i <= 8; ++i) {
+    for (int i = 0; i <= (torsion ? 11 : 8); ++i) {
         if (i == 4)
             input->SetAppliedLoad(-10);
-        if (i > 0)
+        if (i == 9) {
+            input->SetPos(0.25);
+            input->SetPosDt(0.5);
+        }
+        if ((i > 0 && i <= 8) || i == 11)
             sys.DoStepDynamics(0.125);
         std::stringstream text;
         text << std::setprecision(17);
@@ -79,4 +101,4 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-"$tmp/reference" > "$out/cpp.csv"
+"$tmp/reference" "$mode" > "$out/cpp.csv"

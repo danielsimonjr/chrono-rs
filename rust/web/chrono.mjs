@@ -4593,6 +4593,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             if (coupled) counts.links = i + 1;
             return i;
         },
+        addShaftTorsionLoad(a, b, stiffness = 0, damping = 0) {
+            check(Number.isFinite(stiffness) && Number.isFinite(damping));
+            const i = wasm.system_shaft_torsion_load(index(a, 2 ** 31), index(b, 2 ** 31), stiffness, damping);
+            check(i >= 0);
+            if (coupled) counts.links = i + 1;
+            return i;
+        },
         addShaftBodyRotation(shaft, body, axis) {
             const i = wasm.system_shaft_coupling(0, index(shaft, 2 ** 31), id(body), ...vector(axis), 0, 0, 0);
             check(i >= 0);
