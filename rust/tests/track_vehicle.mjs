@@ -130,7 +130,21 @@ for (const [index, r] of bandSpeeds.entries()) {
         const tread = Math.max(...shoes.map(id => Math.hypot(...coupled.world.state(id).velocity)));
         const mesh = coupled.world.mesh(meshes[side]);
         const { nodes, elements } = mesh.counts();
-        const rates = mesh.state().v;
+        const state = mesh.state();
+        const rates = state.v;
+        if (length === 3 && width === 4) {
+            const first = mesh.node(0, "xyzD");
+            assert.deepEqual(first.x, state.x.slice(0, 6));
+            assert.deepEqual(first.v, rates.slice(0, 6));
+            const a = mesh.nodeAcceleration(0);
+            assert.equal(a.length, 6);
+            const changed = [...first.x];
+            changed[0] += 0.01;
+            assert.throws(() => mesh.setNodeState(0, { x: changed, v: first.v, a }), RangeError);
+            assert.throws(() => mesh.setState(state), RangeError);
+            assert.deepEqual(mesh.node(0, "xyzD"), first);
+            assert.deepEqual(mesh.state(), state);
+        }
         assert.equal(rates.length, 6 * nodes);
         values.push(shoes.length, tread, nodes, elements, Math.max(...rates.map(Math.abs)));
     }

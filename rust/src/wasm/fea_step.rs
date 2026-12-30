@@ -145,6 +145,20 @@ fn with_target<T>(f: impl FnOnce(&mut Mesh) -> Result<T, Error>) -> Result<T, i3
     }
 }
 
+/// Read the selected mesh without requesting permission to edit its topology or state.
+/// Stock ANCF belts expose the same observations as other system meshes.
+fn read_target<T>(f: impl FnOnce(&Mesh) -> Result<T, Error>) -> Result<T, i32> {
+    let read = |mesh: Option<&Mesh>| {
+        mesh.ok_or(Error::InvalidInput)
+            .and_then(f)
+            .map_err(|e| -code(e))
+    };
+    match TARGET.get() {
+        None => MESH.with_borrow(|slot| read(slot.as_ref())),
+        Some(id) => WORLD.with_borrow(|world| read(world.mesh(id))),
+    }
+}
+
 /// Choose the mesh of the calls that read a finished mesh or set its state and loads: the mesh `mesh` of the system, or
 /// the mesh of `fea_step_new` for -1. False, with the choice unchanged, for a mesh that the system does not hold.
 #[no_mangle]
@@ -444,7 +458,7 @@ pub extern "C" fn fea_step_set_state(node: u32) -> bool {
 /// The accelerations of a node in the last step, in velocity coordinates.
 #[no_mangle]
 pub extern "C" fn fea_step_acceleration(node: u32) -> usize {
-    with_target(|mesh| {
+    read_target(|mesh| {
         let a = mesh.node_acceleration(index(node));
         Ok(publish(a.ok_or(Error::InvalidInput)?))
     })
@@ -788,7 +802,7 @@ pub extern "C" fn fea_step_body_bushing(node: u32, body: u32, kind: u32) -> i32 
 /// `GetForce` and `GetTorque` of a node-to-body load at the start of the last step (six values).
 #[no_mangle]
 pub extern "C" fn fea_step_body_load_output(load: u32) -> usize {
-    with_target(|mesh| {
+    read_target(|mesh| {
         let (f, t) = mesh
             .body_load_output(index(load))
             .ok_or(Error::InvalidInput)?;
@@ -910,7 +924,7 @@ pub extern "C" fn fea_step_node_cloud(radius: f64) -> i32 {
 /// normal from the surface to the box, the distance, the effective radius and the force on the box.
 #[no_mangle]
 pub extern "C" fn fea_step_contacts() -> usize {
-    with_target(|mesh| {
+    read_target(|mesh| {
         Ok(publish(mesh.contacts().iter().flat_map(|c| {
             [c.cloud as f64, c.node as f64, c.contact_box as f64]
                 .into_iter()
@@ -927,7 +941,7 @@ pub extern "C" fn fea_step_contacts() -> usize {
 /// The contact force and torque of a rotation node after the last step (six values, world axes).
 #[no_mangle]
 pub extern "C" fn fea_step_contact_force(node: u32) -> usize {
-    with_target(|mesh| {
+    read_target(|mesh| {
         let (f, t) = mesh.contact_force(index(node)).ok_or(Error::InvalidInput)?;
         Ok(publish(f.into_iter().chain(t)))
     })
@@ -1066,7 +1080,7 @@ pub extern "C" fn fea_step_timed_cancel() -> bool {
 /// `IsCollisionEnabled` (0 or 1), `GetTimeInternalForces` and `GetTimeJacobianLoad`, s.
 #[no_mangle]
 pub extern "C" fn fea_step_diagnostics() -> usize {
-    with_target(|mesh| {
+    read_target(|mesh| {
         let enabled = f64::from(u8::from(mesh.is_collision_enabled()));
         let (forces, matrices) = (mesh.time_internal_forces(), mesh.time_jacobian_load());
         Ok(publish([enabled, forces, matrices]))
@@ -1078,7 +1092,7 @@ pub extern "C" fn fea_step_diagnostics() -> usize {
 /// `SyncCollisionModels`.
 #[no_mangle]
 pub extern "C" fn fea_step_collision_models(surface: usize) -> usize {
-    with_target(|mesh| {
+    read_target(|mesh| {
         let synced = mesh.synced_contact_surface(surface);
         let synced = synced.ok_or(Error::InvalidInput)?;
         let mut values = Vec::new();
@@ -1097,7 +1111,7 @@ pub extern "C" fn fea_step_collision_models(surface: usize) -> usize {
 /// The time, then the position-level and velocity-level coordinates of a node.
 #[no_mangle]
 pub extern "C" fn fea_step_state(node: u32) -> usize {
-    with_target(|mesh| {
+    read_target(|mesh| {
         let (x, v) = mesh.node(index(node)).ok_or(Error::InvalidInput)?;
         Ok(publish(
             std::iter::once(mesh.time())
@@ -1111,7 +1125,7 @@ pub extern "C" fn fea_step_state(node: u32) -> usize {
 /// The generalized forces of the free coordinates at the current state (`Mesh::residual_forces`), node after node.
 #[no_mangle]
 pub extern "C" fn fea_step_residual() -> usize {
-    with_target(|mesh| Ok(publish(mesh.residual_forces()?))).unwrap_or(0)
+    read_target(|mesh| Ok(publish(mesh.residual_forces()?))).unwrap_or(0)
 }
 
 /// Write a vector of the state functions of `ChMesh` and return its length, 0 for a refusal. `kind`: 0 the numbers of
@@ -1123,7 +1137,7 @@ pub extern "C" fn fea_step_residual() -> usize {
 #[no_mangle]
 pub extern "C" fn fea_step_vector(kind: u32, c: f64) -> usize {
     let input = input();
-    with_target(|mesh| {
+    read_target(|mesh| {
         let (nx, nv) = mesh.coordinate_counts();
         let split = |at: usize, len: usize| {
             if input.len() == len {
@@ -1327,7 +1341,7 @@ pub extern "C" fn fea_step_add_mesh_surface(node_set: bool) -> i32 {
 /// `GetNumMeshSurfaces`.
 #[no_mangle]
 pub extern "C" fn fea_step_mesh_surface_count() -> usize {
-    with_target(|mesh| Ok(mesh.mesh_surfaces().len())).unwrap_or(0)
+    read_target(|mesh| Ok(mesh.mesh_surfaces().len())).unwrap_or(0)
 }
 
 /// Write the number of surfaces of a kind and one of them: for `kind` 0 the faces of the mesh surface `id`, three values
@@ -1335,7 +1349,7 @@ pub extern "C" fn fea_step_mesh_surface_count() -> usize {
 /// `id`, then its nodes. Returns the number of values, 0 for an absent surface.
 #[no_mangle]
 pub extern "C" fn fea_step_surface(kind: u32, id: usize) -> usize {
-    with_target(|mesh| {
+    read_target(|mesh| {
         let mut out = Vec::new();
         match kind {
             0 => {
@@ -1397,7 +1411,7 @@ pub extern "C" fn fea_step_clear(kind: u32) -> bool {
 /// the torque of a slope link.
 #[no_mangle]
 pub extern "C" fn fea_step_reaction(link: u32) -> usize {
-    with_target(|mesh| {
+    read_target(|mesh| {
         let r = mesh
             .reaction_on_node(index(link))
             .ok_or(Error::InvalidInput)?;
