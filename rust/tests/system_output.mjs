@@ -415,3 +415,66 @@ for (const [moving, legacy] of [[false, false], [true, false], [true, true]]) {
         }
     }
 }
+
+// Replay all nine component categories together, in ChSystem output order.
+{
+    const csv = await readFile(new URL("system-output-mixed.csv", import.meta.url), "utf8");
+    const rows = csv.trimEnd().split("\n");
+    assert.equal(rows.length, 5);
+    const world = await createSystem(await readFile(process.argv[2]), [0, 0, 0]);
+    world.setNsc();
+    world.setJointSolver("chrono-psor");
+    world.setChronoPsorSettings({ maxIterations: 30, tolerance: 0 });
+    const base = world.addBody({ fixed: true });
+    const part = world.addBody({ position: [2, 0, 0] });
+    const slider = world.addBody({ position: [0, 0, 2] });
+    const rotor = world.addBody({});
+    for (const id of [base, part, slider, rotor]) world.setInertia(id, [1, 1, 1]);
+    const rotary = world.addRotationMotor(base, rotor, [0, 0, 1], 1);
+    world.addSpring(base, part, 1.5, 8, 0);
+    world.addDistance(base, part, 2);
+    const linear = world.addLinearMotor(base, slider, [0, 0, 1.5], [0, 0, 1], 2);
+    world.addTorsion(base, part, [0, 0, 1], 3, 0.25, 0.5);
+    const x = world.addShaft({ torque: 5 }), y = world.addShaft();
+    world.setItemName({ kind: "shaft", index: x }, "input");
+    world.setItemName({ kind: "shaft", index: y }, "output");
+    world.addShaftGear(x, y, 2);
+    world.addBushing(base, part, { position: [1, 0, 0], stiffness: Array(6).fill(0), damping: Array(6).fill(0) });
+    for (let i = 0; i < 5; i++) {
+        if (i === 3) {
+            world.restore(world.checkpoint());
+            world.setMotorSpeed(linear, -1);
+            world.setMotorSpeed(rotary, -2);
+        }
+        if (i) world.step(0.125);
+        world.openOutput({ format: "ascii" });
+        world.writeOutput(i);
+        const ids = new Set(), kinds = [], actual = [];
+        for (const line of world.finishOutput().trimEnd().split("\n").slice(1)) {
+            if (!line.includes(":")) {
+                const [, kind, id] = /^(.+) (\d+) '[^']*'$/.exec(line);
+                ids.add(id);
+                kinds.push(kind);
+                continue;
+            }
+            const [key, values] = line.split(":");
+            const fields = values.trim().split(/[\s|]+/);
+            if (key.trim() === "SHAFTS 1/2") assert.deepEqual(fields, ["input", "output"]);
+            else actual.push(...fields.map(Number));
+        }
+        assert.deepEqual(kinds, [
+            "Body", "Body", "Body", "Body", "Shaft", "Shaft",
+            "Joint", "Couple", "Body-body load", "TSDA", "RSDA", "Lin motor", "Rot motor",
+        ]);
+        assert.equal(ids.size, kinds.length);
+        const expected = rows[i].split(",").map(Number);
+        assert.equal(expected.length, 203);
+        assert.equal(actual.length, expected.length);
+        // C++ records 17 significant digits. The public ASCII writer emits six.
+        for (const [k, value] of expected.entries()) {
+            const halfUnit = 5e-6 * 10 ** Math.floor(Math.log10(Math.abs(value)));
+            assert.ok(Math.abs(actual[k] - value) <= halfUnit + 1e-12,
+                `mixed frame ${i} field ${k}: ${actual[k]} vs ${value}`);
+        }
+    }
+}
