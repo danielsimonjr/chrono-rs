@@ -221,6 +221,41 @@ fn actuator_output_follows_the_changing_line_of_action() {
 }
 
 #[test]
+fn free_slider_gives_the_same_output_for_marker_and_mass_center_rows() {
+    check_markers(
+        "slider",
+        5,
+        include_str!("system-output-slider.csv"),
+        |pivot, bodies| Joint::prismatic(0, 1, pivot, Vec3::X, bodies).unwrap(),
+    );
+}
+
+#[test]
+fn solved_slider_reports_loads_at_the_two_updated_anchors() {
+    let mut s = System::new(Vec3::ZERO);
+    let mut a = Body::new(1., Vec3::ZERO).unwrap();
+    a.fixed = true;
+    a.orientation = Quat::new(0.5, 0.5, 0.5, 0.5);
+    let mut b = Body::new(2., Vec3::Z).unwrap();
+    b.velocity = Vec3::X + Vec3::Y;
+    s.add_body(a);
+    s.add_body(b);
+    s.joints
+        .push(Joint::prismatic(0, 1, Vec3::ZERO, Vec3::X, s.bodies()).unwrap());
+    assert_eq!(s.output_components().unwrap().joints[0].force1, Vec3::ZERO);
+    s.step(0.125).unwrap();
+    let output = s.output_components().unwrap();
+    let j = &output.joints[0];
+    // Cancelling 1 m/s of transverse speed needs 16 N. The 1 m mass
+    // offset gives a 16 Nm couple and the 1/8 m of travel adds 2 Nm.
+    assert_eq!(j.force1, -16. * Vec3::X);
+    assert_eq!(j.force2, 16. * Vec3::X);
+    assert_eq!(j.torque1, 16. * Vec3::Z);
+    assert_eq!(j.torque2, Vec3::new(0., 2., -16.));
+    assert_eq!(j.violations, vec![0.; 5]);
+}
+
+#[test]
 fn prismatic_output_transports_both_stop_loads_to_the_guide() {
     check_markers(
         "prismatic",
@@ -345,7 +380,8 @@ fn check_markers(
             "clearance" => 2,
             _ => rows,
         };
-        assert_eq!(row.len(), 13 + rows + gaps);
+        let inputs = if name == "slider" { 2 * rows } else { rows };
+        assert_eq!(row.len(), 13 + inputs + gaps);
         assert_eq!(row[0], sample as f64);
         if sample == 1 {
             x[8] += 0.125;
@@ -373,6 +409,21 @@ fn check_markers(
                 *l = -*l;
             }
         }
+        if name == "slider" {
+            // First apply the equivalent C++ body loads in the five
+            // mass-center rows. Then repeat with ChLinkLock multipliers.
+            assert!(s.set_max_penetration_recovery_speed(None));
+            s.state_scatter_reactions(&row[6..11]).unwrap();
+            let reduced = s.output_components().unwrap();
+            let r = &reduced.joints[0];
+            let mut values = Vec::new();
+            for v in [r.force1, r.force2, r.torque1, r.torque2] {
+                values.extend([v.x, v.y, v.z]);
+            }
+            values.extend(&r.violations);
+            assert_eq!(values, row[11..], "compact sample {sample}");
+            assert!(s.set_max_penetration_recovery_speed(Some(0.6)));
+        }
         s.state_scatter_reactions(&lambda).unwrap();
         let frame = s.output_components().unwrap();
         let j = &frame.joints[0];
@@ -397,7 +448,7 @@ fn check_markers(
             actual.extend([v.x, v.y, v.z]);
         }
         actual.extend(&j.violations);
-        let expected = &row[rows + 1..];
+        let expected = &row[inputs + 1..];
         if matches!(
             name,
             "actuator" | "spline" | "pulley" | "gear" | "clearance"

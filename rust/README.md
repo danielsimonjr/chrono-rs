@@ -2053,12 +2053,17 @@ the torque arm from the original frame 2. Revolute-spherical and
 revolute-translational links reconstruct both moving frames from their
 anchors and directions. The [connector replay](tests/system-output-connectors.csv)
 checks every row individually, a combined load and a zero reset.
-[Limited prismatic joints](tests/system-output-prismatic.csv) report the slider
-as marker 1 and the guide as marker 2. The guide frame uses the same local Z
-axis and transverse directions as the five bilateral rows. The output lists
-only these five gaps. Each active stop adds force at the slider origin, so a
-transverse offset can also change the guide torque. The world-space
-`prismaticReactions` query keeps the original body order, guide then slider.
+[Prismatic joints](tests/system-output-slider.csv) report the slider as marker
+1 and the guide as marker 2. The local Z axis of the guide follows the slide
+direction. The output always lists two transverse gaps and the three vector
+components of the relative marker quaternion. With no recovery speed set,
+the solver applies its five rows at the slider mass center. The output shifts
+the moments to the anchors and rotates each load into its marker axes.
+Setting a recovery speed selects the five original lock rows.
+[Travel stops](tests/system-output-prismatic.csv) also select those rows.
+Each active stop adds force at the slider origin, so a transverse offset
+can change the guide torque. The world-space `prismaticReactions` query
+keeps the original body order, guide then slider.
 [Spherical locks](tests/system-output-spherical.csv) store both marker
 orientations for reaction output. Marker B still sets the axes for the three
 point constraints. Rust code constructing `Rotation::LockSpherical` literals

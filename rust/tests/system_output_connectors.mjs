@@ -106,6 +106,20 @@ await checkMarkers("system-output-universal.csv", "cardan", 4, world => {
 await checkMarkers("system-output-actuator.csv", "actuator", 1,
     world => world.addLinActuator(0, 1, [0.25, -0.5, 1.625], [0.25, -0.125, 1.625],
         { kind: "ramp", intercept: 0.25, slope: 0.5 }, 0.125));
+await checkMarkers("system-output-slider.csv", "slider", 5, world => world.addPrismatic(0, 1, pivot, [1, 0, 0]));
+{
+    const world = await createSystem(wasm, [0, 0, 0]);
+    world.addBody({ fixed: true });
+    world.setOrientation(0, [0.5, 0.5, 0.5, 0.5]);
+    world.addBody({ mass: 2, position: [0, 0, 1] });
+    world.setVelocity(1, [1, 1, 0]);
+    const index = world.addPrismatic(0, 1, [0, 0, 0], [1, 0, 0]);
+    world.setItemName({ kind: "joint", index }, "slider");
+    world.step(0.125);
+    world.openOutput({ format: "ascii" });
+    assert.equal(world.writeOutput(1), true);
+    checkJoint(world.finishOutput(), 1, "slider", [-16, 0, 0, 16, 0, 0, 0, 0, 16, 0, 2, -16, 0, 0, 0, 0, 0]);
+}
 await checkMarkers("system-output-prismatic.csv", "prismatic", 7, world => {
     const handle = world.addPrismatic(0, 1, pivot, [1, 0, 0]);
     world.setPrismaticLimits(handle, { min: -0.25, max: 0.125 });
@@ -142,7 +156,8 @@ async function checkMarkers(file, name, rows, install) {
     for (const [sample, line] of trace.entries()) {
         const row = line.split(",").map(Number);
         const gaps = name === "prismatic" ? 5 : name === "clearance" ? 2 : rows;
-        assert.equal(row.length, 13 + rows + gaps);
+        const inputs = name === "slider" ? 2 * rows : rows;
+        assert.equal(row.length, 13 + inputs + gaps);
         assert.equal(row[0], sample);
         if (sample === 1) coords[8] += 0.125;
         if (sample === rows + 1) {
@@ -162,10 +177,18 @@ async function checkMarkers(file, name, rows, install) {
         if (name === "cardan") {
             for (let i = 0; i < 3; ++i) lambda[i] = -lambda[i];
         }
+        if (name === "slider") {
+            world.setMaxPenetrationRecoverySpeed(null);
+            world.stateScatterReactions(row.slice(6, 11));
+            world.openOutput({ format: "ascii" });
+            assert.equal(world.writeOutput(sample), true);
+            checkJoint(world.finishOutput(), sample, name, row.slice(11));
+            world.setMaxPenetrationRecoverySpeed(0.6);
+        }
         world.stateScatterReactions(lambda);
         world.openOutput({ format: "ascii" });
         assert.equal(world.writeOutput(sample), true);
-        checkJoint(world.finishOutput(), sample, name, row.slice(rows + 1));
+        checkJoint(world.finishOutput(), sample, name, row.slice(inputs + 1));
         if (name === "prismatic" && (lambda[5] === 1 || lambda[6] === 1)) {
             const lower = lambda[5] === 1;
             world.setPrismaticLimits(item.index, lower ? { min: -0.25 } : { max: 0.125 });
@@ -173,7 +196,7 @@ async function checkMarkers(file, name, rows, install) {
             world.stateScatterReactions(lambda);
             world.openOutput({ format: "ascii" });
             assert.equal(world.writeOutput(sample), true);
-            checkJoint(world.finishOutput(), sample, name, row.slice(rows + 1));
+            checkJoint(world.finishOutput(), sample, name, row.slice(inputs + 1));
             world.setPrismaticLimits(item.index, { min: -0.25, max: 0.125 });
         }
     }

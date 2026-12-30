@@ -117,9 +117,6 @@ impl System {
                     if matches!(joint, Joint::Marker(link) if link.has_clearance_stop()) {
                         gaps[i].truncate(2);
                     }
-                    if matches!(joint, Joint::LimitedPrismatic { .. }) {
-                        gaps[i].truncate(5);
-                    }
                     let reaction = self.link_reaction(i);
                     let motor = match joint {
                         Joint::RotationSpeed(link) => Some((
@@ -168,11 +165,16 @@ impl System {
                         _ => None,
                     };
                     let local_reactions = match (joint, &reaction) {
-                        (Joint::LimitedPrismatic { .. }, _) => self
-                            .multipliers
-                            .get(i)
-                            .and_then(|m| m.of_step())
-                            .and_then(|values| joint.limited_prismatic_output(bodies, values)),
+                        (Joint::Prismatic { .. } | Joint::LimitedPrismatic { .. }, _) => {
+                            let (loads, violations) = joint.prismatic_output(
+                                bodies,
+                                self.multipliers.get(i),
+                                self.prismatic_reactions(i),
+                                self.max_penetration_recovery_speed().is_some(),
+                            )?;
+                            gaps[i] = violations.to_vec();
+                            Some(loads)
+                        }
                         (Joint::Marker(link), Some(r)) => {
                             link.output_reactions(bodies, &r.multipliers)
                         }
@@ -186,7 +188,6 @@ impl System {
                     };
                     let loads = reaction
                         .map(|r| r.loads)
-                        .or_else(|| self.prismatic_reactions(i))
                         .or_else(|| self.universal_reactions(i));
                     let markers = match *joint {
                         Joint::Anchored {
