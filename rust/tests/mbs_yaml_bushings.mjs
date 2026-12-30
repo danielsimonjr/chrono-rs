@@ -1,4 +1,4 @@
-// HHT + SPARSE_LU for elastic YAML bushings. See mbs_yaml_bushings.rs.
+// HHT + SPARSE_LU and SPARSE_QR for elastic YAML bushings. See mbs_yaml_bushings.rs.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { parseMbsYaml } from "../web/chrono.mjs";
@@ -14,34 +14,37 @@ const rows = (await read("mbs-yaml-bushings.csv")).trim().split("\n").map(line =
 const load = (i, solver) => parseMbsYaml(source, scene, {
     model: head + parts[i].slice(parts[i].indexOf("\n") + 1), solver,
 });
-let index = 0;
-for (const modified of [0, 1]) {
-    for (let i = 0; i < 6; ++i) {
-        for (const r of [0, 1]) {
-            const solver = settings.replaceAll("false", String(!!modified)).replace("1e-3", r ? "5e-4" : "1e-3");
-            const sim = await load(i, solver);
-            for (let step = 1; step <= (4 << r); ++step) {
-                const row = rows[index++];
-                const state = sim.step();
-                assert.equal(row.length, 34);
-                assert.equal(state.bodies.length, 3);
-                assert.deepEqual(row.slice(0, 5), [i, modified, r, step, state.time]);
-                assert.deepEqual(sim.integrator().counts, { iterations: row[5], setups: row[6], solves: row[7] });
-                for (const [id, b] of state.bodies.slice(1).entries()) {
-                    const values = [...b.position, ...b.rotation, ...b.velocity, ...b.angularVelocity];
-                    values.forEach((v, k) => assert.ok(Math.abs(v - row[8 + 13 * id + k]) <= 1e-12,
-                        `row ${index}, body ${id}, field ${k}`));
+for (const kind of ["SPARSE_LU", "SPARSE_QR"]) {
+    const input = settings.replace("SPARSE_LU", kind);
+    let index = 0;
+    for (const modified of [0, 1]) {
+        for (let i = 0; i < 6; ++i) {
+            for (const r of [0, 1]) {
+                const solver = input.replaceAll("false", String(!!modified)).replace("1e-3", r ? "5e-4" : "1e-3");
+                const sim = await load(i, solver);
+                for (let step = 1; step <= (4 << r); ++step) {
+                    const row = rows[index++];
+                    const state = sim.step();
+                    assert.equal(row.length, 34);
+                    assert.equal(state.bodies.length, 3);
+                    assert.deepEqual(row.slice(0, 5), [i, modified, r, step, state.time]);
+                    assert.deepEqual(sim.integrator().counts, { iterations: row[5], setups: row[6], solves: row[7] });
+                    for (const [id, b] of state.bodies.slice(1).entries()) {
+                        const values = [...b.position, ...b.rotation, ...b.velocity, ...b.angularVelocity];
+                        values.forEach((v, k) => assert.ok(Math.abs(v - row[8 + 13 * id + k]) <= 1e-12,
+                            `${kind} row ${index}, body ${id}, field ${k}`));
+                    }
                 }
             }
         }
     }
+    assert.equal(index, rows.length);
+    const limited = await load(0, input.replace("iterations: 16", "iterations: 1"));
+    const before = limited.state();
+    assert.throws(() => limited.step(), /HHT/);
+    assert.deepEqual(limited.state(), before);
+    console.log("mbs_yaml_bushings:", kind, index, "C++ HHT samples");
 }
-assert.equal(index, rows.length);
 await assert.rejects(load(0, settings.replace("SPARSE_LU", "PSOR")), /HHT/);
 await assert.rejects(load(0, settings.replace("HHT", "EULER_IMPLICIT")), /EULER_IMPLICIT/);
 await assert.rejects(load(0, settings.replace("HHT", "EULER_IMPLICIT_PROJECTED")), /EULER_IMPLICIT_PROJECTED/);
-const limited = await load(0, settings.replace("iterations: 16", "iterations: 1"));
-const before = limited.state();
-assert.throws(() => limited.step(), /HHT/);
-assert.deepEqual(limited.state(), before);
-console.log("mbs_yaml_bushings:", index, "C++ HHT samples");

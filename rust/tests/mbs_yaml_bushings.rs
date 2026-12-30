@@ -19,11 +19,18 @@ fn build(case: usize, solver: &str) -> Result<Model, BuildError> {
 
 #[test]
 fn hht_bushing_blocks_match_cpp() {
+    for solver in ["SPARSE_LU", "SPARSE_QR"] {
+        check_hht(solver);
+    }
+}
+
+fn check_hht(solver: &str) {
     let mut rows = include_str!("mbs-yaml-bushings.csv").lines();
     for modified in 0..2 {
         for case in 0..6 {
             for r in 0..2 {
                 let settings = SOLVER
+                    .replace("SPARSE_LU", solver)
                     .replace("false", if modified == 1 { "true" } else { "false" })
                     .replace("1e-3", if r == 1 { "5e-4" } else { "1e-3" });
                 let mut model = build(case, &settings).unwrap();
@@ -72,7 +79,7 @@ fn hht_bushing_blocks_match_cpp() {
                             let expected = row[8 + 13 * id + k];
                             assert!(
                                 (value - expected).abs() <= 1e-12,
-                                "case {case} step {step} body {id} field {k}: {value} vs {expected}"
+                                "{solver} case {case} step {step} body {id} field {k}: {value} vs {expected}"
                             );
                         }
                     }
@@ -92,10 +99,16 @@ fn failed_bushing_step_restores_state() {
     ] {
         assert_eq!(build(0, &settings).unwrap_err().part, Part::Integrator);
     }
-    let mut model = build(0, &SOLVER.replace("iterations: 16", "iterations: 1")).unwrap();
-    let state = model.system().state_gather().unwrap();
-    let acc = model.system().state_gather_acceleration().unwrap();
-    assert_eq!(model.try_step().unwrap_err().part, Part::Integrator);
-    assert_eq!(model.system().state_gather().unwrap(), state);
-    assert_eq!(model.system().state_gather_acceleration().unwrap(), acc);
+    for solver in ["SPARSE_LU", "SPARSE_QR"] {
+        let settings = SOLVER
+            .replace("SPARSE_LU", solver)
+            .replace("iterations: 16", "iterations: 1");
+        let mut model = build(0, &settings).unwrap();
+        let state = model.system().state_gather().unwrap();
+        let acc = model.system().state_gather_acceleration().unwrap();
+        assert_eq!(model.try_step().unwrap_err().part, Part::Integrator);
+        assert_eq!(model.system().time(), 0.);
+        assert_eq!(model.system().state_gather().unwrap(), state);
+        assert_eq!(model.system().state_gather_acceleration().unwrap(), acc);
+    }
 }

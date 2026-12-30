@@ -622,7 +622,11 @@ impl Builder<'_> {
         if kind == Type::EulerImplicitLinearized && self.d.sim.solver.kind != SolverType::SparseQr {
             return Ok(());
         }
-        let stiff = kind == Type::Hht && self.d.sim.solver.kind == SolverType::SparseLu;
+        let stiff = kind == Type::Hht
+            && matches!(
+                self.d.sim.solver.kind,
+                SolverType::SparseLu | SolverType::SparseQr
+            );
         if (!stiff && self.d.joints.iter().any(|(_, j)| j.bushing.is_some()))
             || !self.d.fea_beams.is_empty()
             || !self.d.fea_constraints.is_empty()
@@ -630,7 +634,7 @@ impl Builder<'_> {
             return refuse(
                 Part::Integrator,
                 kind.name(),
-                "requires rigid bodies, with bushings only under HHT and SPARSE_LU",
+                "requires rigid bodies, with bushings only under HHT and SPARSE_LU or SPARSE_QR",
             );
         }
         for (_, motor) in &self.d.motors {

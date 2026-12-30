@@ -285,7 +285,7 @@ for (const [warm, count] of [[false, 9], [true, 13]]) {
     sim.step();
     assert.deepEqual(sim.integrator().counts, { iterations: count, setups: count, solves: count });
 }
-await assert.rejects(load(settings(4, 3, 0), "bushing_lock", false), /HHT/);
+assert.equal((await load(settings(4, 3, 0), "bushing_lock", false)).step().time, 1e-3);
 {
     await assert.rejects(load(settings(4, 0, 0), "bushing_lock"), /EULER_IMPLICIT_LINEARIZED.*bushings/);
     const collision = await read("mbs-build-compound-model.yaml");
