@@ -1213,9 +1213,8 @@ pub struct CompiledQuirks {
     /// ChPhysicsItem.h documents that the item gathers its reactions and fetches them from the constraints, so the
     /// default returns all of them. No step reads this switch.
     pub gathered_multipliers: bool,
-    /// Correct the phase of a ChLinkLockGear ([crate::joints::GearSpec]) as the compiled update does: it takes a
-    /// turn off an error above pi only (ChLinkLockGear.cpp:323), so an error below -pi is corrected the long way round.
-    /// The default corrects the short way.
+    /// Replay the ChLinkLockGear phase correction before #780. It subtracted one turn only
+    /// for errors above pi. The default takes the shortest correction for either sign.
     pub gear_phase: bool,
     /// Choose the rows of [System::remove_redundant_constraints] as compiled: the last QR pivots, as many as are at most
     /// as large as the tolerance (ChSystem.cpp:1525-1532). The factorization does not know that tolerance, so a small

@@ -10,6 +10,7 @@
 //
 // =============================================================================
 
+#include <cmath>
 #include <memory>
 #include <sstream>
 
@@ -19,6 +20,7 @@
 #include "chrono/input_output/ChOutputASCII.h"
 #include "chrono/physics/ChLinkDistance.h"
 #include "chrono/physics/ChLinkLockClearance.h"
+#include "chrono/physics/ChLinkLockGear.h"
 #include "chrono/physics/ChLinkLockLinActuator.h"
 #include "chrono/physics/ChLinkLockPulley.h"
 #include "chrono/physics/ChSystemNSC.h"
@@ -485,6 +487,43 @@ TEST(LinkLimits, UnilateralMaskAndLimitsShareDescriptorOrder) {
     item.IntLoadResidual_CqL(1, r, loads, 1.);
     EXPECT_NEAR(r(0), -2, 1e-12);
     EXPECT_NEAR(r(1), 7, 1e-12);
+}
+
+TEST(LinkLimits, GearPhaseUsesTheShortestCorrectionBeforeClamping) {
+    // External gears with parallel shafts and a 1:1 ratio meet at (0.3, 0, 0).
+    // With no pressure or pitch angle the residual is the first marker's Y coordinate.
+    auto check = [](double phase, double correction, bool enforce, bool automatic) {
+        SCOPED_TRACE(phase);
+        Pair pair;
+        pair.base->SetPos({0.6, 0, 0});
+        auto gear = chrono_types::make_shared<ChLinkLockGear>();
+        gear->SetTransmissionRatio(1);
+        gear->SetPressureAngle(0);
+        gear->SetPitchAngle(0);
+        gear->SetEnforcePhase(enforce);
+        gear->SetPhase(phase);
+        if (automatic)
+            gear->SetPhaseAutomatically();
+        pair.Attach(gear);
+        const ChVector3d first(0.3 * std::cos(correction), 0.3 * std::sin(correction), 0);
+        const ChVector3d second(0.3, 0, 0);
+        EXPECT_LT((gear->GetMarker1()->GetAbsCoordsys().pos - first).Length(), 1e-12);
+        EXPECT_LT((gear->GetMarker2()->GetAbsCoordsys().pos - second).Length(), 1e-12);
+        ASSERT_EQ(gear->GetConstraintViolation().size(), 1);
+        EXPECT_NEAR(gear->GetConstraintViolation()(0), first.y(), 1e-12);
+        EXPECT_NEAR(gear->GetPhase(), automatic ? 0.0 : phase, 1e-12);
+    };
+    for (int turns = -2; turns <= 2; ++turns) {
+        const double shift = turns * CH_2PI;
+        check(shift, 0, true, false);
+        check(shift - 0.5, 0.5, true, false);
+        check(shift + 0.5, -0.5, true, false);
+        check(shift - 1.2, CH_PI / 4, true, false);
+        check(shift + 1.2, -CH_PI / 4, true, false);
+        check(shift + CH_PI, CH_PI / 4, true, false);
+    }
+    check(CH_2PI - 0.5, 0, false, false);
+    check(CH_2PI - 0.5, 0, true, true);
 }
 
 TEST(LinkLimits, PulleyUpdatesBeforeAnyVisualPass) {
