@@ -42,6 +42,7 @@ struct Drive : ChMotorController, ChLoadController {
 
 int main(int argc, char** argv) {
     const bool warm_hht = argc == 5 && std::string(argv[4]) == "--warm-hht";
+    const bool projected_minres = argc == 5 && std::string(argv[4]) == "--projected-minres";
     const bool projected_bb = argc == 5 && std::string(argv[4]) == "--projected-bb";
     const bool hht_bb = argc == 5 && std::string(argv[4]) == "--hht-bb";
     const bool bb = projected_bb || hht_bb || (argc == 5 && std::string(argv[4]) == "--implicit-bb");
@@ -77,7 +78,9 @@ int main(int argc, char** argv) {
                                          {"PSOR", 5, true}, {"SPARSE_QR", 100, false}, {"APGD", 100, false},
                                          {"APGD", 100, true}, {"APGD", 15, false}, {"APGD", 15, true},
                                          {"BARZILAI_BORWEIN", 100, false}, {"BARZILAI_BORWEIN", 15, false},
-                                         {"BARZILAI_BORWEIN", 15, true}, {"BARZILAI_BORWEIN", 15, true, false}};
+                                         {"BARZILAI_BORWEIN", 15, true}, {"BARZILAI_BORWEIN", 15, true, false},
+                                         {"MINRES", 100, false}, {"MINRES", 8, false},
+                                         {"MINRES", 100, false, false}, {"MINRES", 100, false}};
     const std::vector<std::string> methods = {"EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT",
                                                "EULER_IMPLICIT_PROJECTED", "HHT", "HHT", "EULER_IMPLICIT"};
     const std::vector<std::string> cases = {"joint_lock", "motor_rotation_force_constant", "motor_rotation_force_sine", "motor_linear_force_sine",
@@ -115,7 +118,12 @@ int main(int argc, char** argv) {
         const auto& solver = solvers[s];
         if (apgd != (solver.name == "APGD") || bb != (solver.name == "BARZILAI_BORWEIN"))
             continue;
-        if (bb) {
+        if (projected_minres != (solver.name == "MINRES"))
+            continue;
+        if (projected_minres) {
+            if (m != 2)
+                continue;
+        } else if (bb) {
             if (hht_bb ? (m != 3 && m != 4) : m != (projected_bb ? 2 : 1))
                 continue;
         } else if (apgd) {
@@ -138,6 +146,7 @@ int main(int argc, char** argv) {
             "  use_stepsize_control: " + toggle + "\n  use_modified_newton: " + toggle +
             "\nsolver:\n  type: " + solver.name + "\n  max_iterations: " +
             std::to_string(solver.iterations) + (solver.warm ? "\n  warm_start: true\n" : "\n") +
+            (projected_minres && s != 13 ? "  tolerance: 1e-13\n" : "") +
             (solver.diagonal ? "" : "  enable_diagonal_preconditioner: false\n")));
         // Body controller cases include a lock so a change of frame or timing
         // also changes the constraints and reactions.
@@ -146,6 +155,8 @@ int main(int argc, char** argv) {
         auto model = head + (body_controller ? texts.at("joint_lock") : "") + texts.at(cases[c]);
         parser.LoadModelData(YAML::Load(model));
         auto sys = parser.CreateSystem();
+        if (projected_minres && sys->GetSolver()->GetType() != ChSolver::Type::MINRES)
+            throw std::runtime_error("MINRES solver substitution");
         parser.Populate(*sys);
         auto drive = std::make_shared<Drive>();
         if (body_controller)
@@ -265,3 +276,6 @@ awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 96) exit 1 }' "$out/mb
 ./reference "$out/mbs-yaml-hht-bb.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-hht-bb-wrenches.csv" --hht-bb
 awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 4648) exit 1 }' "$out/mbs-yaml-hht-bb.csv"
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 192) exit 1 }' "$out/mbs-yaml-hht-bb-wrenches.csv"
+./reference "$out/mbs-yaml-projected-minres.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-projected-minres-wrenches.csv" --projected-minres
+awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 2448) exit 1 }' "$out/mbs-yaml-projected-minres.csv"
+awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 96) exit 1 }' "$out/mbs-yaml-projected-minres-wrenches.csv"

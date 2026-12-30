@@ -38,6 +38,8 @@ const settings = (s, m, r) => {
         ["APGD", 15, false], ["APGD", 15, true],
         ["BARZILAI_BORWEIN", 100, false], ["BARZILAI_BORWEIN", 15, false],
         ["BARZILAI_BORWEIN", 15, true], ["BARZILAI_BORWEIN", 15, true, false],
+        ["MINRES", 100, false], ["MINRES", 8, false],
+        ["MINRES", 100, false, false], ["MINRES", 100, false],
     ][s];
     return `chrono-version: 11.0
 contact_method: NSC
@@ -52,7 +54,7 @@ integrator:
   use_modified_newton: ${m === 4}
 solver:
   type: ${solver}
-  max_iterations: ${sweeps}${warm ? "\n  warm_start: true" : ""}${diagonal ? "" : "\n  enable_diagonal_preconditioner: false"}
+  max_iterations: ${sweeps}${warm ? "\n  warm_start: true" : ""}${s > 13 ? "\n  tolerance: 1e-13" : ""}${diagonal ? "" : "\n  enable_diagonal_preconditioner: false"}
 `;
 };
 const section = name => name.endsWith("_ramp")
@@ -104,6 +106,7 @@ await replay(await table("mbs-yaml-euler-force-archive.csv"), "forceSeed",
     await table("mbs-yaml-euler-force-wrenches-archive.csv"));
 await replay(await table("mbs-yaml-implicit-apgd.csv"), "apgd", await table("mbs-yaml-implicit-apgd-wrenches.csv"));
 await replay(await table("mbs-yaml-projected-apgd.csv"), "projectedApgd", await table("mbs-yaml-projected-apgd-wrenches.csv"));
+await replay(await table("mbs-yaml-projected-minres.csv"), "projectedMinres", await table("mbs-yaml-projected-minres-wrenches.csv"));
 await replay(await table("mbs-yaml-projected-bb.csv"), "projectedBb", await table("mbs-yaml-projected-bb-wrenches.csv"));
 await replay(await table("mbs-yaml-implicit-bb.csv"), "implicitBb", await table("mbs-yaml-implicit-bb-wrenches.csv"));
 await replay(await table("mbs-yaml-hht-bb.csv"), "hhtBb", await table("mbs-yaml-hht-bb-wrenches.csv"));
@@ -119,6 +122,7 @@ async function replay(rows, history, wrenches) {
         apgd: [[5, 6, 7, 8], 2355, 21],
         projectedApgd: [[5, 6, 7, 8], 2448, 0],
         projectedBb: [[9, 10, 11, 12], 2448, 0],
+        projectedMinres: [[13, 14, 15, 16], 2448, 0],
         implicitBb: [[9, 10, 11, 12], 2355, 21],
         hhtBb: [[9, 10, 11, 12], 4648, 52],
         hhtApgd: [[5, 6, 7, 8], 4616, 57],
@@ -128,7 +132,7 @@ async function replay(rows, history, wrenches) {
         for (const [c, name] of (legacy ? cases.slice(0, 2) : cases).entries()) for (const r of [0, 1]) {
             if (forceSeed || history === "apgd" || history === "implicitBb") {
                 if (m !== 1) continue;
-            } else if (history === "projectedApgd" || history === "projectedBb") {
+            } else if (history === "projectedApgd" || history === "projectedBb" || history === "projectedMinres") {
                 if (m !== 2) continue;
             } else if (warmHht || history === "hhtApgd" || history === "hhtBb") {
                 if (m !== 3 && m !== 4) continue;
@@ -410,6 +414,19 @@ for (const [warm, count] of [[false, 9], [true, 13]]) {
     const sim = await load(solver, cases[0], true);
     sim.step();
     assert.deepEqual(sim.integrator().counts, { iterations: count, setups: count, solves: count });
+}
+for (const [s, vx] of [[13, 0.02910802692989692], [14, 0.03397951025167981]]) {
+    const sim = await load(settings(s, 2, 0), cases[0]);
+    sim.step();
+    assert.ok(Math.abs(sim.state().bodies[1].velocity[0] - vx) <= 2e-9);
+}
+for (const m of [1, 3]) await assert.rejects(load(settings(13, m, 0), cases[0], false), /MINRES/);
+{
+    const solver = settings(13, 2, 0);
+    await assert.rejects(load(solver + "  warm_start: true\n", cases[0]), /MINRES.*cold start/);
+    for (const invalid of [solver.replace("iterations: 100", "iterations: 0"),
+        solver.replace("iterations: 100", "iterations: 100001"), solver + "  tolerance: -1\n"])
+        await assert.rejects(load(invalid, cases[0], false), /MINRES/);
 }
 await assert.rejects(load(settings(0, 3, 0), "bushing_lock", false), /HHT/);
 {

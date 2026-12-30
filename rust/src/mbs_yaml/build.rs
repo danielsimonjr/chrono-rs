@@ -605,6 +605,18 @@ impl Builder<'_> {
         match solver.kind {
             SolverType::Psor | SolverType::Apgd | SolverType::BarzilaiBorwein => {}
             SolverType::SparseLu | SolverType::SparseQr if !solver.warm_start => {}
+            SolverType::Minres => {
+                if kind != Type::EulerImplicitProjected || solver.warm_start {
+                    return refuse(Part::Integrator, kind.name(),
+                        "MINRES requires projected Euler with a cold start");
+                }
+                if !(1..=crate::linear::ITERATIVE_LS_MAX_ITERATIONS as i32).contains(&solver.max_iterations)
+                    || !solver.tolerance.is_finite() || solver.tolerance < 0.
+                {
+                    return refuse(Part::Solver, "MINRES",
+                        "requires max_iterations in 1..=100000 and a nonnegative finite tolerance");
+                }
+            }
             _ => {
                 return refuse(
                     Part::Integrator,
@@ -673,6 +685,10 @@ impl Builder<'_> {
             return refuse(Part::Simulation, "contact_method", "SMC settings rejected");
         }
         match v.kind {
+            SolverType::Minres if i.kind == IntegratorType::EulerImplicitProjected => {
+                self.system.joint_solver = Solver::Krylov(crate::linear::IterativeLsMethod::Minres);
+                return Ok((i.time_step, Some(v.max_iterations as usize)));
+            }
             SolverType::SparseLu
             | SolverType::SparseQr
             | SolverType::Minres
@@ -1731,7 +1747,7 @@ impl Model {
     pub fn end_time(&self) -> f64 {
         self.end_time
     }
-    /// Iterations of BARZILAI_BORWEIN, PSOR or APGD, or None for a linear solver, which is solved directly.
+    /// Configured iteration budget for BARZILAI_BORWEIN, PSOR, APGD or projected MINRES.
     pub fn max_iterations(&self) -> Option<usize> {
         self.iterations
     }
@@ -1964,6 +1980,16 @@ impl Model {
                 }
             }
             let drives = YamlDrives {
+                minres: (solver.kind == SolverType::Minres).then_some(
+                    crate::linear::IterativeLsOptions {
+                        method: crate::linear::IterativeLsMethod::Minres,
+                        max_iterations: Some(solver.max_iterations as usize),
+                        // ChSolverMINRES leaves Eigen's machine epsilon when the YAML tolerance is zero.
+                        tolerance: (solver.tolerance > 0.).then_some(solver.tolerance),
+                        precondition: solver.enable_diagonal_preconditioner,
+                        ..Default::default()
+                    },
+                ),
                 bb_diagonal: solver.enable_diagonal_preconditioner,
                 legacy_euler_seed_scale: (self.legacy_euler_force_seed
                     && system.timestepper_type() == Type::EulerImplicit

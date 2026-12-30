@@ -231,6 +231,7 @@ pub(crate) trait PositionDrive {
 
 #[derive(Default)]
 pub(crate) struct YamlDrives<'a> {
+    pub(crate) minres: Option<crate::linear::IterativeLsOptions>,
     pub(crate) bb_diagonal: bool,
     pub(crate) linear_positions: Vec<usize>,
     pub(crate) legacy_euler_seed_scale: Option<f64>,
@@ -272,6 +273,61 @@ impl RigidWorld<'_> {
             pending_loads: Vec::new(),
             drives: YamlDrives::default(),
         })
+    }
+
+    /// ChIterativeSolverLS applies the full symmetric descriptor to [Dv, -Dl].
+    /// Projected Euler solves twice, first for velocity, then for displacement.
+    /// Include the auxiliary speed coordinates in both Krylov spaces, since
+    /// even uncoupled unit masses affect a finite iteration budget.
+    fn projected_minres(
+        &self,
+        options: crate::linear::IterativeLsOptions,
+        correction: Correction,
+        dv: &mut [f64],
+        lambda: &mut [f64],
+    ) -> Result<(), LinearError> {
+        let n = dv.len();
+        let bodies = 6 * self.system.active_count();
+        let mass = correction.factors[0];
+        let mut diagonal = self
+            .system
+            .mass_diagonal(&correction.residual[..bodies], mass)
+            .map_err(|_| LinearError::InvalidInput)?;
+        let rows = self
+            .system
+            .load_constraint_jacobians()
+            .map_err(|_| LinearError::InvalidInput)?;
+        if rows.len() != lambda.len() || rows.iter().any(|row| row.unilateral) {
+            return Err(LinearError::InvalidInput);
+        }
+        if n == 0 && rows.is_empty() {
+            return Ok(());
+        }
+        diagonal.resize(n, mass);
+        diagonal.resize(n + rows.len(), 0.);
+        let inv = crate::linear::inverse_diagonal(&diagonal, options.precondition);
+        let mut rhs = correction.residual.to_vec();
+        rhs.extend(correction.constraints.iter().map(|v| -v));
+        let mut apply = |x: &[f64], y: &mut [f64]| {
+            for i in 0..n {
+                y[i] = diagonal[i] * x[i];
+            }
+            for (i, row) in rows.iter().enumerate() {
+                y[n + i] = row.product(x);
+                for &(column, value) in &row.jacobian {
+                    y[column] += value * x[n + i];
+                }
+            }
+            Ok(())
+        };
+        // ChSystem::StateSolveCorrection scatters the last finite iterate even
+        // at the budget limit. Never replace it with a direct correction.
+        let (solution, _) = options.solve_operator(&mut apply, &rhs, &inv, None)?;
+        dv.copy_from_slice(&solution[..n]);
+        for (value, minus_lambda) in lambda.iter_mut().zip(&solution[n..]) {
+            *value = -minus_lambda;
+        }
+        Ok(())
     }
 
     fn record<T: Default>(&self, result: Result<T, Error>) -> T {
@@ -430,6 +486,9 @@ impl Integrable for RigidWorld<'_> {
         if self.solves > MAX_STEP_SOLVES {
             self.error.set(Some(Error::InvalidStep));
             return Err(LinearError::InvalidInput);
+        }
+        if let Some(options) = self.drives.minres {
+            return self.projected_minres(options, system, dv, l);
         }
         let psor = self.system.joint_solver == Solver::ChronoPsor;
         let mut c_a = system.factors[0];
