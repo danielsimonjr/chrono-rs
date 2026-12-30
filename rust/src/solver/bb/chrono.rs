@@ -360,7 +360,7 @@ fn rigid_diagonal(c: &Constraint) -> bool {
     !c.load
         && c.response.is_none()
         && matches!(c.jacobian.len(), 6 | 12)
-        && c.jacobian.chunks_exact(6).all(|block| {
+        && c.jacobian.as_chunks::<6>().0.iter().all(|block| {
             block[0].0.is_multiple_of(6)
                 && block
                     .iter()
