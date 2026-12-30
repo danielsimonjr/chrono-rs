@@ -122,7 +122,7 @@ impl<E: Element> Mesh<E> {
         let (offsets, size) = self.offsets();
         let mut matrix = self.system(&offsets, size, &[], true)?;
         self.assemble(&offsets, factors, &mut matrix)?;
-        matrix.into_csr().map_err(Into::into)
+        matrix.into_csr()
     }
 
     /// Move the mesh to the end of the step with its part `v` of the solution.
