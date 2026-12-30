@@ -8,10 +8,7 @@
 //! body does, until [System::remove_all_meshes] frees all indices. Units: m, kg, s, N.
 use super::{object::ObjectInfo, Body, Error, LinkKind, StepFailure, System};
 use crate::{
-    ancf_core::{
-        BodyPose, JoinedStep, Link, MAX_ACCUMULATORS, MAX_ELEMENTS, MAX_MATRIX_ENTRIES,
-        MAX_UNKNOWNS,
-    },
+    ancf_core::{BodyPose, JoinedStep, Link, MAX_ACCUMULATORS, MAX_ELEMENTS, MAX_UNKNOWNS},
     fea::{contact::mesh_surface::MAX_FACES, step::Mesh},
     joints::implicit::{Block, BlockSolution, WorldRow},
     math::Vec3,
@@ -63,6 +60,7 @@ impl MeshLink {
 /// The meshes of a [System], their links to bodies and links between nodes.
 #[derive(Debug, Default)]
 pub(super) struct MeshItems {
+    stock_belts: bool,
     // None at the index of a removed mesh.
     meshes: Vec<Option<MeshItem>>,
     // None at the index of a removed link.
@@ -92,6 +90,7 @@ impl Clone for MeshItems {
         Self {
             meshes: self.meshes.iter().map(|m| m.as_ref().map(copy)).collect(),
             links: self.links.clone(),
+            stock_belts: self.stock_belts,
         }
     }
 }
@@ -132,15 +131,41 @@ impl System {
     /// ([Self::set_mesh_automatic_gravity]). None, with the system unchanged, for a system that holds [MAX_MESHES]
     /// meshes or whose meshes would have more than [MAX_UNKNOWNS] unknowns, [MAX_ELEMENTS] elements, [MAX_ACCUMULATORS]
     /// force accumulators or [MAX_FACES] faces of mesh surfaces together.
-    pub fn add_mesh(&mut self, mut mesh: Mesh) -> Option<usize> {
+    pub fn add_mesh(&mut self, mesh: Mesh) -> Option<usize> {
+        self.insert_mesh(mesh, false)
+    }
+
+    /// Only the belt builder uses the two independent 3×4 shell assemblies.
+    /// Each track must still fit the per-mesh velocity and matrix limits.
+    pub(crate) fn add_stock_belt(&mut self, mesh: Mesh, treads: usize) -> Option<usize> {
+        if !(2..=106).contains(&treads)
+            || mesh.node_count() != 20 * treads
+            || mesh.element_count() != 12 * treads
+            || unknowns(&mesh) != 120 * treads
+            || (0..mesh.element_count()).any(|i| {
+                !matches!(
+                    mesh.element(i),
+                    Some((_, crate::fea::step::Element::ShellAncf(_)))
+                )
+            })
+        {
+            return None;
+        }
+        self.insert_mesh(mesh, true)
+    }
+
+    fn insert_mesh(&mut self, mut mesh: Mesh, stock_belts: bool) -> Option<usize> {
         let held = self.meshes.as_deref();
         let total = |count: fn(&Mesh) -> usize| {
             let held = held.iter().flat_map(|items| items.meshes.iter().flatten());
             count(&mesh) + held.map(|m| count(&m.mesh)).sum::<usize>()
         };
-        if held.is_some_and(|items| items.meshes.len() >= MAX_MESHES)
-            || total(unknowns) > MAX_UNKNOWNS
-            || total(Mesh::element_count) > MAX_ELEMENTS
+        if held.is_some_and(|items| {
+            items.stock_belts != stock_belts
+                || items.meshes.len() >= if stock_belts { 2 } else { MAX_MESHES }
+        }) || (stock_belts && total(Mesh::element_count) > 211 * 12)
+            || (!stock_belts
+                && (total(unknowns) > MAX_UNKNOWNS || total(Mesh::element_count) > MAX_ELEMENTS))
             || total(Mesh::accumulator_count) > MAX_ACCUMULATORS
             || total(Mesh::surface_face_count) > MAX_FACES
         {
@@ -148,6 +173,7 @@ impl System {
         }
         mesh.set_time(self.time);
         let items = self.meshes.get_or_insert_with(Box::default);
+        items.stock_belts = stock_belts;
         items.meshes.push(Some(MeshItem {
             mesh,
             info: ObjectInfo::new(),
@@ -171,7 +197,11 @@ impl System {
 
     /// Mesh `id`, to change its nodes, elements, loads and own links. A step fails with [StepFailure::Mesh] when a link
     /// of the system no longer fits its node.
+    /// The two stock 3×4 belt meshes are sealed and expose only immutable mesh access.
     pub fn mesh_mut(&mut self, id: usize) -> Option<&mut Mesh> {
+        if self.meshes.as_ref()?.stock_belts {
+            return None;
+        }
         self.mesh_item_mut(id).map(|m| &mut m.mesh)
     }
 
@@ -289,7 +319,8 @@ impl System {
         self.mesh(a.0)?.joined_point(a.1)?;
         self.mesh(b.0)?.joined_point(b.1)?;
         let items = self.meshes.as_deref_mut()?;
-        if a == b
+        if items.stock_belts
+            || a == b
             || items.links.len() >= MAX_MESH_LINKS
             || items
                 .links
@@ -419,7 +450,10 @@ impl System {
         };
         let recovery = self.solver_settings.recovery_speed.unwrap_or(0.6);
         let gravity = self.gravity;
-        let mut block = Block::default();
+        let mut block = Block {
+            stock_belts: items.stock_belts,
+            ..Default::default()
+        };
         let mut parts: Vec<(usize, usize, JoinedStep)> = Vec::new();
         let mut stored = 0;
         let mut fail = |id: Option<usize>| {
@@ -442,7 +476,7 @@ impl System {
                 Err(_) => return Err(fail(Some(id))),
             };
             stored += matrix.stored_values();
-            if stored > MAX_MATRIX_ENTRIES {
+            if stored > block.matrix_limit() {
                 return Err(fail(None));
             }
             block.matrices.push((first, matrix));

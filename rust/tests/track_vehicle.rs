@@ -220,6 +220,7 @@ fn band_tracks_start_at_rest_when_only_the_chassis_has_speed() {
         (4, 1),
         (1, 3),
         (1, 4),
+        (3, 4),
     ];
     let mut count = 0;
     for line in include_str!("track-vehicle-band-speed.csv").lines() {
