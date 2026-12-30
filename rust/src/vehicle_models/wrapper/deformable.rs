@@ -106,7 +106,7 @@ impl VehicleModel {
     }
 }
 
-/// An ANCF4 lumped tire in the coupled vehicle system. The tire nodes retain
+/// An ANCF4 tire in the coupled vehicle system. The tire nodes retain
 /// their assembly order. The last node carries the stationary test surface.
 #[derive(Clone, Copy, Debug)]
 pub struct CoupledTire {
@@ -115,7 +115,20 @@ pub struct CoupledTire {
 }
 
 impl VehicleModel {
-    /// Install four pressure-loaded HMMWV ANCF4 lumped tires with point and
+    /// Lumped-only variant of [Self::initialize_ancf4_tires].
+    pub fn initialize_lumped_tires(
+        &self,
+        files: &dyn Fn(&str) -> Option<String>,
+        resolution: [usize; 4],
+        ground: (Vec3, Vec3),
+    ) -> Result<(ModelVehicle, [CoupledTire; 4]), ModelError> {
+        if self.options.tire != TireKind::Ancf4Lumped {
+            return Err(ModelError::NoTireClass);
+        }
+        self.initialize_ancf4_tires(files, resolution, ground)
+    }
+
+    /// Install four pressure-loaded HMMWV ANCF4 tires (layered or lumped) with point and
     /// slope links on the vehicle spindles. Resolution is circumference, bead,
     /// sidewall and tread divisions as in SetMeshResolution. The portable
     /// aggregate limit is 1024 elements. Requires SMC node clouds or swept triangle surfaces.
@@ -125,17 +138,16 @@ impl VehicleModel {
     /// contacts against this box. The requested collision family does not
     /// filter these pairs. Sum the four ground reactions for the
     /// total. The tire handles are in FL, FR, RL, RR order.
-    pub fn initialize_lumped_tires(
+    pub fn initialize_ancf4_tires(
         &self,
         files: &dyn Fn(&str) -> Option<String>,
         [circ, bead, side, tread]: [usize; 4],
         (centre, lengths): (Vec3, Vec3),
     ) -> Result<(ModelVehicle, [CoupledTire; 4]), ModelError> {
-        if !matches!(self.name(), "HMMWV_Full" | "HMMWV_Reduced")
-            || self.options.tire != TireKind::Ancf4Lumped
-        {
-            return Err(ModelError::NoTireClass);
-        }
+        let mut spec = self
+            .deformable_spec()
+            .filter(|spec| spec.shell == crate::tire_fea::Shell::Ancf4)
+            .ok_or(ModelError::NoTireClass)?;
         if self.options.contact_method != ContactMethod::Smc {
             return Err(ModelError::Unsupported("coupled tires require SMC"));
         }
@@ -153,7 +165,9 @@ impl VehicleModel {
         {
             return Err(ModelError::Invalid);
         }
-        let spec = TireSpec::hmmwv_ancf4_lumped(circ, bead, side, tread);
+        // Retain the selected carcass, pressure and SMC material.
+        spec.set_divisions(circ, bead, side, tread)
+            .map_err(|_| ModelError::Invalid)?;
         let mut world = System::new(-9.81 * Vec3::Z);
         let smc = Default::default();
         if !world.set_smc(Some(smc)) {
