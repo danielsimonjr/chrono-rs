@@ -2044,6 +2044,14 @@ starts with coincident anchors 1.5 m from the base. Drive checkpoint tag
 30 stores an off-center support anchor. Legacy tag 1 uses the support center.
 
 Each System step records shaft acceleration before any speed clamping.
+The [auxiliary body output comparison](tests/system-output-auxref.csv)
+checks six ASCII frames. After a gravity reversal, the reference and
+center of mass must report the same updated acceleration. A spinning
+body then receives a new reference mounting immediately after a checkpoint.
+The new mounting changes the reference velocity and acceleration before
+the next step while leaving the center of mass unchanged. The generator
+requires the C++ update in #913 and rejects the older cached values.
+
 The [geared shaft reference](tests/system-output-shafts.csv) compares both
 shaft states, their relative acceleration and gear reactions, including
 the restored frame and a load reversal. Standalone trains still use

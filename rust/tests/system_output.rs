@@ -502,3 +502,62 @@ fn unnamed_output_identities_survive_hierarchy_and_rename() {
     let next = s.output_components().unwrap();
     assert!(!first.unwrap().contains(&next.tsdas[0].id));
 }
+
+#[test]
+fn auxiliary_output_follows_acceleration_and_mount_edits() {
+    use chrono_rs::math::{Frame, Quat};
+    let mut body = Body::new(1., Vec3::ZERO).unwrap();
+    body.set_reference_to_com(Frame::new(Vec3::X, Quat::IDENTITY))
+        .unwrap();
+    let mut sys = System::default();
+    let id = sys.add_body(body);
+    let data = include_str!("system-output-auxref.csv");
+    assert_eq!(data.lines().count(), 6);
+    for (frame, row) in data.lines().enumerate() {
+        match frame {
+            0..=2 => {
+                sys.gravity = Vec3::Z * [-2., 4., 0.][frame];
+                sys.step(0.125).unwrap();
+            }
+            3 => {
+                let b = sys.body_mut(id).unwrap();
+                b.velocity = Vec3::new(1., 2., 3.);
+                b.angular_velocity = Vec3::Z * 2.;
+                b.acceleration = Vec3::new(4., 5., 6.);
+                b.angular_acceleration = Vec3::Z * 3.;
+            }
+            4 => {
+                sys = System::from_checkpoint(&sys.checkpoint().unwrap()).unwrap();
+                let pose = Frame::new(Vec3::Y * 2., Quat::new(0., 1., 0., 0.));
+                sys.body_mut(id)
+                    .unwrap()
+                    .set_reference_to_com(pose)
+                    .unwrap();
+            }
+            _ => sys
+                .body_mut(id)
+                .unwrap()
+                .set_reference_to_com(Frame::IDENTITY)
+                .unwrap(),
+        }
+        let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
+        sys.write_output(frame as i32, &mut db).unwrap();
+        let ascii = String::from_utf8(db.finish().unwrap()).unwrap();
+        let mut actual = vec![frame as f64];
+        for line in ascii
+            .lines()
+            .filter(|s| s.starts_with("  COM ") || s.starts_with("  REF "))
+        {
+            let (_, values) = line.split_once(':').unwrap();
+            actual.extend(
+                values
+                    .split_whitespace()
+                    .filter(|v| *v != "|")
+                    .map(|v| v.parse::<f64>().unwrap()),
+            );
+        }
+        let expected: Vec<f64> = row.split(',').map(|v| v.parse().unwrap()).collect();
+        assert_eq!(actual.len(), 39);
+        assert_eq!(actual, expected, "auxiliary frame {frame}");
+    }
+}
