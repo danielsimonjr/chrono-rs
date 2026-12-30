@@ -54,9 +54,16 @@ for (const scene of [0, 1]) {
     for (let i = 0; i < 8; ++i) assert.deepEqual(advance(restored), advance(world));
 }
 
-assert.equal(rows.length, 120);
-for (const scene of [0, 1, 2, 3, 4]) {
+assert.equal(rows.length, 144);
+for (const scene of [0, 1, 2, 3, 4, 5]) {
     const { world, system, axis, slot } = await setup(scene);
+    if (scene === 5) {
+        const state = world.stateGather();
+        assert.equal(state.x.length, 7);
+        state.x[0] = 0.125;
+        state.x[2] = max;
+        world.stateScatter(state.x, state.v, 0);
+    }
     const engine = system ?? world;
     const limits = scene === 0 ? { max } : scene === 1 ? { min } : { min, max };
     world.setPrismaticLimits(0, limits);

@@ -2,7 +2,7 @@
 //! Velocities combine world translations with body-local angular components,
 //! keeping the principal inertia block diagonal even for rotated bodies.
 use crate::{
-    math::{Frame, Quat, Vec3},
+    math::{Frame, Quat, Vec3, Wrench},
     physics::{
         ApgdSolveStats, Body, ContactLoad, ContactSolveStats, Hit, JacobiSolveStats, Laps, Nsc,
         Phase, SolveStats, StepFailure,
@@ -535,6 +535,22 @@ fn perpendiculars(axis: Vec3) -> [Vec3; 2] {
 // Project on one axis for a solver row or on the weighted sum for output.
 fn lock_rotation_gradient(delta: Quat, axis: Vec3) -> Vec3 {
     0.5 * (delta.w * axis + delta.vector().cross(axis))
+}
+
+// Reaction on marker 2 is expressed in its axes. Translation rows act
+// at marker 1, so only marker 2 needs a lever arm for the force.
+fn lock_marker_reactions(delta: Quat, offset: Vec3, force: Vec3, angular: Vec3) -> [Wrench; 2] {
+    let moment = lock_rotation_gradient(delta, angular);
+    [
+        Wrench {
+            force: delta.conjugate().rotate(-force),
+            torque: delta.conjugate().rotate(moment),
+        },
+        Wrench {
+            force,
+            torque: offset.cross(force) - moment,
+        },
+    ]
 }
 
 /// ChLinkLock rotation rows: the listed vector components of the quaternion
@@ -1608,12 +1624,12 @@ pub(crate) async fn project_phases(
             }
             None => (rotation.rotate(-lambda / dt), bodies[b].position),
         };
-        // ChLinkLock adds the axial stop load to the force at marker 2
-        // after forming its reaction torque from the five lock rows.
+        // The slider carries marker 1. Each travel stop acts there, just
+        // like the transverse lock rows in the full marker formulation.
         let axial = prismatic::stop_force(joints[index], bodies, &constraints[start + 5..], dt);
         let force = transverse + axial;
         let at =
-            |point: Vec3| couple + (origin - point).cross(transverse) + (pa - point).cross(axial);
+            |point: Vec3| couple + (origin - point).cross(transverse) + (pb - point).cross(axial);
         result.sliders.push((
             index,
             [

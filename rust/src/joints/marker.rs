@@ -176,19 +176,12 @@ impl MarkerLink {
                 let [x, y, z] = clearance_axes(b.orientation.rotate(axis_b), d);
                 let hole = Quat::from_axes(x, y, z);
                 let delta = hole.conjugate() * (a.orientation * marker_a);
-                let moment = super::lock_rotation_gradient(delta, Vec3::new(rx, ry, 0.));
-                // The upper stop pushes the hole along its local X at the pin's origin.
-                let force = Vec3::X * upper;
-                return Some([
-                    Wrench {
-                        force: delta.conjugate().rotate(-force),
-                        torque: delta.conjugate().rotate(moment),
-                    },
-                    Wrench {
-                        force,
-                        torque: hole.conjugate().rotate(d).cross(force) - moment,
-                    },
-                ]);
+                return Some(super::lock_marker_reactions(
+                    delta,
+                    hole.conjugate().rotate(d),
+                    Vec3::X * upper,
+                    Vec3::new(rx, ry, 0.),
+                ));
             }
             (MarkerRule::Gear(state), &[x]) => {
                 // The phase correction separates the markers. Transport the
