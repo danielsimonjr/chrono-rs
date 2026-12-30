@@ -141,6 +141,8 @@ void ChFsiSystem::ApplyFrameAcceleration(double time) {
 
 std::shared_ptr<FsiBody> ChFsiSystem::AddRigidBody(std::shared_ptr<ChBody> body, std::shared_ptr<ChBodyGeometry> geometry, bool check_embedded) {
     ChAssertAlways(m_fsi_interface);
+    if (geometry)
+        m_sysCFD->ValidateRigidBodyGeometry(*geometry);
     auto fsi_body = m_fsi_interface->AddRigidBody(body, geometry, check_embedded);
     m_sysCFD->OnAddRigidBody(fsi_body, check_embedded);
     return fsi_body;
