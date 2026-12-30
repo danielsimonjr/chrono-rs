@@ -105,6 +105,7 @@ await replay(await table("mbs-yaml-euler-force-archive.csv"), "forceSeed",
 await replay(await table("mbs-yaml-implicit-apgd.csv"), "apgd", await table("mbs-yaml-implicit-apgd-wrenches.csv"));
 await replay(await table("mbs-yaml-projected-apgd.csv"), "projectedApgd", await table("mbs-yaml-projected-apgd-wrenches.csv"));
 await replay(await table("mbs-yaml-projected-bb.csv"), "projectedBb", await table("mbs-yaml-projected-bb-wrenches.csv"));
+await replay(await table("mbs-yaml-implicit-bb.csv"), "implicitBb", await table("mbs-yaml-implicit-bb-wrenches.csv"));
 await replay(await table("mbs-yaml-hht-apgd.csv"), "hhtApgd", await table("mbs-yaml-hht-apgd-wrenches.csv"));
 async function replay(rows, history, wrenches) {
     const forceSeed = history === "forceSeed";
@@ -117,12 +118,13 @@ async function replay(rows, history, wrenches) {
         apgd: [[5, 6, 7, 8], 2355, 21],
         projectedApgd: [[5, 6, 7, 8], 2448, 0],
         projectedBb: [[9, 10, 11, 12], 2448, 0],
+        implicitBb: [[9, 10, 11, 12], 2355, 21],
         hhtApgd: [[5, 6, 7, 8], 4616, 57],
     }[history];
     let index = 0, failures = 0, output = 0, earlier = 0;
     for (const s of solvers) for (const [m, method] of methods.entries())
         for (const [c, name] of (legacy ? cases.slice(0, 2) : cases).entries()) for (const r of [0, 1]) {
-            if (forceSeed || history === "apgd") {
+            if (forceSeed || history === "apgd" || history === "implicitBb") {
                 if (m !== 1) continue;
             } else if (history === "projectedApgd" || history === "projectedBb") {
                 if (m !== 2) continue;
@@ -165,6 +167,7 @@ async function replay(rows, history, wrenches) {
                 }
                 if (row[4] < 0) {
                     assert.ok((s === 3 && (forceSeed || c === 50 || (c === 25 && m === 3))) ||
+                        (history === "implicitBb" && s === 12 && c === 50) ||
                         (s === 8 && (c === 50 || (c === 25 && m === 3))) || m === 5 || (legacy && s === 1 && (m === 3 || m === 4)) ||
                         (c === 23 && [1, 3, 4].includes(m)) || (c === 24 && [3, 4].includes(m)) ||
                         (c === 25 && m === 4) || (c === 49 && [1, 3, 4].includes(m)) ||
@@ -324,7 +327,7 @@ for (const [c, name] of cases.entries()) {
 for (const m of [1, 3]) for (const [from, to] of [
     ["1e-3", "0"], ["states: 1e-9", "states: 0"], ["multipliers: 1e-7", "multipliers: -1"],
     ["rel_tolerance: 1e-6", "rel_tolerance: -1"], ["iterations: 16", "iterations: 0"],
-    ["iterations: 16", "iterations: 100001"], ["PSOR", "BARZILAI_BORWEIN"],
+    ["iterations: 16", "iterations: 100001"],
 ]) await assert.rejects(load(settings(1, m, 0).replace(from, to), cases[0], false), new RegExp(methods[m]));
 {
     const solver = settings(3, 1, 0);
@@ -350,6 +353,17 @@ for (const [s, count] of [[0, 3], [2, 3], [5, 3], [6, 3], [7, 4], [8, 5]]) {
         checkMethod(ordinary, 1);
         ordinary.step();
     }
+}
+// Constant linear speed at 1 ms distinguishes BB warm starts and diagonal scaling.
+for (const [s, count] of [[9, 4], [10, 4], [11, 5], [12, 6]]) {
+    const solver = settings(s, 1, 0);
+    const sim = await load(solver, cases[26]);
+    sim.step();
+    assert.deepEqual(sim.integrator().counts, { iterations: count, setups: count, solves: count });
+    const ordinary = await load(solver, cases[26], false);
+    checkMethod(ordinary, 1);
+    ordinary.step();
+    for (const m of [3, 4]) await assert.rejects(load(settings(s, m, 0), cases[26], false), /HHT/);
 }
 // Projected Euler starts both solves at zero. Budget and BB scaling affect the
 // velocity and the stored reaction, independent of the warm-start flag.

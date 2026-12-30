@@ -604,12 +604,13 @@ impl Builder<'_> {
         let solver = &self.d.sim.solver;
         match solver.kind {
             SolverType::Psor | SolverType::Apgd => {}
-            SolverType::BarzilaiBorwein if kind == Type::EulerImplicitProjected => {}
+            SolverType::BarzilaiBorwein
+                if matches!(kind, Type::EulerImplicit | Type::EulerImplicitProjected) => {}
             SolverType::BarzilaiBorwein => {
                 return refuse(
                     Part::Integrator,
                     kind.name(),
-                    "BARZILAI_BORWEIN supports linearized and projected Euler only",
+                    "BARZILAI_BORWEIN supports Euler integrators only",
                 )
             }
             SolverType::SparseLu | SolverType::SparseQr if !solver.warm_start => {}

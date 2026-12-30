@@ -43,6 +43,7 @@ struct Drive : ChMotorController, ChLoadController {
 int main(int argc, char** argv) {
     const bool warm_hht = argc == 5 && std::string(argv[4]) == "--warm-hht";
     const bool projected_bb = argc == 5 && std::string(argv[4]) == "--projected-bb";
+    const bool bb = projected_bb || (argc == 5 && std::string(argv[4]) == "--implicit-bb");
     const bool projected_apgd = argc == 5 && std::string(argv[4]) == "--projected-apgd";
     const bool hht_apgd = argc == 5 && std::string(argv[4]) == "--hht-apgd";
     const bool apgd = projected_apgd || hht_apgd || (argc == 5 && std::string(argv[4]) == "--apgd");
@@ -111,10 +112,10 @@ int main(int argc, char** argv) {
         // #582: 15 warm PSOR sweeps converge for both Euler variants.
         // At five warm sweeps the Newton outcome depends on the joint.
         const auto& solver = solvers[s];
-        if (apgd != (solver.name == "APGD") || projected_bb != (solver.name == "BARZILAI_BORWEIN"))
+        if (apgd != (solver.name == "APGD") || bb != (solver.name == "BARZILAI_BORWEIN"))
             continue;
-        if (projected_bb) {
-            if (m != 2)
+        if (bb) {
+            if (m != (projected_bb ? 2 : 1))
                 continue;
         } else if (apgd) {
             if (hht_apgd ? (m != 3 && m != 4) : m != (projected_apgd ? 2 : 1))
@@ -257,3 +258,6 @@ awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 192) exit 1 }' "$out/m
 ./reference "$out/mbs-yaml-projected-bb.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-projected-bb-wrenches.csv" --projected-bb
 awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 2448) exit 1 }' "$out/mbs-yaml-projected-bb.csv"
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 96) exit 1 }' "$out/mbs-yaml-projected-bb-wrenches.csv"
+./reference "$out/mbs-yaml-implicit-bb.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-implicit-bb-wrenches.csv" --implicit-bb
+awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 2355) exit 1 }' "$out/mbs-yaml-implicit-bb.csv"
+awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 96) exit 1 }' "$out/mbs-yaml-implicit-bb-wrenches.csv"

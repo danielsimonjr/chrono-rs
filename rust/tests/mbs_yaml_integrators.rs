@@ -330,6 +330,37 @@ fn implicit_apgd_matches_cpp() {
     replay(include_str!("mbs-yaml-implicit-apgd.csv"), History::Apgd);
 }
 
+#[test]
+fn implicit_bb_matches_cpp() {
+    replay(
+        include_str!("mbs-yaml-implicit-bb.csv"),
+        History::ImplicitBb,
+    );
+}
+
+#[test]
+fn implicit_bb_observes_solver_settings() {
+    // First 1 ms step, constant linear speed. At 15 iterations the warm
+    // guess changes the Newton count, as does disabling diagonal scaling.
+    for (s, count) in [(9, 4), (10, 4), (11, 5), (12, 6)] {
+        let solver = settings(s, 1, 0);
+        let mut model = build(&solver, CASES[26], true).unwrap();
+        model.try_step().unwrap();
+        assert_eq!(
+            model.system().implicit_stepper().unwrap().step_counts(),
+            [count; 3]
+        );
+        let mut ordinary = build(&solver, CASES[26], false).unwrap();
+        check_integrator(&ordinary, 1);
+        ordinary.try_step().unwrap();
+        for m in [3, 4] {
+            let err = build(&settings(s, m, 0), CASES[26], false).unwrap_err();
+            assert_eq!(err.part, Part::Integrator);
+            assert_eq!(err.name, "HHT");
+        }
+    }
+}
+
 // Both projected Euler solves start with zero multipliers. For the
 // 1 ms lock the solver budget and BB scaling change the velocity and the stored
 // reaction from the velocity solve, even after position stabilization.
@@ -415,6 +446,7 @@ enum History {
     Apgd,
     ProjectedApgd,
     ProjectedBb,
+    ImplicitBb,
     HhtApgd,
 }
 
@@ -444,6 +476,12 @@ fn replay(reference: &str, history: History) {
             2448,
             0,
             include_str!("mbs-yaml-projected-apgd-wrenches.csv"),
+        ),
+        History::ImplicitBb => (
+            9..13,
+            2355,
+            21,
+            include_str!("mbs-yaml-implicit-bb-wrenches.csv"),
         ),
         History::ProjectedBb => (
             9..13,
@@ -477,7 +515,10 @@ fn replay(reference: &str, history: History) {
     let mut index = 0;
     for s in solvers {
         for (m, method) in METHODS.iter().enumerate() {
-            if matches!(history, History::ForceSeed | History::Apgd) {
+            if matches!(
+                history,
+                History::ForceSeed | History::Apgd | History::ImplicitBb
+            ) {
                 if m != 1 {
                     continue;
                 }
@@ -536,6 +577,7 @@ fn replay(reference: &str, history: History) {
                                         || c == 50
                                         || (c == 25 && m == 3))
                                     || (s == 8 && (c == 50 || (c == 25 && m == 3)))
+                                    || (history == History::ImplicitBb && s == 12 && c == 50)
                                     || m == 5
                                     || legacy && s == 1 && matches!(m, 3 | 4)
                                     || matches!(
@@ -780,7 +822,6 @@ fn reject_invalid_settings_and_unsupported_models_by_method() {
             ("rel_tolerance: 1e-6", "rel_tolerance: -1"),
             ("iterations: 16", "iterations: 0"),
             ("iterations: 16", "iterations: 100001"),
-            ("PSOR", "BARZILAI_BORWEIN"),
         ] {
             let err = build(&settings(1, m, 0).replace(from, to), CASES[0], false).unwrap_err();
             assert_eq!(err.part, Part::Integrator);
