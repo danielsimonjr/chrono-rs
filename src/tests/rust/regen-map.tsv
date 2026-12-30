@@ -944,6 +944,9 @@ parser-fsi-reactions.csv	parser-fsi-reactions		parser-fsi-reactions.csv
 parser-fsi-springs.csv	parser-fsi-reactions		parser-fsi-springs.csv
 parser-fsi-tdpf-motors.csv	parser-fsi-reactions		parser-fsi-tdpf-motors.csv
 # Use a core from before 62ea45934 and pass --legacy as the third argument.
+# Use --implicit and --implicit-legacy for the corresponding Euler fixtures.
+parser-fsi-sea-implicit-legacy.csv	parser-fsi-sea	?	-
+parser-fsi-sea-implicit.csv	parser-fsi-sea	?	-
 parser-fsi-sea-legacy.csv	parser-fsi-sea	?	-
 parser-fsi-sea-projected.csv	parser-fsi-sea	?	-
 parser-fsi-sea.csv	parser-fsi-sea	?	-

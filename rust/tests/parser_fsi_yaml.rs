@@ -2627,6 +2627,48 @@ fn tdpf_projected_euler() {
     );
 }
 
+#[test]
+fn tdpf_implicit_euler() {
+    replay_sea(
+        "EULER_IMPLICIT",
+        include_str!("parser-fsi-sea-implicit.csv"),
+    );
+}
+
+#[test]
+fn tdpf_implicit_euler_exhausted_newton_budget_preserves_state() {
+    let mut parser = changed_with(
+        "fluid_only.yaml",
+        &[
+            ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
+            (
+                "solver.yaml",
+                "EULER_IMPLICIT_LINEARIZED",
+                "EULER_IMPLICIT\n  max_iterations: 1",
+            ),
+        ],
+        DOCUMENTED,
+    )
+    .unwrap();
+    let CoupledSystem::Tdpf(mut coupled) = parser.create_fsi_system(&sphere).unwrap() else {
+        unreachable!()
+    };
+    let system = &mut coupled.system;
+    let initial = system.bodies().to_vec();
+    for _ in 0..2 {
+        assert!(system.step(0.002).is_none());
+        assert_eq!(system.bodies(), initial);
+        assert_eq!(system.time(), 0.);
+    }
+    // A small enough step converges at the predictor. Its first fluid
+    // exchange must agree with a system whose history was reset.
+    let loads = system.step(1e-8).unwrap();
+    let accepted = system.bodies().to_vec();
+    system.reset();
+    assert_eq!(system.step(1e-8).unwrap(), loads);
+    assert_eq!(system.bodies(), accepted);
+}
+
 // A revolute joint pins the center. A point one meter along world X must reach
 // y = 0.2. Linearized Euler limits closure to 0.6 m/s. Projected Euler solves
 // for the full rate, then takes one Newton step on sin(angle) - 0.2.
@@ -2701,7 +2743,12 @@ fn replay_sea(integrator: &str, csv: &str) {
         // ChLoadBase::Update previously left a perturbed wrench after evaluating
         // the damping matrix. Compiled compatibility preserves that behavior.
         let mut rows = csv.lines();
-        let mut historical = include_str!("parser-fsi-sea-legacy.csv").lines();
+        let mut historical = if integrator == "EULER_IMPLICIT" {
+            include_str!("parser-fsi-sea-implicit-legacy.csv")
+        } else {
+            include_str!("parser-fsi-sea-legacy.csv")
+        }
+        .lines();
         let mut peak = 0.0_f64;
         for (case, entry) in cases.clone().enumerate() {
             let (name, block) = entry.split_once('\n').unwrap();

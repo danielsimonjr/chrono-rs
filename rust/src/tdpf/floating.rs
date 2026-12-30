@@ -30,7 +30,10 @@
 //! For rigid YAML models selecting projected Euler, step 2 uses the unclamped
 //! gap. After step 3 a single Newton correction projects the poses in the mass
 //! metric. The velocity, its reactions and the fluid history are retained.
-//! Other integrators still follow the linearized Euler path.
+//! Fully implicit Euler re-evaluates mechanical loads, added mass and constraints
+//! at each Newton iterate, holding the exchanged fluid wrench for the step.
+//! HHT still follows the linearized Euler path.
+mod implicit;
 use super::added_mass::{shift_transformation, AddedMass, AddedMassFrame, Pose};
 use super::constraints::{self, Compiled, FloatingLink};
 use super::hydro::{BodyForce, BodyState, HydroModel};
@@ -95,6 +98,7 @@ pub struct FloatingSystem {
     recovery: f64,
     // Only selected through the rigid YAML multibody integrator.
     pub(crate) projected: bool,
+    pub(crate) implicit: Option<crate::timestepper::ImplicitControls>,
 }
 
 /// `M u = r` with `Cq u = b`: `u* = M⁻¹ r`, `(Cq M⁻¹ Cqᵀ) λ = Cq u* − b`, `u = u* − M⁻¹ Cqᵀ λ`.
@@ -272,6 +276,7 @@ impl FloatingSystem {
             multipliers: Vec::new(),
             recovery: 0.6,
             projected: false,
+            implicit: None,
         })
     }
 
@@ -458,6 +463,47 @@ impl FloatingSystem {
         Some(())
     }
 
+    fn forces(
+        &self,
+        bodies: &[FloatingBody],
+        poses: &[Pose],
+        loads: &[BodyForce],
+        time: f64,
+        h: f64,
+    ) -> Option<(Vec<f64>, Vec<f64>)> {
+        let n6 = 6 * bodies.len();
+        let mut rhs = vec![0.; n6];
+        let mut applied = vec![0.; n6];
+        for (i, (b, f)) in bodies.iter().zip(loads).enumerate() {
+            let force = self.gravity * b.mass + f.force;
+            // ChBodyFrame::AccumulateTorque stores the fluid torque in local axes at exchange.
+            let torque = self.bodies[i].rotation.conjugate().rotate(f.torque);
+            let w = b.angular_velocity;
+            let jw = Vec3::new(
+                b.inertia[0][0] * w.x + b.inertia[0][1] * w.y + b.inertia[0][2] * w.z,
+                b.inertia[1][0] * w.x + b.inertia[1][1] * w.y + b.inertia[1][2] * w.z,
+                b.inertia[2][0] * w.x + b.inertia[2][1] * w.y + b.inertia[2][2] * w.z,
+            );
+            let moment = torque - w.cross(jw);
+            rhs[6 * i..6 * i + 6].copy_from_slice(
+                &[force.x, force.y, force.z, moment.x, moment.y, moment.z].map(|v| h * v),
+            );
+        }
+        // ChLoadHydrodynamics::IntLoadResidual_F acts on all wet slots,
+        // including cross-body blocks. It is separate from the SEA wrench.
+        if self
+            .reference_to_com
+            .iter()
+            .any(|f| f.position != Vec3::ZERO)
+        {
+            let residual = self.added.force(poses)?;
+            applied[..residual.len()].copy_from_slice(&residual);
+        }
+        constraints::spring_forces(&self.links, bodies, &mut applied);
+        self.yaml_loads.add_to(bodies, time, &mut applied)?;
+        Some((rhs, applied))
+    }
+
     /// One co-simulation step of length `h` (s): the loads of the fluid at the current
     /// states, then one multibody step. Returns one fluid load per body,
     /// zero for each dry body. `None` (state unchanged) for
@@ -480,6 +526,13 @@ impl FloatingSystem {
             self.yaml_loads.commit();
             self.assembly = Some(trial);
             self.bodies = bodies;
+            self.model.commit(pending);
+            self.time += h;
+            return Some(loads);
+        }
+        if let Some(controls) = self.implicit {
+            self.step_implicit(h, &loads, controls)?;
+            self.yaml_loads.commit();
             self.model.commit(pending);
             self.time += h;
             return Some(loads);
@@ -508,35 +561,7 @@ impl FloatingSystem {
             poses[i].angular_velocity = Vec3::ZERO;
             u[6 * i..6 * i + 6].fill(0.);
         }
-        let mut rhs = vec![0.; n6];
-        let mut applied = vec![0.; n6];
-        for (i, (b, f)) in self.bodies.iter().zip(&loads).enumerate() {
-            let force = self.gravity * b.mass + f.force;
-            let torque = b.rotation.conjugate().rotate(f.torque);
-            let w = b.angular_velocity;
-            let jw = Vec3::new(
-                b.inertia[0][0] * w.x + b.inertia[0][1] * w.y + b.inertia[0][2] * w.z,
-                b.inertia[1][0] * w.x + b.inertia[1][1] * w.y + b.inertia[1][2] * w.z,
-                b.inertia[2][0] * w.x + b.inertia[2][1] * w.y + b.inertia[2][2] * w.z,
-            );
-            let moment = torque - w.cross(jw);
-            rhs[6 * i..6 * i + 6].copy_from_slice(
-                &[force.x, force.y, force.z, moment.x, moment.y, moment.z].map(|v| h * v),
-            );
-        }
-        // ChLoadHydrodynamics::IntLoadResidual_F acts on all wet slots,
-        // including cross-body blocks. It is separate from the SEA wrench.
-        if self
-            .reference_to_com
-            .iter()
-            .any(|f| f.position != Vec3::ZERO)
-        {
-            let residual = self.added.force(&poses)?;
-            applied[..residual.len()].copy_from_slice(&residual);
-        }
-        constraints::spring_forces(&self.links, &self.bodies, &mut applied);
-        self.yaml_loads
-            .add_to(&self.bodies, self.time, &mut applied)?;
+        let (mut rhs, mut applied) = self.forces(&self.bodies, &poses, &loads, self.time, h)?;
         // ChSystem only clamps C/h for linearized Euler.
         let recovery = if self.projected {
             f64::INFINITY
@@ -547,7 +572,8 @@ impl FloatingSystem {
         let lock_count = cq.len();
         let mut assembly = self.assembly.clone();
         if let Some(state) = assembly.as_mut() {
-            state.prepare(h, recovery, &mut applied, &mut cq, &mut qc)?;
+            state.apply_forces(&mut applied)?;
+            state.append_rows(n6, Some((h, recovery)), &mut cq, &mut qc)?;
         }
         for (r, rhs) in rhs.iter_mut().enumerate() {
             *rhs += h * applied[r];

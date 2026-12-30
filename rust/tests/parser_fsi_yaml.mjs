@@ -436,15 +436,19 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     };
     // Independent C++ fluid and multibody integration with the pinned SEA-Stack.
     const seaCases = (await text("parser-fsi-sea.yaml")).split(/^# case /m).slice(1);
-    const historical = (await text("parser-fsi-sea-legacy.csv")).trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(seaCases.length, 36);
-    assert.equal(historical.length, 160);
     // Finite-difference bushing loads. See the C++ LU/QR comparison in parser-fsi-sea.sh.
     const mountLimits = [5e-12, 5e-12, 5e-12, 1e-9, 1e-9, 1e-9, 5e-11, 5e-11, 5e-11, 5e-11,
         1e-8, 1e-8, 1e-8, 2e-9, 2e-9, 2e-9, 1e-9, 1e-9, 1e-9];
     await replaySea("parser-fsi-sea.csv", "EULER_IMPLICIT_LINEARIZED");
     await replaySea("parser-fsi-sea-projected.csv", "EULER_IMPLICIT_PROJECTED");
+    await replaySea("parser-fsi-sea-implicit.csv", "EULER_IMPLICIT");
     async function replaySea(file, integrator) {
+        const previous = integrator === "EULER_IMPLICIT"
+            ? await text("parser-fsi-sea-implicit-legacy.csv")
+            : await text("parser-fsi-sea-legacy.csv");
+        const historical = previous.trim().split("\n").map(line => line.split(",").map(Number));
+        assert.equal(historical.length, 160);
         const sea = (await text(file)).trim().split("\n").map(line => line.split(",").map(Number));
         assert.equal(sea.length, 720);
         for (const compiledQuirks of [false, true]) {
@@ -491,6 +495,23 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
             }
             console.log(integrator, "720 SEA-Stack records, peak error", peak);
         }
+    }
+
+    // An exhausted Newton budget leaves the accepted state and fluid history intact.
+    {
+        const parser = await changed("fluid_only.yaml", [
+            ["solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"],
+            ["solver.yaml", "EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT\n  max_iterations: 1"],
+        ]);
+        const system = parser.createFsiSystem();
+        const initial = system.state();
+        for (let i = 0; i < 2; ++i) {
+            assert.throws(() => system.step(0.002));
+            assert.deepEqual(system.state(), initial);
+        }
+        const accepted = system.step(1e-8);
+        system.reset();
+        assert.deepEqual(system.step(1e-8), accepted);
     }
 
     // The off-center point has y = sin(angle). Keep the velocity reaction

@@ -39,7 +39,7 @@ use crate::rotation_spline::{from_rot_vec, rot_vec};
 use crate::setpoint::Setpoint;
 use crate::shaft::MotorFunction;
 use crate::solver::{Apgd, ChronoPsor};
-use crate::timestepper::Type;
+use crate::timestepper::{ImplicitControls, Type};
 use crate::tsda::{ForceLaw, Response};
 use std::collections::BTreeMap;
 use std::f64::consts::FRAC_PI_2;
@@ -496,6 +496,28 @@ struct Builder<'a> {
     first_meshes: &'a [(String, usize)],
 }
 
+impl super::description::IntegratorSettings {
+    pub(super) fn configure_newton(
+        &self,
+        controls: &mut ImplicitControls,
+    ) -> Result<(), BuildError> {
+        if !(1..=crate::physics::MAX_STEP_SOLVES as i32).contains(&self.max_iterations) {
+            return refuse(
+                Part::Integrator,
+                self.kind.name(),
+                "max_iterations must be in 1..=100000",
+            );
+        }
+        controls.max_iterations = self.max_iterations as usize;
+        controls.relative_tolerance = self.rtol;
+        controls.state_tolerance = self.atol_states;
+        controls.multiplier_tolerance = self.atol_multipliers;
+        // Do not commit a step that C++ marks as having exhausted its Newton iteration budget.
+        controls.accept_terminated = false;
+        Ok(())
+    }
+}
+
 impl Builder<'_> {
     fn body_id(&self, part: Part, name: &str, body: &str) -> Result<usize, BuildError> {
         match self.ids.get(body) {
@@ -550,19 +572,7 @@ impl Builder<'_> {
         };
         let mut controls = stepper.controls;
         if matches!(kind, Type::EulerImplicit | Type::Hht) {
-            if !(1..=crate::physics::MAX_STEP_SOLVES as i32).contains(&i.max_iterations) {
-                return refuse(
-                    Part::Integrator,
-                    kind.name(),
-                    "max_iterations must be in 1..=100000",
-                );
-            }
-            controls.max_iterations = i.max_iterations as usize;
-            controls.relative_tolerance = i.rtol;
-            controls.state_tolerance = i.atol_states;
-            controls.multiplier_tolerance = i.atol_multipliers;
-            // Do not commit a step that C++ marks as having exhausted its Newton iteration budget.
-            controls.accept_terminated = false;
+            i.configure_newton(&mut controls)?;
         }
         if kind == Type::Hht {
             controls.jacobian_update = if i.use_modified_newton {

@@ -310,14 +310,7 @@ impl FloatingAssembly {
         motor.set_actuation(value, self.system.time())
     }
 
-    pub(crate) fn prepare(
-        &mut self,
-        h: f64,
-        recovery: f64,
-        applied: &mut [f64],
-        cq: &mut Vec<Vec<f64>>,
-        qc: &mut Vec<f64>,
-    ) -> Option<()> {
+    pub(crate) fn apply_forces(&mut self, applied: &mut [f64]) -> Option<()> {
         let t = self.system.time();
         for m in &self.motors {
             m.drive(&mut self.system, self.compiled_quirks)?;
@@ -355,7 +348,7 @@ impl FloatingAssembly {
                 *dst += x;
             }
         }
-        self.append_rows(applied.len(), Some((h, recovery)), cq, qc)
+        Some(())
     }
 
     // At the tentative pose the position projection uses only C, with
@@ -373,7 +366,7 @@ impl FloatingAssembly {
         self.append_rows(width, None, cq, qc)
     }
 
-    fn append_rows(
+    pub(crate) fn append_rows(
         &self,
         width: usize,
         velocity: Option<(f64, f64)>,
@@ -456,6 +449,11 @@ impl FloatingAssembly {
         h: f64,
         lambda: &[f64],
     ) -> Option<()> {
+        self.scatter_trial(bodies, h)?;
+        self.finish_trial(lambda)
+    }
+
+    pub(crate) fn scatter_trial(&mut self, bodies: &[FloatingBody], h: f64) -> Option<()> {
         let mut x = Vec::with_capacity(7 * bodies.len());
         let mut v = Vec::with_capacity(6 * bodies.len());
         for &i in &self.order {
@@ -479,6 +477,10 @@ impl FloatingAssembly {
                 self.system.joints[i] = joint;
             }
         }
+        Some(())
+    }
+
+    pub(crate) fn finish_trial(&mut self, lambda: &[f64]) -> Option<()> {
         self.system.state_scatter_reactions(lambda).ok()?;
         self.system.track_torsion();
         Some(())
@@ -774,7 +776,9 @@ impl FsiParser {
     /// and any part but the eight rigid joint types, lock, spherical, revolute or universal bushings, distance constraints, validated TSDA and RSDA
     /// laws, body loads and linear or rotary motors. Loads and motors can be prescribed or controlled.
     /// The floating step uses a direct solve. Rigid models requesting projected Euler also
-    /// apply a position correction. Other models use linearized Euler. A model with bushings must
+    /// apply a position correction. Fully implicit Euler iterates the mechanical
+    /// solve at a fixed fluid exchange. The other choices use linearized Euler.
+    /// A model with bushings must
     /// specify a multibody solver that accepts stiffness and damping matrices.
     pub fn create_fsi_system(&mut self, files: &Files) -> Result<CoupledSystem, BuildError> {
         let mut d = self.description.mbs.clone();
@@ -993,6 +997,14 @@ impl FsiParser {
             .set_links_with_springs(&links, 0.6, Some(&springs))
             .or_else(|e| fluid_refusal(f, e))?;
         system.projected = m.sim.integrator.kind == IntegratorType::EulerImplicitProjected;
+        if m.sim.integrator.kind == IntegratorType::EulerImplicit {
+            let mut controls = crate::timestepper::ImplicitControls::default();
+            m.sim
+                .integrator
+                .configure_newton(&mut controls)
+                .or_else(|e| fluid_refusal(f, e.to_string()))?;
+            system.implicit = Some(controls);
+        }
         system.yaml_loads = FloatingLoads::new(model, place);
         if cables
             || !model.constraints.is_empty()
