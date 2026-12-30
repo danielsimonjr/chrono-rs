@@ -37,13 +37,13 @@ pub struct MotionImposedLink {
 }
 
 impl MotionImposedLink {
-    /// ChLinkMotorLinearPosition::Update measures the two unshifted
-    /// markers in frame 2 before subtracting the imposed Z coordinate.
-    /// Shifting marker 2 in world axes first rounds all three rows.
-    pub(crate) fn linear_position_gaps(
+    /// Translation rows of a stationary lock or a linear position motor.
+    /// Both use unshifted markers. For the motor, pass the trial time
+    /// to evaluate its imposed Z coordinate.
+    pub(crate) fn marker_gaps(
         &self,
         bodies: &[crate::physics::Body],
-        time: f64,
+        motor_time: Option<f64>,
     ) -> impl Iterator<Item = f64> {
         use crate::mbd_matrix::Matrix;
         let rotation = |q| Matrix(crate::rotation::raw_quat_matrix(q));
@@ -51,9 +51,19 @@ impl MotionImposedLink {
         let b = &bodies[self.b];
         let p1 = a.position + rotation(a.orientation) * self.p1;
         let p2 = b.position + rotation(b.orientation) * self.p2;
-        let gap = rotation(b.orientation * self.q2).transpose() * (p1 - p2);
-        let target = sample(self.position[2], time)[0];
-        [gap.x, gap.y, gap.z - target]
+        let gap = if let Some(time) = motor_time {
+            // ChLinkMotorLinearPosition::Update subtracts the prescribed
+            // translation from the measured distance along frame 2's Z.
+            let mut gap = rotation(b.orientation * self.q2).transpose() * (p1 - p2);
+            gap.z -= sample(self.position[2], time)[0];
+            gap
+        } else {
+            // ChLinkMarkers::UpdateRelMarkerCoords transforms the world
+            // separation to body 2, then to the local marker axes.
+            let local = rotation(b.orientation).transpose() * (p1 - p2);
+            rotation(self.q2).transpose() * local
+        };
+        [gap.x, gap.y, gap.z]
             .into_iter()
             .zip(self.mask)
             .filter_map(|(value, active)| active.then_some(value))

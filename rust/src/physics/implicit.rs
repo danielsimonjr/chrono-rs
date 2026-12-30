@@ -633,17 +633,25 @@ impl Integrable for RigidWorld<'_> {
     fn load_constraint_c(&self, qc: &mut [f64], c: f64, _c_vel: f64, clamp: Option<f64>) {
         self.record(self.system.load_constraint_c_with(qc, c, clamp, |rows| {
             // HHT scales the displacement by 1 / (beta * h²). Use the
-            // C++ motor's marker arithmetic before scaling or clamping.
-            if self.drives.linear_positions.is_empty() {
+            // C++ link's marker arithmetic before scaling or clamping.
+            let locks = match &self.scope {
+                Scope::Yaml { lock_masks, .. } if !self.mask.is_empty() => lock_masks.as_slice(),
+                _ => &[],
+            };
+            if locks.is_empty() && self.drives.linear_positions.is_empty() {
                 return;
             }
             for group in rows.chunk_by_mut(|a, b| a.joint == b.joint) {
                 let id = group[0].joint;
-                if !self.drives.linear_positions.contains(&id) {
-                    continue;
-                }
                 if let Joint::MotionImposed(link) = &self.system.joints[id] {
-                    let gaps = link.linear_position_gaps(self.system.bodies(), self.system.time());
+                    let motor_time = if self.drives.linear_positions.contains(&id) {
+                        Some(self.system.time())
+                    } else if !locks.is_empty() && locks[id] {
+                        None
+                    } else {
+                        continue;
+                    };
+                    let gaps = link.marker_gaps(self.system.bodies(), motor_time);
                     for (row, gap) in group.iter_mut().zip(gaps) {
                         row.gap = gap;
                     }

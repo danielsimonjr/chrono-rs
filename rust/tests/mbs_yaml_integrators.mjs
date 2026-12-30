@@ -123,7 +123,7 @@ async function replay(rows, history, wrenches) {
         hhtBb: [[9, 10, 11, 12], 4648, 52],
         hhtApgd: [[5, 6, 7, 8], 4616, 57],
     }[history];
-    let index = 0, failures = 0, output = 0, earlier = 0;
+    let index = 0, failures = 0, output = 0, pointLineSteps = 0;
     for (const s of solvers) for (const [m, method] of methods.entries())
         for (const [c, name] of (legacy ? cases.slice(0, 2) : cases).entries()) for (const r of [0, 1]) {
             if (forceSeed || history === "apgd" || history === "implicitBb") {
@@ -212,13 +212,13 @@ async function replay(rows, history, wrenches) {
                 }
                 if (m) {
                     const cpp = { iterations: row[6], setups: row[7], solves: row[8] };
-                    // #582: four first-step HHT count differences remain on the point-line joint.
+                    // Both starts require a seventh point-line correction at 0.5 ms.
                     if (history === "hhtApgd" && step === 1 && (s === 7 || s === 8) && name === "joint_point_line" && r === 1) {
-                        ++earlier;
+                        ++pointLineSteps;
                         const counts = n => ({ iterations: n, setups: m === 4 ? 1 : n, solves: n });
                         assert.deepEqual(cpp, counts(7));
-                        assert.deepEqual(sim.integrator().counts, counts(6));
-                    } else assert.deepEqual(sim.integrator().counts, cpp);
+                    }
+                    assert.deepEqual(sim.integrator().counts, cpp);
                 }
                 const check = (group, value, col) => {
                     const err = Math.abs(value - row[col]);
@@ -246,7 +246,7 @@ async function replay(rows, history, wrenches) {
                 }
             }
         }
-    assert.equal(earlier, history === "hhtApgd" ? 4 : 0);
+    assert.equal(pointLineSteps, history === "hhtApgd" ? 4 : 0);
     assert.deepEqual([index, failures], [records, stops]);
     assert.equal(rows.length, index);
     assert.equal(output, wrenches.length);
