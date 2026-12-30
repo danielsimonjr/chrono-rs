@@ -1714,7 +1714,7 @@ fn compound_mesh_exchange() {
     let rows = include_str!("parser-fsi-compound.csv")
         .lines()
         .collect::<Vec<_>>();
-    assert_eq!(rows.len(), 35);
+    assert_eq!(rows.len(), 40);
     for options in [DOCUMENTED, COMPILED] {
         for (rates, block) in [
             "moving", "both", "linear", "spin", "rest", "tensor", "rotated",
@@ -1820,6 +1820,86 @@ fn compound_mesh_exchange() {
                             (actual - target).abs() < limit,
                             "row {i}: {actual} vs {target}"
                         );
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The FSI wrapper, not either child participant, selects the accelerating frame.
+#[test]
+fn nested_frames() {
+    use chrono_rs::math::Frame;
+    use chrono_rs::mbs_yaml::build::Model;
+    let frame = |yaml: &str, axis: &str, value| {
+        yaml.replace("simulation:\n", &format!("simulation:\n  frame_acceleration:\n    direction: [{axis}]\n    function:\n      type: CONSTANT\n      value: {value}\n"))
+    };
+    let rows = include_str!("parser-fsi-compound.csv")
+        .lines()
+        .collect::<Vec<_>>();
+    // Potential flow ignores the child too. Its own outer frame stays unsupported.
+    let child = frame("simulation:\n", "0, 1, 0", 4);
+    let advance = |simulation: &str| {
+        let mut p = changed(
+            "fluid_only.yaml",
+            &[("mbs_quiet.yaml", "simulation:", simulation)],
+        )
+        .unwrap();
+        let mut s = p.create_fsi_system(&sphere).unwrap();
+        s.step(2e-3).unwrap();
+        p.multibody_system(s.get())
+            .unwrap()
+            .body(0)
+            .unwrap()
+            .velocity
+    };
+    assert_eq!(advance("simulation:"), advance(&child));
+
+    let wrapper = scene("compound.yaml").unwrap();
+    for (yaml, block) in [
+        (&wrapper, &rows[..5]),
+        (&frame(&wrapper, "1, 0, 0", 2), &rows[35..]),
+    ] {
+        for options in [DOCUMENTED, COMPILED] {
+            let mut parser = FsiParser::load(
+                yaml,
+                &|name| match name {
+                    "mbs.yaml" => Some(frame(&scene(name)?, "0, 1, 0", 4)),
+                    "sph.yaml" => Some(frame(
+                        &scene(name)?.replace("0, 0, -5", "0, 0, -9"),
+                        "0, 0, 1",
+                        3,
+                    )),
+                    _ => scene(name.strip_prefix("scenes/./").unwrap_or(name)),
+                },
+                "scenes",
+                &|_| true,
+                options,
+            )
+            .unwrap();
+            let CoupledSystem::Sph(built) = parser.create_fsi_system(&|_| None).unwrap() else {
+                panic!("expected SPH")
+            };
+            let description = parser.description();
+            let direct = description.sph_system().unwrap();
+            // Standalone construction still declines to simulate the child frame.
+            let error = Model::build(description.mbs.clone(), Frame::IDENTITY, "").unwrap_err();
+            assert_eq!(error.name, "frame_acceleration");
+            for mut s in [*built, direct] {
+                for line in block {
+                    let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
+                    s.fsi.step(&mut s.system, s.step).unwrap();
+                    let body = s.system.body(s.bodies[0].1).unwrap();
+                    let (force, _) = s.fsi.body_load(0).unwrap();
+                    for (v, start, limit) in [
+                        (body.position, 8, 1e-10),
+                        (body.velocity, 11, 1e-8),
+                        (force, 17, 1e-6),
+                    ] {
+                        for (x, target) in [v.x, v.y, v.z].into_iter().zip(&row[start..]) {
+                            assert!((x - target).abs() < limit, "{x} vs {target}");
+                        }
                     }
                 }
             }

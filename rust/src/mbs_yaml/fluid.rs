@@ -387,7 +387,7 @@ impl FsiParser {
     /// [`LockKind`] and linear springs that have no force at the start. The steps take the linearized implicit Euler
     /// integrator and a direct solve, whatever the solver file of the multibody model names.
     pub fn create_fsi_system(&mut self, files: &Files) -> Result<CoupledSystem, BuildError> {
-        let mut d = self.description.mbs.clone();
+        let mut d = self.description.coupled_mbs();
         let quirks = self.options.compiled_quirks;
         let (model, system) = match &self.description.fluid_model {
             FluidModel::Sph(_) => {

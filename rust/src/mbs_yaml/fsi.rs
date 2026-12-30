@@ -454,6 +454,14 @@ impl FsiDescription {
         self.sph_system_of(None)
     }
 
+    // ChParserFsiYAML applies only the outer frame to the coupled phases.
+    // Keep the nested setting for inspection and standalone participant use.
+    pub(super) fn coupled_mbs(&self) -> MbsDescription {
+        let mut mbs = self.mbs.clone();
+        mbs.sim.frame_acceleration = None;
+        mbs
+    }
+
     /// [`FsiDescription::sph_system`] on a built multibody model of the wrapper, or on a new one.
     pub(super) fn sph_system_of(&self, model: Option<&Model>) -> Result<SphFsi, BuildError> {
         use crate::sph::problem::{BodyMesh, Problem, RigidBody, Shape};
@@ -472,7 +480,7 @@ impl FsiDescription {
         let model = match model {
             Some(model) => model,
             None => {
-                built = Model::build(self.mbs.clone(), crate::math::Frame::IDENTITY, "")?;
+                built = Model::build(self.coupled_mbs(), crate::math::Frame::IDENTITY, "")?;
                 &built
             }
         };

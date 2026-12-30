@@ -3,7 +3,7 @@
 // src/tests/rust/parser-fsi-yaml.sh). The cases and tolerances of parser_fsi_yaml.rs.
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
-import { createFluidYamlParser, createFsiYamlParser, createSphFsiFromYaml, createSphRun, createTdpfHydro, describeMbsYaml } from "../web/chrono.mjs";
+import { createFluidYamlParser, createFsiYamlParser, createSphFsiFromYaml, createSphRun, createTdpfHydro, describeMbsYaml, parseMbsYaml } from "../web/chrono.mjs";
 
 const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -659,7 +659,7 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
 // Compound closed OBJ + sphere, using the same absolute limits as compound_mesh_exchange.
 {
     const rows = (await text("parser-fsi-compound.csv")).trim().split("\n").map(row => row.split(",").map(Number));
-    assert.equal(rows.length, 35);
+    assert.equal(rows.length, 40);
     for (const compiledQuirks of [false, true]) {
         for (const [group, rates] of ["moving", "both", "linear", "spin", "rest", "tensor", "rotated"].entries()) {
             let model = scenes["mbs_model.yaml"];
@@ -700,6 +700,45 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
                     }
                 }
             });
+        }
+    }
+}
+
+// Conflicting child frame accelerations are inert with and without an outer frame.
+{
+    const rows = (await text("parser-fsi-compound.csv")).trim().split("\n").map(line => line.split(",").map(Number));
+    const frame = (yaml, axis, value) => yaml.replace("simulation:\n",
+        `simulation:\n  frame_acceleration:\n    direction: [${axis}]\n    function:\n      type: CONSTANT\n      value: ${value}\n`);
+    const files = { ...scenes, "scenes/./cuboid.obj": scenes["cuboid.obj"],
+        "mbs.yaml": frame(scenes["mbs.yaml"], "0, 1, 0", 4),
+        "sph.yaml": frame(scenes["sph.yaml"].replace("0, 0, -5", "0, 0, -9"), "0, 0, 1", 3) };
+    assert.equal((await parseMbsYaml(source, scenes["mbs.yaml"], files)).name, "Falling ball");
+    await assert.rejects(parseMbsYaml(source, files["mbs.yaml"], files), /frame_acceleration/);
+    const tdpf = async child => {
+        const parser = await createFsiYamlParser(source, scenes["fluid_only.yaml"],
+            { ...scenes, "mbs_quiet.yaml": child }, "scenes", { data });
+        const s = parser.createFsiSystem();
+        s.step(2e-3);
+        return s.state();
+    };
+    const quiet = scenes["mbs_quiet.yaml"];
+    assert.deepEqual(await tdpf(quiet), await tdpf(frame(quiet, "0, 1, 0", 4)));
+
+    const wrapper = scenes["compound.yaml"];
+    for (const [yaml, block] of [[wrapper, rows.slice(0, 5)], [frame(wrapper, "1, 0, 0", 2), rows.slice(35)]]) {
+        const systems = [await createSphFsiFromYaml(source, yaml, files, { reference: "scenes" })];
+        for (const compiledQuirks of [false, true]) {
+            const parser = await createFsiYamlParser(source, yaml, files, "scenes", { compiledQuirks });
+            systems.push(parser.createFsiSystem());
+        }
+        for (const system of systems) {
+            for (const row of block) {
+                system.step();
+                const b = system.state().bodies[0];
+                for (const [v, start, limit] of [[b.position, 8, 1e-10], [b.velocity, 11, 1e-8], [b.force, 17, 1e-6]]) {
+                    v.forEach((x, i) => assert.ok(Math.abs(x - row[start + i]) < limit, `${x} vs ${row[start + i]}`));
+                }
+            }
         }
     }
 }

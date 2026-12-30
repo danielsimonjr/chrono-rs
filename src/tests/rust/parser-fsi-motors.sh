@@ -178,6 +178,7 @@ for k in {0..7}; do
 done | grep -E '^[0-7],' > "$out/parser-fsi-commands.csv"
 awk -F, 'NF != 8 || /nan|inf/ {exit 1} END {if (NR != 40) exit 1}' "$out/parser-fsi-commands.csv"
 
+cp compound.yaml wrapper.yaml
 cp mbs_model.yaml moving.yaml
 for rates in moving both linear spin rest tensor rotated; do
     if [[ "$rates" == tensor || "$rates" == rotated ]]; then
@@ -198,7 +199,32 @@ for rates in moving both linear spin rest tensor rotated; do
     OMP_NUM_THREADS=1 ./actual compound
 done > "$out/parser-fsi-compound.csv"
 mv moving.yaml mbs_model.yaml
-awk -F, 'NF != 23 || /nan|inf/ {exit 1} END {if (NR != 35) exit 1}' "$out/parser-fsi-compound.csv"
+# Only the outer frame applies. Repeat with conflicting child frames and
+# compare each run with its frame-free children before keeping one copy.
+cp mbs.yaml mbs.base
+cp sph.yaml sph.base
+frame() {
+    awk -v axis="$2" -v value="$3" '{print}
+        /^simulation:$/ {print "  frame_acceleration:\n    direction: [" axis "]\n    function:\n      type: CONSTANT\n      value: " value}
+    ' "$1"
+}
+for outer in off on; do
+    if [[ $outer == on ]]; then frame wrapper.yaml '1, 0, 0' 2 > compound.yaml
+    else cp wrapper.yaml compound.yaml; fi
+    cp mbs.base mbs.yaml
+    sed 's/0, 0, -5/0, 0, -9/' sph.base > aligned.yaml
+    cp aligned.yaml sph.yaml
+    OMP_NUM_THREADS=1 ./actual compound > control.csv
+    frame mbs.base '0, 1, 0' 4 > mbs.yaml
+    frame aligned.yaml '0, 0, 1' 3 > sph.yaml
+    OMP_NUM_THREADS=1 ./actual compound > nested.csv
+    cmp control.csv nested.csv
+    if [[ $outer == on ]]; then cat nested.csv >> "$out/parser-fsi-compound.csv"
+    else head -n 5 "$out/parser-fsi-compound.csv" | cmp - nested.csv; fi
+done
+mv mbs.base mbs.yaml
+mv sph.base sph.yaml
+awk -F, 'NF != 23 || /nan|inf/ {exit 1} END {if (NR != 40) exit 1}' "$out/parser-fsi-compound.csv"
 OMP_NUM_THREADS=1 ./actual mesh > "$out/parser-fsi-mesh.csv"
 awk -F, 'NF != 4 || /nan|inf/ {exit 1} END {if (NR != 725) exit 1}' "$out/parser-fsi-mesh.csv"
 # Cable rows are grouped by pattern (STAR then FULL), center removal, then embedded check.
