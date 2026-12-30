@@ -151,3 +151,30 @@ fn damped_yield_uses_the_history_before_the_step() {
     let next = spring.jacobians(&bodies).unwrap();
     assert_eq!((next.q[0], next.q[6]), (-0.5, 0.5));
 }
+
+#[test]
+fn centered_translational_damper_ignores_spin_at_any_origin() {
+    let mut damping = [[0.; 6]; 6];
+    for (i, row) in damping.iter_mut().take(3).enumerate() {
+        row[i] = 3.5e6;
+    }
+    for scale in [0., 1., 10., 1000.] {
+        let p = Vec3::new(5., 1.0795, 0.64) * scale;
+        for speed in [0., 1., 100.] {
+            let a = Body::new(1., p).unwrap();
+            let mut b = body(1., p, 0.7, Vec3::Y);
+            b.angular_velocity = b.orientation.rotate(Vec3::new(0.3, -0.6, 0.5) * speed);
+            let mount = Frame::new(p, b.orientation);
+            let bodies = [a, b];
+            let load = Bushing::new(0, 1, mount, [[0.; 6]; 6], damping, &bodies).unwrap();
+            let j = load.jacobians(&bodies).unwrap();
+            // Both attachment arms vanish. Spin cannot move either attachment,
+            // but a relative linear velocity must still engage the damper.
+            assert_eq!(j.q, [0.; 12], "scale={scale} speed={speed}");
+            for (i, row) in j.damping.iter().take(3).enumerate() {
+                assert_eq!(row[9..12], [0.; 3], "scale={scale} speed={speed} row={i}");
+                assert!((row[i] - 3.5e6).abs() < 1e-8);
+            }
+        }
+    }
+}

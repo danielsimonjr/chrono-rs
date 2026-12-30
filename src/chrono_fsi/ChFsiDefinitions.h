@@ -70,7 +70,7 @@ struct FsiBody {
 enum class NodeDirectionsMode {
     NONE,     ///< do not use FEA node directions (piece-wise linear interpolation)
     AVERAGE,  ///< approximate directions by averaging over incident elements
-    EXACT     ///< use node directions communicated from FEA mesh
+    EXACT     ///< reserved for directions from the FEA mesh (unsupported by ChFsiSystem)
 };
 
 #ifdef CHRONO_FEA

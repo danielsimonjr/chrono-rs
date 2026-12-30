@@ -731,19 +731,15 @@ impl Builder<'_> {
         let method = match self.d.sim.contact_method {
             "SMC" => ContactMethod::Smc,
             "NSC" => {
-                if !g.coll_cylinders.is_empty() {
-                    return refuse(
-                        Part::Contact,
-                        name,
-                        "NSC contact does not support cylinders",
-                    );
-                }
                 let solver = self.d.sim.solver.kind;
-                if !matches!(solver, SolverType::Psor | SolverType::BarzilaiBorwein) {
+                if !matches!(
+                    solver,
+                    SolverType::Psor | SolverType::BarzilaiBorwein | SolverType::Apgd
+                ) {
                     return refuse(
                         Part::Solver,
                         solver.name(),
-                        "NSC contact requires PSOR or BARZILAI_BORWEIN",
+                        "NSC contact requires PSOR, BARZILAI_BORWEIN or APGD",
                     );
                 }
                 ContactMethod::Nsc
@@ -861,6 +857,28 @@ impl Builder<'_> {
             }
             self.ids.insert(name.clone(), self.system.add_body(body));
             names.push(full);
+        }
+        // Populate visits the original, unprefixed keys of the C++ map.
+        // Keep all keys (even bodies without shapes) until after rehashing.
+        // Only the collision proxies take that order. Body IDs remain stable.
+        let start = self.system.bodies().len() - names.len();
+        if self.system.nsc().is_some()
+            && self.system.bodies()[start..]
+                .iter()
+                .filter(|b| b.collision_shape_count() > 0)
+                .nth(1)
+                .is_some()
+        {
+            let keys = self.d.bodies.iter().map(|(name, _)| name.as_str());
+            let registered = crate::gnu_order::string_order(keys)
+                .and_then(|order| self.system.bind_collision_models(&order));
+            if registered.is_none() {
+                return refuse(
+                    Part::Contact,
+                    self.prefix,
+                    "failed to bind NSC collision models",
+                );
+            }
         }
         Ok(names)
     }

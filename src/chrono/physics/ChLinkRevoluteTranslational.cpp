@@ -351,27 +351,23 @@ void ChLinkRevoluteTranslational::IntStateScatterReactions(const unsigned int of
     m_multipliers[2] = L(off_L + 2);
     m_multipliers[3] = L(off_L + 3);
 
-    // Also compute 'intuitive' reactions:
-    ////double lam_par1 = m_multipliers[0];
-    ////double lam_par2 = m_multipliers[1];
-    ////double lam_dot = m_multipliers[2];
-    ////double lam_dist = m_multipliers[3];
+    UpdateLinkReactions();
+}
 
-    ////
-    //// TODO
-    ////
+void ChLinkRevoluteTranslational::UpdateLinkReactions() {
+    // Body 1 receives the plane and distance forces. Shift the moment of Cq_a^T * lambda from
+    // its center to the revolute point. Only the plane force has a remaining lever arm.
+    const auto z1 = GetDirZ1Abs();
+    const auto x2 = GetDirX2Abs();
+    const auto y2 = GetDirY2Abs();
+    const auto d12 = GetPoint2Abs() - GetPoint1Abs();
+    const auto force = -m_multipliers[2] * z1 - m_multipliers[3] * x2;
+    const auto torque = Vcross(z1, m_multipliers[0] * x2 + m_multipliers[1] * y2 + m_multipliers[2] * d12);
 
-    // For this joint, we define react_force and react_torque as the reaction force and torque on body 1 (revolute side)
-    // in the link frame 1. This frame is centered at the revolute joint location, has its x axis along the joint
-    // connector and z axis aligned with the revolute axis of rotation.
-
-    react_force.x() = 0;
-    react_force.y() = 0;
-    react_force.z() = 0;
-
-    react_torque.x() = 0;
-    react_torque.y() = 0;
-    react_torque.z() = 0;
+    // GetReaction2 transports the opposite wrench to the translational point.
+    const auto frame = GetFrame1Abs();
+    react_force = frame.TransformDirectionParentToLocal(force);
+    react_torque = frame.TransformDirectionParentToLocal(torque);
 }
 
 void ChLinkRevoluteTranslational::IntLoadResidual_CqL(const unsigned int off_L,
@@ -487,34 +483,14 @@ void ChLinkRevoluteTranslational::LoadConstraintJacobians() {
 }
 
 void ChLinkRevoluteTranslational::ConstraintsFetch_react(double factor) {
-    // Extract the Lagrange multipliers for the four constraints
-    double lam_par1 = m_cnstr_par1.GetLagrangeMultiplier();
-    double lam_par2 = m_cnstr_par2.GetLagrangeMultiplier();
-    double lam_dot = m_cnstr_dot.GetLagrangeMultiplier();
-    double lam_dist = m_cnstr_dist.GetLagrangeMultiplier();
+    if (!IsActive())
+        return;
 
-    // Note that the Lagrange multipliers must be multiplied by 'factor' to
-    // convert from reaction impulses to reaction forces.
-    lam_par1 *= factor;
-    lam_par2 *= factor;
-    lam_dot *= factor;
-    lam_dist *= factor;
-
-    ////
-    ////  TODO
-    ////
-
-    // For this joint, we define react_force and react_torque as the reaction force and torque on body 1 (revolute side)
-    // in the link frame 1. This frame is centered at the revolute joint location, has its x axis along the joint
-    // connector and z axis aligned with the revolute axis of rotation.
-
-    react_force.x() = 0;
-    react_force.y() = 0;
-    react_force.z() = 0;
-
-    react_torque.x() = 0;
-    react_torque.y() = 0;
-    react_torque.z() = 0;
+    m_multipliers[0] = factor * m_cnstr_par1.GetLagrangeMultiplier();
+    m_multipliers[1] = factor * m_cnstr_par2.GetLagrangeMultiplier();
+    m_multipliers[2] = factor * m_cnstr_dot.GetLagrangeMultiplier();
+    m_multipliers[3] = factor * m_cnstr_dist.GetLagrangeMultiplier();
+    UpdateLinkReactions();
 }
 
 // -----------------------------------------------------------------------------

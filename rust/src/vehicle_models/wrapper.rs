@@ -640,7 +640,9 @@ impl VehicleModel {
     /// [WheeledVehicle::set_powertrain_lag],
     /// [WheeledVehicle::set_steering_lag], [WheeledVehicle::set_load_lag]).
     /// Coupled ANCF4 tires replay the compiled Euler damping convention of
-    /// [crate::ancf_core::Mesh::set_compiled_quirks]. Off by default.
+    /// [crate::ancf_core::Mesh::set_compiled_quirks]. With these tires HMMWV_Full
+    /// also replays the compiled Pitman steering idler Jacobian
+    /// ([crate::physics::CompiledQuirks::revolute_spherical_jacobian]). Off by default.
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
     }
