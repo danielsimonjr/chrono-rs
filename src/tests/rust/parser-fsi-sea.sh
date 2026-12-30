@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Usage: bash src/tests/rust/parser-fsi-sea.sh BUILD OUT [--legacy|--anchored|--inertia|--cable|--cable-qr]
+# Usage: bash src/tests/rust/parser-fsi-sea.sh BUILD OUT [--legacy|--anchored|--inertia|--cable|--cable-qr|--cable-legacy]
 # --anchored and --inertia each run only their respective fixture.
 # Both include fixed wet bodies and require the inactive-body
 # residual fix in #838 and the empty SparseLU solve from #523.
-# For --legacy use a build with the ChLoad.cpp behavior before 62ea45934.
+# For --legacy and --cable-legacy use a build with the ChLoad.cpp behavior before 62ea45934.
 # Only the bushing rows depend on that historical damping probe.
 # Requires Python 3 and shared Chrono_core, Chrono_parsers (YAML),
 # Chrono_fsi and Chrono_fsitdpf (SEA-Stack and HDF5). Use the repository's
@@ -47,7 +47,7 @@ bodies, *inertias = (folder / 'parser-fsi-inertia.yaml').read_text().split('# ca
 runs.extend(('inertia', i, entry) for i, entry in enumerate(inertias))
 rope, *attachments = (folder / 'parser-fsi-dry-cable.yaml').read_text().split('# case ')
 runs.extend(('cable', i, entry) for i, entry in enumerate(attachments))
-if sys.argv[3] in ('--cable', '--cable-qr'):
+if sys.argv[3] in ('--cable', '--cable-qr', '--cable-legacy'):
     ball, anchor = attachments[2].split('\n', 1)
     assert ball == 'ball' and cases[19].startswith('rod and torque\n')
     assert cases[28].startswith('bushing_lock\n') and cases[33].startswith('bushing_dry_first\n')
@@ -192,13 +192,18 @@ CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$build" -I"$root/src" \
     -I"$root/src/chrono_thirdparty/yaml-cpp/include" -isystem "$eigen" reference.cpp \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_parsers -lChrono_fsitdpf -lChrono_fsi -lChrono_core -lyaml-cpp -o reference
-if [[ "${3:-}" == --cable || "${3:-}" == --cable-qr ]]; then
+if [[ "${3:-}" == --cable || "${3:-}" == --cable-qr || "${3:-}" == --cable-legacy ]]; then
     table=parser-fsi-dry-cable.csv
     if [[ "$3" == --cable-qr ]]; then table=parser-fsi-dry-cable-qr.csv; fi
     OMP_NUM_THREADS=1 ./reference 8 cable.csv cable
     awk -F, 'NF != 39 || /nan|inf/ { exit 1 } END { if (NR != 160) exit 1 }' cable.csv
     OMP_NUM_THREADS=1 ./reference 28 linked.csv linked
     awk -F, 'NF != ($1 < 8 || $1 == 27 ? 57 : $1 == 24 ? 52 : 39) || /nan|inf/ { exit 1 } END { if (NR != 560) exit 1 }' linked.csv
+    if [[ "$3" == --cable-legacy ]]; then
+        # Scenes 19 through 27 are the only ones with bushing damping.
+        tail -n 180 linked.csv > "$out/parser-fsi-cable-links-legacy.csv"
+        exit
+    fi
     cp cable.csv "$out/$table"
     cp linked.csv "$out/${table/dry-cable/cable-links}"
     exit
@@ -259,5 +264,5 @@ PYTHON
 case "${3:-}" in
     "") cp replay.csv "$out/parser-fsi-sea.csv" ;;
     --legacy) tail -n 160 replay.csv > "$out/parser-fsi-sea-legacy.csv" ;;
-    *) echo "Expected --legacy, --anchored, --inertia, --cable, --cable-qr or no third argument" >&2; exit 1 ;;
+    *) echo "Expected --legacy, --anchored, --inertia, --cable, --cable-qr, --cable-legacy or no third argument" >&2; exit 1 ;;
 esac

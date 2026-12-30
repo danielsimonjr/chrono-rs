@@ -638,6 +638,9 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     assert.equal(cableRows.length, 160);
     const linkedRows = (await text("parser-fsi-cable-links.csv")).trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(linkedRows.length, 560);
+    const legacyLinked = (await text("parser-fsi-cable-links-legacy.csv")).trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(legacyLinked.length, 180);
+    const compiledLinked = [...linkedRows.slice(0, 380), ...legacyLinked];
     assert.ok(attachments[2].startsWith("ball\n"));
     const anchor = attachments[2].slice("ball\n".length);
     const plain = attachments.map((entry, test) => ({ entry, test, linked: false }));
@@ -645,15 +648,17 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     const mounted = [...seaCases.slice(1, 20), ...seaCases.slice(28, 36), mixed].map((entry, test) => ({ entry, test, linked: true }));
     const guideOutput = frame => frame.split("\n").slice(0, 3).flatMap(l => l.split(":")[1].trim().split(/\s+/))
         .filter(x => x !== "|").map(Number);
-    const cableBounds = ["FREE", "FLOOR", "BALL", "JOINT", "MOTOR", "ROD", "BUSHING"].map(name => list("CABLE_" + name));
+    const cableBounds = ["FREE", "FLOOR", "BALL", "JOINT", "MOTOR", "ROD", "BUSHING", "LEGACY"].map(name => list("CABLE_" + name));
     const reactionLimit = constant("CABLE_REACTION");
     let cablePeak = 0;
     for (const compiledQuirks of [false, true]) {
+        const activeLinked = compiledQuirks ? compiledLinked : linkedRows;
+        const alternate = compiledQuirks ? linkedRows : compiledLinked;
         for (const { test, entry, linked } of [...plain, ...mounted]) {
             const command = !linked && test >= 6;
             if (command && (test === 7) !== compiledQuirks) continue;
             const guide = linked && (test < 8 || test === 27);
-            const category = linked ? (test < 8 ? 3 : test < 14 ? 4 : test < 19 ? 5 : 6) : Math.min(test, 2);
+            const category = linked ? (test < 8 ? 3 : test < 14 ? 4 : test < 19 ? 5 : compiledQuirks ? 7 : 6) : Math.min(test, 2);
             const limits = cableBounds[category];
             const [block, support] = entry.slice(entry.indexOf("\n") + 1).split("  bodies:\n");
             const model = support ? modelText.replace("  bodies:\n", "  bodies:\n" + support) : modelText;
@@ -673,7 +678,7 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
             assert.throws(() => parser.cableNode(0, -1));
             let first;
             for (let step = 1; step <= 20; ++step) {
-                const row = (linked ? linkedRows : cableRows)[20 * test + step - 1];
+                const row = (linked ? activeLinked : cableRows)[20 * test + step - 1];
                 assert.equal(row.length, guide ? 57 : support ? 52 : 39);
                 assert.deepEqual(row.slice(0, 2), [test, step]);
                 if (command && [1, 4, 9, 14].includes(step)) {
@@ -702,6 +707,9 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
                     const field = k < 3 ? 0 : k < 6 ? 1 : k < 10 ? 2 : k < 13 ? 3 : k < 19 ? 4 :
                         (k - 19) % 6 < 3 ? 5 : 6;
                     const tol = limits[field];
+                    if (linked && (test === 19 || test === 22) && step === 20 && j === 20) {
+                        assert.ok(error < Math.abs(x - alternate[20 * test + step - 1][j + 2]), "wrong damping residual");
+                    }
                     assert.ok(error < tol, "cable " + [test, step, j, x, y]);
                     cablePeak = Math.max(cablePeak, error);
                 });
@@ -716,7 +724,7 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
                     const actual = guideOutput(frame);
                     assert.equal(actual.length, 12 + [6, 5, 5, 3, 4, 2, 1, 4][test === 27 ? 2 : test]);
                     if (!step || step === 21) return assert.ok(actual.slice(0, 12).every(x => x === 0));
-                    const row = linkedRows[20 * test + step - 1];
+                    const row = activeLinked[20 * test + step - 1];
                     actual.forEach((x, k) => {
                         const y = row[39 + k], bound = (k < 12 ? reactionLimit : 1e-12) + 5e-6 * Math.abs(y);
                         assert.ok(Math.abs(x - y) <= bound, "linked output " + [test, step, k, x, y]);

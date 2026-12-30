@@ -1476,8 +1476,8 @@ fn fixed_wet_bodies() {
 }
 
 // Position, velocity, quaternion, spin, fluid wrench, node position and
-// node velocity. The JS replay reads these same bounds. The last three
-// rows use the independent C++ sparse LU/QR measurements in rust/README.md.
+// node velocity. The JS replay reads these same bounds. The joint, motor,
+// rod and bushing groups use the C++ controls in rust/README.md.
 const CABLE_FREE: [f64; 7] = [1e-12, 1e-9, 1e-12, 1e-9, 1e-9, 5e-12, 2e-9];
 const CABLE_FLOOR: [f64; 7] = [1e-12, 1e-9, 1e-12, 1e-9, 1e-9, 1e-12, 1e-9];
 const CABLE_BALL: [f64; 7] = [1e-12, 1e-9, 1e-11, 5e-9, 1e-9, 2e-11, 7e-9];
@@ -1485,6 +1485,7 @@ const CABLE_JOINT: [f64; 7] = [2.1e-12, 1.4e-9, 1.2e-11, 5e-9, 1.8e-9, 2.7e-11, 
 const CABLE_MOTOR: [f64; 7] = [1.2e-12, 1e-9, 1.1e-11, 1.5e-9, 1e-9, 1.5e-10, 4.1e-8];
 const CABLE_ROD: [f64; 7] = [2.6e-12, 1.2e-9, 3.4e-11, 2.1e-8, 1.9e-9, 1.2e-10, 1.8e-8];
 const CABLE_BUSHING: [f64; 7] = [5.4e-12, 1e-9, 4.9e-11, 1.3e-8, 2.2e-9, 2.4e-11, 9.6e-9];
+const CABLE_LEGACY: [f64; 7] = [1.1e-11, 1.1e-9, 9.7e-11, 2e-8, 4.3e-9, 3.1e-11, 1.1e-8];
 const CABLE_REACTION: f64 = 5e-6;
 
 /// Dry cable nodes participate in the mechanical solve, never in the
@@ -1523,6 +1524,10 @@ fn floating_dry_cable() {
         .collect::<Vec<_>>();
     assert_eq!(guides.clone().count(), 28);
     assert_eq!(linked.len(), 560);
+    let legacy = include_str!("parser-fsi-cable-links-legacy.csv")
+        .lines()
+        .collect::<Vec<_>>();
+    assert_eq!(legacy.len(), 180);
     let mut peak = 0_f64;
     for options in [DOCUMENTED, COMPILED] {
         let plain = cases.clone().enumerate().map(|(i, e)| (i, e, false));
@@ -1538,6 +1543,7 @@ fn floating_dry_cable() {
                 (true, 0..=7) => CABLE_JOINT,
                 (true, 8..=13) => CABLE_MOTOR,
                 (true, 14..=18) => CABLE_ROD,
+                (true, _) if options.compiled_quirks => CABLE_LEGACY,
                 (true, _) => CABLE_BUSHING,
             };
             let command = !has_link && case >= 6;
@@ -1574,8 +1580,12 @@ fn floating_dry_cable() {
                 panic!("not TDPF")
             };
             assert_eq!(t.system.bodies().len(), 1 + usize::from(support.is_some()));
-            let rows = if has_link { &linked } else { &rows };
-            let samples = &rows[20 * case..20 * (case + 1)];
+            let (table, index) = match (has_link, case, options.compiled_quirks) {
+                (false, _, _) => (&rows, case),
+                (true, 19.., true) => (&legacy, case - 19),
+                _ => (&linked, case),
+            };
+            let samples = &table[20 * index..20 * (index + 1)];
             if guide {
                 assert_eq!(
                     parser.output(0., CoupledRef::Tdpf(&t.system)).unwrap()[0],
@@ -1639,6 +1649,19 @@ fn floating_dry_cable() {
                         _ if (j - 19) % 6 < 3 => 5,
                         _ => 6,
                     }];
+                    // The two damping residuals separate at the first node's final Y position.
+                    if has_link && matches!(case, 19 | 22) && step == 20 && j == 20 {
+                        let other = if options.compiled_quirks {
+                            linked[20 * case + 19]
+                        } else {
+                            legacy[20 * (case - 19) + 19]
+                        };
+                        let alternate: f64 = other.split(',').nth(j + 2).unwrap().parse().unwrap();
+                        assert!(
+                            (x - y).abs() < (x - alternate).abs(),
+                            "{name} wrong damping residual"
+                        );
+                    }
                     let error = (x - y).abs();
                     assert!(error < tol, "{name} step {step} field {j}: {x} vs {y}");
                     peak = peak.max(error);
