@@ -5,6 +5,8 @@
 //! symmetric order, as Eigen's SparseLU applies COLAMD.
 use super::{CsrMatrix, LinearError};
 
+mod condensed;
+pub(crate) use condensed::Condensed;
 mod direct;
 mod left;
 mod order;
@@ -213,29 +215,7 @@ impl CsrMatrix {
             return Err(LinearError::InvalidInput);
         }
 
-        // The descriptor stores rigid variables, mesh variables, then constraint rows.
-        // Find the components that remain when the rigid variables are taken out.
-        // The node blocks and the paired Jacobian blocks have symmetric patterns.
-        let mut group = vec![n; n];
-        let mut stack = Vec::new();
-        let mut components = 0;
-        for seed in mesh.clone() {
-            if group[seed] != n {
-                continue;
-            }
-            components += 1;
-            group[seed] = seed;
-            stack.push(seed);
-            while let Some(i) = stack.pop() {
-                for &j in &self.columns[self.offsets[i]..self.offsets[i + 1]] {
-                    if j >= mesh.start && group[j] == n {
-                        group[j] = seed;
-                        stack.push(j);
-                    }
-                }
-            }
-        }
-
+        let (mut group, components) = self.mesh_components(mesh.clone());
         if components < 2 {
             return Err(LinearError::StorageLimit);
         }
@@ -329,6 +309,36 @@ impl CsrMatrix {
             .ok_or(LinearError::NumericalBreakdown)?;
         lu.order = order;
         Ok(lu)
+    }
+}
+
+impl CsrMatrix {
+    fn mesh_components(&self, mesh: std::ops::Range<usize>) -> (Vec<usize>, usize) {
+        let n = self.offsets.len() - 1;
+        // The descriptor stores rigid variables, mesh variables, then constraint rows.
+        // Find the components that remain when the rigid variables are taken out.
+        // The node blocks and the paired Jacobian blocks have symmetric patterns.
+        let mut group = vec![n; n];
+        let mut stack = Vec::new();
+        let mut components = 0;
+        for seed in mesh.clone() {
+            if group[seed] != n {
+                continue;
+            }
+            components += 1;
+            group[seed] = seed;
+            stack.push(seed);
+            while let Some(i) = stack.pop() {
+                for &j in &self.columns[self.offsets[i]..self.offsets[i + 1]] {
+                    if j >= mesh.start && group[j] == n {
+                        group[j] = seed;
+                        stack.push(j);
+                    }
+                }
+            }
+        }
+
+        (group, components)
     }
 }
 
