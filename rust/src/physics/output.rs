@@ -79,7 +79,8 @@ impl System {
         if !self.joints.is_empty() {
             let frames = bodies.iter().map(|b| b.frame()).collect::<Vec<_>>();
             for row in self.joint_rows(&frames, self.time()).ok()? {
-                gaps[row.joint].push(row.gap);
+                let values = &mut gaps[row.joint];
+                values.push(self.joints[row.joint].output_row_sign(values.len()) * row.gap);
             }
         }
         for item in self.links() {
@@ -160,7 +161,10 @@ impl System {
                         }
                         _ => None,
                     };
-                    let mate = match (joint, &reaction) {
+                    let local_reactions = match (joint, &reaction) {
+                        (Joint::Marker(link), Some(r)) => {
+                            link.trajectory_reactions(bodies, &r.multipliers)
+                        }
                         (Joint::MotionImposed(link), Some(r)) => Some(link.output_reactions(
                             bodies,
                             self.time(),
@@ -179,6 +183,7 @@ impl System {
                             b,
                             rotation:
                                 Rotation::LockFixed { marker_a, marker_b }
+                                | Rotation::LockSpherical { marker_a, marker_b }
                                 | Rotation::LockRevolute { marker_a, marker_b }
                                 | Rotation::UniversalMarkers { marker_a, marker_b },
                             ..
@@ -187,6 +192,27 @@ impl System {
                             self.body(b)?.orientation * marker_b,
                         ]),
                         _ => None,
+                    };
+                    // Reaction scatter stores the solver rows but clears the last
+                    // step's loads. Rebuild the two wrenches about their own pivots.
+                    let loads = match (
+                        loads,
+                        joint,
+                        self.multipliers.get(i).and_then(|m| m.of_step()),
+                    ) {
+                        (
+                            None,
+                            Joint::Anchored {
+                                rotation: Rotation::UniversalMarkers { .. },
+                                ..
+                            },
+                            Some(&[x, y, z, dot]),
+                        ) => Some(
+                            joint
+                                .universal_marker_loads(bodies, Vec3::new(x, y, z), dot)
+                                .ok()?,
+                        ),
+                        (loads, _, _) => loads,
                     };
                     let connector = match joint {
                         Joint::RevoluteSpherical { .. } | Joint::RevoluteTranslational { .. } => {
@@ -204,7 +230,7 @@ impl System {
                         if let Some(forces) = rack {
                             return [forces[k], Vec3::ZERO];
                         }
-                        if let Some(w) = mate.or(connector) {
+                        if let Some(w) = local_reactions.or(connector) {
                             return [w[k].force, w[k].torque];
                         }
                         if let Some(tension) = self.distance_reaction(i) {

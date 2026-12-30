@@ -188,9 +188,10 @@ pub enum Rotation {
         marker_a: Quat,
         marker_b: Quat,
     },
-    /// ChLinkLockSpherical and ChLinkMateSpherical: the point rows in the axes
-    /// of a marker on B, given in B's local axes. Rotation is free.
+    /// ChLinkLockSpherical and ChLinkMateSpherical. The point rows use marker B.
+    /// Each reaction is reported in its own marker axes. Rotation is free.
     LockSpherical {
+        marker_a: Quat,
         marker_b: Quat,
     },
 }
@@ -436,10 +437,13 @@ impl Joint {
     /// ChLinkLockSpherical initialized on a world frame, `Initialize(body1, body2, frame)`: the separation is
     /// measured in the axes of the frame as marker B carries them. With world axes this is [Self::lock_spherical].
     pub fn lock_spherical_frame(a: usize, b: usize, frame: Frame, bodies: &[Body]) -> Option<Self> {
-        let (_, second) = pair(a, b, bodies)?;
+        let (first, second) = pair(a, b, bodies)?;
         if !frame.rotation.norm().is_normal() {
             return None;
         }
+        let marker_a = (first.frame().rotation.normalized().conjugate()
+            * frame.rotation.normalized())
+        .normalized();
         let marker_b = (second.frame().rotation.normalized().conjugate()
             * frame.rotation.normalized())
         .normalized();
@@ -448,7 +452,7 @@ impl Joint {
             b,
             frame.position,
             bodies,
-            Rotation::LockSpherical { marker_b },
+            Rotation::LockSpherical { marker_a, marker_b },
         )
     }
 }
@@ -813,19 +817,12 @@ fn anchored_rows(
     // -omega_B x error to the relative point velocity.
     let marker_b = match rotation {
         Rotation::LockRevolute { marker_a, marker_b }
+        | Rotation::LockSpherical { marker_a, marker_b }
         | Rotation::LockFixed { marker_a, marker_b } => {
             if ![marker_a, marker_b]
                 .iter()
                 .all(|q| (q.norm() - 1.).abs() <= 1e-10)
             {
-                return Err(());
-            }
-            Some(marker_b)
-        }
-        // ChLinkLockSpherical and ChLinkMateSpherical: frame 2 has
-        // the axes of body B.
-        Rotation::LockSpherical { marker_b } => {
-            if (marker_b.norm() - 1.).abs() > 1e-10 {
                 return Err(());
             }
             Some(marker_b)

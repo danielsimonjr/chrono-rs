@@ -6563,6 +6563,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(wasm.compound_joint(0, id(a), id(b), ...vector(point), ...vector(axisA), ...vector(axisB)));
             return wasm.joint_count() - 1;
         },
+        // ChLinkUniversal initialized with both markers in the same world frame.
+        addUniversalFrame(a, b, point, orientation) {
+            check(wasm.universal_frame_joint?.(id(a), id(b), ...vector(point), ...vehicleRotation(orientation)));
+            return wasm.joint_count() - 1;
+        },
         // Last step's world force and torque on A about B's anchor.
         universalReaction(handle) {
             return jointReaction(wasm.universal_reaction, handle);
@@ -40899,6 +40904,11 @@ export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0]
     if (chassisFixed) check(wasm.cosim_tracked_vehicle_set_chassis_fixed(true));
     const vector = v => Array.isArray(v) && v.length === 3;
     return {
+        driveState() {
+            const v = Array.from(geometryResult(wasm, wasm.cosim_tracked_vehicle_drive_state()));
+            check(v.length === 16);
+            return { time: v[0], sprocketTorques: v.slice(1, 3), driveshaftSpeed: v[3], powertrain: powertrainQueries(v.slice(4)) };
+        },
         state() {
             const v = Array.from(geometryResult(wasm, wasm.cosim_tracked_vehicle_state()));
             const bodies = Array.from({ length: count }, (_, i) => {
