@@ -127,11 +127,11 @@ class CH_FSI_API ChFsiSystem {
     std::shared_ptr<FsiMesh2D> AddFeaMesh2D(std::shared_ptr<fea::ChContactSurfaceMesh> surface, bool check_embedded);
 
     /// Enable use and set method of obtaining FEA node directions.
-    /// If provided, node direction vectors can be used to provide a more accurate interpolation of positions between
-    /// nodes (piece-wise cubic as opposed to only piece-wise linear). Node directions can be provided by the FEA
-    /// elements and communicated to the fluid solver (NodeDirectionsMode::EXACT), or else approximated by averaging
-    /// direction over all elements incident to the node. The default is set by a concrete ChFsiSystem and the
-    /// associated FSI interface.
+    /// NONE uses piecewise linear interpolation. AVERAGE uses directions averaged over incident elements
+    /// for piecewise cubic interpolation.
+    /// EXACT throws std::invalid_argument because the interfaces do not transfer FEA element directions.
+    /// The previous mode is retained on failure.
+    /// The default is set by the concrete ChFsiSystem and its associated FSI interface.
     void UseNodeDirections(NodeDirectionsMode mode);
 #endif
 

@@ -253,7 +253,13 @@ struct Scene {
         face(8, 5, 7);
     }
     void Couple(TestFsi& fsi, int directions) {
-        fsi.UseNodeDirections(directions == 0 ? NodeDirectionsMode::NONE : directions == 1 ? NodeDirectionsMode::AVERAGE : NodeDirectionsMode::EXACT);
+        if (directions == 2) {
+            // Exercise the raw interface's empty EXACT data with the stub fluid only.
+            // ChFsiSystem cannot transfer exact FEA directions to a real solver.
+            fsi.GetFsiInterface().UseNodeDirections(NodeDirectionsMode::EXACT);
+        } else {
+            fsi.UseNodeDirections(directions == 0 ? NodeDirectionsMode::NONE : NodeDirectionsMode::AVERAGE);
+        }
         for (auto& x : b) fsi.AddRigidBody(x, nullptr, false);
         fsi.AddFeaMesh1D(s1, false);
         fsi.AddFeaMesh1D(s2, false);
