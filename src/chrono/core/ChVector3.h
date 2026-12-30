@@ -907,35 +907,46 @@ inline void ChVector3<Real>::SetLength(Real s) {
     Scale(s);
 }
 
+namespace detail {
+
+// Complete a cyclic frame while keeping the normalized primary direction.
+// Preserve the usual roll and the order of the legacy coordinate increments.
+// An increment can round away for a large hint. A severely cancelled cross
+// product can also normalize successfully without being perpendicular.
+template <class Real>
+inline void CompleteDirectionAxes(const ChVector3<Real>& primary,
+                                  ChVector3<Real>& next,
+                                  ChVector3<Real>& last,
+                                  ChVector3<Real> hint) {
+    const Real tol = std::max(Real(1e-12), 64 * std::numeric_limits<Real>::epsilon());
+    for (int attempt = 0; attempt <= 3; ++attempt) {
+        if (attempt)
+            hint[attempt - 1] += Real(1);
+        last.Cross(primary, hint);
+        if (last.Normalize() && std::abs(last.Length2() - 1) <= tol && std::abs(last.Dot(primary)) <= tol) {
+            next.Cross(last, primary);
+            return;
+        }
+    }
+
+    // The less aligned of X and Y gives a cross product of length >= 1/sqrt(2).
+    hint = std::abs(primary.x()) <= std::abs(primary.y()) ? ChVector3<Real>(1, 0, 0) : ChVector3<Real>(0, 1, 0);
+    last.Cross(primary, hint);
+    last.Normalize();
+    next.Cross(last, primary);
+}
+
+}  // namespace detail
+
 template <class Real>
 inline void ChVector3<Real>::GetDirectionAxesAsX(ChVector3<Real>& Vx,
                                                  ChVector3<Real>& Vy,
                                                  ChVector3<Real>& Vz,
                                                  ChVector3<Real> y_sugg) const {
     Vx = *this;
-    bool success = Vx.Normalize();
-    if (!success)
+    if (!Vx.Normalize())
         Vx = ChVector3<Real>(1, 0, 0);
-
-    Vz.Cross(Vx, y_sugg);
-    success = Vz.Normalize();
-    if (!success) {
-        char idx = 0;
-        while (!success && idx < 3) {
-            y_sugg[idx] += 1.0;
-            Vz.Cross(Vx, y_sugg);
-            success = Vz.Normalize();
-            ++idx;
-        }
-        if (!success) {
-            Vx = ChVector3<Real>(1, 0, 0);
-            Vy = ChVector3<Real>(0, 1, 0);
-            Vz = ChVector3<Real>(0, 0, 1);
-            return;
-        }
-    }
-
-    Vy.Cross(Vz, Vx);
+    detail::CompleteDirectionAxes(Vx, Vy, Vz, y_sugg);
 }
 
 template <class Real>
@@ -944,29 +955,9 @@ inline void ChVector3<Real>::GetDirectionAxesAsY(ChVector3<Real>& Vx,
                                                  ChVector3<Real>& Vz,
                                                  ChVector3<Real> z_sugg) const {
     Vy = *this;
-    bool success = Vy.Normalize();
-    if (!success)
+    if (!Vy.Normalize())
         Vy = ChVector3<Real>(0, 1, 0);
-
-    Vx.Cross(Vy, z_sugg);
-    success = Vx.Normalize();
-    if (!success) {
-        char idx = 0;
-        while (!success && idx < 3) {
-            z_sugg[idx] += 1.0;
-            Vx.Cross(Vy, z_sugg);
-            success = Vx.Normalize();
-            ++idx;
-        }
-        if (!success) {
-            Vx = ChVector3<Real>(1, 0, 0);
-            Vy = ChVector3<Real>(0, 1, 0);
-            Vz = ChVector3<Real>(0, 0, 1);
-            return;
-        }
-    }
-
-    Vz.Cross(Vx, Vy);
+    detail::CompleteDirectionAxes(Vy, Vz, Vx, z_sugg);
 }
 
 template <class Real>
@@ -975,30 +966,9 @@ inline void ChVector3<Real>::GetDirectionAxesAsZ(ChVector3<Real>& Vx,
                                                  ChVector3<Real>& Vz,
                                                  ChVector3<Real> x_sugg) const {
     Vz = *this;
-    bool success = Vz.Normalize();
-    if (!success)
+    if (!Vz.Normalize())
         Vz = ChVector3<Real>(0, 0, 1);
-
-    Vy.Cross(Vz, x_sugg);
-    success = Vy.Normalize();
-
-    if (!success) {
-        char idx = 0;
-        while (!success && idx < 3) {
-            x_sugg[idx] += 1.0;
-            Vy.Cross(Vz, x_sugg);
-            success = Vy.Normalize();
-            ++idx;
-        }
-        if (!success) {
-            Vx = ChVector3<Real>(1, 0, 0);
-            Vy = ChVector3<Real>(0, 1, 0);
-            Vz = ChVector3<Real>(0, 0, 1);
-            return;
-        }
-    }
-
-    Vx.Cross(Vy, Vz);
+    detail::CompleteDirectionAxes(Vz, Vx, Vy, x_sugg);
 }
 
 template <class Real>

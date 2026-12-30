@@ -195,6 +195,89 @@ impl CsrMatrix {
         }
     }
 
+    /// Keep the ordinary order when it fits. For separate finite element components
+    /// coupled through rigid bodies, off-diagonal pivots can connect one component
+    /// to the next, producing much more fill than the symbolic estimate.
+    pub(crate) fn factor_lu_joined(
+        &self,
+        mesh: std::ops::Range<usize>,
+        max_entries: usize,
+    ) -> Result<SparseLu, LinearError> {
+        match self.factor_lu_ordered(max_entries) {
+            Err(LinearError::StorageLimit)
+                if !mesh.is_empty() && self.values.len() <= max_entries => {}
+            result => return result,
+        }
+        let n = self.offsets.len() - 1;
+        if mesh.end > n {
+            return Err(LinearError::InvalidInput);
+        }
+
+        // The descriptor stores rigid variables, mesh variables, then constraint rows.
+        // Find the components that remain when the rigid variables are taken out.
+        // The node blocks and the paired Jacobian blocks have symmetric patterns.
+        let mut group = vec![n; n];
+        let mut stack = Vec::new();
+        let mut components = 0;
+        for seed in mesh.clone() {
+            if group[seed] != n {
+                continue;
+            }
+            components += 1;
+            group[seed] = seed;
+            stack.push(seed);
+            while let Some(i) = stack.pop() {
+                for &j in &self.columns[self.offsets[i]..self.offsets[i + 1]] {
+                    if j >= mesh.start && group[j] == n {
+                        group[j] = seed;
+                        stack.push(j);
+                    }
+                }
+            }
+        }
+
+        if components < 2 {
+            return Err(LinearError::StorageLimit);
+        }
+
+        // Place each component immediately before its attachment rows. Use
+        // minimum degree within each group, then the original order for the
+        // remaining rigid system. The pivot test and factor budget are unchanged.
+        let entries = (0..n).flat_map(|i| {
+            self.columns[self.offsets[i]..self.offsets[i + 1]]
+                .iter()
+                .map(move |&j| (i, j))
+        });
+        let (degree, _) = order::order_and_fill(n, entries, &self.deferred_rows())?;
+        let factor = |keep_node_order: bool| {
+            let mut sequence: Vec<_> = (0..n).collect();
+            sequence.sort_unstable_by_key(|&i| {
+                if group[i] == n {
+                    (n, false, i)
+                } else {
+                    let original = keep_node_order && mesh.contains(&i);
+                    (
+                        group[i],
+                        i >= mesh.end,
+                        if original { i } else { degree[i] },
+                    )
+                }
+            });
+            let mut position = vec![0; n];
+            for (k, i) in sequence.into_iter().enumerate() {
+                position[i] = k;
+            }
+            self.factor_in_order((position, 0), max_entries)
+        };
+        // On a structured web the input node order follows adjacent sections.
+        // Keep that order if minimum degree creates too much fill at the
+        // interior nodes. The attachments and rigid system stay in place.
+        match factor(false) {
+            Err(LinearError::StorageLimit) => factor(true),
+            result => result,
+        }
+    }
+
     /// [Self::factor_lu_ordered] in the order `position` (the new place of each variable) with the expected
     /// strictly lower fill `fill`.
     fn factor_in_order(
@@ -216,5 +299,112 @@ impl CsrMatrix {
             .ok_or(LinearError::NumericalBreakdown)?;
         lu.order = order;
         Ok(lu)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coupled_mesh_fallback_respects_the_same_storage_limit() {
+        // Two light, two-node webs join the same rigid pair in opposite directions.
+        let k = 1e-4;
+        let mut entries = vec![(0, 0, 1.), (1, 1, 1.)];
+        for q in [2, 4] {
+            entries.extend([(q, q + 1, -k), (q + 1, q, -k)]);
+        }
+        for (q, body) in [(2, 0), (3, 1), (4, 1), (5, 0)] {
+            let row = q + 4;
+            entries.extend([
+                (q, q, 2. * k),
+                (q, row, 1.),
+                (row, q, 1.),
+                (body, row, -1.),
+                (row, body, -1.),
+            ]);
+        }
+        let a = CsrMatrix::from_triplets(10, entries).unwrap();
+        let standard = a.factor_lu_ordered(64).unwrap();
+        let joined = a.factor_lu_joined(2..6, 64).unwrap();
+        let rhs = [1., 2., 0., 3. * k, 3. * k, 0., 0., 0., 0., 0.];
+        assert_eq!(joined.stored_entries(), standard.stored_entries());
+        assert_eq!(joined.solve(&rhs).unwrap(), standard.solve(&rhs).unwrap());
+        // The ordinary order takes 46 entries. The two separate webs take 36.
+        let cap = 36;
+        assert!(matches!(
+            a.factor_lu_ordered(cap),
+            Err(LinearError::StorageLimit)
+        ));
+        assert!(matches!(
+            a.factor_lu_joined(2..2, cap),
+            Err(LinearError::StorageLimit)
+        ));
+        let fallback = a.factor_lu_joined(2..6, cap).unwrap();
+        assert!(fallback.stored_entries() <= cap);
+        for (x, expected) in fallback
+            .solve(&rhs)
+            .unwrap()
+            .iter()
+            .zip([1., 2., 1., 2., 2., 1., 0., 0., 0., 0.])
+        {
+            assert!((x - expected).abs() < 1e-12);
+        }
+        assert!(matches!(
+            a.factor_lu_joined(2..6, cap - 1),
+            Err(LinearError::StorageLimit)
+        ));
+    }
+
+    #[test]
+    fn coupled_mesh_preserves_node_order_when_degree_order_exceeds_storage() {
+        // Two 3×2 grids with two coordinates per node join the same rigid pair.
+        // The end nodes are constrained in a rotated basis.
+        let mut entries: Vec<_> = (0..4).map(|i| (i, i, 1.)).collect();
+        for web in 0..2 {
+            for node in 0..6 {
+                let q = 4 + 12 * web + 2 * node;
+                for i in 0..2 {
+                    for j in 0..2 {
+                        let k = if i == j { 1e-5 } else { 5e-6 };
+                        entries.push((q + i, q + j, 5. * k));
+                        if node < 4 {
+                            entries.extend([(q + i, q + 4 + j, -k), (q + 4 + j, q + i, -k)]);
+                        }
+                        if node % 2 == 0 {
+                            entries.extend([(q + i, q + 2 + j, -k), (q + 2 + j, q + i, -k)]);
+                        }
+                    }
+                }
+            }
+            // Attach the first and last pair of nodes to opposite bodies.
+            for (end, first) in [4, 12].into_iter().enumerate() {
+                let body = 2 * ((web + end) % 2);
+                for coordinate in 0..4 {
+                    let row = 28 + 8 * web + 4 * end + coordinate;
+                    let q = first + 12 * web + coordinate;
+                    entries.extend([(q, row, 1.), (row, q, 1.)]);
+                    let rotation = [[0.8, 0.6], [-0.6, 0.8]];
+                    for (j, v) in rotation[coordinate % 2].into_iter().enumerate() {
+                        entries.extend([(body + j, row, v), (row, body + j, v)]);
+                    }
+                }
+            }
+        }
+        let mut rhs = [0.; 44];
+        for &(i, j, v) in &entries {
+            rhs[i] += v * (j + 1) as f64;
+        }
+        let a = CsrMatrix::from_triplets(44, entries).unwrap();
+        // The component ordering by degree needs 393 entries.
+        let lu = a.factor_lu_joined(4..28, 386).unwrap();
+        assert_eq!(lu.stored_entries(), 386);
+        for (j, v) in lu.solve(&rhs).unwrap().iter().enumerate() {
+            assert!((v - (j + 1) as f64).abs() < 1e-8);
+        }
+        assert!(matches!(
+            a.factor_lu_joined(4..28, 385),
+            Err(LinearError::StorageLimit)
+        ));
     }
 }

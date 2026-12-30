@@ -216,7 +216,7 @@ class SprocketBandContactCB : public ChSystem::CustomCollisionCallback {
     double m_tread_center_m_end_angle;    // ending positive angle of the first tooth (-x ) arc
     double m_tread_arc_radius;            // radius of the tooth arc profile
     double m_tread_tip_halfwidth;         // half of the length (x direction) of the tread tooth tip
-    double m_tread_tip_height;            // the height (z direction) of the trad tooth from its base line to its tip
+    double m_tread_tip_height;            // height of the tooth tip above the tread frame origin
 
     bool m_lateral_contact;     // if true, generate lateral contacts
     double m_lateral_backlash;  // backlash relative to shoe guiding pin
@@ -240,10 +240,14 @@ void SprocketBandContactCB::OnCustomCollision(ChSystem* system) {
 
         auto shoe = std::dynamic_pointer_cast<ChTrackShoeBand>(m_track->GetTrackShoe(0));
 
+        // The tip joins both arcs at the height used by ChTrackShoeBand::ProfilePoints.
+        // The ground-facing pad has a separate thickness below the web.
+        m_tread_tip_height = shoe->GetToothHeight() + shoe->GetWebThickness() / 2;
+
         // Broadphase collision distance squared check for tread tooth to sprocket contact
         m_gear_tread_broadphase_dist_squared = std::pow(
             m_sprocket->GetOuterRadius() + std::sqrt(std::pow(shoe->GetToothBaseLength() / 2, 2) +
-                                                     std::pow(shoe->GetToothHeight() + shoe->GetWebThickness() / 2, 2)),
+                                                     std::pow(m_tread_tip_height, 2)),
             2);
 
         m_tread_center_p = shoe->m_center_p;                        // center of (+x) arc, in tread body x-z plane
@@ -256,9 +260,6 @@ void SprocketBandContactCB::OnCustomCollision(ChSystem* system) {
         m_tread_arc_radius = shoe->GetToothArcRadius();  // radius of the tooth arcs
         m_tread_tip_halfwidth =
             shoe->GetToothTipLength() / 2;  // half of the tip length (s direction) of the belt tooth
-        m_tread_tip_height =
-            shoe->GetToothHeight() +
-            shoe->GetTreadThickness() / 2;  // height of the belt tooth profile from the tip to its base line
     }
 
     // Return now if collision disabled on sprocket.

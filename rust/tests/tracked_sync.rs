@@ -644,17 +644,56 @@ fn refused_calls_change_nothing() {
     // A simple driveline has no locking clutch.
     let mut simple = build(&model(3), [Vec3::X, Vec3::Y]);
     assert!(!simple.car.lock_differential(&mut simple.train, true));
-    // An engine of shafts needs a transmission of shafts.
+    // Invalid shaft directions are rejected before adding the mixed assembly.
     let mut mixed = model(3);
     mixed.set_engine_type(EngineKind::Shafts);
     mixed.set_transmission_type(TransmissionKind::AutomaticSimpleMap);
     let before = simple.world.checkpoint().unwrap();
-    assert!(TrackedDrive::install(
+    assert!(TrackedDrive::install_along(
         &mixed,
         &mut simple.world,
         &mut simple.train,
-        &mut simple.links
+        &mut simple.links,
+        [Vec3::ZERO, Vec3::Y]
     )
     .is_err());
     assert_eq!(simple.world.checkpoint().unwrap(), before);
+}
+
+#[test]
+fn mixed_powertrains_select_gears_and_report_their_component_outputs() {
+    for (engine, transmission) in [
+        (EngineKind::Shafts, TransmissionKind::AutomaticSimpleMap),
+        (EngineKind::SimpleMap, TransmissionKind::AutomaticShafts),
+    ] {
+        let mut m = model(3);
+        m.set_engine_type(engine);
+        m.set_transmission_type(transmission);
+        let mut run = build(&m, [Vec3::X, Vec3::Y]);
+        for (i, (mode, gear)) in [
+            (DriveMode::Forward, 1),
+            (DriveMode::Neutral, 0),
+            (DriveMode::Reverse, -1),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            run.car.set_drive_mode(&mut run.train, mode).unwrap();
+            run.step(3, i);
+            let q = run.car.powertrain_queries(&run.train, &run.links).unwrap();
+            assert_eq!(q.gear, gear);
+            assert_eq!(
+                q.driveshaft_torque,
+                run.car.powertrain_torque(&run.train).unwrap()
+            );
+            assert!(q.motor_speed.is_finite() && q.motorshaft_torque.is_finite());
+            if engine == EngineKind::Shafts {
+                assert_eq!(q.transmission_reaction_torque, 0.);
+                assert_eq!(q.converter, Default::default());
+            } else {
+                assert_eq!(q.engine_reaction_torque, 0.);
+                assert!(q.converter.output_speed.is_finite());
+            }
+        }
+    }
 }

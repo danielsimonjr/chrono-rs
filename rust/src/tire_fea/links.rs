@@ -25,8 +25,7 @@ pub struct ContactSettings {
     pub surface: ContactSurfaceType,
     /// Sphere radius of the cloud or sweep radius of the triangles in m.
     pub size: f64,
-    /// Collision family. The C++ class stores it and gives the contact
-    /// surface no family (`ChANCFTire.cpp:48-63`); the caller applies it here.
+    /// Collision family of the FEA tire primitives, from 0 through 14.
     pub family: u8,
 }
 
@@ -160,7 +159,7 @@ impl TireSpec {
             return Err(Error::InvalidInput);
         }
         let contact_material = if let Some(c) = options.contact {
-            if !(c.size >= 0. && c.size.is_finite()) || c.family > 15 {
+            if !(c.size >= 0. && c.size.is_finite()) || c.family >= 15 {
                 return Err(Error::InvalidInput);
             }
             Some(self.contact_material().ok_or(Error::InvalidInput)?)

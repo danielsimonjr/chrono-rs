@@ -514,7 +514,6 @@ fn reject_invalid_settings_and_unsupported_models_by_method() {
         Part::Integrator
     );
     for case in [
-        "bushing_lock",
         "motor_linear_position_controller",
         "motor_rotation_position_polynomial",
     ] {

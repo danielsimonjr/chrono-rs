@@ -157,13 +157,17 @@ fn bad_files_are_refused() {
             "{size}"
         );
     }
-    // The test rig of the port has no CRM patch: the reason is named and no rig appears.
+    // This rigid tire has no contact mesh to sample for the SPH coupling.
     let d = load(file, RigOptions::default(), &|s| s).unwrap();
     let mut p = WheelRigParser::new(d, false).unwrap();
     p.description.custom = false;
     p.description.wheel_json = "data/vehicle/hmmwv/wheel/HMMWV_Wheel.json".into();
     p.description.tire_json = "data/vehicle/hmmwv/tire/HMMWV_RigidTire.json".into();
     let e = p.create_rig(&text).err().unwrap();
-    assert!(e.reason.contains("CRM terrain is not supported"), "{e}");
+    assert!(
+        e.reason
+            .contains("requires a rigid mesh tire and a supported SPH patch"),
+        "{e}"
+    );
     assert!(p.rig().is_none());
 }
