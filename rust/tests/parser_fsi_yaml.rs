@@ -1315,17 +1315,17 @@ fn floating_dry_payload() {
     eprintln!("100 dry payload records, peak state error {peak:e}");
 }
 
+fn com_state(b: &chrono_rs::tdpf::floating::FloatingBody) -> [f64; 13] {
+    let (p, v, q, w) = (b.position, b.velocity, b.rotation, b.angular_velocity);
+    [
+        p.x, p.y, p.z, v.x, v.y, v.z, q.w, q.x, q.y, q.z, w.x, w.y, w.z,
+    ]
+}
+
 /// The coupled body order is wet first, opposite to the MBS file. The dry
 /// state is ChBody::GetPos and GetRot (COM), even for a shifted reference.
 #[test]
 fn floating_dry_frames() {
-    use chrono_rs::tdpf::floating::FloatingBody;
-    fn state(b: &FloatingBody) -> [f64; 13] {
-        let (p, v, q, w) = (b.position, b.velocity, b.rotation, b.angular_velocity);
-        [
-            p.x, p.y, p.z, v.x, v.y, v.z, q.w, q.x, q.y, q.z, w.x, w.y, w.z,
-        ]
-    }
     let cases = include_str!("parser-fsi-dry-frames.yaml")
         .split("# case ")
         .skip(1);
@@ -1367,10 +1367,10 @@ fn floating_dry_frames() {
                 assert_eq!(expected.len(), 34);
                 assert_eq!(expected[..2], [case as f64, f64::from(step)]);
                 let dry = bodies[1];
-                let values = state(&bodies[0])
+                let values = com_state(&bodies[0])
                     .into_iter()
                     .chain([f.x, f.y, f.z, tau.x, tau.y, tau.z])
-                    .chain(state(&dry));
+                    .chain(com_state(&dry));
                 for (j, (x, &y)) in values.zip(&expected[2..]).enumerate() {
                     let tol = if matches!(j, 0..=2 | 6..=9 | 19..=21 | 25..=28) {
                         1e-12
@@ -1396,6 +1396,83 @@ fn floating_dry_frames() {
         assert!(rows.next().is_none());
     }
     eprintln!("40 dry frame records in both modes, peak error {peak:e}");
+}
+
+/// SEA-Stack reads the stored rates of a fixed body. The MBS solve must
+/// leave it fixed and must not apply its residual to the first dry body.
+#[test]
+fn fixed_wet_bodies() {
+    let cases = include_str!("parser-fsi-anchored.yaml")
+        .split("# case ")
+        .skip(1);
+    assert_eq!(cases.clone().count(), 5);
+    let scene = scene("mbs_model.yaml").unwrap();
+    let original = &scene[scene.find("  bodies:").unwrap()..scene.find("      mass: 3.5").unwrap()];
+    let mut peak = 0_f64;
+    for options in [DOCUMENTED, COMPILED] {
+        let mut rows = include_str!("parser-fsi-anchored.csv").lines();
+        for (case, entry) in cases.clone().enumerate() {
+            let (name, block) = entry.split_once('\n').unwrap();
+            let mut parser = changed_with(
+                "fluid_only.yaml",
+                &[
+                    ("mbs_model.yaml", original, block),
+                    ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
+                    ("solver.yaml", "1e-3", "2e-3"),
+                ],
+                options,
+            )
+            .unwrap();
+            let CoupledSystem::Tdpf(mut t) = parser.create_fsi_system(&sphere).unwrap() else {
+                panic!("expected TDPF for {name}")
+            };
+            let initial = t.system.bodies().to_vec();
+            assert_eq!(initial.len(), if case < 2 { 1 } else { 2 });
+            let mut first = None;
+            for step in 1..=20 {
+                let loads = t.system.step(0.002).unwrap();
+                let bodies = t.system.bodies();
+                assert_eq!(bodies[0], initial[0]);
+                if step == 1 {
+                    first = Some((loads.clone(), bodies.to_vec()));
+                }
+                if case >= 2 {
+                    assert_eq!(loads[1], Default::default());
+                }
+                let expected: Vec<f64> = rows
+                    .next()
+                    .unwrap()
+                    .split(',')
+                    .map(|x| x.parse().unwrap())
+                    .collect();
+                assert_eq!(expected[..2], [case as f64, f64::from(step)]);
+                let (f, tau) = (loads[0].force, loads[0].torque);
+                let values = com_state(&bodies[0])
+                    .into_iter()
+                    .chain([f.x, f.y, f.z, tau.x, tau.y, tau.z])
+                    .chain(bodies.get(1).into_iter().flat_map(com_state));
+                assert_eq!(expected.len(), if case < 2 { 21 } else { 34 });
+                for (j, (x, &y)) in values.zip(&expected[2..]).enumerate() {
+                    let tol = if matches!(j, 0..=2 | 6..=9 | 19..=21 | 25..=28) {
+                        1e-12
+                    } else {
+                        1e-9
+                    };
+                    let error = (x - y).abs();
+                    assert!(error < tol, "{name} step {step} field {j}: {x} vs {y}");
+                    peak = peak.max(error);
+                }
+            }
+            t.system.reset();
+            assert_eq!(t.system.bodies(), initial);
+            assert_eq!(
+                first.unwrap(),
+                (t.system.step(0.002).unwrap(), t.system.bodies().to_vec())
+            );
+        }
+        assert!(rows.next().is_none());
+    }
+    eprintln!("100 fixed wet records in both modes, peak error {peak:e}");
 }
 
 /// The hydro load samples the COM, while added mass follows the reference
@@ -1736,7 +1813,7 @@ fn floating_body_limit_includes_dry_payloads() {
             assert_eq!(s.system.model().bodies(), 1);
         } else {
             let error = system.unwrap_err().to_string();
-            assert!(error.contains("too many moving bodies"), "{error}");
+            assert!(error.contains("too many bodies"), "{error}");
         }
     }
 }
@@ -2008,12 +2085,11 @@ fn refusals_keep_the_state() {
     let e = unset.create(0, &|_| None).unwrap_err().to_string();
     assert!(e.contains("Missing zero_height"), "{e}");
     // Beyond the floating system.
-    let ball = "      mass: 3.5\n";
-    let fixed = "      mass: 3.5\n      fixed: true\n";
+    let entry = "    - name: ball\n      shapes:\n        - type: SPHERE\n          location: [0, 0, 0]\n          radius: 0.12\n";
     refused(
         "fluid_only.yaml",
-        &[("mbs_model.yaml", ball, fixed)],
-        "must be free",
+        &[("fluid_only.yaml", entry, &entry.repeat(2))],
+        "must be named once",
     );
     refused(
         "fluid_only.yaml",

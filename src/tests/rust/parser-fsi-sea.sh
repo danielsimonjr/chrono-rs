@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Usage: bash src/tests/rust/parser-fsi-sea.sh BUILD OUT [--legacy]
+# Usage: bash src/tests/rust/parser-fsi-sea.sh BUILD OUT [--legacy|--anchored]
+# --anchored runs only the fixed wet cases. It requires the inactive-body
+# residual fix in #838 and the empty SparseLU solve from #523.
 # For --legacy use a build with the ChLoad.cpp behavior before 62ea45934.
 # Only the bushing rows depend on that historical damping probe.
 # Requires Python 3 and shared Chrono_core, Chrono_parsers (YAML),
@@ -9,7 +11,7 @@
 #
 # Row order: scene, step, position, velocity, quaternion (w first),
 # angular velocity in body axes, absolute fluid force and moment at the COM.
-# Dry-frame runs append the 13 pose and velocity fields of the payload COM.
+# Dry-frame and fixed cases with a payload append the 13 pose and velocity fields of the payload COM.
 set -euo pipefail
 build=$(realpath "${1:?Provide a shared Chrono build}")
 mkdir -p "${2:?Provide the output directory}"
@@ -34,6 +36,8 @@ frames = (folder / 'parser-fsi-dry-frames.yaml').read_text().split('# case ')[1:
 wet = (folder / 'parser-fsi-wet-frames.yaml').read_text().split('# case ')[1:]
 runs = [(prefix, i, entry) for prefix, group in [('', cases), ('dry', frames), ('wet', wet)]
         for i, entry in enumerate(group)]
+fixed = (folder / 'parser-fsi-anchored.yaml').read_text().split('# case ')[1:]
+runs.extend(('fixed', i, entry) for i, entry in enumerate(fixed))
 for group, i, entry in runs:
     case, block = entry.split('\n', 1)
     d = Path(group + str(i))
@@ -43,7 +47,9 @@ for group, i, entry in runs:
         text = scenes[name]
         if name == 'tdpf_model.yaml' and case == 'no_h5_point':
             text = text.replace('  h5_reference_points:\n    - [0, 0, 0.25]\n', '')
-        if name == 'mbs_model.yaml' and group == 'wet':
+        if name == 'mbs_model.yaml' and group == 'fixed':
+            text = text[:text.index('  bodies:')] + block + text[text.index('      mass: 3.5'):]
+        elif name == 'mbs_model.yaml' and group == 'wet':
             text = text.replace('      initial_angular_velocity: [0, 0, 1]\n', block, 1)
         elif name == 'mbs_model.yaml':
             # Some cases prepend a dry payload to the body's YAML list.
@@ -67,7 +73,7 @@ int main(int argc, char** argv) {
     if (argc != 3 && argc != 4)
         return 1;
     std::string group = argc == 4 ? argv[3] : "";
-    bool dry = group == "dry";
+    bool fixed = group == "fixed";
     std::ofstream csv(argv[2]);
     csv << std::setprecision(17);
     for (int test = 0; test < std::stoi(argv[1]); ++test) {
@@ -78,7 +84,10 @@ int main(int argc, char** argv) {
         if (bodies.size() != 1 || fsi->GetBodies().size() != 1)
             return 2;
         auto payload = parser.GetMbsParser().FindBodiesByName("payload");
-        if (dry && payload.size() != 1)
+        bool dry = group == "dry" || (fixed && test >= 2);
+        if (fixed && !bodies[0]->IsFixed())
+            return 4;
+        if (payload.size() != (dry ? 1u : 0u) && (group == "dry" || fixed))
             return 3;
         const auto& ball = *bodies[0];
         for (int step = 1; step <= 20; ++step) {
@@ -117,6 +126,12 @@ CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$build" -I"$root/src" \
     -I"$root/src/chrono_thirdparty/yaml-cpp/include" -isystem "$eigen" reference.cpp \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_parsers -lChrono_fsitdpf -lChrono_fsi -lChrono_core -lyaml-cpp -o reference
+if [[ "${3:-}" == --anchored ]]; then
+    OMP_NUM_THREADS=1 ./reference 5 fixed.csv fixed
+    awk -F, 'NF != ($1 < 2 ? 21 : 34) || /nan|inf/ { exit 1 } END { if (NR != 100) exit 1 }' fixed.csv
+    cp fixed.csv "$out/parser-fsi-anchored.csv"
+    exit 0
+fi
 OMP_NUM_THREADS=1 ./reference 4 wet.csv wet
 awk -F, 'NF != 21 || /nan|inf/ { exit 1 } END { if (NR != 80) exit 1 }' wet.csv
 cp wet.csv "$out/parser-fsi-wet-frames.csv"
@@ -161,5 +176,5 @@ PYTHON
 case "${3:-}" in
     "") cp replay.csv "$out/parser-fsi-sea.csv" ;;
     --legacy) tail -n 160 replay.csv > "$out/parser-fsi-sea-legacy.csv" ;;
-    *) echo "Expected --legacy or no third argument" >&2; exit 1 ;;
+    *) echo "Expected --legacy, --anchored or no third argument" >&2; exit 1 ;;
 esac

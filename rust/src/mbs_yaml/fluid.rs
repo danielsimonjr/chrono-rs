@@ -183,7 +183,7 @@ impl FluidParser {
 #[derive(Clone, Debug)]
 pub struct TdpfFsi {
     pub system: FloatingSystem,
-    /// Name and multibody index of each moving body. The first `system.model().bodies()`
+    /// Name and multibody index of each floating system slot. The first `system.model().bodies()`
     /// entries follow the hydrodynamic file. Dry bodies follow in multibody order.
     pub bodies: Vec<(String, usize)>,
     /// The co-simulation step (s).
@@ -287,8 +287,7 @@ impl FloatingAssembly {
 
     // ChTimestepperEulerImplicitLinearized adds h R + h² K only to
     // the left side. Keep both off-diagonal blocks, without symmetrizing.
-    pub(crate) fn add_bushing_blocks(&self, h: f64, matrix: &mut [f64]) -> Option<()> {
-        let n = 6 * self.order.len();
+    pub(crate) fn add_bushing_blocks(&self, h: f64, n: usize, matrix: &mut [f64]) -> Option<()> {
         for (mount, ends) in self.system.bushings.iter().zip(&self.bushing_blocks) {
             let terms = mount.implicit_terms(self.system.bodies(), h)?;
             for (i, row) in terms.matrix.iter().enumerate() {
@@ -617,8 +616,8 @@ impl FsiParser {
     ///
     /// Dry moving bodies participate in the multibody solve without direct fluid loading.
     /// Both wet and dry bodies may use an offset or rotated COM frame, with diagonal inertia in its axes.
-    /// Refused for a potential-flow fluid: FSI meshes and a frame acceleration, as in C++, a
-    /// fixed FSI body, nonzero inertia products on moving bodies,
+    /// Fixed wet bodies retain their state and receive fluid loads without a mechanical equation.
+    /// Refused for a potential-flow fluid: FSI meshes, frame acceleration, nonzero inertia products,
     /// and any part but the eight rigid joint types, lock, spherical, revolute or universal bushings, distance constraints, validated TSDA and RSDA
     /// laws, body loads and linear or rotary motors. Loads and motors can be prescribed or controlled.
     /// The floating step uses linearized implicit Euler and a direct solve. A model with bushings must
@@ -641,8 +640,8 @@ impl FsiParser {
                 if !d.joints.iter().any(|(_, j)| j.bushing.is_some()) {
                     d.sim.solver = SolverSettings::default();
                 }
-                let model = Model::build_with(d, Frame::IDENTITY, "", quirks)?;
-                let system = self.floating(&model, t, files)?;
+                let mut model = Model::build_with(d, Frame::IDENTITY, "", quirks)?;
+                let system = self.floating(&mut model, t, files)?;
                 (model, CoupledSystem::Tdpf(Box::new(system)))
             }
         };
@@ -656,7 +655,7 @@ impl FsiParser {
 
     fn floating(
         &self,
-        model: &Model,
+        model: &mut Model,
         t: &TdpfDescription,
         files: &Files,
     ) -> Result<TdpfFsi, BuildError> {
@@ -697,18 +696,26 @@ impl FsiParser {
             }
         }
         if bodies.len() > crate::tdpf::added_mass::MAX_BODIES {
-            return fluid_refusal(f, "too many moving bodies for a floating system");
+            return fluid_refusal(f, "too many bodies for a floating system");
         }
-        let place = |id: usize| bodies.iter().position(|b| b.1 == id);
-        let mut free = Vec::new();
+        let mut fixed = Vec::new();
+        let mut states = Vec::new();
         let mut reference_to_com = Vec::with_capacity(wet);
         for (slot, (name, id)) in bodies.iter().enumerate() {
             let refuse = |reason: &str| refuse(Part::Body, name, reason);
-            let Some(b) = model.system.body(*id) else {
+            let Some(b) = model.system.body_mut(*id) else {
                 return refuse("no such body");
             };
-            if b.fixed || bodies.iter().filter(|other| other.1 == *id).count() > 1 {
-                return refuse("an FSI body must be free and named once");
+            if bodies.iter().filter(|other| other.1 == *id).count() > 1 {
+                return refuse("an FSI body must be named once");
+            }
+            let spec = &m.bodies[*id].1;
+            if b.fixed {
+                // Fixed supports have no MBS velocity coordinates. SEA-Stack
+                // still reads the rates set by ChParserMbsYAML::Populate.
+                fixed.push(slot);
+                b.velocity = spec.lin_vel;
+                b.angular_velocity = b.orientation.rotate(spec.ang_vel);
             }
             if slot < wet {
                 reference_to_com.push(b.reference_to_com);
@@ -719,8 +726,8 @@ impl FsiParser {
                 return refuse("a floating system requires diagonal inertia in COM axes");
             }
             let i = b.inertia;
-            free.push(FloatingBody {
-                mass: b.mass(),
+            states.push(FloatingBody {
+                mass: if b.fixed { spec.mass } else { b.mass() },
                 inertia: [[i.x, 0., 0.], [0., i.y, 0.], [0., 0., i.z]],
                 position: b.position,
                 rotation: b.orientation,
@@ -729,6 +736,12 @@ impl FsiParser {
             });
         }
         // An end on a free body is its index; an end on a fixed body is the ground.
+        let place = |id: usize| {
+            bodies
+                .iter()
+                .position(|b| b.1 == id)
+                .filter(|_| model.system.body(id).is_some_and(|body| !body.fixed))
+        };
         let mut ids = Vec::new();
         for (id, name) in model.body_names.iter().enumerate() {
             ids.push((name.as_str(), place(id)));
@@ -796,10 +809,11 @@ impl FsiParser {
         let fluid = t.fluid_system(wet, d.gravity, files, self.options)?;
         let mut system = FloatingSystem::with_dry_bodies(
             fluid,
-            free,
+            states,
             d.gravity,
             &t.h5_reference_points,
             reference_to_com,
+            fixed,
         )
         .or_else(|e| fluid_refusal(f, e))?;
         // ChSystem::SetMaxPenetrationRecoverySpeed of a new system (ChSystem.cpp:56), which the parser keeps.

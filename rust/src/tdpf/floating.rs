@@ -35,7 +35,7 @@ use crate::dense::solve_general;
 use crate::math::{Frame, Quat, Vec3};
 use crate::mbs_yaml::fluid::FloatingAssembly;
 
-/// State of one free `ChBody` at its center of mass.
+/// State of one `ChBody` at its center of mass.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FloatingBody {
     /// Mass (kg) and inertia about the center of mass in body axes, row-major (kg·m²).
@@ -79,6 +79,8 @@ pub struct FloatingSystem {
     added: AddedMass,
     // Body reference frames relative to the COM, in hydrodynamic order.
     reference_to_com: Vec<Frame>,
+    // Fixed bodies still occupy their slots in the fluid file and the output.
+    fixed: Vec<usize>,
     time: f64,
     links: Vec<Compiled>,
     pub(crate) yaml_loads: crate::mbs_yaml::fluid::FloatingLoads,
@@ -156,6 +158,7 @@ impl FloatingSystem {
             gravity,
             reference_points,
             vec![Frame::IDENTITY; n],
+            Vec::new(),
         )
     }
 
@@ -167,14 +170,18 @@ impl FloatingSystem {
         gravity: Vec3,
         reference_points: &[Vec3],
         reference_to_com: Vec<Frame>,
+        fixed: Vec<usize>,
     ) -> Result<Self, String> {
         let n = model.bodies();
+        if fixed.iter().any(|&i| i >= n) {
+            return Err("fixed slot outside the hydrodynamic model".into());
+        }
         if reference_to_com.len() != n {
             return Err(format!("expected {n} wet reference frames"));
         }
         if !(n..=super::added_mass::MAX_BODIES).contains(&bodies.len()) {
             return Err(format!(
-                "expected {n} to {} moving bodies, got {}",
+                "expected {n} to {} bodies, got {}",
                 super::added_mass::MAX_BODIES,
                 bodies.len()
             ));
@@ -251,6 +258,7 @@ impl FloatingSystem {
             gravity,
             added,
             reference_to_com,
+            fixed,
             time: 0.,
             links: Vec::new(),
             yaml_loads: Default::default(),
@@ -354,7 +362,8 @@ impl FloatingSystem {
             .collect()
     }
 
-    /// The system mass matrix `M` of the module documentation (6N × 6N, row-major).
+    /// The full system mass matrix `M` (6N × 6N, row-major) before excluding
+    /// fixed body coordinates from the mechanical solve.
     pub fn mass_matrix(&self) -> Vec<f64> {
         self.mass_matrix_at(&self.wet_poses())
     }
@@ -390,7 +399,7 @@ impl FloatingSystem {
     }
 
     /// One co-simulation step of length `h` (s): the loads of the fluid at the current
-    /// states, then one multibody step. Returns one fluid load per moving body,
+    /// states, then one multibody step. Returns one fluid load per body,
     /// zero for each dry body. `None` (state unchanged) for
     /// a nonpositive or nonfinite step, a rejected fluid evaluation, a singular mass
     /// matrix or a nonfinite result.
@@ -405,9 +414,9 @@ impl FloatingSystem {
         let (mut loads, pending) = self.model.prepare(&states, self.time, Some(h))?;
         loads.resize(self.bodies.len(), BodyForce::default());
         let n6 = 6 * self.bodies.len();
-        let poses = self.wet_poses();
+        let mut poses = self.wet_poses();
         let mut m = self.mass_matrix_at(&poses);
-        let u: Vec<f64> = self
+        let mut u: Vec<f64> = self
             .bodies
             .iter()
             .flat_map(|b| {
@@ -421,6 +430,13 @@ impl FloatingSystem {
                 ]
             })
             .collect();
+        // ChLoadHydrodynamics gathers only active coordinates. Keep the
+        // original rates for SEA-Stack, but omit them from both Mv and the
+        // centripetal residual, including their action on other bodies.
+        for &i in &self.fixed {
+            poses[i].angular_velocity = Vec3::ZERO;
+            u[6 * i..6 * i + 6].fill(0.);
+        }
         let mut rhs = vec![0.; n6];
         let mut applied = vec![0.; n6];
         for (i, (b, f)) in self.bodies.iter().zip(&loads).enumerate() {
@@ -462,7 +478,22 @@ impl FloatingSystem {
         }
         // The old momentum uses the physical and added masses alone.
         if let Some(state) = &assembly {
-            state.add_bushing_blocks(h, &mut m)?;
+            state.add_bushing_blocks(h, n6, &mut m)?;
+        }
+        // Enforce zero increments at fixed slots without renumbering
+        // hydrodynamic blocks, dry payloads or joint columns.
+        for &i in &self.fixed {
+            for k in 6 * i..6 * i + 6 {
+                for row in m.chunks_exact_mut(n6) {
+                    row[k] = 0.;
+                }
+                m[k * n6..(k + 1) * n6].fill(0.);
+                m[k * n6 + k] = 1.;
+                rhs[k] = 0.;
+                for row in &mut cq {
+                    row[k] = 0.;
+                }
+            }
         }
         let (next, mut multipliers) = solve_saddle(&m, &rhs, &cq, &qc)?;
         // Our Schur solve subtracts Cqᵀ λ. StateSolveCorrection returns the
@@ -475,6 +506,9 @@ impl FloatingSystem {
         }
         let mut bodies = self.bodies.clone();
         for (i, b) in bodies.iter_mut().enumerate() {
+            if self.fixed.contains(&i) {
+                continue;
+            }
             let u = &next[6 * i..6 * i + 6];
             b.velocity = Vec3::new(u[0], u[1], u[2]);
             b.angular_velocity = Vec3::new(u[3], u[4], u[5]);

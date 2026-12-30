@@ -586,6 +586,52 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     }
     console.log("40 dry frame records in both modes, peak error", framePeak);
 
+    const anchored = (await text("parser-fsi-anchored.yaml")).split(/^# case /m).slice(1);
+    const fixedRows = (await text("parser-fsi-anchored.csv")).trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(anchored.length, 5);
+    assert.equal(fixedRows.length, 100);
+    const modelText = scenes["mbs_model.yaml"];
+    const original = modelText.slice(modelText.indexOf("  bodies:"), modelText.indexOf("      mass: 3.5"));
+    let fixedPeak = 0;
+    for (const compiledQuirks of [false, true]) {
+        for (const [test, entry] of anchored.entries()) {
+            const block = entry.slice(entry.indexOf("\n") + 1);
+            const wrapper = await changed("fluid_only.yaml", [
+                ["mbs_model.yaml", original, block],
+                ["solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"],
+                ["solver.yaml", "1e-3", "2e-3"],
+            ], compiledQuirks);
+            const system = wrapper.createFsiSystem();
+            const initial = system.state();
+            let first;
+            for (let step = 1; step <= 20; ++step) {
+                const row = fixedRows[test * 20 + step - 1];
+                const result = system.step(0.002);
+                if (step === 1) first = result;
+                const { bodies, loads } = result;
+                assert.deepEqual(row.slice(0, 2), [test, step]);
+                assert.equal(bodies.length, test < 2 ? 1 : 2);
+                assert.deepEqual(bodies[0], initial.bodies[0]);
+                const values = [...comState(bodies[0]), ...loads[0].force, ...loads[0].torque];
+                if (test >= 2) {
+                    assert.deepEqual(loads[1], { force: [0, 0, 0], torque: [0, 0, 0] });
+                    values.push(...comState(bodies[1]));
+                }
+                assert.equal(values.length + 2, row.length);
+                values.forEach((x, j) => {
+                    const k = j >= 19 ? j - 19 : j;
+                    const tol = k < 3 || (k >= 6 && k < 10) ? 1e-12 : 1e-9;
+                    const y = row[j + 2], error = Math.abs(x - y);
+                    assert.ok(error < tol, "fixed " + [test, step, j, x, y]);
+                    fixedPeak = Math.max(fixedPeak, error);
+                });
+            }
+            assert.deepEqual(system.reset(), initial);
+            assert.deepEqual(system.step(0.002), first);
+        }
+    }
+    console.log("100 fixed wet records in both modes, peak error", fixedPeak);
+
     const wetFrames = (await text("parser-fsi-wet-frames.yaml")).split(/^# case /m).slice(1);
     const wetRows = (await text("parser-fsi-wet-frames.csv")).trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(wetFrames.length, 4);
@@ -755,7 +801,7 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
         }
         const wrapper = await changed("fluid_only.yaml", [["mbs_model.yaml", "  bodies:\n", block]]);
         if (count === 63) assert.equal(wrapper.createFsiSystem().state().bodies.length, 64);
-        else assert.throws(() => wrapper.createFsiSystem(), /too many moving bodies/);
+        else assert.throws(() => wrapper.createFsiSystem(), /too many bodies/);
     }
 
     // Compare ChOutputASCII reaction frames to the independent C++ solve
@@ -971,14 +1017,14 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     }
     assert.equal(seen, 20);
 
-    const mass = "      mass: 3.5\n";
+    const bodyEntry = "    - name: ball\n      shapes:\n        - type: SPHERE\n          location: [0, 0, 0]\n          radius: 0.12\n";
     const joint = kind => `  joints:\n    - name: guide\n      type: ${kind}\n      body1: ball\n      body2: floor\n` +
         "      location: [0.05, 0, 0.3]\n      axis: [0, 0, 1]\n  bodies:\n";
     for (const [name, edits, reason] of [
         ["meshes.yaml", [], /FSI FEA meshes need an SPH fluid/],
         ["shaken.yaml", [], /a frame acceleration needs an SPH fluid/],
         ["unset.yaml", [], /Unsupported/],
-        ["fluid_only.yaml", [["mbs_model.yaml", mass, `${mass}      fixed: true\n`]], /must be free/],
+        ["fluid_only.yaml", [["fluid_only.yaml", bodyEntry, bodyEntry.repeat(2)]], /must be named once/],
         ["fluid_only.yaml", [["mbs_model.yaml", "      fixed: true\n      inertia:\n        moments: [1, 1, 1]\n        products: [0, 0, 0]",
             "      inertia:\n        moments: [1, 1, 1]\n        products: [0.01, 0, 0]"]], /diagonal inertia/],
         ["fluid_only.yaml", [["fluid_only.yaml", "time_step: 2e-3", "time_step: 0"]], /step must be positive/],
