@@ -31,7 +31,7 @@ int main(int argc, char**) {
         for (int j = 0; j < 6; j++)
             std::cin >> am(i, j);
     std::cout << std::setprecision(17);
-    for (int test = 0; test < (springs ? 15 : 6); test++) {
+    for (int test = 0; test < (springs ? 17 : 6); test++) {
         ChSystemNSC sys;
         sys.SetSolver(chrono_types::make_shared<ChSolverSparseLU>());
         sys.SetGravitationalAcceleration({0, 0, -9.8});
@@ -82,6 +82,10 @@ int main(int argc, char**) {
                     law->add_pointC(0, {-30, 0, 40});
                     law->add_pointC(1, {-10, 20, 80});
                 }
+                if (test == 15)
+                    law->enable_stops(0.56, 0.9);
+                if (test == 16)
+                    law->enable_stops(0.1, 0.558);
                 spring->RegisterForceFunctor(law);
             } else {
                 auto stiffness = [](auto law) {
@@ -188,4 +192,4 @@ eigen=$(sed -n 's/^EIGEN3_INCLUDE_DIR:[^=]*=//p' "$build/CMakeCache.txt")
 awk -F, 'NF != 20 || /nan|inf/ { exit 1 } END { if (NR != 120) exit 1 }' "$out/parser-fsi-reactions.csv"
 { head -n 1 "$root/rust/tests/parser-fsi-loads.txt"; cat "$root/rust/tests/parser-fsi-spring-loads.txt"; } |
     ./reference springs > "$out/parser-fsi-springs.csv"
-awk -F, 'NF != 15 || /nan|inf/ { exit 1 } END { if (NR != 80) exit 1 }' "$out/parser-fsi-springs.csv"
+awk -F, 'NF != 15 || /nan|inf/ { exit 1 } END { if (NR != 90) exit 1 }' "$out/parser-fsi-springs.csv"

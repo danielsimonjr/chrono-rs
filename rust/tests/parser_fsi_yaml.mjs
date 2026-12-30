@@ -482,8 +482,8 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     // Off-axis ChLinkTSDA under compression or tension, including signed preload.
     const springRows = (await text("parser-fsi-springs.csv")).trim().split("\n");
     const springLoads = (await text("parser-fsi-spring-loads.txt")).trim().split("\n");
-    assert.equal(springRows.length, 80);
-    assert.equal(springLoads.length, 80);
+    assert.equal(springRows.length, 90);
+    assert.equal(springLoads.length, 90);
     const spring = law => changed("fluid_only.yaml", [["mbs_model.yaml", "  bodies:\n",
         "  tsdas:\n    - name: s\n      type: TSDA\n      body1: ball\n      body2: floor\n" +
         "      point1: [0.05, 0.1, 0.3]\n      point2: [0.3, 0.1, -0.2]\n" + law + "  bodies:\n"]]);
@@ -508,7 +508,8 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
         "      map_data: [[-1, -70, -20, 10], [0, -30, 0, 40], [1, -10, 20, 80]]\n";
     const outside = "      preload: 7\n      deformation: [0.25, 0.5]\n      map_data: [[0, -30, 15], [0.5, -10, 70]]\n";
     const cases = [...laws, ...laws.map((law, i) => law + stopped[i]),
-        "      free_length: 0.65\n      preload: 12\n" + k, c, degressive, combined, combined, map, outside];
+        "      free_length: 0.65\n      preload: 12\n" + k, c, degressive, combined, combined, map, outside,
+        map + limits(0.56, 0.9), map + limits(0.1, 0.558)];
     let sample = 0;
     for (const [test, law] of cases.entries()) {
         const system = (await spring(law)).createFsiSystem();

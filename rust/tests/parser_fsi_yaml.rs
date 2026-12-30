@@ -1173,6 +1173,8 @@ fn spring_wrapper(case: usize) -> FsiParser {
         11 | 12 => return spring_input(&format!("      free_length: 0.43\n      preload: -8\n{k}{c}      minimum_length: 0.5585\n      maximum_length: 0.9\n{other}{degressive}")).unwrap(),
         13 => return spring_input(SPRING_MAP).unwrap(),
         14 => return spring_input("      preload: 7\n      deformation: [0.25, 0.5]\n      map_data: [[0, -30, 15], [0.5, -10, 70]]\n").unwrap(),
+        15 => return spring_input(&format!("{SPRING_MAP}      minimum_length: 0.56\n      maximum_length: 0.9\n")).unwrap(),
+        16 => return spring_input(&format!("{SPRING_MAP}      minimum_length: 0.1\n      maximum_length: 0.558\n")).unwrap(),
         _ => {}
     }
     let (rest, preload, damping) = [
@@ -1200,7 +1202,7 @@ fn spring_wrapper(case: usize) -> FsiParser {
 fn floating_spring_motion() {
     let mut rows = include_str!("parser-fsi-springs.csv").lines();
     let mut loads = include_str!("parser-fsi-spring-loads.txt").split_whitespace();
-    for case in 0..15 {
+    for case in 0..17 {
         let (h, steps) = match case {
             11 => (0.001, 5),
             12 => (0.0005, 10),
