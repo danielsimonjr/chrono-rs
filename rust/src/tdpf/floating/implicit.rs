@@ -94,6 +94,13 @@ impl FloatingSystem {
             } else {
                 (Vec::new(), Vec::new())
             };
+        // ChLinkNodeFrame updates its gap at every trial but reads Cq
+        // from the last LoadConstraintJacobians call. Keep the rod and
+        // motor rows between the kinematic links and the cable rows live.
+        if !cable_v.is_empty() {
+            lock_rows.resize(rigid_rows, false);
+            lock_rows.resize(rows.len(), true);
+        }
         let size = cable_v.len();
         let layout =
             StateLayout::new(n + size + aux, &(0..n).step_by(6).collect::<Vec<_>>()).ok()?;
@@ -329,7 +336,7 @@ impl Integrable for RigidStep<'_> {
     }
     fn load_residual_cql(&self, r: &mut [f64], l: &[f64], c: f64) {
         if let Some(t) = &self.trial {
-            // ChLinkLock::IntLoadResidual_CqL reads the mask from the last
+            // ChLinkLock and ChLinkNodeFrame read the rows from the last
             // correction. ChLinkUniversal::Update writes directly into the
             // constraints, so universal rows follow each scatter like rods
             // and motors, even between modified Newton corrections.
