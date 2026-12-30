@@ -93,7 +93,7 @@ for (const spring of [false, true]) {
     const file = spring ? "system-output-shaft-spring.csv" : "system-output-shafts.csv";
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trimEnd().split("\n");
-    assert.equal(rows.length, spring ? 12 : 9);
+    assert.equal(rows.length, spring ? 14 : 9);
     for (const [i, row] of rows.entries()) {
         if (i === 4) world.setSystemShaft(input, { torque: -10 });
         if (i === 9) {
@@ -101,7 +101,8 @@ for (const spring of [false, true]) {
             world.setSystemShaft(input, { speed: 0.5 });
         }
         if (i === 10) assert.throws(() => world.step(0));
-        if ((i > 0 && i <= 8) || i === 11) world.step(0.125);
+        if (i === 12) world.forceToRestAll();
+        if ((i > 0 && i <= 8) || i === 11 || i === 13) world.step(0.125);
         if (i === 3) {
             world.restore(world.checkpoint());
             if (spring) world.setCompiledQuirks({ cachedLoads: true });

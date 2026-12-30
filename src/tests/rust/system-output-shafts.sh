@@ -4,7 +4,8 @@
 # speed, acceleration and torque for each shaft, relative position, speed
 # and acceleration, then both reactions of a gear or an explicit spring.
 # In the spring case, frames 9 and 10 sample a shaft edit before the
-# next update. Frame 11 reads the next accepted step.
+# next update. Frame 11 reads the next accepted step. Frames 12 and 13
+# cover both shafts forced to rest and the subsequent solve.
 set -euo pipefail
 case "${3:-}" in
     "") mode=gear ;;
@@ -61,14 +62,18 @@ int main(int argc, char* argv[]) {
         sys.Add(gear);
     }
     std::cout << std::setprecision(17);
-    for (int i = 0; i <= (torsion ? 11 : 8); ++i) {
+    for (int i = 0; i <= (torsion ? 13 : 8); ++i) {
         if (i == 4)
             input->SetAppliedLoad(-10);
         if (i == 9) {
             input->SetPos(0.25);
             input->SetPosDt(0.5);
         }
-        if ((i > 0 && i <= 8) || i == 11)
+        if (i == 12) {
+            input->ForceToRest();
+            output->ForceToRest();
+        }
+        if ((i > 0 && i <= 8) || i == 11 || i == 13)
             sys.DoStepDynamics(0.125);
         std::stringstream text;
         text << std::setprecision(17);

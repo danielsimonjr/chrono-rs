@@ -57,6 +57,28 @@ impl ShaftItems {
     /// trains. They must also be restartable by the native checkpoint reader.
     pub(crate) const MAX_TRAIN_ITEMS: usize = 1 << 16;
 
+    // ChShaft::SetPos, SetPosDt and ForceToRest leave the stored spring
+    // torque alone. Keep the first value across repeated edits of either end.
+    fn hold_torsion(&mut self, edited: Option<usize>) {
+        for (i, link) in self
+            .train
+            .links
+            .iter()
+            .enumerate()
+            .take(self.train.reactions.len())
+        {
+            let Link::TorsionLoad { a, b, .. } = *link else {
+                continue;
+            };
+            if edited.is_some_and(|id| id != a && id != b) {
+                continue;
+            }
+            if let Some(state) = link.torsion_state(&self.train.shafts) {
+                self.held_torsion.entry(i).or_insert(state.torque);
+            }
+        }
+    }
+
     fn count(&self) -> usize {
         let t = &self.train;
         t.shafts.len()
@@ -388,21 +410,7 @@ impl System {
         }
         let old = items.train.shafts[id];
         if cached && (old.angle != shaft.angle || old.speed != shaft.speed) {
-            // ChShaft::SetPos and SetPosDt leave the stored spring torque alone.
-            // Keep the first value across repeated edits of either end.
-            for (i, link) in items
-                .train
-                .links
-                .iter()
-                .enumerate()
-                .take(items.train.reactions.len())
-            {
-                if matches!(*link, Link::TorsionLoad { a, b, .. } if a == id || b == id) {
-                    if let Some(state) = link.torsion_state(&items.train.shafts) {
-                        items.held_torsion.entry(i).or_insert(state.torque);
-                    }
-                }
-            }
+            items.hold_torsion(Some(id));
         }
         items.train.shafts[id] = shaft;
         true
@@ -497,7 +505,11 @@ impl System {
         for body in self.bodies.iter_mut().filter(|b| !b.removed) {
             body.force_to_rest();
         }
+        let cached = self.current_held_loads().is_some();
         if let Some(items) = self.shafts.as_mut() {
+            if cached {
+                items.hold_torsion(None);
+            }
             for shaft in &mut items.train.shafts {
                 shaft.speed = 0.;
             }

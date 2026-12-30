@@ -220,7 +220,7 @@ fn replay_shafts(spring: bool) {
         s.add_shaft_link(Link::Gear { a, b, ratio: 2. }).unwrap();
         include_str!("system-output-shafts.csv")
     };
-    let frames = if spring { 12 } else { 9 };
+    let frames = if spring { 14 } else { 9 };
     assert_eq!(trace.lines().count(), frames);
     let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
     for (i, row) in trace.lines().enumerate() {
@@ -257,7 +257,27 @@ fn replay_shafts(spring: bool) {
         if i == 10 {
             assert!(s.step(0.).is_err());
         }
-        if (1..=8).contains(&i) || i == 11 {
+        if i == 12 {
+            let mut live = s.clone();
+            live.set_compiled_quirks(Default::default());
+            live.force_to_rest_all();
+            s.force_to_rest_all();
+            let live_torque = live
+                .shaft_train()
+                .unwrap()
+                .torque_state(0)
+                .unwrap()
+                .reactions[0];
+            assert_eq!(
+                live.output_components().unwrap().couples[0].reaction1,
+                live_torque
+            );
+            assert_ne!(
+                s.output_components().unwrap().couples[0].reaction1,
+                live_torque
+            );
+        }
+        if (1..=8).contains(&i) || matches!(i, 11 | 13) {
             s.step(0.125).unwrap();
         }
         if i == 3 {

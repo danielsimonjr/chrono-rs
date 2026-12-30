@@ -2059,6 +2059,8 @@ in JavaScript. The explicit spring applies the torque from the beginning
 of the step. Output reports the updated reaction on each shaft. With
 `cached_loads` (JavaScript `cachedLoads`), editing the shaft angle or speed
 between steps retains the stored torque for output and the next solve.
+Forcing both shafts to rest also retains that torque while clearing the
+speed and acceleration of each shaft.
 The default evaluates the law on the edited state. The test restarts
 before enabling cached loads. As with other compiled quirks, checkpoints
 are unavailable while the option is active.
