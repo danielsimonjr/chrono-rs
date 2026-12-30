@@ -49,7 +49,7 @@ impl Applied {
     }
 
     pub(super) fn evaluate(&self, system: &System) -> Option<Vec<BodyAccumulator>> {
-        self.evaluate_with_motors(system, false)
+        self.evaluate_with_motors(system, false, false)
     }
 
     /// Force and torque motors are non-stiff. Their axes follow the scattered bodies at each Newton iterate.
@@ -57,6 +57,7 @@ impl Applied {
         &self,
         system: &System,
         motors: bool,
+        retained_spin: bool,
     ) -> Option<Vec<BodyAccumulator>> {
         let mut bodies = system.bodies.clone();
         for body in &mut bodies {
@@ -112,7 +113,15 @@ impl Applied {
                 load.torque += slot.torque;
             }
             if body.use_gyro_torque {
-                load.torque -= body.gyro(local.rotate(body.angular_velocity));
+                let spin = if retained_spin {
+                    system.bodies[id]
+                        .rotation_state()
+                        .map(|(q, v)| crate::mbd_matrix::gl_times_q(q, v))
+                } else {
+                    None
+                };
+                load.torque -=
+                    body.gyro(spin.unwrap_or_else(|| local.rotate(body.angular_velocity)));
             }
             if self.penalty {
                 let wrench = system.contact_wrench(id)?;

@@ -457,11 +457,54 @@ fn projected_minres_matches_cpp() {
 }
 
 #[test]
-fn projected_gmres_cpp_replay_with_known_diagnostics() {
+fn projected_gmres_matches_cpp() {
     replay(
         include_str!("mbs-yaml-projected-gmres.csv"),
         History::ProjectedGmres,
     );
+}
+
+// The active columns of a fixed endpoint disappear. The other endpoint
+// moves with opposite sign when it is the second marker of the guide.
+#[test]
+fn projected_gmres_fixed_guide_preserves_body_ids() {
+    let scene = SCENE.replace("[0.5, -1, -9.81]", "[0, 0, 0]");
+    let header = MODELS.split_once("    - name: ground").unwrap().0;
+    let solver = settings(20, 2, 1);
+    for (a, b, speed) in [("ground", "tip", -1.5), ("tip", "ground", 1.5)] {
+        let motor = section("motor_linear_speed_constant")
+            .replace("body1: tip", &format!("body1: {a}"))
+            .replace("body2: arm", &format!("body2: {b}"))
+            .replace("[0.4, 0.12, 0.33]", "[0, 0, 0]")
+            .replace("[0.3, 1, 0.2]", "[1, 0, 0]");
+        for order in [["tip", "ground", "free"], ["free", "tip", "ground"]] {
+            let mut model = header.to_owned();
+            for name in order {
+                model.push_str(&format!("    - name: {name}\n      location: [0, 0, 0]\n"));
+                if name == "ground" {
+                    model.push_str("      fixed: true\n");
+                } else {
+                    model.push_str("      mass: 2\n      inertia:\n        moments: [1, 1, 1]\n");
+                    if name == "free" {
+                        model.push_str("      initial_linear_velocity: [0.25, 0, 0]\n");
+                    }
+                }
+            }
+            model.push_str(&motor);
+            let files = BTreeMap::from([("model", model.as_str()), ("solver", solver.as_str())]);
+            let mut simulation = Model::parse_with(&scene, &files, true).unwrap();
+            simulation.try_step().unwrap();
+            assert_eq!(simulation.body_names, order);
+            for (name, body) in order.into_iter().zip(simulation.system().bodies()) {
+                let vx = match name {
+                    "tip" => speed,
+                    "free" => 0.25,
+                    _ => 0.,
+                };
+                assert!((body.velocity.x - vx).abs() <= BOUNDS[1]);
+            }
+        }
+    }
 }
 
 #[test]
@@ -644,23 +687,6 @@ fn replay(reference: &str, history: History) {
     let mut wrenches = output.lines();
     let mut worst = [0f64; 4];
     let mut failures = 0;
-    // Keep #582's 28 discrepancies separate from the original error bounds.
-    // A new failing cell or growth beyond its measured ceiling is a regression.
-    let mut diagnostic = BTreeMap::new();
-    let mut misses = BTreeMap::<usize, std::collections::BTreeSet<usize>>::new();
-    if history == History::ProjectedGmres {
-        for line in include_str!("common/gmres-projected-errors.txt")
-            .lines()
-            .filter(|l| !l.starts_with('#'))
-        {
-            let mut fields = line.split(',');
-            let mut next = || fields.next().unwrap().parse::<usize>().unwrap();
-            let key = (next(), next(), next());
-            let ceiling = fields.next().unwrap().parse::<f64>().unwrap();
-            assert!(ceiling.is_finite() && diagnostic.insert(key, ceiling).is_none());
-        }
-        assert_eq!(diagnostic.len(), 28);
-    }
     let mut point_line_steps = 0;
     let mut index = 0;
     for s in solvers {
@@ -818,17 +844,6 @@ fn replay(reference: &str, history: History) {
                         }
                         let mut check = |group: usize, value: f64, col: usize| {
                             let err = (value - row[col]).abs();
-                            if s == 18 && r == 1 && err > BOUNDS[group] {
-                                if let Some(ceiling) = diagnostic.get(&(c, step, col)) {
-                                    assert!(
-                                        err <= *ceiling,
-                                        "{case} step {step} column {col}: {err} > {ceiling}"
-                                    );
-                                    eprintln!("GMRES outside parity {case} step {step} column {col}: {err:e} > {:e}", BOUNDS[group]);
-                                    misses.entry(c).or_default().insert(step);
-                                    return;
-                                }
-                            }
                             worst[group] = worst[group].max(err);
                             assert!(
                                 err <= BOUNDS[group],
@@ -899,19 +914,6 @@ fn replay(reference: &str, history: History) {
         point_line_steps,
         if history == History::HhtApgd { 4 } else { 0 }
     );
-    if history == History::ProjectedGmres {
-        for c in [26, 33, 37, 39] {
-            let count = misses.get(&c).map_or(0, |steps| steps.len());
-            eprintln!(
-                "GMRES diagnostic {}: {}/8 steps within parity bounds",
-                CASES[c],
-                8 - count
-            );
-        }
-        if std::env::var_os("CHRONO_STRICT_GMRES").is_some() {
-            assert!(misses.is_empty(), "GMRES steps outside parity: {misses:?}");
-        }
-    }
     assert_eq!((index, failures), (rows.len(), stops));
     assert!(wrenches.next().is_none());
     println!("pose, velocity, gap, multiplier errors {worst:?}");

@@ -893,8 +893,21 @@ impl Builder<'_> {
         Ok(())
     }
 
+    fn uses_projected_krylov(&self) -> bool {
+        self.system.timestepper_type() == Type::EulerImplicitProjected
+            && projected_krylov(self.d.sim.solver.kind).is_some()
+    }
+
     fn bodies(&mut self, assets: &BTreeMap<String, Arc<str>>) -> Result<Vec<String>, BuildError> {
         let mut names = Vec::new();
+        let speed_guide = self.quirks
+            && self.uses_projected_krylov()
+            && self.d.sim.solver.kind == SolverType::Gmres
+            && self
+                .d
+                .motors
+                .iter()
+                .any(|(_, m)| m.linear && m.actuation == MotorActuation::Speed);
         for (name, b) in &self.d.bodies {
             let invalid = |reason: &str| refuse::<Body>(Part::Body, name, reason);
             if !b.fixed
@@ -912,7 +925,29 @@ impl Builder<'_> {
                 )?;
             }
             let reference = self.frame * Frame::new(b.pos, b.rot);
-            let com = reference * b.com;
+            // ChBodyAuxRef::SetFrameCOMToRef stores the inverse, then
+            // SetFrameRefToAbs inverts it again. Preserve the two products
+            // and raw ChFrame rotation for small projected constraint gaps.
+            let (com, inverse) = if speed_guide
+                && (b.rot.norm() - 1.).abs() <= 1e-12
+                && (b.com.rotation.norm() - 1.).abs() <= 1e-12
+            {
+                use crate::{joints::lock::cross_q, mbd_matrix::Matrix, rotation::raw_quat_matrix};
+                let compose = |frame: Frame, p: Vec3, q: Quat| Frame {
+                    position: frame.position + Matrix(raw_quat_matrix(frame.rotation)) * p,
+                    rotation: cross_q(frame.rotation, q),
+                };
+                let reference = compose(self.frame, b.pos, b.rot);
+                let rotation = Matrix(raw_quat_matrix(b.com.rotation));
+                let inverse = Frame {
+                    position: -(rotation.transpose() * b.com.position),
+                    rotation: b.com.rotation.conjugate(),
+                };
+                let com = compose(reference, -(rotation * inverse.position), b.com.rotation);
+                (com, inverse)
+            } else {
+                (reference * b.com, b.com.inverse())
+            };
             let mut body = if b.inertia_products == Vec3::ZERO {
                 let mut body = match Body::new(if b.fixed { 1. } else { b.mass }, com.position) {
                     Ok(body) => body,
@@ -920,12 +955,12 @@ impl Builder<'_> {
                 };
                 body.orientation = com.rotation;
                 body.inertia = b.inertia_moments;
-                body.reference_to_com = b.com.inverse();
+                body.reference_to_com = inverse;
                 body
             } else {
                 match Body::from_local_inertia(b.mass, com, b.inertia_moments, b.inertia_products) {
                     Ok(mut body) => {
-                        body.reference_to_com = body.reference_to_com * b.com.inverse();
+                        body.reference_to_com = body.reference_to_com * inverse;
                         body
                     }
                     Err(_) => invalid("invalid mass or inertia")?,
@@ -936,6 +971,14 @@ impl Builder<'_> {
             if !b.fixed && self.quirks {
                 body.velocity = b.lin_vel;
                 body.angular_velocity = com.rotation.rotate(b.ang_vel);
+                if speed_guide && b.inertia_products == Vec3::ZERO {
+                    let w = b.ang_vel * 0.5;
+                    let q = body.orientation;
+                    let derivative = crate::joints::lock::cross_q(q, Quat::new(0., w.x, w.y, w.z));
+                    body.rotation_state = Some((q, Some(derivative)));
+                    body.angular_velocity = crate::mbd_matrix::gw(q) * derivative;
+                    body.orientation = q.normalized();
+                }
             } else if !b.fixed {
                 let w = reference.rotation.rotate(b.ang_vel);
                 body.angular_velocity = w;
@@ -2001,7 +2044,39 @@ impl Model {
                     motor_functions.push((motor.load?, motor.trial_function()));
                 }
             }
+            // Populate adds bodies in the reference build's unordered-map
+            // iteration order. Permute only the private descriptor, retaining
+            // each public body index and the declared order of instances.
+            let mut slots = Vec::new();
+            if self.compiled_quirks
+                && solver.kind == SolverType::Gmres
+                && speeds.iter().any(|d| d.linear)
+            {
+                let order = crate::gnu_order::string_order(
+                    self.description
+                        .bodies
+                        .iter()
+                        .map(|(name, _)| name.as_str()),
+                )?;
+                let mut next = 0;
+                let mut rank = vec![None; system.bodies().len()];
+                for &start in &self.starts {
+                    for &offset in &order {
+                        let id = start + offset;
+                        if system.bodies().get(id)?.is_active() {
+                            rank[id] = Some(next);
+                            next += 1;
+                        }
+                    }
+                }
+                for (body, rank) in system.bodies().iter().zip(rank) {
+                    if body.is_active() {
+                        slots.push(rank?);
+                    }
+                }
+            }
             let drives = YamlDrives {
+                slots,
                 krylov: projected_krylov(solver.kind).map(|method| {
                     crate::linear::IterativeLsOptions {
                         method,

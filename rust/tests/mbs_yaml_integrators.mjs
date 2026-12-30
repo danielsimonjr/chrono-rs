@@ -132,17 +132,6 @@ async function replay(rows, history, wrenches) {
         hhtBb: [[9, 10, 11, 12], 4648, 52],
         hhtApgd: [[5, 6, 7, 8], 4616, 57],
     }[history];
-    // Separate #582 diagnostics from parity. Every additional failing cell fails the test.
-    const diagnostic = new Map(), misses = new Map();
-    if (history === "projectedGmres") {
-        for (const line of (await read("common/gmres-projected-errors.txt")).trim().split(/\r?\n/)) {
-            if (line.startsWith("#")) continue;
-            const [c, step, col, ceiling] = line.split(",").map(Number);
-            assert.ok(Number.isFinite(ceiling));
-            diagnostic.set([c, step, col].join(","), ceiling);
-        }
-        assert.equal(diagnostic.size, 28);
-    }
     let index = 0, failures = 0, output = 0, pointLineSteps = 0;
     for (const s of solvers) for (const [m, method] of methods.entries())
         for (const [c, name] of (legacy ? cases.slice(0, 2) : cases).entries()) for (const r of [0, 1]) {
@@ -242,16 +231,6 @@ async function replay(rows, history, wrenches) {
                 }
                 const check = (group, value, col) => {
                     const err = Math.abs(value - row[col]);
-                    if (s === 18 && r === 1 && err > bounds[group]) {
-                        const ceiling = diagnostic.get([c, step, col].join(","));
-                        if (ceiling !== undefined) {
-                            assert.ok(err <= ceiling, [name, step, col, err, ceiling].join(","));
-                            console.log("GMRES outside parity", name, "step", step, "column", col, err, ">", bounds[group]);
-                            if (!misses.has(c)) misses.set(c, new Set());
-                            misses.get(c).add(step);
-                            return;
-                        }
-                    }
                     worst[group] = Math.max(worst[group], err);
                     assert.ok(err <= bounds[group], [index, method, name, col, value, row[col]].join(","));
                 };
@@ -276,11 +255,6 @@ async function replay(rows, history, wrenches) {
                 }
             }
         }
-    if (history === "projectedGmres") {
-        for (const c of [26, 33, 37, 39])
-            console.log("GMRES diagnostic", cases[c], 8 - (misses.get(c)?.size ?? 0), "/8 steps within parity bounds");
-        if (process.env.CHRONO_STRICT_GMRES !== undefined) assert.equal(misses.size, 0, "GMRES steps outside parity");
-    }
     assert.equal(pointLineSteps, history === "hhtApgd" ? 4 : 0);
     assert.deepEqual([index, failures], [records, stops]);
     assert.equal(rows.length, index);
@@ -445,6 +419,25 @@ for (const [warm, count] of [[false, 9], [true, 13]]) {
     const sim = await load(solver, cases[0], true);
     sim.step();
     assert.deepEqual(sim.integrator().counts, { iterations: count, setups: count, solves: count });
+}
+// Exercise both fixed sides and public body IDs with a passive moving body.
+for (const [a, b, speed] of [["ground", "tip", -1.5], ["tip", "ground", 1.5]]) {
+    const motor = section("motor_linear_speed_constant")
+        .replace("body1: tip", `body1: ${a}`).replace("body2: arm", `body2: ${b}`)
+        .replace("[0.4, 0.12, 0.33]", "[0, 0, 0]").replace("[0.3, 1, 0.2]", "[1, 0, 0]");
+    for (const order of [["tip", "ground", "free"], ["free", "tip", "ground"]]) {
+        let model = head.split("    - name: ground")[0];
+        for (const name of order) {
+            model += `    - name: ${name}\n      location: [0, 0, 0]\n`;
+            model += name === "ground" ? "      fixed: true\n" : "      mass: 2\n      inertia:\n        moments: [1, 1, 1]\n";
+            if (name === "free") model += "      initial_linear_velocity: [0.25, 0, 0]\n";
+        }
+        const sim = await parseMbsYaml(source, scene.replace("[0.5, -1, -9.81]", "[0, 0, 0]"),
+            { model: model + motor, solver: settings(20, 2, 1) }, { compiledQuirks: true });
+        const state = sim.step();
+        const expected = { tip: speed, free: 0.25, ground: 0 };
+        order.forEach((name, id) => assert.ok(Math.abs(state.bodies[id].velocity[0] - expected[name]) <= bounds[1]));
+    }
 }
 // Projected Krylov settings must not change the linearized motor frames.
 for (const solver of [13, 17]) {
