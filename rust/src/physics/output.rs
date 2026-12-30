@@ -362,7 +362,7 @@ impl System {
                             Some(&[x, y, z, dot]),
                         ) => Some(
                             joint
-                                .universal_loads(bodies, Vec3::new(x, y, z), dot)
+                                .universal_marker_loads(bodies, Vec3::new(x, y, z), dot)
                                 .ok()?,
                         ),
                         (

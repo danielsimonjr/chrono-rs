@@ -15,7 +15,7 @@ pub(super) fn reactions(
     dt: f64,
 ) -> Result<[super::AnchorReaction; 2], ()> {
     let force = Vec3::new(rows[0].lambda, rows[1].lambda, rows[2].lambda) / dt;
-    joint.universal_loads(bodies, force, rows[3].lambda / dt)
+    joint.universal_marker_loads(bodies, force, rows[3].lambda / dt)
 }
 
 fn unit(axis: Vec3) -> Option<Vec3> {

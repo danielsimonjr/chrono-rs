@@ -89,7 +89,7 @@ impl Joint {
         }
     }
 
-    pub(crate) fn universal_loads(
+    pub(crate) fn universal_marker_loads(
         &self,
         bodies: &[Body],
         force: Vec3,
