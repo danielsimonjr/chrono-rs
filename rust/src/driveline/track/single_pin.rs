@@ -4,6 +4,7 @@
 use super::{SinglePinShoe, SprocketProfile, TrackSprocket};
 use crate::geometry::Contact;
 use crate::math::{camber_atan2, cardan_asin, turn_sin_cos, Frame, Quat, Vec3};
+use crate::mbd_matrix::Matrix33;
 use core::f64::consts::{PI, TAU};
 
 const TEETH: usize = 10;
@@ -327,14 +328,15 @@ impl SinglePinContacts {
     // Project a roller section onto the nearest concave pocket. The drawing's
     // bottom arc is centered on -Z. The envelope changes the acceptance test
     // only, leaving both physical witnesses and the signed distance unchanged.
-    fn circle_profile(&self, gear: Frame, loc: Vec3) -> Option<SprocketHit> {
+    fn circle_profile(&self, origin: Vec3, rotation: Matrix33, loc: Vec3) -> Option<SprocketHit> {
         let (centers, arc, outer) = (self.centers, self.arc, self.outer);
         if loc.x * loc.x + loc.z * loc.z > centers * centers {
             return None;
         }
         let step = TAU / self.teeth as f64;
         let alpha = step * (loc.x.atan2(-loc.z) / step).round();
-        let center = Vec3::new(centers * alpha.sin(), loc.y, -centers * alpha.cos());
+        let (sin, cos) = turn_sin_cos(alpha);
+        let center = Vec3::new(centers * sin, loc.y, -centers * cos);
         let delta = center - loc;
         let distance2 = delta.norm_squared();
         let cutoff = (arc - ENVELOPE) - (self.cylinder + ENVELOPE);
@@ -342,7 +344,8 @@ impl SinglePinContacts {
             return None;
         }
         let distance = distance2.sqrt();
-        let normal = delta / distance;
+        // ChVector3::operator/ multiplies by a single reciprocal.
+        let normal = delta * distance.recip();
         let tooth = center - normal * arc;
         if tooth.x * tooth.x + tooth.z * tooth.z > outer * outer {
             return None;
@@ -350,9 +353,9 @@ impl SinglePinContacts {
         Some(SprocketHit {
             guide: false,
             contact: Contact {
-                normal: gear.rotation.rotate(normal),
-                point_a: gear.transform_point(tooth),
-                point_b: gear.transform_point(loc - normal * self.cylinder),
+                normal: rotation * normal,
+                point_a: origin + rotation * tooth,
+                point_b: origin + rotation * (loc - normal * self.cylinder),
                 depth: arc - self.cylinder - distance,
                 effective_radius: 0.1,
             },
@@ -374,37 +377,40 @@ impl SinglePinContacts {
             }
         }
         let mut hits = Vec::with_capacity(5);
-        let axis = gear
-            .rotation
-            .conjugate()
-            .rotate(shoe.rotation.rotate(Vec3::Y));
+        // ChSprocketSinglePin transforms the two cylinder centers and the shoe Y
+        // axis with the body's stored matrix. Preserve the measured quaternions:
+        // rounding the near-tangent witnesses changes the next contact forces.
+        let gear_rotation = Matrix33::from_raw_quaternion(gear.rotation)?;
+        let shoe_rotation = Matrix33::from_raw_quaternion(shoe.rotation)?;
+        let to_gear = gear_rotation.transpose();
+        let axis = to_gear * shoe_rotation.columns()[1];
         let reach = self.outer + self.cylinder + 2. * ENVELOPE;
         for offset in self.offsets {
-            let world = shoe.transform_point(Vec3::X * offset);
+            let world = shoe.position + shoe_rotation * (Vec3::X * offset);
             if (world - gear.position).norm_squared() > reach * reach {
                 continue;
             }
             if axis.y.abs() <= 1e-14 {
                 return None;
             }
-            let center = gear.inverse_transform_point(world);
+            let center = to_gear * (world - gear.position);
             for plane in [0.5 * self.separation, -0.5 * self.separation] {
                 let loc = center + axis * ((plane - center.y) / axis.y);
-                if let Some(hit) = self.circle_profile(gear, loc) {
+                if let Some(hit) = self.circle_profile(gear.position, gear_rotation, loc) {
                     hits.push(hit);
                 }
             }
         }
         if lateral {
-            let pin = shoe.transform_point(self.guide_pin);
-            let loc = gear.inverse_transform_point(pin);
+            let pin = shoe.position + shoe_rotation * self.guide_pin;
+            let loc = to_gear * (pin - gear.position);
             if !loc.is_finite() {
                 return None;
             }
             if loc.y.abs() >= self.backlash
                 && loc.x * loc.x + loc.z * loc.z <= self.outer * self.outer
             {
-                let normal = gear.rotation.rotate(Vec3::Y) * (-loc.y.signum());
+                let normal = gear_rotation.columns()[1] * (-loc.y.signum());
                 let depth = self.backlash - loc.y.abs();
                 hits.push(SprocketHit {
                     guide: true,
