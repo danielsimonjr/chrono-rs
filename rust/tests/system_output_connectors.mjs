@@ -49,13 +49,18 @@ for (const [sample, line] of trace.entries()) {
     }
 }
 
-function checkJoint(text, sample, name, expected) {
+function jointValues(text, name) {
     const joint = text.split(`'${name}'`)[1];
     const actual = [];
     for (const label of ["REACTION FORCE 1/2:", "REACTION TORQUE 1/2:", "VIOLATIONS:"]) {
         const values = joint.split(label)[1].split("\n")[0];
         actual.push(...values.trim().split(/\s+/).filter(v => v !== "|").map(Number));
     }
+    return actual;
+}
+
+function checkJoint(text, sample, name, expected) {
+    const actual = jointValues(text, name);
     assert.equal(actual.length, expected.length);
     // The C++ generator records 17 digits. Public ASCII output writes six.
     if (name === "gear" || name === "clearance" || name === "screw") expected = expected.map(x => Number(x.toPrecision(6)));
@@ -296,3 +301,57 @@ for (const [kind, n] of [2, 1, 4, 3, 4, 4].entries()) {
     }
 }
 assert.equal(slideRow, slideTable.length);
+
+// Compact joints have world point rows, without a stored pair of markers.
+const compact = (await readFile(new URL("system-output-compact.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+let compactRow = 0;
+for (const [kind, n] of [3, 5, 4].entries()) {
+    const world = await createSystem(wasm, [0, 0, 0]);
+    world.addBody({});
+    world.addBody({});
+    world.stateScatter(initial, v, 0);
+    if (kind === 0) world.addSpherical(0, 1, pivot);
+    if (kind === 1) world.addRevolute(0, 1, pivot, [0, 0, 1]);
+    if (kind === 2) world.addUniversal(0, 1, pivot, [1, 0, 0], [0, 1, 0]);
+    let coords = initial.slice();
+    for (let sample = 0; sample < n + 4; ++sample) {
+        const row = compact[compactRow++];
+        assert.equal(row.length, 25);
+        assert.deepEqual(row.slice(0, 3), [kind, sample, n]);
+        if (sample === 1) coords = [0.125, -1.25, 0.875, -0.5, 0.5, 0.5, 0.5, 0.625, 0.25, 0.375, 1, 0, 0, 0];
+        if (sample === n + 2) coords[8] += 0.125;
+        world.stateScatter(coords, v, sample * 0.125);
+        if (sample === 1) world.restore(world.checkpoint());
+        world.setItemName({ kind: "joint", index: 0 }, "compact");
+        world.stateScatterReactions(row.slice(3, 3 + n));
+        world.openOutput({ format: "ascii" });
+        assert.equal(world.writeOutput(sample), true);
+        const actual = jointValues(world.finishOutput(), "compact");
+        assert.equal(actual.length, 12 + n);
+        for (const [i, value] of actual.entries()) {
+            const cpp = row[8 + i];
+            if (kind < 2 && sample === n + 2 && i === 9) {
+                // At separation only the rotating C++ point rows have the extra lever on B.
+                assert.deepEqual([value + 0, cpp], [0, 0.125]);
+            } else {
+                assert.equal(value + 0, cpp + 0);
+            }
+        }
+    }
+}
+assert.equal(compactRow, compact.length);
+
+{
+    // A unit mass stopped at its anchor in 1/64 s transfers 64 N to the support.
+    const world = await createSystem(wasm, [0, 0, 0]);
+    world.addBody({ fixed: true });
+    world.addBody({ mass: 1 });
+    world.setVelocity(1, [0, 1, 0]);
+    world.addSpherical(0, 1, [0, 0, 0]);
+    world.setItemName({ kind: "joint", index: 0 }, "ball");
+    world.step(1 / 64);
+    world.openOutput({ format: "ascii" });
+    assert.equal(world.writeOutput(1), true);
+    checkJoint(world.finishOutput(), 1, "ball", [0, 64, 0, 0, -64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+}

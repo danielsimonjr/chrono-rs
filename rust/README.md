@@ -2117,6 +2117,17 @@ and requires an updated reader.
 in its body's axes. The second torque uses the actual displacement
 between the markers even when the prescribed point wraps to the start
 of the line. Other joints without a stored pair still use world axes.
+
+[Compact spherical, revolute and universal joints](tests/system-output-compact.csv)
+report the forces and moments at each anchor in world axes after a step
+or reaction scatter. The universal joint transfers the opposite wrench
+from B to A, including the lever between separated anchors. Compact
+spherical and revolute rows instead apply forces at each body's own
+anchor. With a transverse 0.125 m separation, a 1 N load on a rotating
+lock row produces an additional 0.125 N·m moment on B. The compact world
+rows produce no such moment. Compact hinge tilt remains in radians.
+Use `addLockSpherical` or `addLockRevolute` for the rotating marker rows.
+
 Rack coordinate output still needs a C++ comparison. See
 `tests/system_output.rs` and `tests/system_output.mjs`.
 

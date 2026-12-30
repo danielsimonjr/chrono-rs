@@ -355,15 +355,27 @@ impl System {
                         (
                             None,
                             Joint::Anchored {
-                                rotation: Rotation::UniversalMarkers { .. },
+                                rotation:
+                                    Rotation::UniversalMarkers { .. } | Rotation::Universal { .. },
                                 ..
                             },
                             Some(&[x, y, z, dot]),
                         ) => Some(
                             joint
-                                .universal_marker_loads(bodies, Vec3::new(x, y, z), dot)
+                                .universal_loads(bodies, Vec3::new(x, y, z), dot)
                                 .ok()?,
                         ),
+                        (
+                            None,
+                            Joint::Anchored {
+                                rotation:
+                                    Rotation::Free | Rotation::Hinge { .. } | Rotation::Locked(_),
+                                ..
+                            },
+                            Some(lambda),
+                        ) if !lambda.is_empty() => {
+                            Some(joint.compact_anchor_loads(bodies, lambda)?)
+                        }
                         (loads, _, _) => loads,
                     };
                     let connector = match joint {

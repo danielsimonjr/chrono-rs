@@ -792,3 +792,101 @@ fn revolute_prismatic_twist_is_absent_from_legacy_records() {
         assert_eq!(frame.joints[0].violations, [0.; 4]);
     }
 }
+
+#[test]
+fn compact_anchors_report_world_loads_after_scatter() {
+    let pivot = Vec3::new(0.25, -0.5, 0.125);
+    let mut trace = include_str!("system-output-compact.csv").lines();
+    for (kind, n) in [3, 5, 4].into_iter().enumerate() {
+        let (mut s, mut x) = scene();
+        let joint = match kind {
+            0 => Joint::spherical(0, 1, pivot, s.bodies()),
+            1 => Joint::revolute(0, 1, pivot, Vec3::Z, s.bodies()),
+            _ => Joint::universal(0, 1, pivot, Vec3::X, Vec3::Y, s.bodies()),
+        };
+        s.joints.push(joint.unwrap());
+        let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
+        for sample in 0..n + 4 {
+            let row: Vec<f64> = trace
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|v| v.parse().unwrap())
+                .collect();
+            assert_eq!(row.len(), 25);
+            assert_eq!(row[..3], [kind as f64, sample as f64, n as f64]);
+            if sample == 1 {
+                x = [
+                    0.125, -1.25, 0.875, -0.5, 0.5, 0.5, 0.5, 0.625, 0.25, 0.375, 1., 0., 0., 0.,
+                ];
+            }
+            if sample == n + 2 {
+                x[8] += 0.125;
+            }
+            s.state_scatter(&x, &[0.; 12], sample as f64 * 0.125)
+                .unwrap();
+            if sample == 1 {
+                s = System::from_checkpoint(&s.checkpoint().unwrap()).unwrap();
+            }
+            s.state_scatter_reactions(&row[3..3 + n]).unwrap();
+            let frame = s.output_components().unwrap();
+            let j = &frame.joints[0];
+            let mut actual = Vec::new();
+            for v in [j.force1, j.force2, j.torque1, j.torque2] {
+                actual.extend([v.x, v.y, v.z]);
+            }
+            actual.extend(&j.violations);
+            if kind < 2 && sample == n + 2 {
+                // A rotating point constraint adds a lever on B at separation.
+                // The compact world rows apply each force at its own anchor.
+                assert_eq!((actual[9], row[17]), (0., 0.125));
+                assert_eq!(actual[..9], row[8..17]);
+                assert_eq!(actual[10..], row[18..20 + n]);
+            } else {
+                assert_eq!(actual, row[8..20 + n], "mode {kind} sample {sample}");
+            }
+            s.write_output(sample as i32, &mut db).unwrap();
+        }
+    }
+    assert!(trace.next().is_none());
+}
+
+#[test]
+fn legacy_locked_angular_rows_give_the_world_couple_on_b() {
+    use chrono_rs::joints::Rotation;
+    let (mut s, _) = scene();
+    let mut joint = Joint::weld(0, 1, s.bodies()).unwrap();
+    let Joint::Anchored { rotation, .. } = &mut joint else {
+        unreachable!()
+    };
+    *rotation = Rotation::Locked(Quat::new(-0.5, -0.5, -0.5, -0.5));
+    s.joints.push(joint);
+    let mut restored = System::from_checkpoint(&s.checkpoint().unwrap()).unwrap();
+    restored
+        .state_scatter_reactions(&[1., 2., 3., 4., 5., 6.])
+        .unwrap();
+    let frame = restored.output_components().unwrap();
+    let j = &frame.joints[0];
+    assert_eq!(j.force1, Vec3::new(1., 2., 3.));
+    assert_eq!(j.torque2, Vec3::new(4., 5., 6.));
+    assert_eq!(j.force2, -j.force1);
+    assert_eq!(j.torque1, -j.torque2);
+}
+
+#[test]
+fn solved_compact_ball_reports_anchor_impulse_per_step() {
+    let mut s = System::new(Vec3::ZERO);
+    let mut fixed = Body::new(1., Vec3::ZERO).unwrap();
+    fixed.fixed = true;
+    let mut ball = Body::new(1., Vec3::ZERO).unwrap();
+    ball.velocity = Vec3::Y;
+    s.add_body(fixed);
+    s.add_body(ball);
+    s.joints
+        .push(Joint::spherical(0, 1, Vec3::ZERO, s.bodies()).unwrap());
+    s.step(1. / 64.).unwrap();
+    let frame = s.output_components().unwrap();
+    let joint = &frame.joints[0];
+    assert_eq!(joint.force1, Vec3::Y * 64.);
+    assert_eq!(joint.force2, -joint.force1);
+}

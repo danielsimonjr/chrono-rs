@@ -1,7 +1,7 @@
 //! Row multipliers and body loads of the joints that append their own rows.
 //! Each joint reports the multiplier of every row it owns, divided by the
 //! step (force per row), and the wrench that the rows apply to both bodies.
-use super::{pair, AnchorReaction, Joint};
+use super::{pair, perpendiculars, AnchorReaction, Joint, Rotation};
 use crate::{math::Vec3, physics::Body, solver::Constraint};
 
 /// Last step's row multipliers and loads of a joint with its own rows.
@@ -52,6 +52,57 @@ pub(super) struct LinkRows {
 }
 
 impl Joint {
+    /// Compact point rows are in world axes, with force on A. Unlike
+    /// rotating marker rows, they act at each body's own anchor even
+    /// when the two anchors separate. Angular rows give the couple on B.
+    pub(crate) fn compact_anchor_loads(
+        self,
+        bodies: &[Body],
+        lambda: &[f64],
+    ) -> Option<[AnchorReaction; 2]> {
+        let Self::Anchored {
+            a,
+            b,
+            local_a,
+            local_b,
+            rotation,
+        } = self
+        else {
+            return None;
+        };
+        let (first, second) = pair(a, b, bodies)?;
+        let [x, y, z, angular @ ..] = lambda else {
+            return None;
+        };
+        let force = Vec3::new(*x, *y, *z);
+        let couple = match (rotation, angular) {
+            (Rotation::Free, []) => Vec3::ZERO,
+            (Rotation::Hinge { axis_a, .. }, [u, v]) => {
+                let axis = first.frame().rotation.rotate(axis_a.normalized());
+                let [p, q] = perpendiculars(axis);
+                p * *u + q * *v
+            }
+            (Rotation::Locked(_), [x, y, z]) => Vec3::new(*x, *y, *z),
+            _ => return None,
+        };
+        Some([
+            AnchorReaction::new(
+                first.point_to_world(local_a),
+                first.position,
+                force,
+                -couple,
+            )
+            .ok()?,
+            AnchorReaction::new(
+                second.point_to_world(local_b),
+                second.position,
+                -force,
+                couple,
+            )
+            .ok()?,
+        ])
+    }
+
     /// Bodies and body-local anchors of a joint whose rows report a [LinkReaction].
     pub(super) fn link_mounts(self) -> Option<([usize; 2], [Vec3; 2])> {
         match self {

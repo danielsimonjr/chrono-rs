@@ -70,17 +70,6 @@ pub(super) fn couple(markers: [Quat; 2], [qa, qb]: [Quat; 2], load: f64) -> Opti
     Some(x.cross(y) * load)
 }
 
-/// The loads of [super::universal::reactions] on markers.
-pub(super) fn reactions(
-    joint: Joint,
-    bodies: &[Body],
-    rows: &[Constraint],
-    dt: f64,
-) -> Result<[AnchorReaction; 2], ()> {
-    let force = Vec3::new(rows[0].lambda, rows[1].lambda, rows[2].lambda) / dt;
-    joint.universal_marker_loads(bodies, force, rows[3].lambda / dt)
-}
-
 impl Joint {
     /// Convert a solver row to the corresponding GetConstraintViolation or
     /// StateGatherReactions sign. ChLinkUniversal uses point B minus point A.
@@ -100,7 +89,7 @@ impl Joint {
         }
     }
 
-    pub(crate) fn universal_marker_loads(
+    pub(crate) fn universal_loads(
         &self,
         bodies: &[Body],
         force: Vec3,
@@ -111,14 +100,26 @@ impl Joint {
             b,
             local_a,
             local_b,
-            rotation: Rotation::UniversalMarkers { marker_a, marker_b },
+            rotation,
         } = *self
         else {
             return Err(());
         };
         let (first, second) = (&bodies[a], &bodies[b]);
-        let turns = [first.frame().rotation, second.frame().rotation];
-        let couple = couple([marker_a, marker_b], turns, dot).ok_or(())?;
+        // ChLinkUniversal evaluates the dot couple at the updated axes.
+        let couple = match rotation {
+            Rotation::Universal { axis_a, axis_b } => {
+                let x = first.direction_to_world(axis_a.normalized());
+                let y = second.direction_to_world(axis_b.normalized());
+                x.cross(y) * dot
+            }
+            Rotation::UniversalMarkers { marker_a, marker_b } => {
+                let turns = [first.frame().rotation, second.frame().rotation];
+                couple([marker_a, marker_b], turns, dot).ok_or(())?
+            }
+            _ => return Err(()),
+        };
+        // Shift the opposite of B's load to A when the anchors differ.
         let pa = first.frame().transform_point(local_a);
         let pb = second.frame().transform_point(local_b);
         Ok([
