@@ -352,11 +352,12 @@ void ChShaftsFreewheel::ArchiveOut(ChArchiveOut& archive_out) {
     archive_out << CHNVP(phase);
     archive_out << CHNVP(alpha_max);
     archive_out << CHNVP(free_forward);
+    archive_out << CHNVP(m_alpha_max_set);
 }
 
 void ChShaftsFreewheel::ArchiveIn(ChArchiveIn& archive_in) {
     // version number
-    /*int version =*/archive_in.VersionRead<ChShaftsFreewheel>();
+    int version = archive_in.VersionRead<ChShaftsFreewheel>();
 
     // deserialize parent class:
     ChShaftsCouple::ArchiveIn(archive_in);
@@ -367,7 +368,14 @@ void ChShaftsFreewheel::ArchiveIn(ChArchiveIn& archive_in) {
     archive_in >> CHNVP(phase);
     archive_in >> CHNVP(alpha_max);
     archive_in >> CHNVP(free_forward);
-    constraint.SetVariables(&shaft1->Variables(), &shaft2->Variables());
+    if (version >= 1) {
+        archive_in >> CHNVP(m_alpha_max_set);
+    } else {
+        // Version 0 cannot distinguish a record at zero from the default before the first Setup.
+        // Prefer the initial shaft positions in that case, including starts behind tooth zero.
+        m_alpha_max_set = alpha_max != 0;
+    }
+    constraint.SetVariables(shaft1 ? &shaft1->Variables() : nullptr, shaft2 ? &shaft2->Variables() : nullptr);
     SetBounds();
 }
 
