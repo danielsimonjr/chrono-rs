@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Usage: bash models-hmmwv-coupled.sh BUILD OUT (requires Chrono_vehicle and FEA)
-# For each grid (lumped 5/1/1/2 and 10/1/2/2, layered 5/1/1/1), HMMWV_Reduced then HMMWV_Full (16 rows each).
+# For each grid (lumped 5/1/1/2 and 10/1/2/2, layered ANCF4 then Reissner 5/1/1/1), HMMWV_Reduced then HMMWV_Full (16 rows each).
 # Each grid runs node clouds followed by swept triangle surfaces.
-# Each run uses four coarse ANCF4 tires with and without ground contact.
+# Each run uses four coarse shell tires with and without ground contact.
 # Fields: raised box, step, wheel (FL FR RL RR), lowest node, total contacts,
 # ground Fz (N), xyz vectors for hub position, hub velocity, rim node 0 velocity,
 # lowest node position and velocity, all in world axes (m, m/s).
@@ -18,6 +18,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/models-hmmwv-coupled.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cat > "$tmp/main.cpp" <<'CPP'
 #include <cstdio>
+#include "chrono/fea/ChNodeFEAxyzrot.h"
 #include "chrono/solver/ChDirectSolverLS.h"
 #include "chrono_vehicle/ChVehicleDataPath.h"
 #include "chrono_vehicle/terrain/RigidTerrain.h"
@@ -25,11 +26,11 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include "chrono_models/vehicle/hmmwv/tire/HMMWV_ANCF4LumpedTire.h"
 using namespace chrono;
 using namespace chrono::vehicle;
-template <class T>
-void run(bool hit, bool triangles, bool layered) {
+template <class T, class Node>
+void run(bool hit, bool triangles, TireModelType kind) {
     T model;
     model.SetContactMethod(ChContactMethod::SMC);
-    model.SetTireType(layered ? TireModelType::ANCF : TireModelType::ANCF_LUMPED);
+    model.SetTireType(kind);
     using Surface = ChTire::ContactSurfaceType;
     model.SetTireContactSurfaceType(triangles ? Surface::TRIANGLE_MESH : Surface::NODE_CLOUD, 0.01, 7);
     model.Initialize();
@@ -57,7 +58,7 @@ void run(bool hit, bool triangles, bool layered) {
             auto side = i % 2 ? RIGHT : LEFT;
             auto hub = vehicle.GetAxle(i / 2)->m_wheels[side]->GetSpindle();
             auto mesh = std::dynamic_pointer_cast<ChFEATire>(vehicle.GetTire(i / 2, side))->GetMesh();
-            auto node = [&](int n) { return std::dynamic_pointer_cast<fea::ChNodeFEAxyz>(mesh->GetNode(n)); };
+            auto node = [&](int n) { return std::dynamic_pointer_cast<Node>(mesh->GetNode(n)); };
             int idx = 0;
             for (int n = 1; n < mesh->GetNumNodes(); ++n)
                 if (node(n)->GetPos().z() < node(idx)->GetPos().z())
@@ -69,14 +70,22 @@ void run(bool hit, bool triangles, bool layered) {
         }
     }
 }
-int main(int argc, char** argv) {
-    SetVehicleDataPath(std::string(argv[1]) + "/data/vehicle/");
+template <class Node>
+void compare(TireModelType kind) {
     for (bool triangles : {false, true}) {
         for (bool hit : {false, true})
-            run<hmmwv::HMMWV_Reduced>(hit, triangles, argc > 2);
+            run<hmmwv::HMMWV_Reduced, Node>(hit, triangles, kind);
         for (bool hit : {false, true})
-            run<hmmwv::HMMWV_Full>(hit, triangles, argc > 2);
+            run<hmmwv::HMMWV_Full, Node>(hit, triangles, kind);
     }
+}
+
+int main(int argc, char** argv) {
+    SetVehicleDataPath(std::string(argv[1]) + "/data/vehicle/");
+    if (argc > 2 && std::string(argv[2]) == "reissner")
+        compare<fea::ChNodeFEAxyzrot>(TireModelType::REISSNER);
+    else
+        compare<fea::ChNodeFEAxyz>(argc > 2 ? TireModelType::ANCF : TireModelType::ANCF_LUMPED);
 }
 CPP
 models="$root/src/chrono_models/vehicle"
@@ -85,14 +94,14 @@ flags=(-std=c++17 -O1 -DNDEBUG -fno-access-control -DEIGEN_DONT_PARALLELIZE -DCH
 objects=()
 for f in "$tmp/main.cpp" "$models"/hmmwv/*.cpp "$models"/hmmwv/*/*.cpp; do
     [[ "$f" == "$models/hmmwv/HMMWV.cpp" ]] && continue
-    # The multilayer class has no resolution setter. Override just its four
+    # Neither multilayer class has a resolution setter. Override just the four
     # division constants in a temporary source file. Keep all plies, materials
     # and inflation pressure intact. The lumped cases use a different class.
-    if [[ "$f" == "$models/hmmwv/tire/HMMWV_ANCFTire.cpp" ]]; then
-        sed -E 's/(::m_num_elements_[bst] = )[246];/\11;/; s/::m_div_circumference = 90;/::m_div_circumference = 5;/' \
-            "$f" > "$tmp/HMMWV_ANCFTire.cpp"
-        f="$tmp/HMMWV_ANCFTire.cpp"
-        test "$(grep -Ec '::m_num_elements_[bst] = 1;|::m_div_circumference = 5;' "$f")" = 4
+    if [[ "$f" == "$models/hmmwv/tire/HMMWV_ANCFTire.cpp" || "$f" == "$models/hmmwv/tire/HMMWV_ReissnerTire.cpp" ]]; then
+        sed -E 's/(::m_num_elements_([bst]|bead|sidewall|tread) = )[246];/\11;/; s/::m_div_circumference = 90;/::m_div_circumference = 5;/' \
+            "$f" > "$tmp/${f##*/}"
+        f="$tmp/${f##*/}"
+        test "$(grep -Ec '::m_num_elements_([bst]|bead|sidewall|tread) = 1;|::m_div_circumference = 5;' "$f")" = 4
     fi
     obj="$tmp/${#objects[@]}.o"
     "${CXX:-$compiler}" "${flags[@]}" -c "$f" -o "$obj"
@@ -110,5 +119,6 @@ for grid in '5, 1, 1, 2' '10, 1, 2, 2'; do
     OMP_NUM_THREADS=1 "$tmp/run" "$root" | grep -E '^[01],' >> "$tmp/rows.csv"
 done
 OMP_NUM_THREADS=1 "$tmp/run" "$root" layered | grep -E '^[01],' >> "$tmp/rows.csv"
-test "$(wc -l < "$tmp/rows.csv")" = 192
+OMP_NUM_THREADS=1 "$tmp/run" "$root" reissner | grep -E '^[01],' >> "$tmp/rows.csv"
+test "$(wc -l < "$tmp/rows.csv")" = 256
 mv "$tmp/rows.csv" "$out/models-hmmwv-coupled.csv"

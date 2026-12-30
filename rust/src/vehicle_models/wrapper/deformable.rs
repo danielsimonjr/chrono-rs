@@ -1,4 +1,4 @@
-//! HMMWV flexible tire assembly and bounded ANCF4 vehicle stepping.
+//! HMMWV flexible tire assembly and bounded vehicle stepping.
 use super::{
     ContactMethod, Couplings, ModelError, ModelVehicle, SteeringKind, System, TireKind, Train,
     Vec3, VehicleModel, WheeledVehicle,
@@ -8,7 +8,7 @@ use crate::{
     physics::{HertzMaterial, Material, SmcMaterial},
     tire_fea::{
         links::{ContactSettings, ContactSurface, TireAssembly, TireOptions},
-        TireSpec, WheelFrame,
+        Shell, TireSpec, WheelFrame,
     },
     wheel::Side,
 };
@@ -106,7 +106,7 @@ impl VehicleModel {
     }
 }
 
-/// An ANCF4 tire in the coupled vehicle system. The tire nodes retain
+/// A flexible shell tire in the coupled vehicle system. The tire nodes retain
 /// their assembly order. The last node carries the stationary test surface.
 #[derive(Clone, Copy, Debug)]
 pub struct CoupledTire {
@@ -141,12 +141,35 @@ impl VehicleModel {
     pub fn initialize_ancf4_tires(
         &self,
         files: &dyn Fn(&str) -> Option<String>,
+        resolution: [usize; 4],
+        ground: (Vec3, Vec3),
+    ) -> Result<(ModelVehicle, [CoupledTire; 4]), ModelError> {
+        self.coupled_tires(files, resolution, ground, Shell::Ancf4)
+    }
+
+    /// Install four pressure-loaded HMMWV Reissner tires. Each rotation node
+    /// on the rim is fixed to the spindle with a single frame mate.
+    /// Resolution, contact, ground and storage limits are as for
+    /// [Self::initialize_ancf4_tires]. The stock 90-sector tire exceeds them.
+    pub fn initialize_reissner_tires(
+        &self,
+        files: &dyn Fn(&str) -> Option<String>,
+        resolution: [usize; 4],
+        ground: (Vec3, Vec3),
+    ) -> Result<(ModelVehicle, [CoupledTire; 4]), ModelError> {
+        self.coupled_tires(files, resolution, ground, Shell::Reissner)
+    }
+
+    fn coupled_tires(
+        &self,
+        files: &dyn Fn(&str) -> Option<String>,
         [circ, bead, side, tread]: [usize; 4],
         (centre, lengths): (Vec3, Vec3),
+        shell: Shell,
     ) -> Result<(ModelVehicle, [CoupledTire; 4]), ModelError> {
         let mut spec = self
             .deformable_spec()
-            .filter(|spec| spec.shell == crate::tire_fea::Shell::Ancf4)
+            .filter(|spec| spec.shell == shell)
             .ok_or(ModelError::NoTireClass)?;
         if self.options.contact_method != ContactMethod::Smc {
             return Err(ModelError::Unsupported("coupled tires require SMC"));
@@ -256,13 +279,20 @@ impl VehicleModel {
             .map_err(refused)?;
             let mesh = world.add_mesh(mesh).ok_or(ModelError::Invalid)?;
             for c in tire.assembly.rim {
-                for link in [
-                    world.node_frame_link(mesh, c.node, hub, None),
-                    world.node_slope_frame_link(mesh, c.node, hub, None),
-                ] {
-                    world
-                        .add_mesh_link(mesh, link.ok_or(ModelError::Invalid)?)
+                if c.fixed {
+                    let link = world
+                        .mate_fix_link(mesh, c.node, hub)
                         .ok_or(ModelError::Invalid)?;
+                    world.add_mesh_link(mesh, link).ok_or(ModelError::Invalid)?;
+                } else {
+                    for link in [
+                        world.node_frame_link(mesh, c.node, hub, None),
+                        world.node_slope_frame_link(mesh, c.node, hub, None),
+                    ] {
+                        world
+                            .add_mesh_link(mesh, link.ok_or(ModelError::Invalid)?)
+                            .ok_or(ModelError::Invalid)?;
+                    }
                 }
             }
             installed.push(CoupledTire { mesh, ground_node });

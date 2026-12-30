@@ -790,7 +790,13 @@ fn hmmwv_lumped_tires_validate_configuration() {
     assert!(full
         .initialize_ancf4_tires(&|_| None, [90, 2, 4, 6], ground(0.))
         .is_err());
+    assert!(full
+        .initialize_reissner_tires(&|_| None, resolution, ground(0.))
+        .is_err());
     full.set_tire_type(TireKind::Reissner);
+    assert!(full
+        .initialize_reissner_tires(&|_| None, [90, 2, 4, 6], ground(0.))
+        .is_err());
     assert!(full
         .initialize_ancf4_tires(&|_| None, resolution, ground(0.))
         .is_err());
@@ -798,11 +804,21 @@ fn hmmwv_lumped_tires_validate_configuration() {
 
 #[test]
 fn hmmwv_ancf4_tires_match_cpp() {
+    coupled_shell_replay(false);
+}
+
+#[test]
+fn hmmwv_reissner_tires_match_cpp() {
+    coupled_shell_replay(true);
+}
+
+fn coupled_shell_replay(reissner: bool) {
     use chrono_rs::tire_fea::links::ContactSurfaceType::{NodeCloud, TriangleMesh};
     let cases = [
         (TireKind::Ancf4Lumped, [5, 1, 1, 2]),
         (TireKind::Ancf4Lumped, [10, 1, 2, 2]),
         (TireKind::Ancf, [5, 1, 1, 1]),
+        (TireKind::Reissner, [5, 1, 1, 1]),
     ];
     let rows: Vec<Vec<f64>> = include_str!("models-hmmwv-coupled.csv")
         .lines()
@@ -810,6 +826,9 @@ fn hmmwv_ancf4_tires_match_cpp() {
         .collect();
     assert_eq!(rows.len(), 64 * cases.len());
     for ((tire, resolution), grid) in cases.into_iter().zip(rows.as_chunks::<64>().0) {
+        if (tire == TireKind::Reissner) != reissner {
+            continue;
+        }
         for (surface, pair) in [NodeCloud, TriangleMesh]
             .into_iter()
             .zip(grid.as_chunks::<32>().0)
@@ -818,13 +837,13 @@ fn hmmwv_ancf4_tires_match_cpp() {
                 .into_iter()
                 .zip(pair.as_chunks::<16>().0)
             {
-                check_ancf4_model(name, tire, resolution, surface, block);
+                check_shell_model(name, tire, resolution, surface, block);
             }
         }
     }
 }
 
-fn check_ancf4_model(
+fn check_shell_model(
     name: &str,
     tire: TireKind,
     resolution: [usize; 4],
@@ -847,12 +866,19 @@ fn check_ancf4_model(
     }));
     let mut free = [[0.; 2]; 8];
     for (hit, z) in [-0.1, 0.45].into_iter().enumerate() {
-        let (mut m, tires) = if tire == TireKind::Ancf4Lumped {
-            model.initialize_lumped_tires(&|_| None, resolution, ground(z))
-        } else {
-            model.initialize_ancf4_tires(&|_| None, resolution, ground(z))
+        let (mut m, tires) = match tire {
+            TireKind::Ancf4Lumped => {
+                model.initialize_lumped_tires(&|_| None, resolution, ground(z))
+            }
+            TireKind::Ancf => model.initialize_ancf4_tires(&|_| None, resolution, ground(z)),
+            TireKind::Reissner => model.initialize_reissner_tires(&|_| None, resolution, ground(z)),
+            _ => unreachable!(),
         }
         .unwrap();
+        // Each tire has two rings of rim nodes. Reissner fixes each frame
+        // with a single mate, while ANCF uses separate point and slope links.
+        let links = if tire == TireKind::Reissner { 1 } else { 2 };
+        assert_eq!(m.world.mesh_link_count(), 4 * 2 * circ * links);
         assert_eq!(
             m.world.compiled_quirks().revolute_spherical_jacobian,
             name == "HMMWV_Full"
@@ -931,7 +957,7 @@ fn check_ancf4_model(
                     };
                     assert!(
                         (x - row[5 + j]).abs() < bound,
-                        "{name} {resolution:?} hit={hit} step={step} wheel={i} field={j}: {x} vs {}",
+                        "{name} {tire:?} {surface:?} {resolution:?} hit={hit} step={step} wheel={i} field={j}: {x} vs {}",
                         row[5 + j]
                     );
                 }
