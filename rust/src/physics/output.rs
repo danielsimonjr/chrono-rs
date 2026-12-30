@@ -161,16 +161,22 @@ impl System {
                         }
                         _ => None,
                     };
+                    // Projected YAML mates have already transported their
+                    // stored marker-2 wrench from the reaction scatter.
+                    let projected =
+                        self.timestepper_type() == crate::timestepper::Type::EulerImplicitProjected;
                     let local_reactions = match (joint, &reaction) {
                         (Joint::Marker(link), Some(r)) => {
                             link.trajectory_reactions(bodies, &r.multipliers)
                         }
-                        (Joint::MotionImposed(link), Some(r)) => Some(link.output_reactions(
-                            bodies,
-                            self.time(),
-                            &r.multipliers,
-                            self.compiled_quirks.imposed_reaction_arm,
-                        )?),
+                        (Joint::MotionImposed(link), Some(r)) if !projected => {
+                            Some(link.output_reactions(
+                                bodies,
+                                self.time(),
+                                &r.multipliers,
+                                self.compiled_quirks.imposed_reaction_arm,
+                            )?)
+                        }
                         _ => None,
                     };
                     let loads = reaction
@@ -178,6 +184,7 @@ impl System {
                         .or_else(|| self.prismatic_reactions(i))
                         .or_else(|| self.universal_reactions(i));
                     let markers = match *joint {
+                        Joint::MotionImposed(link) if projected => Some(link.marker_axes(bodies)?),
                         Joint::Anchored {
                             a,
                             b,

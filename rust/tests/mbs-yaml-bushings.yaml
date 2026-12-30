@@ -1,0 +1,115 @@
+# Bodies shared by the HHT bushing models. Each section supplies one joint.
+chrono-version: 11.0
+model:
+  name: elastic
+  angle_degrees: true
+  bodies:
+    - name: ground
+      location: [0, 0, 0]
+      fixed: true
+    - name: arm
+      location: [0.2, 0.1, 0.3]
+      orientation: [10, 20, 30]
+      initial_linear_velocity: [0.1, -0.2, 0.05]
+      initial_angular_velocity: [0.3, -0.1, 0.2]
+      mass: 2.0
+      inertia:
+        moments: [0.1, 0.2, 0.15]
+    - name: tip
+      location: [0.6, 0.15, 0.35]
+      orientation: [-20, 5, 30]
+      initial_linear_velocity: [-0.3, 0.1, 0.2]
+      initial_angular_velocity: [-0.4, 0.5, 1.2]
+      mass: 0.5
+      inertia:
+        moments: [0.01, 0.02, 0.015]
+# case bushing_lock
+  joints:
+    - name: j
+      type: LOCK
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      bushing_data:
+        stiffness_linear: 7e3
+        damping_linear: 60
+        stiffness_rotational: 300
+        damping_rotational: 4
+# case bushing_revolute
+  joints:
+    - name: j
+      type: REVOLUTE
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      axis: [0.2, 0.1, 1]
+      bushing_data:
+        stiffness_linear: 7e3
+        damping_linear: 60
+        stiffness_rotational: 300
+        damping_rotational: 4
+        DOF:
+          stiffness_linear: 0
+          damping_linear: 0
+          stiffness_rotational: 20
+          damping_rotational: 0.3
+# case bushing_spherical
+  joints:
+    - name: j
+      type: SPHERICAL
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      bushing_data:
+        stiffness_linear: 7e3
+        damping_linear: 60
+        stiffness_rotational: 300
+        damping_rotational: 4
+        DOF:
+          stiffness_linear: 0
+          damping_linear: 0
+          stiffness_rotational: 20
+          damping_rotational: 0.3
+# case bushing_universal
+  joints:
+    - name: j
+      type: UNIVERSAL
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      axis1: [1, 0, 0.1]
+      axis2: [0.2, 1, 0]
+      bushing_data:
+        stiffness_linear: 7e3
+        damping_linear: 60
+        stiffness_rotational: 300
+        damping_rotational: 4
+        DOF:
+          stiffness_linear: 0
+          damping_linear: 0
+          stiffness_rotational: 20
+          damping_rotational: 0.3
+# case fixed_a
+  joints:
+    - name: j
+      type: LOCK
+      body1: ground
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      bushing_data:
+        stiffness_linear: 7e3
+        damping_linear: 60
+        stiffness_rotational: 300
+        damping_rotational: 4
+# case fixed_b
+  joints:
+    - name: j
+      type: LOCK
+      body1: arm
+      body2: ground
+      location: [0.4, 0.12, 0.33]
+      bushing_data:
+        stiffness_linear: 7e3
+        damping_linear: 60
+        stiffness_rotational: 300
+        damping_rotational: 4
