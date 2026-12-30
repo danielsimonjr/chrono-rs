@@ -465,6 +465,28 @@ fn projected_gmres_cpp_replay_with_known_diagnostics() {
 }
 
 #[test]
+fn linearized_motor_frames_are_independent_of_projected_solver_settings() {
+    let case = "motor_linear_speed_constant";
+    // BiCGSTAB shares the pre-existing linearized fallback without using the projected path.
+    let baseline = settings(13, 0, 1).replace("MINRES", "BICGSTAB");
+    for solver in [13, 17] {
+        let mut control = build(&baseline, case, true).unwrap();
+        let mut model = build(&settings(solver, 0, 1), case, true).unwrap();
+        assert_eq!(model.system().joints, control.system().joints);
+        assert_eq!(
+            model.constraint_state().unwrap(),
+            control.constraint_state().unwrap()
+        );
+        control.try_step().unwrap();
+        model.try_step().unwrap();
+        assert_eq!(
+            model.constraint_state().unwrap(),
+            control.constraint_state().unwrap()
+        );
+    }
+}
+
+#[test]
 fn projected_krylov_uses_the_requested_settings() {
     for (s, vx) in [
         (13, 0.02910802692989692),

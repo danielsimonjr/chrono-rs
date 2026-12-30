@@ -446,6 +446,15 @@ for (const [warm, count] of [[false, 9], [true, 13]]) {
     sim.step();
     assert.deepEqual(sim.integrator().counts, { iterations: count, setups: count, solves: count });
 }
+// Projected Krylov settings must not change the linearized motor frames.
+for (const solver of [13, 17]) {
+    const control = await load(settings(13, 0, 1).replace("MINRES", "BICGSTAB"), "motor_linear_speed_constant");
+    const model = await load(settings(solver, 0, 1), "motor_linear_speed_constant");
+    assert.deepEqual(model.constraintState(), control.constraintState());
+    control.step();
+    model.step();
+    assert.deepEqual(model.constraintState(), control.constraintState());
+}
 for (const [s, vx] of [[13, 0.02910802692989692], [14, 0.03397951025167981],
     [17, 0.029108026929896953], [18, 0.036134145795467434]]) {
     const sim = await load(settings(s, 2, 0), cases[0]);

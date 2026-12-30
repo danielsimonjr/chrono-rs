@@ -1301,6 +1301,7 @@ impl Builder<'_> {
             let joint = match joint {
                 Some(Some(mut joint)) => {
                     if kind == MotorKind::LinearSpeed
+                        && self.system.timestepper_type() == Type::EulerImplicitProjected
                         && projected_krylov(self.d.sim.solver.kind).is_some()
                     {
                         if let Joint::MotionImposed(link) = &mut joint {
