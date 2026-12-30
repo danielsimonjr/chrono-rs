@@ -40,6 +40,10 @@ jobs:
         run: node rust/check-parity.mjs --rows
       - run: rustup target add wasm32-unknown-unknown
       - name: Build without the C++ source tree or CUDA
+        # The Linux runner can lack rust-lld in the toolchain sysroot.
+        # Use the system linker for native tests. Keep the WebAssembly target unchanged.
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-Clinker-features=-lld"
         run: |
           sh rust/package-source.sh > chrono-rust-src.tar.gz
           tar -xzf chrono-rust-src.tar.gz
