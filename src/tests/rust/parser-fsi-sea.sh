@@ -9,6 +9,7 @@
 #
 # Row order: scene, step, position, velocity, quaternion (w first),
 # angular velocity in body axes, absolute fluid force and moment at the COM.
+# Dry-frame runs append the 13 pose and velocity fields of the payload COM.
 set -euo pipefail
 build=$(realpath "${1:?Provide a shared Chrono build}")
 mkdir -p "${2:?Provide the output directory}"
@@ -29,9 +30,10 @@ folder, root = map(Path, sys.argv[1:])
 documents = (folder / 'parser-fsi-scenes.txt').read_text().split('=== ')[1:]
 scenes = dict(entry.split('\n', 1) for entry in documents)
 cases = (folder / 'parser-fsi-sea.yaml').read_text().split('# case ')[1:]
-for i, entry in enumerate(cases):
+frames = (folder / 'parser-fsi-dry-frames.yaml').read_text().split('# case ')[1:]
+for i, entry in enumerate(cases + frames):
     _, block = entry.split('\n', 1)
-    d = Path(str(i))
+    d = Path(str(i)) if i < len(cases) else Path('dry' + str(i - len(cases)))
     d.mkdir()
     for name in ['fluid_only.yaml', 'mbs_quiet.yaml', 'mbs_model.yaml', 'tdpf.yaml',
                  'tdpf_model.yaml', 'tdpf_solver.yaml', 'solver.yaml']:
@@ -55,17 +57,21 @@ cat >reference.cpp <<'CPP'
 #include "chrono_parsers/yaml/ChParserMbsYAML.h"
 
 int main(int argc, char** argv) {
-    if (argc != 3)
+    if (argc != 3 && argc != 4)
         return 1;
+    bool dry = argc == 4;
     std::ofstream csv(argv[2]);
     csv << std::setprecision(17);
     for (int test = 0; test < std::stoi(argv[1]); ++test) {
-        chrono::parsers::ChParserFsiYAML parser(std::to_string(test) + "/fluid_only.yaml");
+        chrono::parsers::ChParserFsiYAML parser((dry ? "dry" : "") + std::to_string(test) + "/fluid_only.yaml");
         parser.CreateFsiSystem();
         auto fsi = parser.GetFsiSystem();
         auto bodies = parser.GetMbsParser().FindBodiesByName("ball");
         if (bodies.size() != 1 || fsi->GetBodies().size() != 1)
             return 2;
+        auto payload = parser.GetMbsParser().FindBodiesByName("payload");
+        if (dry && payload.size() != 1)
+            return 3;
         const auto& ball = *bodies[0];
         for (int step = 1; step <= 20; ++step) {
             fsi->DoStepDynamics(parser.GetTimestep());
@@ -80,7 +86,19 @@ int main(int argc, char** argv) {
                 << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3()
                 << ',' << w.x() << ',' << w.y() << ',' << w.z()
                 << ',' << f.x() << ',' << f.y() << ',' << f.z()
-                << ',' << t.x() << ',' << t.y() << ',' << t.z() << '\n';
+                << ',' << t.x() << ',' << t.y() << ',' << t.z();
+            if (dry) {
+                const auto& body = *payload[0];
+                p = body.GetPos();
+                v = body.GetPosDt();
+                q = body.GetRot();
+                w = body.GetAngVelLocal();
+                csv << ',' << p.x() << ',' << p.y() << ',' << p.z()
+                    << ',' << v.x() << ',' << v.y() << ',' << v.z()
+                    << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3()
+                    << ',' << w.x() << ',' << w.y() << ',' << w.z();
+            }
+            csv << '\n';
         }
         csv.flush();
     }
@@ -91,6 +109,9 @@ CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$build" -I"$root/src" \
     -I"$root/src/chrono_thirdparty/yaml-cpp/include" -isystem "$eigen" reference.cpp \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_parsers -lChrono_fsitdpf -lChrono_fsi -lChrono_core -lyaml-cpp -o reference
+OMP_NUM_THREADS=1 ./reference 2 dry.csv dry
+awk -F, 'NF != 34 || /nan|inf/ { exit 1 } END { if (NR != 40) exit 1 }' dry.csv
+cp dry.csv "$out/parser-fsi-dry-frames.csv"
 OMP_NUM_THREADS=1 ./reference 36 replay.csv
 awk -F, 'NF != 21 || /nan|inf/ { exit 1 } END { if (NR != 720) exit 1 }' replay.csv
 # Bushing Jacobians use differences of nearby wrenches divided by 1e-8.

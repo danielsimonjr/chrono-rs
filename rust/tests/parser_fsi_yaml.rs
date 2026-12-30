@@ -1315,6 +1315,89 @@ fn floating_dry_payload() {
     eprintln!("100 dry payload records, peak state error {peak:e}");
 }
 
+/// The coupled body order is wet first, opposite to the MBS file. The dry
+/// state is ChBody::GetPos and GetRot (COM), even for a shifted reference.
+#[test]
+fn floating_dry_frames() {
+    use chrono_rs::tdpf::floating::FloatingBody;
+    fn state(b: &FloatingBody) -> [f64; 13] {
+        let (p, v, q, w) = (b.position, b.velocity, b.rotation, b.angular_velocity);
+        [
+            p.x, p.y, p.z, v.x, v.y, v.z, q.w, q.x, q.y, q.z, w.x, w.y, w.z,
+        ]
+    }
+    let cases = include_str!("parser-fsi-dry-frames.yaml")
+        .split("# case ")
+        .skip(1);
+    assert_eq!(cases.clone().count(), 2);
+    let mut peak = 0_f64;
+    for options in [DOCUMENTED, COMPILED] {
+        let mut rows = include_str!("parser-fsi-dry-frames.csv").lines();
+        for (case, entry) in cases.clone().enumerate() {
+            let (name, block) = entry.split_once('\n').unwrap();
+            let mut parser = changed_with(
+                "fluid_only.yaml",
+                &[
+                    ("mbs_model.yaml", "  bodies:\n", block),
+                    ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
+                    ("solver.yaml", "1e-3", "2e-3"),
+                ],
+                options,
+            )
+            .unwrap();
+            let mut made = parser.create_fsi_system(&sphere).unwrap();
+            let model = parser.multibody_system(made.get()).unwrap();
+            let reference = model.body(0).unwrap().reference_to_com;
+            assert_ne!(reference.position, Vec3::ZERO);
+            assert_eq!(reference.rotation == Quat::IDENTITY, case == 0);
+            for step in 1..=20 {
+                let CoupledSystem::Tdpf(ref mut t) = made else {
+                    unreachable!()
+                };
+                let loads = t.system.step(0.002).unwrap();
+                assert_eq!(loads[1], Default::default());
+                let (f, tau) = (loads[0].force, loads[0].torque);
+                let bodies = t.system.bodies();
+                let expected: Vec<f64> = rows
+                    .next()
+                    .unwrap()
+                    .split(',')
+                    .map(|x| x.parse().unwrap())
+                    .collect();
+                assert_eq!(expected.len(), 34);
+                assert_eq!(expected[..2], [case as f64, f64::from(step)]);
+                let dry = bodies[1];
+                let values = state(&bodies[0])
+                    .into_iter()
+                    .chain([f.x, f.y, f.z, tau.x, tau.y, tau.z])
+                    .chain(state(&dry));
+                for (j, (x, &y)) in values.zip(&expected[2..]).enumerate() {
+                    let tol = if matches!(j, 0..=2 | 6..=9 | 19..=21 | 25..=28) {
+                        1e-12
+                    } else {
+                        1e-9
+                    };
+                    let error = (x - y).abs();
+                    assert!(error < tol, "{name} step {step} field {j}: {x} vs {y}");
+                    peak = peak.max(error);
+                }
+                let out = parser
+                    .multibody_system(made.get())
+                    .unwrap()
+                    .body(0)
+                    .unwrap();
+                assert_eq!(out.reference_to_com, reference);
+                assert_eq!(
+                    (out.position, out.orientation),
+                    (dry.position, dry.rotation)
+                );
+            }
+        }
+        assert!(rows.next().is_none());
+    }
+    eprintln!("40 dry frame records in both modes, peak error {peak:e}");
+}
+
 #[test]
 fn floating_body_loads() {
     let mut rows = include_str!("parser-fsi-body-loads.csv").lines();
@@ -1865,10 +1948,10 @@ fn refusals_keep_the_state() {
         "fluid_only.yaml",
         &[(
             "mbs_model.yaml",
-            "      fixed: true\n",
-            "      com:\n        location: [0, 0.1, 0]\n",
+            "      fixed: true\n      inertia:\n        moments: [1, 1, 1]\n        products: [0, 0, 0]",
+            "      inertia:\n        moments: [1, 1, 1]\n        products: [0.01, 0, 0]",
         )],
-        "mass centre",
+        "diagonal inertia",
     );
     refused(
         "fluid_only.yaml",

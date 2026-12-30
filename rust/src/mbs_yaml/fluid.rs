@@ -616,9 +616,10 @@ impl FsiParser {
     /// hydrodynamic model of `files` ([`FloatingSystem`]), under the gravity of the wrapper.
     ///
     /// Dry moving bodies participate in the multibody solve without direct fluid loading.
+    /// They may use an offset or rotated COM frame, with diagonal inertia in its axes.
     /// Refused for a potential-flow fluid: FSI meshes and a frame acceleration, as in C++, a
-    /// fixed FSI body, a body whose mass centre or principal axes are not its reference frame, and any part but the eight rigid
-    /// joint types, lock, spherical, revolute or universal bushings, distance constraints, validated TSDA and RSDA
+    /// fixed FSI body, an FSI body with a distinct COM frame, nonzero inertia products on moving bodies,
+    /// and any part but the eight rigid joint types, lock, spherical, revolute or universal bushings, distance constraints, validated TSDA and RSDA
     /// laws, body loads and linear or rotary motors. Loads and motors can be prescribed or controlled.
     /// The floating step uses linearized implicit Euler and a direct solve. A model with bushings must
     /// specify a multibody solver that accepts stiffness and damping matrices.
@@ -700,7 +701,7 @@ impl FsiParser {
         }
         let place = |id: usize| bodies.iter().position(|b| b.1 == id);
         let mut free = Vec::new();
-        for (name, id) in &bodies {
+        for (slot, (name, id)) in bodies.iter().enumerate() {
             let refuse = |reason: &str| refuse(Part::Body, name, reason);
             let Some(b) = model.system.body(*id) else {
                 return refuse("no such body");
@@ -709,8 +710,15 @@ impl FsiParser {
                 return refuse("an FSI body must be free and named once");
             }
             let com = b.reference_to_com;
-            if com.position != Vec3::ZERO || com.rotation != Quat::IDENTITY {
+            // The MBS builder already expresses the state in COM axes. Only wet
+            // slots need the reference frame to coincide with the hydro frame.
+            if slot < wet && (com.position != Vec3::ZERO || com.rotation != Quat::IDENTITY) {
                 return refuse("the reference frame must be that of the mass centre");
+            }
+            // Nonzero products would also rotate the MBS body's internal
+            // principal axes relative to ChBody::GetRot() and GetAngVelLocal().
+            if m.bodies[*id].1.inertia_products != Vec3::ZERO {
+                return refuse("a floating system requires diagonal inertia in COM axes");
             }
             let i = b.inertia;
             free.push(FloatingBody {

@@ -547,6 +547,45 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     }
     console.log("100 dry payload records, peak state error", dryPeak);
 
+    // ChBodyAuxRef reports the dry state in COM axes. The payload precedes
+    // the sphere in the YAML but follows it in the floating solve.
+    const frames = (await text("parser-fsi-dry-frames.yaml")).split(/^# case /m).slice(1);
+    const frameRows = (await text("parser-fsi-dry-frames.csv")).trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(frames.length, 2);
+    assert.equal(frameRows.length, 40);
+    const comState = b => [...b.position, ...b.velocity, ...b.rotation, ...b.angularVelocity];
+    let framePeak = 0;
+    for (const compiledQuirks of [false, true]) {
+        for (const [test, entry] of frames.entries()) {
+            const block = entry.slice(entry.indexOf("\n") + 1);
+            const wrapper = await changed("fluid_only.yaml", [
+                ["mbs_model.yaml", "  bodies:\n", block],
+                ["solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"],
+                ["solver.yaml", "1e-3", "2e-3"],
+            ], compiledQuirks);
+            const system = wrapper.createFsiSystem();
+            const initial = system.state();
+            for (let step = 1; step <= 20; ++step) {
+                const row = frameRows[test * 20 + step - 1];
+                assert.equal(row.length, 34);
+                assert.deepEqual(row.slice(0, 2), [test, step]);
+                const { bodies, loads } = system.step(0.002);
+                assert.deepEqual(loads[1], { force: [0, 0, 0], torque: [0, 0, 0] });
+                const values = [...comState(bodies[0]), ...loads[0].force, ...loads[0].torque, ...comState(bodies[1])];
+                assert.equal(values.length, 32);
+                values.forEach((x, j) => {
+                    const k = j >= 19 ? j - 19 : j;
+                    const tol = k < 3 || (k >= 6 && k < 10) ? 1e-12 : 1e-9;
+                    const y = row[j + 2], error = Math.abs(x - y);
+                    assert.ok(error < tol, 'frame ' + [test, step, j, x, y]);
+                    framePeak = Math.max(framePeak, error);
+                });
+            }
+            assert.deepEqual(system.reset(), initial);
+        }
+    }
+    console.log("40 dry frame records in both modes, peak error", framePeak);
+
     // The last two cases act on the wet sphere. The first eight act only on the dry payload.
     const loadCases = (await text("parser-fsi-body-loads.yaml")).split("---\n");
     const records = (await text("parser-fsi-body-loads.csv")).trim().split("\n").map(r => r.split(",").map(Number));
@@ -899,7 +938,8 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
         ["unset.yaml", [], /Unsupported/],
         ["fluid_only.yaml", [["mbs_model.yaml", mass, `${mass}      fixed: true\n`]], /must be free/],
         ["fluid_only.yaml", [["mbs_model.yaml", mass, `${mass}      com:\n        location: [0.1, 0, 0]\n`]], /mass centre/],
-        ["fluid_only.yaml", [["mbs_model.yaml", "      fixed: true\n", "      com:\n        location: [0, 0.1, 0]\n"]], /mass centre/],
+        ["fluid_only.yaml", [["mbs_model.yaml", "      fixed: true\n      inertia:\n        moments: [1, 1, 1]\n        products: [0, 0, 0]",
+            "      inertia:\n        moments: [1, 1, 1]\n        products: [0.01, 0, 0]"]], /diagonal inertia/],
         ["fluid_only.yaml", [["fluid_only.yaml", "time_step: 2e-3", "time_step: 0"]], /step must be positive/],
         ["fluid_only.yaml", [["mbs_model.yaml", "  bodies:\n", joint("SPHERICAL")
             .replace("axis: [0, 0, 1]", "bushing_data:\n        stiffness_linear: 100\n        damping_linear: 1\n        stiffness_rotational: 20\n        damping_rotational: 1")]], /bushing/],
