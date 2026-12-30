@@ -42,6 +42,7 @@ struct Drive : ChMotorController, ChLoadController {
 
 int main(int argc, char** argv) {
     const bool warm_hht = argc == 5 && std::string(argv[4]) == "--warm-hht";
+    const bool linearized_bicgstab = argc == 5 && std::string(argv[4]) == "--linearized-bicgstab";
     const bool projected_gmres = argc == 5 && std::string(argv[4]) == "--projected-gmres";
     const bool projected_minres = argc == 5 && std::string(argv[4]) == "--projected-minres";
     const bool projected_bb = argc == 5 && std::string(argv[4]) == "--projected-bb";
@@ -84,7 +85,9 @@ int main(int argc, char** argv) {
                                          {"MINRES", 100, false, false}, {"MINRES", 100, false},
                                          {"GMRES", 100, false}, {"GMRES", 8, false},
                                          {"GMRES", 100, false, false}, {"GMRES", 100, false},
-                                         {"GMRES", 7, false}, {"GMRES", 9, false}, {"GMRES", 10, false}};
+                                         {"GMRES", 7, false}, {"GMRES", 9, false}, {"GMRES", 10, false},
+                                         {"BICGSTAB", 100, false}, {"BICGSTAB", 100, false, false},
+                                         {"BICGSTAB", 100, false}, {"BICGSTAB", 1, false}};
     const std::vector<std::string> methods = {"EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT",
                                                "EULER_IMPLICIT_PROJECTED", "HHT", "HHT", "EULER_IMPLICIT"};
     const std::vector<std::string> cases = {"joint_lock", "motor_rotation_force_constant", "motor_rotation_force_sine", "motor_linear_force_sine",
@@ -124,7 +127,12 @@ int main(int argc, char** argv) {
             continue;
         if (projected_minres != (solver.name == "MINRES") || projected_gmres != (solver.name == "GMRES"))
             continue;
-        if (projected_minres || projected_gmres) {
+        if (linearized_bicgstab != (solver.name == "BICGSTAB"))
+            continue;
+        if (linearized_bicgstab) {
+            if (m != 0)
+                continue;
+        } else if (projected_minres || projected_gmres) {
             if (m != 2)
                 continue;
         } else if (bb) {
@@ -150,7 +158,8 @@ int main(int argc, char** argv) {
             "  use_stepsize_control: " + toggle + "\n  use_modified_newton: " + toggle +
             "\nsolver:\n  type: " + solver.name + "\n  max_iterations: " +
             std::to_string(solver.iterations) + (solver.warm ? "\n  warm_start: true\n" : "\n") +
-            ((projected_minres && s != 13) || (projected_gmres && s != 17) ? "  tolerance: 1e-13\n" : "") +
+            ((projected_minres && s != 13) || (projected_gmres && s != 17) ||
+                     (linearized_bicgstab && s != 24) ? "  tolerance: 1e-13\n" : "") +
             (solver.diagonal ? "" : "  enable_diagonal_preconditioner: false\n")));
         // Body controller cases include a lock so a change of frame or timing
         // also changes the constraints and reactions.
@@ -163,6 +172,8 @@ int main(int argc, char** argv) {
             throw std::runtime_error("MINRES solver substitution");
         if (projected_gmres && sys->GetSolver()->GetType() != ChSolver::Type::GMRES)
             throw std::runtime_error("GMRES solver substitution");
+        if (linearized_bicgstab && sys->GetSolver()->GetType() != ChSolver::Type::BICGSTAB)
+            throw std::runtime_error("BICGSTAB solver substitution");
         parser.Populate(*sys);
         auto drive = std::make_shared<Drive>();
         if (body_controller)
@@ -170,7 +181,10 @@ int main(int argc, char** argv) {
         else if (controller)
             parser.AttachMotorController(drive, "m", 0);
         auto it = std::dynamic_pointer_cast<ChTimestepperImplicit>(sys->GetTimestepper());
-        for (int step = 1; step <= (r ? 8 : 4); ++step) {
+        // The single-iteration control measures the returned velocity before
+        // a large constraint residual changes the next step's right-hand side.
+        int steps = linearized_bicgstab && solver.iterations == 1 ? 1 : (r ? 8 : 4);
+        for (int step = 1; step <= steps; ++step) {
             out << s << ',' << m << ',' << c << ',' << r << ',';
             const double start = sys->GetChTime();
             bool threw = false;
@@ -300,3 +314,6 @@ awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 96) exit 1 }' "$out/mb
 ./reference "$out/mbs-yaml-projected-gmres.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-projected-gmres-wrenches.csv" --projected-gmres
 awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 4284) exit 1 }' "$out/mbs-yaml-projected-gmres.csv"
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 168) exit 1 }' "$out/mbs-yaml-projected-gmres-wrenches.csv"
+./reference "$out/mbs-yaml-linearized-bicgstab.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-linearized-bicgstab-wrenches.csv" --linearized-bicgstab
+awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 1938) exit 1 }' "$out/mbs-yaml-linearized-bicgstab.csv"
+awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 76) exit 1 }' "$out/mbs-yaml-linearized-bicgstab-wrenches.csv"

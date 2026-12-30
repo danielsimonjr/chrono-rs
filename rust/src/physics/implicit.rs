@@ -55,11 +55,15 @@ impl ImplicitStepper {
             Type::Hht => (TimestepperKind::Hht { alpha: -0.2 }, true),
             _ => return None,
         };
+        Some(Self::new(kind, limited))
+    }
+
+    fn new(kind: TimestepperKind, limited: bool) -> Self {
         let mut controls = ImplicitControls::default();
         if limited {
             controls.max_iterations = 4;
         }
-        Some(Self {
+        Self {
             kind,
             controls,
             verbose: false,
@@ -68,7 +72,7 @@ impl ImplicitStepper {
             step: [0; 3],
             total: [0; 3],
             terminated: 0,
-        })
+        }
     }
 
     /// GetNumStepIterations, GetNumStepSetupCalls and GetNumStepSolveCalls: the counts of the last step.
@@ -280,7 +284,7 @@ impl RigidWorld<'_> {
     /// Projected Euler solves twice, first for velocity, then for displacement.
     /// Include the auxiliary speed coordinates in both Krylov spaces, since
     /// even uncoupled unit masses affect a finite iteration budget.
-    fn projected_krylov(
+    fn rigid_krylov(
         &self,
         options: crate::linear::IterativeLsOptions,
         correction: Correction,
@@ -557,7 +561,7 @@ impl Integrable for RigidWorld<'_> {
             return Err(LinearError::InvalidInput);
         }
         if let Some(options) = self.drives.krylov {
-            return self.projected_krylov(options, system, dv, l);
+            return self.rigid_krylov(options, system, dv, l);
         }
         let psor = self.system.joint_solver == Solver::ChronoPsor;
         let mut c_a = system.factors[0];
@@ -777,8 +781,15 @@ impl Integrable for RigidWorld<'_> {
         self.record(self.system.load_constraint_c_with(qc, c, clamp, |rows| {
             // HHT scales the displacement by 1 / (beta * h²). Use the
             // C++ link's marker arithmetic before scaling or clamping.
+            // A tiny lock gap matters to BiCGSTAB. With diagonal scaling
+            // an exactly zero constraint RHS can leave its first update
+            // orthogonal to the entire body block.
+            let raw_locks = self.system.timestepper_type() == Type::EulerImplicitLinearized
+                && !self.drives.slots.is_empty();
             let locks = match &self.scope {
-                Scope::Yaml { lock_masks, .. } if !self.mask.is_empty() => lock_masks.as_slice(),
+                Scope::Yaml { lock_masks, .. } if raw_locks || !self.mask.is_empty() => {
+                    lock_masks.as_slice()
+                }
                 _ => &[],
             };
             let speeds: &[SpeedDrive] = if self.drives.krylov.is_some() {
@@ -806,7 +817,7 @@ impl Integrable for RigidWorld<'_> {
                     } else {
                         continue;
                     };
-                    let gaps = link.marker_gaps(self.system.bodies(), motor_time);
+                    let gaps = link.marker_gaps(self.system.bodies(), motor_time, raw_locks);
                     for (row, gap) in group.iter_mut().zip(gaps) {
                         row.gap = gap;
                     }
@@ -959,7 +970,15 @@ impl System {
         pending_loads: Vec<(usize, Vec3)>,
         drives: YamlDrives<'_>,
     ) -> Result<(), Error> {
-        let mut stepper = self.implicit.ok_or(Error::InvalidEnvironment)?;
+        // The YAML Krylov path uses the full rigid descriptor for one
+        // linearized correction, without installing Newton history in System.
+        let linearized =
+            self.timestepper_type() == Type::EulerImplicitLinearized && drives.krylov.is_some();
+        let mut stepper = if linearized {
+            ImplicitStepper::new(TimestepperKind::EulerImplicitLinearized, false)
+        } else {
+            self.implicit.ok_or(Error::InvalidEnvironment)?
+        };
         let end = self.time + dt;
         if self.sleeping_in_use() || !self.custom_contacts().is_empty() {
             return Err(Error::InvalidEnvironment);
@@ -988,6 +1007,10 @@ impl System {
         let previous = self.bodies.clone();
         let reactions = self.distance_reactions.clone();
         let applied = Applied::start(&previous, self.gravity, self.nsc.is_none());
+        // ChSystem::Integrate_Y enables Qc clamping only for linearized
+        // Euler. Limit C/dt before adding the imposed velocity term Ct.
+        let recovery_speed =
+            linearized.then(|| self.max_penetration_recovery_speed().unwrap_or(0.6));
         let mut world = RigidWorld::new(self, scope)?;
         world.pending_loads = pending_loads;
         world.drives = drives;
@@ -995,7 +1018,8 @@ impl System {
         let mut timestepper =
             Timestepper::new(stepper.kind, world).map_err(|_| Error::InvalidStep)?;
         let set = timestepper
-            .set_controls(stepper.controls)
+            .set_recovery_speed(recovery_speed)
+            .and_then(|_| timestepper.set_controls(stepper.controls))
             .and_then(|_| timestepper.set_internal_state(stepper.h, stepper.successes));
         timestepper.set_verbose(stepper.verbose);
         let result = set.map_err(|_| Error::InvalidStep).and_then(|_| {
@@ -1021,7 +1045,9 @@ impl System {
             self.distance_reactions = reactions;
             return Err(e);
         }
-        self.implicit = Some(stepper);
+        if !linearized {
+            self.implicit = Some(stepper);
+        }
         self.applied = Some(applied);
         for body in &mut self.bodies {
             body.clear_loads();
