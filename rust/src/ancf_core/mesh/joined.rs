@@ -116,6 +116,18 @@ impl<E: Element> Mesh<E> {
         Ok((part, self.joined_tangent([0., 0., 1.])?))
     }
 
+    /// Evaluate the element forces before asking for a matrix. An ANCF
+    /// cable stores the trial coordinates and rates in internal_forces,
+    /// and even its mass-only KRM query requires that state. Use the same
+    /// trial mesh for the later stiffness and damping terms.
+    pub(crate) fn floating_trial(&mut self) -> Result<(JoinedStep, CsrMatrix), Error> {
+        let (offsets, size) = self.offsets();
+        let forces = self.forces(&offsets, size)?;
+        let (mut part, mass) = self.joined_mass()?;
+        part.rhs = forces;
+        Ok((part, mass))
+    }
+
     /// Dry cables have no internal constraints or mesh surface loads.
     /// Use the same element assembly for the mass and each Newton tangent.
     pub(crate) fn joined_tangent(&self, factors: [f64; 3]) -> Result<CsrMatrix, Error> {
