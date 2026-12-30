@@ -201,11 +201,11 @@ impl TdpfFsi {
     }
 }
 
-// The motor's integrated target, setpoint history and reaction are part of
-// the multibody state. Stage them alongside the fluid step. The existing
-// motor builder supplies the guide rows and the generalized load laws.
+// Stage the multibody state alongside the fluid step. Keep the original
+// distance anchors and lengths, motor targets, history and reactions here.
+// The YAML builder supplies both sets of rows in reaction scatter order.
 #[derive(Clone, Debug)]
-pub(crate) struct FloatingMotors {
+pub(crate) struct FloatingAssembly {
     system: System,
     motors: Vec<super::BuiltMotor>,
     // Active MBS column block -> floating body index.
@@ -213,7 +213,7 @@ pub(crate) struct FloatingMotors {
     compiled_quirks: bool,
 }
 
-impl FloatingMotors {
+impl FloatingAssembly {
     pub(crate) fn set_actuation(&mut self, name: &str, value: f64) -> Option<()> {
         let motor = self.motors.iter_mut().find(|m| m.name == name)?;
         motor.set_actuation(value, self.system.time())
@@ -254,10 +254,10 @@ impl FloatingMotors {
                 *dst += x;
             }
         }
-        // Keep the original ChLinkLock rows for ordinary joints. The
-        // motor rows are appended in the order of the YAML builder.
+        // Ordinary joint rows already precede these in the floating solve.
+        // Append the rod rows, then the motor rows, in System order.
         for row in self.system.load_constraint_jacobians().ok()? {
-            if !self.motors.iter().any(|m| m.joint == Some(row.joint)) {
+            if row.distance.is_none() && !self.motors.iter().any(|m| m.joint == Some(row.joint)) {
                 continue;
             }
             let mut packed = vec![0.; applied.len()];
@@ -584,7 +584,7 @@ impl FsiParser {
     /// Dry moving bodies participate in the multibody solve without direct fluid loading.
     /// Refused for a potential-flow fluid: FSI meshes and a frame acceleration, as in C++, a
     /// fixed FSI body, a body whose mass centre or principal axes are not its reference frame, and any part but the eight rigid
-    /// joint types, validated TSDA laws, body loads and linear or rotary motors. Loads and motors can be prescribed
+    /// joint types, distance constraints, validated TSDA laws, body loads and linear or rotary motors. Loads and motors can be prescribed
     /// or controlled. The steps take the linearized implicit Euler
     /// integrator and a direct solve, whatever the solver file of the multibody model names.
     pub fn create_fsi_system(&mut self, files: &Files) -> Result<CoupledSystem, BuildError> {
@@ -633,10 +633,10 @@ impl FsiParser {
             return fluid_refusal(f, "the co-simulation step must be positive");
         }
         let m = &d.mbs;
-        if !(m.constraints.is_empty() && m.rsdas.is_empty() && m.fea_beams.is_empty()) {
+        if !(m.rsdas.is_empty() && m.fea_beams.is_empty()) {
             return fluid_refusal(
                 f,
-                "a floating system has only bodies, joints, springs, body loads and motors",
+                "a floating system has only bodies, joints, rods, springs, body loads and motors",
             );
         }
         // The hydrodynamic bodies are those of `fsi_bodies`, in this order.
@@ -757,11 +757,12 @@ impl FsiParser {
             .set_links_with_springs(&links, 0.6, Some(&springs))
             .or_else(|e| fluid_refusal(f, e))?;
         system.yaml_loads = FloatingLoads::new(model, place);
-        if !model.motors.is_empty() {
-            if links.len() + model.motors.len() > crate::tdpf::constraints::MAX_LINKS {
-                return fluid_refusal(f, "too many joints, springs and motors");
+        if !model.constraints.is_empty() || !model.motors.is_empty() {
+            let count = links.len() + model.constraints.len() + model.motors.len();
+            if count > crate::tdpf::constraints::MAX_LINKS {
+                return fluid_refusal(f, "too many joints, rods, springs and motors");
             }
-            system.install_motors(FloatingMotors {
+            system.install_assembly(FloatingAssembly {
                 system: model.system.clone(),
                 motors: model.motors.clone(),
                 order: (0..model.body_names.len()).filter_map(place).collect(),
@@ -800,7 +801,7 @@ impl FsiParser {
                 if s.bodies().len() != self.bodies.len() {
                     return None;
                 }
-                if let Some(state) = s.motors.as_deref() {
+                if let Some(state) = s.assembly.as_deref() {
                     model.system.clone_from(&state.system);
                     model.motors.clone_from(&state.motors);
                 }

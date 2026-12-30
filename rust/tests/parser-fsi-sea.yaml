@@ -142,3 +142,68 @@
         type: RAMP
         intercept: 0.2
         slope: 2.0
+# case rod
+  constraints:
+    - name: rod
+      type: DISTANCE
+      body1: ball
+      body2: floor
+      point1: [0.11, 0.07, 0.29]
+      point2: [0.44, -0.13, -0.54]
+# case reversed rod
+  constraints:
+    - name: rod
+      type: DISTANCE
+      body1: floor
+      body2: ball
+      point1: [0.44, -0.13, -0.54]
+      point2: [0.11, 0.07, 0.29]
+# case two rods
+  constraints:
+    - name: rod
+      type: DISTANCE
+      body1: ball
+      body2: floor
+      point1: [0.11, 0.07, 0.29]
+      point2: [0.44, -0.13, -0.54]
+    - name: brace
+      type: DISTANCE
+      body1: floor
+      body2: ball
+      point1: [-0.3, -0.28, 0.4]
+      point2: [0.04, 0.08, 0.37]
+# case rod and plane
+  constraints:
+    - name: rod
+      type: DISTANCE
+      body1: ball
+      body2: floor
+      point1: [0.11, 0.07, 0.29]
+      point2: [0.44, -0.13, -0.54]
+  joints:
+    - name: guide
+      type: POINT_PLANE
+      body1: ball
+      body2: floor
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+# case rod and torque
+  constraints:
+    - name: rod
+      type: DISTANCE
+      body1: ball
+      body2: floor
+      point1: [0.11, 0.07, 0.29]
+      point2: [0.44, -0.13, -0.54]
+  motors:
+    - name: drive
+      type: ROTATION
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0, 0, 1]
+      actuation_type: FORCE
+      actuation_function:
+        type: RAMP
+        intercept: 0.2
+        slope: 2.0

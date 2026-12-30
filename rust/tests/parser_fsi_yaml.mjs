@@ -437,8 +437,8 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     // Independent C++ fluid and multibody integration with the pinned SEA-Stack.
     const seaCases = (await text("parser-fsi-sea.yaml")).split(/^# case /m).slice(1);
     const sea = (await text("parser-fsi-sea.csv")).trim().split("\n").map(line => line.split(",").map(Number));
-    assert.equal(seaCases.length, 15);
-    assert.equal(sea.length, 300);
+    assert.equal(seaCases.length, 20);
+    assert.equal(sea.length, 400);
     for (const compiledQuirks of [false, true]) {
         let peak = 0;
         for (const [test, entry] of seaCases.entries()) {
@@ -450,11 +450,14 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
                 ["solver.yaml", "1e-3", "2e-3"],
             ], compiledQuirks);
             const system = wrapper.createFsiSystem();
+            let first;
             for (let step = 1; step <= 20; ++step) {
                 const row = sea[test * 20 + step - 1];
                 assert.equal(row.length, 21);
                 assert.deepEqual(row.slice(0, 2), [test, step]);
-                const { bodies: [b], loads: [{ force, torque }] } = system.step(0.002);
+                const state = system.step(0.002);
+                if (step === 1) first = state;
+                const { bodies: [b], loads: [{ force, torque }] } = state;
                 const values = [...b.position, ...b.velocity, ...b.rotation, ...b.angularVelocity, ...force, ...torque];
                 assert.equal(values.length, 19);
                 values.forEach((x, j) => {
@@ -464,8 +467,12 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
                     peak = Math.max(peak, error);
                 });
             }
+            if (block.includes("type: DISTANCE")) {
+                system.reset();
+                assert.deepEqual(system.step(0.002), first);
+            }
         }
-        console.log("300 SEA-Stack records, peak error", peak);
+        console.log("400 SEA-Stack records, peak error", peak);
     }
 
     // One hydrodynamic sphere and a dry payload. Multibody declaration

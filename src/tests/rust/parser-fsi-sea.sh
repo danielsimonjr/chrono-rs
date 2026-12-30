@@ -87,6 +87,6 @@ CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$build" -I"$root/src" \
     -I"$root/src/chrono_thirdparty/yaml-cpp/include" -isystem "$eigen" reference.cpp \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_parsers -lChrono_fsitdpf -lChrono_fsi -lChrono_core -lyaml-cpp -o reference
-OMP_NUM_THREADS=1 ./reference 15 replay.csv
-awk -F, 'NF != 21 || /nan|inf/ { exit 1 } END { if (NR != 300) exit 1 }' replay.csv
+OMP_NUM_THREADS=1 ./reference 20 replay.csv
+awk -F, 'NF != 21 || /nan|inf/ { exit 1 } END { if (NR != 400) exit 1 }' replay.csv
 cp replay.csv "$out/parser-fsi-sea.csv"

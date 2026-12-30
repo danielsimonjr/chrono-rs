@@ -33,7 +33,7 @@ use super::constraints::{self, Compiled, FloatingLink};
 use super::hydro::{BodyForce, BodyState, HydroModel};
 use crate::dense::solve_general;
 use crate::math::{Frame, Quat, Vec3};
-use crate::mbs_yaml::fluid::FloatingMotors;
+use crate::mbs_yaml::fluid::FloatingAssembly;
 
 /// One free `ChBody`, with its reference frame at the center of mass.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -80,8 +80,8 @@ pub struct FloatingSystem {
     time: f64,
     links: Vec<Compiled>,
     pub(crate) yaml_loads: crate::mbs_yaml::fluid::FloatingLoads,
-    pub(crate) motors: Option<Box<FloatingMotors>>,
-    initial_motors: Option<Box<FloatingMotors>>,
+    pub(crate) assembly: Option<Box<FloatingAssembly>>,
+    initial_assembly: Option<Box<FloatingAssembly>>,
     // Active joint rows in link order. Springs do not contribute rows.
     multipliers: Vec<f64>,
     /// Clamp of `C / h` in the constraint rows (m/s), `ChSystem::SetMaxPenetrationRecoverySpeed`.
@@ -233,8 +233,8 @@ impl FloatingSystem {
             time: 0.,
             links: Vec::new(),
             yaml_loads: Default::default(),
-            motors: None,
-            initial_motors: None,
+            assembly: None,
+            initial_assembly: None,
             multipliers: Vec::new(),
             recovery: 0.6,
         })
@@ -261,10 +261,10 @@ impl FloatingSystem {
     /// Joints and springs between the bodies ([FloatingLink], at most
     /// [constraints::MAX_LINKS]), with markers at the current poses, before the first step,
     /// and the clamp `recovery` (m/s, positive) of `C / h`. `Err` (links kept) after the first
-    /// step, for an invalid link or when YAML motors depend on the installed links.
+    /// step, for an invalid link or when YAML rods or motors depend on the installed links.
     pub fn set_links(&mut self, links: &[FloatingLink], recovery: f64) -> Result<(), String> {
-        if self.motors.is_some() {
-            return Err("cannot replace links of a YAML motor assembly".into());
+        if self.assembly.is_some() {
+            return Err("cannot replace links of a YAML distance or motor assembly".into());
         }
         self.set_links_with_springs(links, recovery, None)
     }
@@ -296,14 +296,14 @@ impl FloatingSystem {
         self.added.set_blocks(blocks)
     }
 
-    pub(crate) fn install_motors(&mut self, state: FloatingMotors) {
-        self.motors = Some(Box::new(state));
-        self.initial_motors.clone_from(&self.motors);
+    pub(crate) fn install_assembly(&mut self, state: FloatingAssembly) {
+        self.assembly = Some(Box::new(state));
+        self.initial_assembly.clone_from(&self.assembly);
     }
 
     /// Set a YAML motor controller position, speed, force or torque.
     pub fn set_actuation(&mut self, name: &str, value: f64) -> Option<()> {
-        self.motors.as_mut()?.set_actuation(name, value)
+        self.assembly.as_mut()?.set_actuation(name, value)
     }
 
     /// Set a named YAML controller force or torque in the axes selected by `local_load`.
@@ -317,7 +317,7 @@ impl FloatingSystem {
         self.bodies = self.initial.clone();
         self.model.reset();
         self.yaml_loads.reset();
-        self.motors.clone_from(&self.initial_motors);
+        self.assembly.clone_from(&self.initial_assembly);
         self.multipliers.clear();
         self.time = 0.;
     }
@@ -406,8 +406,8 @@ impl FloatingSystem {
             .add_to(&self.bodies, self.time, &mut applied)?;
         let (mut cq, mut qc) = constraints::rows(&self.links, &self.bodies, h, self.recovery)?;
         let lock_count = cq.len();
-        let mut motors = self.motors.clone();
-        if let Some(state) = motors.as_mut() {
+        let mut assembly = self.assembly.clone();
+        if let Some(state) = assembly.as_mut() {
             state.prepare(h, self.recovery, &mut applied, &mut cq, &mut qc)?;
         }
         for (r, rhs) in rhs.iter_mut().enumerate() {
@@ -434,11 +434,11 @@ impl FloatingSystem {
                 return None;
             }
         }
-        if let Some(state) = motors.as_mut() {
+        if let Some(state) = assembly.as_mut() {
             state.advance(&bodies, h, &multipliers)?;
             multipliers.truncate(lock_count);
         }
-        self.motors = motors;
+        self.assembly = assembly;
         self.bodies = bodies;
         self.multipliers = multipliers;
         self.model.commit(pending);

@@ -1957,12 +1957,12 @@ fn a_phase_with_visualization_is_drawn() {
 }
 
 /// The C++ wrapper reads the same BEMIO file and evolves its own loads.
-/// The free sphere, eight joint types and six motors all start with the same
-/// initial velocity and spin. Use the joint replay tolerances.
+/// Free motion, eight joint types, six drives and five rod cases use the
+/// same initial velocity and spin. Use the joint replay tolerances.
 #[test]
 fn tdpf_with_sea_stack() {
     let cases = include_str!("parser-fsi-sea.yaml").split("# case ").skip(1);
-    assert_eq!(cases.clone().count(), 15);
+    assert_eq!(cases.clone().count(), 20);
     for options in [DOCUMENTED, COMPILED] {
         let mut rows = include_str!("parser-fsi-sea.csv").lines();
         let mut peak = 0.0_f64;
@@ -1986,6 +1986,11 @@ fn tdpf_with_sea_stack() {
             else {
                 panic!("expected TDPF for {name}")
             };
+            let rod = block.contains("type: DISTANCE");
+            if rod {
+                assert!(coupled.system.set_links(&[], 0.6).is_err());
+            }
+            let mut first = None;
             for step in 1..=20 {
                 let row: Vec<f64> = rows
                     .next()
@@ -1997,6 +2002,9 @@ fn tdpf_with_sea_stack() {
                 assert_eq!(row[..2], [case as f64, f64::from(step)]);
                 let load = coupled.system.step(0.002).unwrap()[0];
                 let b = &coupled.system.bodies()[0];
+                if step == 1 {
+                    first = Some((*b, load));
+                }
                 let (p, v, q, w) = (b.position, b.velocity, b.rotation, b.angular_velocity);
                 let (f, t) = (load.force, load.torque);
                 let values = [
@@ -2014,9 +2022,28 @@ fn tdpf_with_sea_stack() {
                     peak = peak.max(error);
                 }
             }
+            if rod {
+                use chrono_rs::mbs_yaml::fluid::CoupledRef;
+                let system = parser
+                    .multibody_system(CoupledRef::Tdpf(&coupled.system))
+                    .unwrap();
+                let rods: Vec<_> = system
+                    .load_constraint_jacobians()
+                    .unwrap()
+                    .into_iter()
+                    .filter(|r| r.distance.is_some())
+                    .collect();
+                assert_eq!(rods.len(), block.matches("type: DISTANCE").count());
+                for row in rods {
+                    assert!(system.distance_reaction(row.joint).unwrap().is_finite());
+                }
+                coupled.system.reset();
+                let load = coupled.system.step(0.002).unwrap()[0];
+                assert_eq!(Some((coupled.system.bodies()[0], load)), first);
+            }
         }
         assert!(rows.next().is_none());
-        eprintln!("300 SEA-Stack records, peak error {peak:e}");
+        eprintln!("400 SEA-Stack records, peak error {peak:e}");
     }
 }
 
