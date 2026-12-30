@@ -249,11 +249,11 @@ impl CsrMatrix {
                 .map(move |&j| (i, j))
         });
         let (degree, _) = order::order_and_fill(n, entries, &self.deferred_rows())?;
-        let factor = |keep_node_order: bool, reverse_components: bool| {
+        let factor = |group: &[usize], keep_node_order: bool, reverse_components: bool| {
             let mut sequence: Vec<_> = (0..n).collect();
             sequence.sort_unstable_by_key(|&i| {
-                if group[i] == n {
-                    (n, false, i)
+                if i < mesh.start || group[i] == n {
+                    (group[i], 2, i)
                 } else {
                     let original = keep_node_order && mesh.contains(&i);
                     (
@@ -262,7 +262,7 @@ impl CsrMatrix {
                         } else {
                             group[i]
                         },
-                        i >= mesh.end,
+                        u8::from(i >= mesh.end),
                         if original { i } else { degree[i] },
                     )
                 }
@@ -277,7 +277,7 @@ impl CsrMatrix {
         // Keep that order if minimum degree creates too much fill at the
         // interior nodes. The attachments and rigid system stay in place.
         for keep_node_order in [false, true] {
-            match factor(keep_node_order, false) {
+            match factor(&group, keep_node_order, false) {
                 Err(LinearError::StorageLimit) => {}
                 result => return result,
             }
@@ -285,7 +285,27 @@ impl CsrMatrix {
         // An attachment pivot can fill the next web through a shared body.
         // Try the opposite traversal with the same within-web degree order.
         // Rigid rows stay last. Only a storage failure reaches this retry.
-        factor(false, true)
+        match factor(&group, false, true) {
+            Err(LinearError::StorageLimit) => {}
+            result => return result,
+        }
+
+        // On long chains, leaving every body until the end can connect many
+        // distant webs through off-diagonal pivots. Place a rigid variable
+        // just after the last component attached to it, in forward order.
+        // Unattached variables and rigid-only constraints still come last.
+        for i in 0..mesh.start {
+            let last = self.columns[self.offsets[i]..self.offsets[i + 1]]
+                .iter()
+                .copied()
+                .filter(|&j| j >= mesh.start && group[j] != n)
+                .map(|j| group[j])
+                .max();
+            if let Some(component) = last {
+                group[i] = component;
+            }
+        }
+        factor(&group, false, false)
     }
 
     /// [Self::factor_lu_ordered] in the order `position` (the new place of each variable) with the expected
@@ -414,6 +434,52 @@ mod tests {
         }
         assert!(matches!(
             a.factor_lu_joined(4..28, 385),
+            Err(LinearError::StorageLimit)
+        ));
+    }
+
+    #[test]
+    fn attached_body_columns_can_follow_their_last_web() {
+        // Three light webs join three bodies in a loop. Each endpoint
+        // constrains two coordinates in the corresponding body frame.
+        let mut entries: Vec<_> = (0..6).map(|i| (i, i, 1.)).collect();
+        for web in 0..3 {
+            let rotation = if web == 1 {
+                [[0.6, -0.8], [0.8, 0.6]]
+            } else {
+                [[0.8, 0.6], [-0.6, 0.8]]
+            };
+            for end in 0..2 {
+                let first = 6 + 4 * web + 2 * end;
+                let body = 2 * ((web + end) % 3);
+                for (i, axes) in rotation.iter().enumerate() {
+                    let q = first + i;
+                    let row = q + 12;
+                    entries.extend([(q, row, 1.), (row, q, 1.)]);
+                    for (j, &value) in axes.iter().enumerate() {
+                        let k = if i == j { 1e-4 } else { 5e-5 };
+                        entries.push((q, first + j, 5. * k));
+                        if end == 0 {
+                            entries.extend([(q, first + 2 + j, -k), (first + 2 + j, q, -k)]);
+                        }
+                        entries.extend([(body + j, row, value), (row, body + j, value)]);
+                    }
+                }
+            }
+        }
+        let mut rhs = [0.; 30];
+        for &(i, j, v) in &entries {
+            rhs[i] += v * (j + 1) as f64;
+        }
+        let a = CsrMatrix::from_triplets(30, entries).unwrap();
+        // The previous orders require at least 204 stored entries.
+        let lu = a.factor_lu_joined(6..18, 203).unwrap();
+        assert_eq!(lu.stored_entries(), 203);
+        for (j, v) in lu.solve(&rhs).unwrap().iter().enumerate() {
+            assert!((v - (j + 1) as f64).abs() < 1e-11);
+        }
+        assert!(matches!(
+            a.factor_lu_joined(6..18, 202),
             Err(LinearError::StorageLimit)
         ));
     }

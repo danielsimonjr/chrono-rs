@@ -749,3 +749,23 @@ fn a_full_system_refuses_a_mesh_with_accumulators_or_faces() {
     assert!(world.add_mesh(tetra(2.).0).is_some());
     assert_eq!(world.mesh_count(), 3);
 }
+
+#[test]
+fn mesh_link_limit_counts_removed_slots_until_the_mesh_list_is_cleared() {
+    use chrono_rs::physics::MAX_MESH_LINKS;
+    let mut world = System::new(Vec3::ZERO);
+    let body = world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    let mesh = world.add_mesh(tetra(0.).0).unwrap();
+    let link = world.node_frame_link(mesh, 0, body, None).unwrap();
+    assert_eq!(MAX_MESH_LINKS, 4220);
+    for id in 0..MAX_MESH_LINKS {
+        assert_eq!(world.add_mesh_link(mesh, link), Some(id));
+        assert!(world.remove_mesh_link(id));
+    }
+    assert_eq!(world.add_mesh_link(mesh, link), None);
+    assert_eq!(world.add_mesh_node_link((mesh, 0), (mesh, 1)), None);
+    assert_eq!(world.mesh_link_count(), 0);
+    assert_eq!(world.remove_all_meshes(), 1);
+    let mesh = world.add_mesh(tetra(0.).0).unwrap();
+    assert_eq!(world.add_mesh_node_link((mesh, 0), (mesh, 1)), Some(0));
+}
