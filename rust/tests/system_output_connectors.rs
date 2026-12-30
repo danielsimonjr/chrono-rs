@@ -221,6 +221,29 @@ fn actuator_output_follows_the_changing_line_of_action() {
 }
 
 #[test]
+fn pulley_output_uses_the_two_upper_tangent_frames() {
+    check_markers(
+        "pulley",
+        1,
+        include_str!("system-output-pulley.csv"),
+        |_, bodies| {
+            Joint::pulley(
+                0,
+                1,
+                Vec3::new(-0.5, 0.375, 0.),
+                Vec3::new(1., 1., 1.),
+                Vec3::new(1.125, -0.25, 0.5),
+                Vec3::new(1., 1., 1.),
+                0.375,
+                0.25,
+                bodies,
+            )
+            .unwrap()
+        },
+    );
+}
+
+#[test]
 fn spline_output_uses_the_nearest_point_and_transverse_axes() {
     check_markers(
         "spline",
@@ -294,7 +317,7 @@ fn check_markers(
         }
         actual.extend(&j.violations);
         let expected = &row[rows + 1..];
-        if matches!(name, "actuator" | "spline") {
+        if matches!(name, "actuator" | "spline" | "pulley") {
             // C++ converts the moving marker basis through a quaternion.
             assert_eq!(actual.len(), expected.len());
             for (k, (x, y)) in actual.iter().zip(expected).enumerate() {

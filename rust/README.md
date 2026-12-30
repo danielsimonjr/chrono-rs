@@ -14426,6 +14426,11 @@ open belt. Each shaft is a world point and axis. The row sets the speeds of the 
 along the belt equal, and it places the tangent points again from the body poses at every step. The C++ pulley
 now preserves the imposed span in `UpdateTime` (#507). The [replay](tests/joint_lock_pulley.rs) compares
 Rust and Wasm with the same trajectories previously generated using the `PulleyHeld` subclass.
+In system output both pulley markers use the upper belt tangent as their X axis. The two
+forces have opposite X components and the moment about each tangent point is zero.
+The [marker replay](tests/system-output-pulley.csv) checks both frames and the belt gap
+after the shafts move and again after a restart. The separate world-space loads from
+`link_reaction` retain their original reference points.
 A step fails when the shafts are closer than the radius difference. The enforce-phase
 option is not supported (`Joint::pulley`).
 
