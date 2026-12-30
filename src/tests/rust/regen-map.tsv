@@ -651,6 +651,8 @@ core-load-modulation.csv	core-load-modulation		cpp.csv
 core-contact-archives.txt	core-contact-archives		core-contact-archives.txt
 core-cluster-archives.txt	core-cluster-archives		core-cluster-archives.txt
 core-body-mesh.csv	core-body-mesh		cpp.csv
+# For the historical fixed-body residuals use --legacy with the C++ core from c119d7e94.
+core-hydrodynamics-legacy.csv	core-hydrodynamics	?	-
 core-hydrodynamics.csv	core-hydrodynamics		cpp.csv
 hydraulic-linearized.csv	hydraulic-linearized		cpp.csv
 hydraulic-qr.csv	hydraulic-qr		cpp.csv

@@ -14378,9 +14378,10 @@ force to the bodies. `world.hydrodynamicLoad(id)` changes the blocks and the
 axes between steps and gives the residuals and the matrix. The load works with
 every solver of the default stepper, also with APGD, which refuses loads with
 stiffness. The other steppers refuse it, as they refuse stiff custom loads. A
-fixed body in the load has no rows; the compiled class adds its rows to those
-of the first moving body (ChLoadHydrodynamics.cpp:266-311), which
-`compiledQuirks` reproduces. The load is in the checkpoint (section `HL01`).
+fixed or sleeping body keeps its local matrix block but contributes no velocity,
+centripetal acceleration or residual rows. For historical data, `compiledQuirks`
+reproduces the behavior before [#835](https://github.com/danielsimonjr/chrono-rs/issues/835),
+when the first moving body received a fixed body's contribution. The load is in the checkpoint (section `HL01`).
 The [replay](tests/core_hydrodynamics.rs) covers steps with three solvers, a
 joint and a sliding contact. ChSolverBB runs there without its preconditioner,
 which stops short of the solution of a sliding contact when the mass matrix is
