@@ -231,6 +231,7 @@ pub(crate) trait PositionDrive {
 
 #[derive(Default)]
 pub(crate) struct YamlDrives<'a> {
+    pub(crate) legacy_euler_seed_scale: Option<f64>,
     pub(crate) functions: Vec<(usize, LoadFunction)>,
     pub(crate) speeds: &'a mut [SpeedDrive],
     pub(crate) positions: &'a [(usize, &'a dyn PositionDrive)],
@@ -484,7 +485,12 @@ impl Integrable for RigidWorld<'_> {
                     // ChSystem::StateSolveCorrection loads the stepper's Dl into the descriptor.
                     solver.warm_start = true;
                     for (row, &guess) in constraints.iter_mut().zip(l.iter()) {
-                        row.lambda = guess;
+                        // Before the Euler fix, the stepper scaled Dl in place by
+                        // 1/dt. Only archived PSOR trajectories use this seed.
+                        row.lambda = self
+                            .drives
+                            .legacy_euler_seed_scale
+                            .map_or(guess, |scale| guess * scale);
                     }
                 }
                 let result = solver

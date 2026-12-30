@@ -91,13 +91,16 @@ const worst = [0, 0, 0, 0];
 await replay(rows, "current", await table("mbs-yaml-joint-wrenches.csv"));
 await replay(await table("mbs-yaml-integrators-archive.csv"), "archive", []);
 await replay(await table("mbs-yaml-hht-warm.csv"), "warmHht", await table("mbs-yaml-hht-warm-wrenches.csv"));
+await replay(await table("mbs-yaml-euler-force-archive.csv"), "forceSeed",
+    await table("mbs-yaml-euler-force-wrenches-archive.csv"));
 async function replay(rows, history, wrenches) {
+    const forceSeed = history === "forceSeed";
     const legacy = history === "archive", warmHht = history === "warmHht";
-    const solvers = legacy ? [0, 1] : warmHht ? [2, 3] : [0, 1, 2, 3, 4];
+    const solvers = legacy ? [0, 1] : warmHht || forceSeed ? [2, 3] : [0, 1, 2, 3, 4];
     let index = 0, failures = 0, output = 0;
     for (const s of solvers) for (const [m, method] of methods.entries())
         for (const [c, name] of (legacy ? cases.slice(0, 2) : cases).entries()) for (const r of [0, 1]) {
-            if (warmHht ? m !== 3 && m !== 4 : (s === 2 && m !== 1 && m !== 2) || (s === 3 && m !== 1)) continue;
+            if (forceSeed ? m !== 1 : warmHht ? m !== 3 && m !== 4 : (s === 2 && m !== 1 && m !== 2) || (s === 3 && m !== 1)) continue;
             if ((s === 0 || s === 4) && m === 4 && name === "motor_rotation_position_controller") {
                 const solver = settings(s, m, r);
                 await load(solver, name, false);
@@ -106,16 +109,19 @@ async function replay(rows, history, wrenches) {
             }
             const sim = await load(settings(s, m, r), name);
             if (legacy) sim.setLegacyPsorMassFactor(true);
+            if (forceSeed) sim.setLegacyEulerForceSeed(true);
             checkMethod(sim, m);
             const reported = (c === 13 || c === 14) ? await createMbsYamlParser(source, { model: modelText(name), solver: settings(s, m, r),
                 simulation: scene.slice(scene.indexOf("simulation:")) }, { compiledQuirks: true }) : null;
             reported?.populate();
+            if (forceSeed) reported?.setLegacyEulerForceSeed(true);
             const drive = new Drive();
             let attached;
             if (name.includes("controller")) {
                 attached = await createMbsYamlParser(source, { model: modelText(name), solver: settings(s, m, r),
                     simulation: scene.slice(scene.indexOf("simulation:")) }, { compiledQuirks: true });
                 attached.populate();
+                if (forceSeed) attached.setLegacyEulerForceSeed(true);
                 if (name.startsWith("controller_")) attached.attachLoadController(drive, "c", 0);
                 else attached.attachMotorController(drive, "m", 0);
             }
@@ -130,7 +136,7 @@ async function replay(rows, history, wrenches) {
                     else sim.setActuation("m", x);
                 }
                 if (row[4] < 0) {
-                    assert.ok(s === 3 || m === 5 || (legacy && s === 1 && (m === 3 || m === 4)) ||
+                    assert.ok((s === 3 && (forceSeed || c === 50 || (c === 25 && m === 3))) || m === 5 || (legacy && s === 1 && (m === 3 || m === 4)) ||
                         (c === 23 && [1, 3, 4].includes(m)) || (c === 24 && [3, 4].includes(m)) ||
                         (c === 25 && m === 4) || (c === 49 && [1, 3, 4].includes(m)) ||
                         (c === 50 && r === 1 && [1, 3].includes(m)));
@@ -197,7 +203,7 @@ async function replay(rows, history, wrenches) {
                 }
             }
         }
-    assert.deepEqual([index, failures], legacy ? [208, 16] : warmHht ? [2286, 33] : [10544, 465]);
+    assert.deepEqual([index, failures], forceSeed ? [721, 101] : legacy ? [208, 16] : warmHht ? [2286, 33] : [11006, 375]);
     assert.equal(rows.length, index);
     assert.equal(output, wrenches.length);
 }
@@ -276,6 +282,19 @@ for (const m of [1, 3]) for (const [from, to] of [
     ["rel_tolerance: 1e-6", "rel_tolerance: -1"], ["iterations: 16", "iterations: 0"],
     ["iterations: 16", "iterations: 100001"], ["PSOR", "APGD"], ["PSOR", "APGD\n  warm_start: true"],
 ]) await assert.rejects(load(settings(1, m, 0).replace(from, to), cases[0], false), new RegExp(methods[m]));
+{
+    const solver = settings(3, 1, 0);
+    const sim = await load(solver, cases[0]);
+    sim.setLegacyEulerForceSeed(true);
+    assert.throws(() => sim.step(), RangeError);
+    sim.setLegacyEulerForceSeed(false);
+    sim.setLegacyPsorMassFactor(true);
+    sim.step();
+    assert.deepEqual(sim.integrator().counts, { iterations: 7, setups: 7, solves: 7 });
+    const cold = await load(solver.replace("warm_start: true", "warm_start: false"), cases[0]);
+    cold.step();
+    assert.deepEqual(cold.integrator().counts, { iterations: 5, setups: 5, solves: 5 });
+}
 for (const [warm, count] of [[false, 9], [true, 13]]) {
     const solver = settings(3, 3, 0).replace("warm_start: true", `warm_start: ${warm}`);
     const ordinary = await load(solver, cases[0], false);
