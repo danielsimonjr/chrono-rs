@@ -1794,7 +1794,7 @@ pub use AnchorReaction as UniversalReaction;
 
 // ChSolverBB as Chrono Vehicle uses it. Rolling and spinning resistance are refused:
 // ChSolverBB projects sliding friction cones only.
-fn chrono_bb(
+pub(crate) fn chrono_bb(
     (max_iterations, precondition, warm_start): (usize, bool, bool),
     inv: &[f64],
     free: &[f64],

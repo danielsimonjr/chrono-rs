@@ -42,6 +42,7 @@ struct Drive : ChMotorController, ChLoadController {
 
 int main(int argc, char** argv) {
     const bool warm_hht = argc == 5 && std::string(argv[4]) == "--warm-hht";
+    const bool projected_bb = argc == 5 && std::string(argv[4]) == "--projected-bb";
     const bool projected_apgd = argc == 5 && std::string(argv[4]) == "--projected-apgd";
     const bool hht_apgd = argc == 5 && std::string(argv[4]) == "--hht-apgd";
     const bool apgd = projected_apgd || hht_apgd || (argc == 5 && std::string(argv[4]) == "--apgd");
@@ -68,10 +69,13 @@ int main(int argc, char** argv) {
         std::string name;
         int iterations;
         bool warm;
+        bool diagonal = true;
     };
     const std::vector<Solver> solvers = {{"SPARSE_LU", 100, false}, {"PSOR", 100, false}, {"PSOR", 15, true},
                                          {"PSOR", 5, true}, {"SPARSE_QR", 100, false}, {"APGD", 100, false},
-                                         {"APGD", 100, true}, {"APGD", 15, false}, {"APGD", 15, true}};
+                                         {"APGD", 100, true}, {"APGD", 15, false}, {"APGD", 15, true},
+                                         {"BARZILAI_BORWEIN", 100, false}, {"BARZILAI_BORWEIN", 15, false},
+                                         {"BARZILAI_BORWEIN", 15, true}, {"BARZILAI_BORWEIN", 15, true, false}};
     const std::vector<std::string> methods = {"EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT",
                                                "EULER_IMPLICIT_PROJECTED", "HHT", "HHT", "EULER_IMPLICIT"};
     const std::vector<std::string> cases = {"joint_lock", "motor_rotation_force_constant", "motor_rotation_force_sine", "motor_linear_force_sine",
@@ -107,9 +111,12 @@ int main(int argc, char** argv) {
         // #582: 15 warm PSOR sweeps converge for both Euler variants.
         // At five warm sweeps the Newton outcome depends on the joint.
         const auto& solver = solvers[s];
-        if (apgd != (solver.name == "APGD"))
+        if (apgd != (solver.name == "APGD") || projected_bb != (solver.name == "BARZILAI_BORWEIN"))
             continue;
-        if (apgd) {
+        if (projected_bb) {
+            if (m != 2)
+                continue;
+        } else if (apgd) {
             if (hht_apgd ? (m != 3 && m != 4) : m != (projected_apgd ? 2 : 1))
                 continue;
         } else if (warm_hht) {
@@ -128,7 +135,8 @@ int main(int argc, char** argv) {
             "\n  rel_tolerance: 1e-6\n  abs_tolerance_states: 1e-9\n  abs_tolerance_multipliers: 1e-7\n"
             "  use_stepsize_control: " + toggle + "\n  use_modified_newton: " + toggle +
             "\nsolver:\n  type: " + solver.name + "\n  max_iterations: " +
-            std::to_string(solver.iterations) + (solver.warm ? "\n  warm_start: true\n" : "\n")));
+            std::to_string(solver.iterations) + (solver.warm ? "\n  warm_start: true\n" : "\n") +
+            (solver.diagonal ? "" : "  enable_diagonal_preconditioner: false\n")));
         // Body controller cases include a lock so a change of frame or timing
         // also changes the constraints and reactions.
         const bool body_controller = cases[c].rfind("controller_", 0) == 0;
@@ -246,3 +254,6 @@ awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 96) exit 1 }' "$out/mb
 ./reference "$out/mbs-yaml-hht-apgd.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-hht-apgd-wrenches.csv" --hht-apgd
 awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 4616) exit 1 }' "$out/mbs-yaml-hht-apgd.csv"
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 192) exit 1 }' "$out/mbs-yaml-hht-apgd-wrenches.csv"
+./reference "$out/mbs-yaml-projected-bb.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-projected-bb-wrenches.csv" --projected-bb
+awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 2448) exit 1 }' "$out/mbs-yaml-projected-bb.csv"
+awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 96) exit 1 }' "$out/mbs-yaml-projected-bb-wrenches.csv"
