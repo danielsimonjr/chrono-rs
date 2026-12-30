@@ -5,7 +5,7 @@
 
 use super::{components, pair, AnchorReaction, Joint, Rotation};
 use crate::{
-    math::{Quat, Vec3},
+    math::{Frame, Quat, Vec3},
     mbd_matrix::{Matrix, Matrix33},
     physics::Body,
     solver::Constraint,
@@ -151,6 +151,22 @@ impl Joint {
             marker_b: second.frame().rotation.conjugate() * frame,
         };
         Self::anchored(a, b, point, bodies, rotation)
+    }
+
+    /// ChLinkUniversal initialized with a common world-space frame. Its X axis
+    /// follows A, its Y axis follows B and both marker frames survive a restart.
+    /// Use this form for marker-local reactions in system output.
+    pub fn universal_frame(a: usize, b: usize, frame: Frame, bodies: &[Body]) -> Option<Self> {
+        let (first, second) = pair(a, b, bodies)?;
+        if !frame.rotation.norm().is_normal() {
+            return None;
+        }
+        let q = frame.rotation.normalized();
+        let rotation = Rotation::UniversalMarkers {
+            marker_a: (first.frame().rotation.conjugate() * q).normalized(),
+            marker_b: (second.frame().rotation.conjugate() * q).normalized(),
+        };
+        Self::anchored(a, b, frame.position, bodies, rotation)
     }
 }
 

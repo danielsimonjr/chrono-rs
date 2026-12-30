@@ -77,3 +77,27 @@ console.log(`loads-body-jacobian: 4 bushings, Q within ${worst[0]} relative, K a
     assert.ok(first.stiffness[0][0] === 0 && first.damping[0][0] === 0);
     assert.deepEqual(world.bushingJacobians(spring), first);
 }
+
+// The attachment is at both body centers, so B's spin contributes neither
+// a load nor a derivative of A's force at any distance from the origin.
+for (const scale of [0, 1, 10, 1000]) {
+    const position = [5, 1.0795, 0.64].map(x => scale * x);
+    const world = await createSystem(module, [0, 0, 0]);
+    const a = world.addBody({ mass: 1, position });
+    const b = world.addBody({ mass: 1, position });
+    const qb = rotation(0.7, [0, 1, 0]);
+    world.setOrientation(b, qb);
+    const damping = Array(36).fill(0);
+    damping[0] = damping[7] = damping[14] = 3.5e6;
+    const load = world.addBushing(a, b, { position, rotation: qb, stiffness: Array(36).fill(0), damping });
+    for (const speed of [0, 1, 100]) {
+        world.setAngularVelocityLocal(b, [0.3, -0.6, 0.5].map(x => speed * x));
+        const j = world.bushingJacobians(load);
+        assert.ok(j.q.every(x => x === 0), `scale=${scale} speed=${speed}`);
+        for (let i = 0; i < 3; i++) {
+            const row = j.damping[i];
+            assert.ok(row.slice(9, 12).every(x => x === 0), `scale=${scale} speed=${speed} row=${i}`);
+            assert.ok(Math.abs(row[i] - 3.5e6) < 1e-8);
+        }
+    }
+}
