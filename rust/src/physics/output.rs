@@ -20,6 +20,8 @@ impl System {
     pub fn output_components(&self) -> Option<Components> {
         let mut out = Components::default();
         let bodies = self.bodies();
+        let held = self.current_held_loads();
+        let at = held.map_or(bodies, |h| h.bodies());
         out.bodies.extend(
             bodies
                 .iter()
@@ -94,19 +96,20 @@ impl System {
             match item {
                 Item::Spring(i) => {
                     let spring = self.spring(i)?;
-                    let state = self.spring_state(i)?;
+                    let state = self.spring_state_at(i, at)?;
                     out.tsdas.push(TsdaState {
                         id,
                         name,
-                        point1: self.body(spring.a)?.point_to_world(spring.local_a),
-                        point2: self.body(spring.b)?.point_to_world(spring.local_b),
+                        point1: at[spring.a].point_to_world(spring.local_a),
+                        point2: at[spring.b].point_to_world(spring.local_b),
                         length: state.length,
                         velocity: state.velocity,
                         force: state.force,
                     });
                 }
                 Item::Torsion(i) => {
-                    let [torque, angle, velocity] = self.torsion(i)?.state(bodies)?;
+                    let links = held.map_or(&self.torsion, |h| &h.torsion);
+                    let [torque, angle, velocity] = links.get(i)?.state(at)?;
                     out.rsdas.push(RsdaState {
                         id,
                         name,
@@ -283,11 +286,7 @@ impl System {
         // ChOutput reads the wrench stored by the last update. In cached
         // mode use the same law and attachment poses as the next solve,
         // even if the caller changed the preload between frames.
-        let (mounts, at) = self
-            .current_held_loads()
-            .map_or((self.bushings.as_slice(), bodies), |h| {
-                (h.bushings(), h.bodies())
-            });
+        let mounts = held.map_or(self.bushings.as_slice(), |h| h.bushings());
         for (i, bushing) in mounts.iter().enumerate() {
             let w = bushing.response(at)?.wrench;
             let (id, name) = self.items.output_identity(Identity::Bushing(i));

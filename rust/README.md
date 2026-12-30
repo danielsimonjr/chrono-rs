@@ -2017,6 +2017,14 @@ law and attachment poses as the next solve. Changing the preload between
 steps leaves the reported force and torque unchanged until the next update.
 Without a current cache, output evaluates the live law and poses.
 
+The [spring output comparison](tests/system-output-coils.csv) uses one
+translational spring and one rotational spring on the same moving body.
+With cached loads, forcing the body to rest or editing its position and
+velocity changes the body report immediately. Both spring reports keep the
+values from the last update through repeated writes. The next linearized
+Euler solve uses those forces and moments before refreshing both reports.
+The default mode samples the edited body directly.
+
 For `Joint::rotation_speed` and `addRotationSpeedMotor`, output tracks the
 measured frame rotation across turns. The commanded offset affects the
 constraint target. An aligned rotor still reads zero at initialization.

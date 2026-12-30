@@ -134,6 +134,7 @@ pitman-solvers.csv	pitman-solvers		pitman-solvers.csv
 system-mesh-beam.csv	system-mesh-beam		system-mesh-beam.csv
 system-constraint-rows.csv	system-constraint-rows		system-constraint-rows.csv
 system-copy.csv	system-copy		system-copy.csv
+system-output-coils.csv	system-output-coils		cpp.csv
 system-output-bushing.csv	system-output-bushing		cpp.csv
 system-output-connectors.csv	system-output-connectors		cpp.csv
 system-output-trajectory.csv	system-output-connectors	--trajectory	cpp.csv

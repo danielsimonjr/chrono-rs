@@ -273,3 +273,43 @@ for (const [moving, legacy] of [[false, false], [true, false], [true, true]]) {
         }
     }
 }
+
+// Preserve both spring reports and the next solve across edits of the moving body.
+{
+    const rows = (await readFile(new URL("system-output-coils.csv", import.meta.url), "utf8")).trimEnd().split("\n");
+    assert.equal(rows.length, 10);
+    const world = await createSystem(await readFile(process.argv[2]), [0, 0, 0]);
+    world.setCompiledQuirks({ cachedLoads: true });
+    const base = world.addBody({ fixed: true });
+    const part = world.addBody({ position: [2, 0, 0], mass: 1, inertia: [1, 1, 1] });
+    world.setVelocity(part, [1, 0, 0]);
+    world.setAngularVelocity(part, [0, 0, 1]);
+    world.addSpring(base, part, 1.5, 8, 2);
+    world.addTorsion(base, part, [0, 0, 1], 3, 0.25, 0.5);
+    for (const [i, row] of rows.entries()) {
+        if (i === 2) world.forceToRestAll();
+        else if (i === 5) {
+            world.setPosition(part, [1.25, 0, 0]);
+            world.setVelocity(part, [-0.5, 0, 0]);
+            world.setAngularVelocity(part, [0, 0, -0.25]);
+        } else if (i === 3 || i === 6) assert.throws(() => world.step(0));
+        else world.step(0.0625);
+        const state = world.state(part);
+        world.openOutput({ format: "ascii" });
+        assert.equal(world.writeOutput(i), true);
+        const text = world.finishOutput();
+        const linear = /POINTS 1\/2:\s+(.+)\s+\|\s+(.+)\s+LEN\/VEL:\s+(.+)\s+FORCE:\s+(\S+)/.exec(text);
+        const rotary = /ANG\/VEL:\s+(\S+)\s+(\S+)\s+TORQUE:\s+(\S+)/.exec(text);
+        assert.ok(linear && rotary);
+        const values = [i, world.time, state.position[0], state.velocity[0], state.angularVelocity[2],
+            ...linear.slice(1).flatMap(field => field.trim().split(/\s+/).map(Number)), ...rotary.slice(1).map(Number)];
+        const expected = row.split(",").map(Number);
+        assert.equal(expected.length, 17);
+        assert.equal(values.length, expected.length);
+        for (const [j, ref] of expected.entries()) {
+            // The body state is full precision. The ASCII fields have six significant figures.
+            const halfUnit = j < 5 || ref === 0 ? 0 : 0.5 * 10 ** (Math.floor(Math.log10(Math.abs(ref))) - 5);
+            assert.ok(Math.abs(values[j] - ref) <= halfUnit + 1e-12, `frame ${i} field ${j}: ${values[j]} vs ${ref}`);
+        }
+    }
+}

@@ -634,3 +634,125 @@ fn bushing_output_between_steps() {
         assert_eq!(text.matches("Body-body load ").count(), 6);
     }
 }
+
+#[test]
+fn spring_output_between_steps() {
+    use chrono_rs::physics::CompiledQuirks;
+    let csv = include_str!("system-output-coils.csv");
+    assert_eq!(csv.lines().count(), 10);
+    let mut sys = System::new(Vec3::ZERO);
+    sys.set_compiled_quirks(CompiledQuirks {
+        cached_loads: true,
+        ..Default::default()
+    });
+    let mut base = Body::new(1., Vec3::ZERO).unwrap();
+    base.fixed = true;
+    let a = sys.add_body(base);
+    let mut moving = Body::new(1., Vec3::X * 2.).unwrap();
+    moving.velocity = Vec3::X;
+    moving.angular_velocity = Vec3::Z;
+    let b = sys.add_body(moving);
+    sys.add_spring(a, b, 1.5, 8., 2.).unwrap();
+    sys.add_torsion(a, b, Vec3::Z, 3., 0.25, 0.5).unwrap();
+    let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
+    for (i, line) in csv.lines().enumerate() {
+        match i {
+            2 => sys.force_to_rest_all(),
+            3 | 6 => assert!(sys.step(0.).is_err()),
+            5 => {
+                let part = sys.body_mut(b).unwrap();
+                part.position = Vec3::X * 1.25;
+                part.velocity = Vec3::X * (-0.5);
+                part.angular_velocity = Vec3::Z * (-0.25);
+            }
+            _ => sys.step(0.0625).unwrap(),
+        }
+        let part = sys.body(b).unwrap();
+        let frame = sys.output_components().unwrap();
+        let spring = &frame.tsdas[0];
+        let torsion = &frame.rsdas[0];
+        let values = [
+            i as f64,
+            sys.time(),
+            part.position.x,
+            part.velocity.x,
+            part.angular_velocity.z,
+            spring.point1.x,
+            spring.point1.y,
+            spring.point1.z,
+            spring.point2.x,
+            spring.point2.y,
+            spring.point2.z,
+            spring.length,
+            spring.velocity,
+            spring.force,
+            torsion.angle,
+            torsion.velocity,
+            torsion.torque,
+        ];
+        let expected: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
+        assert_eq!(expected.len(), values.len());
+        for (j, (x, y)) in values.into_iter().zip(expected).enumerate() {
+            assert!((x - y).abs() < 1e-12, "frame {i} field {j}: {x} vs {y}");
+        }
+        if i == 2 || i == 5 {
+            // A live law samples the edited body immediately.
+            let mut live = sys.clone();
+            live.set_compiled_quirks(Default::default());
+            let now = live.output_components().unwrap();
+            assert_eq!(now.tsdas[0].force, sys.spring_state(0).unwrap().force);
+            assert_eq!(
+                now.rsdas[0].torque,
+                sys.torsion(0).unwrap().state(sys.bodies()).unwrap()[0]
+            );
+            assert_ne!(spring.force, now.tsdas[0].force);
+            assert_ne!(torsion.torque, now.rsdas[0].torque);
+            if i == 2 {
+                live.step(0.0625).unwrap();
+                assert!(live.body(b).unwrap().angular_velocity.z > 0.);
+            }
+        }
+        sys.write_output(i as i32, &mut db).unwrap();
+    }
+    let ascii = String::from_utf8(db.finish().unwrap()).unwrap();
+    assert_eq!(ascii.matches("TSDA ").count(), 10);
+    assert_eq!(ascii.matches("RSDA ").count(), 10);
+}
+
+#[test]
+fn cached_spring_keeps_the_old_moment_arm_after_translation() {
+    use chrono_rs::physics::{CompiledQuirks, Spring};
+    let mut sys = System::new(Vec3::ZERO);
+    sys.set_compiled_quirks(CompiledQuirks {
+        cached_loads: true,
+        ..Default::default()
+    });
+    let mut base = Body::new(1., Vec3::ZERO).unwrap();
+    base.fixed = true;
+    let a = sys.add_body(base);
+    let b = sys.add_body(Body::new(1., Vec3::X * 2.).unwrap());
+    sys.add_link(Spring {
+        a,
+        b,
+        local_a: Vec3::Y,
+        local_b: Vec3::Y,
+        rest_length: 1.5,
+        stiffness: 8.,
+        damping: 2.,
+    })
+    .unwrap();
+    sys.step(0.0625).unwrap();
+    let mut moved = sys.clone();
+    moved.body_mut(b).unwrap().position += Vec3::Y * 2.;
+    sys.step(0.0625).unwrap();
+    moved.step(0.0625).unwrap();
+    let before = sys.body(b).unwrap();
+    let after = moved.body(b).unwrap();
+    assert_ne!(before.angular_velocity.z, 0.);
+    assert_eq!(after.velocity, before.velocity);
+    assert_eq!(after.angular_velocity, before.angular_velocity);
+    assert_ne!(
+        moved.spring_state(0).unwrap().force,
+        sys.spring_state(0).unwrap().force
+    );
+}

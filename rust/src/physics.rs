@@ -922,22 +922,40 @@ impl SpringLink {
     }
 
     /// Put the force on the bodies. A link with an ODE returns itself as updated at `time`, None when it fails.
-    fn apply(&self, bodies: &mut [Body], stored: &[Body], time: f64) -> Option<Option<LinkTsda>> {
+    fn apply(
+        &self,
+        bodies: &mut [Body],
+        stored: &[Body],
+        time: f64,
+        held: Option<&[Body]>,
+    ) -> Option<Option<LinkTsda>> {
+        let at = held.unwrap_or(bodies);
+        let stored = held.unwrap_or(stored);
         let rotations = [
-            bodies[self.geometry.a].orientation,
-            bodies[self.geometry.b].orientation,
+            at[self.geometry.a].orientation,
+            at[self.geometry.b].orientation,
         ];
-        let (state, [pa, pb], axis) = if self.ode.is_some() {
-            return spring_ode::apply(self, bodies, stored, rotations, time).map(Some);
-        } else {
-            self.evaluate(bodies, stored, rotations, time)
-        };
+        if self.ode.is_some() {
+            return spring_ode::apply(self, bodies, stored, rotations, time, held).map(Some);
+        }
+        let (state, [pa, pb], axis) = self.evaluate(at, stored, rotations, time);
         if state.length == 0.0 {
             return Some(None);
         }
         let force = axis * state.force;
-        bodies[self.geometry.a].apply_force_at(-force, pa);
-        bodies[self.geometry.b].apply_force_at(force, pb);
+        for (id, point, f) in [(self.geometry.a, pa, -force), (self.geometry.b, pb, force)] {
+            // ChLinkTSDA stores world forces and body-local moments in Qforce.
+            // A later body edit must not change the arm of the stored force.
+            let body = &mut bodies[id];
+            if let Some(old) = held {
+                let torque = (point - old[id].position).cross(f);
+                let turn = body.orientation * old[id].orientation.conjugate();
+                body.apply_force(f);
+                body.apply_torque(turn.rotate(torque));
+            } else {
+                body.apply_force_at(f, point);
+            }
+        }
         Some(None)
     }
 }
@@ -1194,8 +1212,8 @@ pub struct CompiledQuirks {
     /// PointSpeedLocalToParent (ChFrameMoving.h:330) adds `2 s R p` to the speed of the reference point `p`, until a
     /// step or a rate setter ends it. The default gives the speed of a rigid body.
     pub rotation_rate_along: bool,
-    /// Take the body loads, the bushings and the custom loads from the last ChSystem::Update, as the load container
-    /// stores them. The update runs as [Self::cached_weight] describes, except that a first contact of an NSC system
+    /// Use the last ChSystem::Update for the load container, translational and rotational springs,
+    /// and explicit shaft springs. A body edit preserves spring output and the load for the next solve. The update runs as [Self::cached_weight] describes, except that a first contact of an NSC system
     /// does not renew the loads of its own step here. Otherwise a setter of a load (`SetForce`, `SetTorque`,
     /// `SetApplicationPoint`, `SetApplicationFrameA`, `SetStiffness`) acts one step late, and the
     /// inertial stiffness of ChLoadBodyInertia reads the accelerations of the step before, as
@@ -1294,7 +1312,7 @@ pub struct System {
     bodies: Bodies,
     springs: Vec<SpringLink>,
     sleeping: bool,
-    torsion: Vec<crate::links::Link>,
+    pub(crate) torsion: Vec<crate::links::Link>,
     // The joint count when each spring and torsion link was added, in the order they were added, so that the sleeping
     // pass visits every link in the order of ChAssembly::linklist.
     link_order: Vec<LinkMark>,
@@ -2157,13 +2175,17 @@ impl System {
     /// A fixed or asleep body moves at its stored velocities. Coincident anchors have no defined axis,
     /// so their speed and force are zero. Unknown IDs or invalid states return None.
     pub fn spring_state(&self, id: usize) -> Option<SpringState> {
+        self.spring_state_at(id, &self.bodies)
+    }
+
+    fn spring_state_at(&self, id: usize, bodies: &[Body]) -> Option<SpringState> {
         let spring = self.springs.get(id)?;
-        let a = &self.bodies[spring.geometry.a];
-        let b = &self.bodies[spring.geometry.b];
+        let a = &bodies[spring.geometry.a];
+        let b = &bodies[spring.geometry.b];
         a.validate().ok()?;
         b.validate().ok()?;
         let rotations = [a.orientation.normalized(), b.orientation.normalized()];
-        let (state, _, _) = spring.evaluate(&self.bodies, &self.bodies, rotations, self.time);
+        let (state, _, _) = spring.evaluate(bodies, bodies, rotations, self.time);
         (state.length.is_finite() && state.velocity.is_finite() && state.force.is_finite())
             .then_some(state)
     }
@@ -3079,7 +3101,8 @@ impl System {
                 .ok_or(Error::InvalidHydraulic)?;
         }
         self.trial_plastic.clear();
-        if let Some(held) = self.held_loads.as_ref().filter(|_| cached) {
+        let held = self.held_loads.as_ref().filter(|_| cached);
+        if let Some(held) = held {
             held.apply(&self.custom_loads, &mut self.next, &mut self.trial_plastic)
                 .ok_or(Error::InvalidBody)?;
         } else {
@@ -3092,14 +3115,22 @@ impl System {
         }
         self.trial_springs.clear();
         for (id, spring) in self.springs.iter().enumerate() {
-            let link = spring.apply(&mut self.next, &self.bodies, self.time);
+            let link = spring.apply(
+                &mut self.next,
+                &self.bodies,
+                self.time,
+                held.map(|h| h.bodies()),
+            );
             if let Some(link) = link.ok_or(Error::InvalidSpring)? {
                 let link = spring_ode::advanced(link, dt).ok_or(Error::InvalidSpring)?;
                 self.trial_springs.push((id, link));
             }
         }
-        for link in &self.torsion {
-            let loads = link.loads(&self.next).ok_or(Error::InvalidSpring)?;
+        // ChLinkRSDA retains torque and axis in world coordinates.
+        for link in held.map_or(&self.torsion, |h| &h.torsion) {
+            let loads = link
+                .loads(held.map_or(self.next.as_slice(), |h| h.bodies()))
+                .ok_or(Error::InvalidSpring)?;
             for (id, force, torque) in loads {
                 self.next[id].apply_force(force);
                 self.next[id].apply_torque(torque);
