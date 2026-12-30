@@ -683,25 +683,44 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
 // Host ChParserFsiYAML cable, same absolute SI limits as cable_exchange.
 {
     const rows = (await text("parser-fsi-cable.csv")).trim().split("\n").map(line => line.split(",").map(Number));
-    assert.equal(rows.length, 324);
+    assert.equal(rows.length, 384);
     let start = 0;
-    async function replay(yaml, checked, files, cables = 1) {
+    async function replay(yaml, checked, files, cables = 1, subset = false) {
         const parser = await createFsiYamlParser(source, yaml, files, "scenes");
+        if (subset) parser.setOutputDir("run");
         const system = parser.createFsiSystem();
+        const group = subset ? 4 : cables > 1 ? cables : Number(checked);
         for (let step = 0; step <= 5; ++step) {
             if (step) system.step();
             const { markers, fluid } = system.state();
             const count = markers.filter(m => m.code > 0).length;
             const nodes = system.nodes();
-            assert.equal(nodes.length, 2 * cables + 1);
+            assert.equal(nodes.length, subset ? 4 : 2 * cables + 1);
             nodes.forEach(({ position, velocity, force }, j) => {
-                const row = rows[start + nodes.length * step + j];
-                assert.deepEqual(row.slice(0, 5), [cables > 1 ? cables : Number(checked), step, j, count, fluid]);
+                const row = rows[start + (2 * cables + 1) * step + j];
+                assert.deepEqual(row.slice(0, 5), [group, step, j, count, fluid]);
                 [position, velocity, force].forEach((v, k) => v.forEach((got, i) => {
                     const expected = row[5 + 3 * k + i];
                     assert.ok(Math.abs(got - expected) < [1e-12, 1e-9, 1e-7][k], `step ${step} node ${j}: ${got} vs ${expected}`);
                 }));
             });
+            if (subset) {
+                // The unregistered beam has no FSI nodes. Read its free end from ChOutputASCII.
+                assert.equal(parser.output(step / 10000).mbs, step);
+                const frames = new TextDecoder().decode(parser.outputFiles().mbs.bytes).split("FEA node 1 'cable'\n");
+                assert.equal(frames.length, step + 2);
+                const values = frames.at(-1).split("\n").slice(0, 2)
+                    .flatMap(line => line.split(":")[1].trim().split(/\s+/)).filter(x => x !== "|").map(Number);
+                assert.equal(values.length, 9);
+                const row = rows[start + 5 * step + 4];
+                assert.deepEqual(row.slice(0, 5), [5, step, 0, count, fluid]);
+                values.forEach((x, k) => {
+                    const y = row[k + 5];
+                    // ChOutputASCII prints six significant digits.
+                    const bound = (k >= 3 && k < 6 ? 1e-9 : 1e-12) + 5e-6 * Math.abs(y);
+                    assert.ok(Math.abs(x - y) <= bound, `uncoupled step ${step}: ${x} vs ${y}`);
+                });
+            }
         }
         const before = system.nodes();
         assert.throws(() => system.step(1e9));
@@ -735,10 +754,10 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
             }
         }
     }
-    for (const [name, cables] of [["pair.yaml", 2], ["trio.yaml", 3]]) {
+    for (const [name, cables] of [["pair.yaml", 2], ["trio.yaml", 3], ["subset.yaml", 2]]) {
         for (const mode of ["NONE", "AVERAGE"]) {
             const yaml = scenes[name].replace("node_directions: NONE", `node_directions: ${mode}`);
-            await replay(yaml, false, scenes, cables);
+            await replay(yaml, false, scenes, cables, name === "subset.yaml");
             start += 6 * (2 * cables + 1);
         }
     }
@@ -748,7 +767,6 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
         ["pair_model.yaml", "[0.12, 0, 0.06]", "[0, 0, 0.06]"],
         ["trio.yaml", "name: cable", "name: short"],
         ["trio.yaml", "name: cable", "name: missing"],
-        ["trio.yaml", "    - name: cable\n      bce_pattern_1D: STAR\n      remove_center: true\n      check_embedded: false\n", ""],
         ["trio_model.yaml", "[-0.12, 0, 0.06]", "[0.12, -0.0, 0.06]"],
     ]) {
         const files = { ...scenes, [name]: scenes[name].replace(from, to) };

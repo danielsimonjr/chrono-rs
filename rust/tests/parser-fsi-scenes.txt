@@ -807,3 +807,50 @@ fsi:
 simulation:
   time_step: 1e-4
   gravity: [0, 0, -9]
+=== subset.yaml
+chrono-version: 11.0
+type: FSI
+mbs:   "subset_mbs.yaml"
+fluid: "sph.yaml"
+fsi:
+  name: CFD flexible cable
+  angle_degrees: true
+  data_path:
+    type: RELATIVE
+    root: "../../.."
+  node_directions: NONE
+  fsi_meshes:
+    - name: port
+      bce_pattern_1D: STAR
+      remove_center: false
+      check_embedded: true
+    - name: short
+      bce_pattern_1D: STAR
+      remove_center: false
+      check_embedded: true
+simulation:
+  time_step: 1e-4
+  end_time: 10
+  gravity: [0, 0, -9.81]
+=== subset_mbs.yaml
+chrono-version: 11.0
+type: MBS
+model:  "trio_model.yaml"
+solver: "subset_solver.yaml"
+simulation:
+  end_time: -1
+  enforce_realtime: false
+output:
+  format: ASCII
+  mode: FRAMES
+  fps: 10000
+visualization:
+  type: MODEL_FILE
+=== subset_solver.yaml
+chrono-version: 11.0
+contact_method: SMC
+integrator:
+  type: Euler_implicit_linearized
+  time_step: 2.5e-4
+solver:
+  type: SPARSE_LU

@@ -1822,7 +1822,7 @@ fn cable_exchange() {
             }
         }
     }
-    for name in ["pair.yaml", "trio.yaml"] {
+    for name in ["pair.yaml", "trio.yaml", "subset.yaml"] {
         for mode in ["NONE", "AVERAGE"] {
             let mut parser = changed(
                 name,
@@ -1846,10 +1846,13 @@ fn cable_exchange() {
         ("pair_model.yaml", "[0.12, 0, 0.06]", "[0, 0, 0.06]"),
         ("trio.yaml", "name: cable", "name: short"),
         ("trio.yaml", "name: cable", "name: missing"),
-        ("trio.yaml", "    - name: cable\n      bce_pattern_1D: STAR\n      remove_center: true\n      check_embedded: false\n", ""),
         ("trio_model.yaml", "[-0.12, 0, 0.06]", "[0.12, -0.0, 0.06]"),
     ] {
-        let name = if edit.0.starts_with("pair") { "pair.yaml" } else { "trio.yaml" };
+        let name = if edit.0.starts_with("pair") {
+            "pair.yaml"
+        } else {
+            "trio.yaml"
+        };
         let mut invalid = changed(name, &[edit]).unwrap();
         let error = invalid.create_fsi_system(&|_| None).unwrap_err();
         assert!(error.reason.contains("FSI meshes"), "{error}");
@@ -1875,7 +1878,15 @@ fn cable_exchange() {
 
 fn replay_cable(parser: &mut FsiParser, checked: bool, rows: &mut std::str::Lines<'_>) {
     let cables = parser.description().meshes.len();
+    let subset = cables < parser.description().mbs.fea_beams.len();
     let short_nodes = 2 * (cables - 1);
+    let group = if subset {
+        4.
+    } else if cables > 1 {
+        cables as f64
+    } else {
+        f64::from(checked)
+    };
     let CoupledSystem::Sph(mut s) = parser.create_fsi_system(&|_| None).unwrap() else {
         panic!("expected SPH")
     };
@@ -1891,7 +1902,10 @@ fn replay_cable(parser: &mut FsiParser, checked: bool, rows: &mut std::str::Line
             .iter()
             .filter(|r| r[3] > 0.)
             .count();
-        assert_eq!(s.fsi.nodes().len(), short_nodes + 3);
+        assert_eq!(
+            s.fsi.nodes().len(),
+            if subset { 4 } else { short_nodes + 3 }
+        );
         for (j, (n, f)) in s.fsi.nodes().iter().zip(s.fsi.node_forces()).enumerate() {
             let row: Vec<f64> = rows
                 .next()
@@ -1902,11 +1916,7 @@ fn replay_cable(parser: &mut FsiParser, checked: bool, rows: &mut std::str::Line
             assert_eq!(
                 row[..5],
                 [
-                    if cables > 1 {
-                        cables as f64
-                    } else {
-                        f64::from(checked)
-                    },
+                    group,
                     step as f64,
                     j as f64,
                     count as f64,
@@ -1925,13 +1935,44 @@ fn replay_cable(parser: &mut FsiParser, checked: bool, rows: &mut std::str::Line
                 }
             }
             // Dedicated FSI accumulators leave the user's nodal load untouched.
-            // The two-node beams register before the three-node beam at model index zero.
-            let (mesh, local) = if j < short_nodes {
+            // The subset registers beams 2 and 1 and leaves beam 0 uncoupled.
+            let (mesh, local) = if subset {
+                (2 - j / 2, j % 2)
+            } else if j < short_nodes {
                 (1 + j / 2, j % 2)
             } else {
                 (0, j - short_nodes)
             };
             assert_eq!(s.system.mesh(mesh).unwrap().force(local), Some([0.; 3]));
+        }
+        if subset {
+            // Read the free end of the uncoupled beam from the multibody system.
+            let row: Vec<f64> = rows
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|v| v.parse().unwrap())
+                .collect();
+            assert_eq!(
+                row[..5],
+                [
+                    5.,
+                    step as f64,
+                    0.,
+                    count as f64,
+                    s.fsi.fluid().num_fluid() as f64
+                ]
+            );
+            let (q, v) = s.system.mesh(0).unwrap().node(0).unwrap();
+            for (got, want, tol) in [
+                (&q[..3], &row[5..8], 1e-12),
+                (&v[..3], &row[8..11], 1e-9),
+                (&q[3..], &row[11..], 1e-12),
+            ] {
+                for (x, y) in got.iter().zip(want) {
+                    assert!((x - y).abs() < tol, "uncoupled step {step}: {x} vs {y}");
+                }
+            }
         }
     }
     let nodes = s.fsi.nodes().to_vec();

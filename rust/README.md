@@ -11542,8 +11542,10 @@ from the repository root to check rollback under a 256 MiB cap.
 
 A wrapper can couple named `ANCF_CABLE` beams to SPH with `node_directions: NONE`
 or `AVERAGE`. The latter averages incident segment directions at shared nodes.
-`EXACT` remains unsupported for this coupling. List each beam in the model exactly once under
-`fsi_meshes`. The initial cable node positions must be distinct. Each cable has its own
+`EXACT` remains unsupported for this coupling. List only the beams that interact with the fluid under
+`fsi_meshes`. Each name must appear once and match a beam in the model. The selected beams must have
+distinct initial node positions. Unlisted beams still advance in the multibody system. They create
+no boundary markers, remove no fluid particles and receive no fluid forces. Each cable has its own
 marker and pruning settings. The system accepts at most 256 meshes (`physics::MAX_MESHES`).
 The element, unknown, solver storage and SPH marker budgets can limit a model sooner.
 `bce_pattern_1D` selects a square cross section (`FULL`, the default) or `STAR`. Set
@@ -11568,6 +11570,8 @@ Only the short cable prunes fluid particles. Only the long cable omits center ma
 compare all five nodes, including the loads at the anchors.
 The three-cable replay registers the second and third beams before the first. Both of those
 beams prune particles. The replay checks all seven nodes in both direction modes.
+A second wrapper selects only beams 3 and 2 with SparseLU in the C++ reference. The four coupled nodes appear in the FSI table.
+The first beam’s free end moves under gravity and remains visible in the multibody output.
 Independent tests reverse the registration order for mixed center settings and mixed patterns.
 The port prunes each cable using its own pattern. C++ can use the last cable’s settings instead
 ([#773](https://github.com/danielsimonjr/chrono-rs/issues/773)).

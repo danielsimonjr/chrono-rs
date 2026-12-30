@@ -436,7 +436,8 @@ impl FsiDescription {
     /// is an FSI body (`FindBodiesByName`) with its spheres, boxes, cylinders, closed OBJ meshes and
     /// the embedded check, and the coupling of [`crate::sph::problem::Problem::build_fsi`] with
     /// the fluid step of the SPH file. Disjoint ANCF cables support FULL or STAR with optional center removal,
-    /// optional embedded checks and NONE or AVERAGE node directions. Refused: a TDPF fluid, other FSI meshes,
+    /// optional embedded checks and NONE or AVERAGE node directions. Beams left out of
+    /// `fsi_meshes` participate only in the multibody solve. Refused: a TDPF fluid, other FSI meshes,
     /// and hull shapes of an FSI body. The untransformed mesh origin must lie inside the solid. Set external commands on the returned [`SphFsi`].
     /// Prescribed motors follow their functions at the beginning of every multibody substep.
     pub fn sph_system(&self) -> Result<SphFsi, BuildError> {
@@ -578,11 +579,8 @@ impl FsiDescription {
                 names.push((name.clone(), id));
             }
         }
-        // The assembled model already enforces the system mesh and element budgets.
-        // A nonempty list must bind every cable exactly once before building the fluid.
-        if !self.meshes.is_empty() && model.meshes.len() != self.meshes.len() {
-            return fluid_refusal(f, "FSI meshes require one binding per ANCF cable");
-        }
+        // ChParserFsiYAML registers only the named meshes. Other beams remain
+        // in the multibody solve without BCE markers or fluid accumulators.
         let mut bindings = Vec::new();
         let mut positions = std::collections::BTreeSet::new();
         for mesh in &self.meshes {

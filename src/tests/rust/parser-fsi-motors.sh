@@ -8,6 +8,8 @@
 # ball Z and Z speed, quaternion Z, angular speed Z and
 # vertical SPH force on the ball. All quantities are in SI units.
 # Cable fields: group (0 unchecked, 1 checked, 2 pair, 3 trio), step, node index in FSI registration order, solid and fluid counts, position, velocity, fluid force (XYZ in SI).
+# Group 4 has two registered beams in a three-beam model. Group 5 is the
+# free node of the unregistered beam, with its slope instead of fluid force.
 # Compound fields: step, solid/particle counts, time, rotation (wxyz), position, linear
 # velocity, angular velocity, force and torque (vectors in absolute axes, SI).
 # Mesh fixture fields are group (0 fluid, 1 solid), X, Y and Z after pruning.
@@ -27,6 +29,7 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include <iostream>
 #include "chrono_fsi/ChFsiInterface.h"
 #include "chrono/fea/ChNodeFEAxyz.h"
+#include "chrono/fea/ChNodeFEAxyzD.h"
 #include "chrono_parsers/yaml/ChParserFsiYAML.h"
 #include "chrono_fsi/sph/ChFsiFluidSystemSPH.h"
 
@@ -52,7 +55,8 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
-    bool multi = std::string(argv[1]) == "multi";
+    bool subset = std::string(argv[1]) == "subset";
+    bool multi = subset || std::string(argv[1]) == "multi";
     if (multi || std::string(argv[1]) == "cable" || std::string(argv[1]) == "checked") {
         using namespace chrono::fsi::sph;
         bool check = std::string(argv[1]) == "checked";
@@ -61,6 +65,7 @@ int main(int argc, char** argv) {
         auto sph = std::dynamic_pointer_cast<ChFsiFluidSystemSPH>(parser.GetFluidSystem());
         auto fsi = parser.GetFsiSystem();
         const auto& meshes = fsi->GetFsiInterface().GetMeshes1D();
+        const int group = subset ? 4 : multi ? static_cast<int>(meshes.size()) : check;
         for (int step = 0; step <= 5; ++step) {
             if (step)
                 fsi->DoStepDynamics(parser.GetTimestep());
@@ -72,8 +77,16 @@ int main(int argc, char** argv) {
                     auto node = mesh->ind2ptr_map.at(j);
                     auto p = node->GetPos(), v = node->GetPosDt(), f = node->GetAccumulatedForce(mesh->fsi_accumulators[j]);
                     std::printf("%d,%d,%d,%zu,%zu,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n",
-                                multi ? static_cast<int>(meshes.size()) : check, step, index++, count, fluid, p.x(), p.y(), p.z(), v.x(), v.y(), v.z(), f.x(), f.y(), f.z());
+                                group, step, index++, count, fluid, p.x(), p.y(), p.z(), v.x(), v.y(), v.z(), f.x(), f.y(), f.z());
                 }
+            }
+            if (subset) {
+                auto node = std::dynamic_pointer_cast<chrono::fea::ChNodeFEAxyzD>(parser.GetMbsParser().FindNodeXYZ("cable", 0));
+                if (!node || meshes.size() != 2)
+                    return 1;
+                auto p = node->GetPos(), v = node->GetPosDt(), d = node->GetSlope1();
+                std::printf("5,%d,0,%zu,%zu,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n",
+                            step, count, fluid, p.x(), p.y(), p.z(), v.x(), v.y(), v.z(), d.x(), d.y(), d.z());
             }
         }
         return 0;
@@ -203,4 +216,8 @@ for model in pair trio; do
         OMP_NUM_THREADS=1 ./actual multi
     done
 done >> "$out/parser-fsi-cable.csv"
-awk -F, 'NF != 14 || /nan|inf/ {exit 1} END {if (NR != 324) exit 1}' "$out/parser-fsi-cable.csv"
+for mode in NONE AVERAGE; do
+    sed "s/node_directions: NONE/node_directions: $mode/" subset.yaml > multi_run.yaml
+    OMP_NUM_THREADS=1 ./actual subset
+done >> "$out/parser-fsi-cable.csv"
+awk -F, 'NF != 14 || /nan|inf/ {exit 1} END {if (NR != 384) exit 1}' "$out/parser-fsi-cable.csv"
