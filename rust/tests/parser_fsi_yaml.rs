@@ -1957,25 +1957,30 @@ fn a_phase_with_visualization_is_drawn() {
 }
 
 /// The C++ wrapper reads the same BEMIO file and evolves its own loads.
-/// Free motion, eight joint types, six drives, five rod cases and eight
-/// torsion cases share the initial velocity, spin and joint replay tolerances.
+/// The first 28 cases keep the joint replay tolerances. The eight bushing
+/// cases differentiate forces with a 1e-8 probe. Switching C++ from SparseLU
+/// to SparseQR alone moves spin by up to 8.2e-9 rad/s. See parser-fsi-sea.sh.
 #[test]
 fn tdpf_with_sea_stack() {
     let cases = include_str!("parser-fsi-sea.yaml").split("# case ").skip(1);
-    assert_eq!(cases.clone().count(), 28);
+    assert_eq!(cases.clone().count(), 36);
     for options in [DOCUMENTED, COMPILED] {
+        // ChLoadBase::Update previously left a perturbed wrench after evaluating
+        // the damping matrix. Compiled compatibility preserves that behavior.
         let mut rows = include_str!("parser-fsi-sea.csv").lines();
+        let mut historical = include_str!("parser-fsi-sea-legacy.csv").lines();
         let mut peak = 0.0_f64;
         for (case, entry) in cases.clone().enumerate() {
             let (name, block) = entry.split_once('\n').unwrap();
+            let prefix = if block.contains("  bodies:\n") {
+                block.to_owned()
+            } else {
+                format!("{block}  bodies:\n")
+            };
             let mut parser = changed_with(
                 "fluid_only.yaml",
                 &[
-                    (
-                        "mbs_model.yaml",
-                        "  bodies:\n",
-                        &format!("{block}  bodies:\n"),
-                    ),
+                    ("mbs_model.yaml", "  bodies:\n", &prefix),
                     ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
                     ("solver.yaml", "1e-3", "2e-3"),
                 ],
@@ -1986,18 +1991,26 @@ fn tdpf_with_sea_stack() {
             else {
                 panic!("expected TDPF for {name}")
             };
-            let check_reset = block.contains("type: DISTANCE") || block.contains("type: RSDA");
+            let bushing = block.contains("bushing_data:");
+            let check_reset =
+                bushing || block.contains("type: DISTANCE") || block.contains("type: RSDA");
             if check_reset {
                 assert!(coupled.system.set_links(&[], 0.6).is_err());
             }
             let mut first = None;
             for step in 1..=20 {
-                let row: Vec<f64> = rows
-                    .next()
-                    .unwrap()
-                    .split(',')
-                    .map(|x| x.parse().unwrap())
-                    .collect();
+                let current = rows.next().unwrap();
+                let old = if bushing {
+                    historical.next().unwrap()
+                } else {
+                    current
+                };
+                let (line, other) = if options.compiled_quirks {
+                    (old, current)
+                } else {
+                    (current, old)
+                };
+                let row: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
                 assert_eq!(row.len(), 21);
                 assert_eq!(row[..2], [case as f64, f64::from(step)]);
                 let load = coupled.system.step(0.002).unwrap()[0];
@@ -2012,11 +2025,23 @@ fn tdpf_with_sea_stack() {
                     t.x, t.y, t.z,
                 ];
                 for (j, (x, &y)) in values.into_iter().zip(&row[2..]).enumerate() {
-                    let tol = if matches!(j, 0..=2 | 6..=9) {
-                        1e-12
-                    } else {
-                        1e-9
+                    let tol = match (bushing, j) {
+                        (false, 0..=2 | 6..=9) => 1e-12,
+                        (true, 0..=2) => 5e-12,
+                        (true, 6..=9) => 5e-11,
+                        (true, 10..=12) => 1e-8,
+                        (true, 13..=15) => 2e-9,
+                        _ => 1e-9,
                     };
+                    // The two residual conventions separate at the final z rotation.
+                    if step == 20 && j == 9 && matches!(name, "bushing_lock" | "bushing_universal")
+                    {
+                        let alternate: f64 = other.split(',').nth(j + 2).unwrap().parse().unwrap();
+                        assert!(
+                            (x - y).abs() < (x - alternate).abs(),
+                            "{name} wrong damping residual"
+                        );
+                    }
                     let error = (x - y).abs();
                     assert!(error < tol, "{name} step {step} field {j}: {x} vs {y}");
                     peak = peak.max(error);
@@ -2027,6 +2052,7 @@ fn tdpf_with_sea_stack() {
                 let system = parser
                     .multibody_system(CoupledRef::Tdpf(&coupled.system))
                     .unwrap();
+                assert_eq!(system.bushing(0).is_some(), bushing);
                 assert_eq!(system.torsion_count(), block.matches("type: RSDA").count());
                 for id in 0..system.torsion_count() {
                     let state = system.torsion(id).unwrap().state(system.bodies()).unwrap();
@@ -2048,7 +2074,8 @@ fn tdpf_with_sea_stack() {
             }
         }
         assert!(rows.next().is_none());
-        eprintln!("560 SEA-Stack records, peak error {peak:e}");
+        assert!(historical.next().is_none());
+        eprintln!("720 SEA-Stack records, peak error {peak:e}");
     }
 }
 

@@ -351,3 +351,115 @@
         - [-2, -1.5]
         - [0, 0]
         - [2, 1]
+# case bushing_lock
+  joints:
+    - name: guide
+      type: LOCK
+      body1: ball
+      body2: floor
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+      bushing_data:
+        stiffness_linear: 100
+        damping_linear: 1
+        stiffness_rotational: 20
+        damping_rotational: 1
+# case bushing_revolute
+  joints:
+    - name: guide
+      type: REVOLUTE
+      body1: ball
+      body2: floor
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+      bushing_data:
+        stiffness_linear: 100
+        damping_linear: 1
+        stiffness_rotational: 20
+        damping_rotational: 1
+# case bushing_spherical
+  joints:
+    - name: guide
+      type: SPHERICAL
+      body1: ball
+      body2: floor
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+      bushing_data:
+        stiffness_linear: 100
+        damping_linear: 1
+        stiffness_rotational: 20
+        damping_rotational: 1
+# case bushing_universal
+  joints:
+    - name: guide
+      type: UNIVERSAL
+      body1: ball
+      body2: floor
+      location: [0.1, 0, 0.3]
+      axis1: [1, 0, 0]
+      axis2: [0, 1, 0]
+      bushing_data:
+        stiffness_linear: 100
+        damping_linear: 1
+        stiffness_rotational: 20
+        damping_rotational: 1
+# case bushing_reversed
+  joints:
+    - name: guide
+      type: SPHERICAL
+      body1: floor
+      body2: ball
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+      bushing_data:
+        stiffness_linear: 100
+        damping_linear: 1
+        stiffness_rotational: 20
+        damping_rotational: 1
+# case bushing_dry_first
+  joints:
+    - name: guide
+      type: SPHERICAL
+      body1: ball
+      body2: payload
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+      bushing_data:
+        stiffness_linear: 100
+        damping_linear: 1
+        stiffness_rotational: 20
+        damping_rotational: 1
+  bodies:
+    - name: payload
+      location: [0.1, 0, 0.3]
+      mass: 2
+      inertia:
+        moments: [0.1, 0.1, 0.1]
+        products: [0, 0, 0]
+# case bushing_elastic
+  joints:
+    - name: guide
+      type: SPHERICAL
+      body1: ball
+      body2: floor
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+      bushing_data:
+        stiffness_linear: 100
+        damping_linear: 0
+        stiffness_rotational: 20
+        damping_rotational: 1
+# case bushing_viscous
+  joints:
+    - name: guide
+      type: SPHERICAL
+      body1: ball
+      body2: floor
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+      bushing_data:
+        stiffness_linear: 0
+        damping_linear: 1
+        stiffness_rotational: 20
+        damping_rotational: 1

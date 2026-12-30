@@ -212,6 +212,8 @@ pub(crate) struct FloatingAssembly {
     curves: Vec<(usize, f64, ForceFunctor)>,
     // Active MBS column block -> floating body index.
     order: Vec<usize>,
+    // Floating blocks of the two ends in each load's own order. None is fixed.
+    bushing_blocks: Vec<[Option<usize>; 2]>,
     compiled_quirks: bool,
 }
 
@@ -251,6 +253,10 @@ impl FloatingAssembly {
                 bodies[id].apply_torque(torque);
             }
         }
+        // ChJoint builds generic, elastic bushings with no plastic history.
+        for mount in &self.system.bushings {
+            mount.apply(&mut bodies)?;
+        }
         let active = bodies.iter().filter(|b| !b.fixed);
         for (&i, b) in self.order.iter().zip(active) {
             let (f, twist) = b.accumulated_loads();
@@ -275,6 +281,25 @@ impl FloatingAssembly {
             }
             cq.push(packed);
             qc.push(-(row.gap / h).clamp(-recovery, recovery) - row.rate);
+        }
+        Some(())
+    }
+
+    // ChTimestepperEulerImplicitLinearized adds h R + h² K only to
+    // the left side. Keep both off-diagonal blocks, without symmetrizing.
+    pub(crate) fn add_bushing_blocks(&self, h: f64, matrix: &mut [f64]) -> Option<()> {
+        let n = 6 * self.order.len();
+        for (mount, ends) in self.system.bushings.iter().zip(&self.bushing_blocks) {
+            let terms = mount.implicit_terms(self.system.bodies(), h)?;
+            for (i, row) in terms.matrix.iter().enumerate() {
+                let Some(a) = ends[i / 6] else { continue };
+                let start = (6 * a + i % 6) * n;
+                for (j, value) in row.iter().enumerate() {
+                    if let Some(b) = ends[j / 6] {
+                        matrix[start + 6 * b + j % 6] += value;
+                    }
+                }
+            }
         }
         Some(())
     }
@@ -593,9 +618,10 @@ impl FsiParser {
     /// Dry moving bodies participate in the multibody solve without direct fluid loading.
     /// Refused for a potential-flow fluid: FSI meshes and a frame acceleration, as in C++, a
     /// fixed FSI body, a body whose mass centre or principal axes are not its reference frame, and any part but the eight rigid
-    /// joint types, distance constraints, validated TSDA and RSDA laws, body loads and linear or rotary motors. Loads and motors can be prescribed
-    /// or controlled. The steps take the linearized implicit Euler
-    /// integrator and a direct solve, whatever the solver file of the multibody model names.
+    /// joint types, lock, spherical, revolute or universal bushings, distance constraints, validated TSDA and RSDA
+    /// laws, body loads and linear or rotary motors. Loads and motors can be prescribed or controlled.
+    /// The floating step uses linearized implicit Euler and a direct solve. A model with bushings must
+    /// specify a multibody solver that accepts stiffness and damping matrices.
     pub fn create_fsi_system(&mut self, files: &Files) -> Result<CoupledSystem, BuildError> {
         let mut d = self.description.mbs.clone();
         let quirks = self.options.compiled_quirks;
@@ -610,7 +636,10 @@ impl FsiParser {
                     time_step: d.sim.integrator.time_step,
                     ..Default::default()
                 };
-                d.sim.solver = SolverSettings::default();
+                // Bushings require a solver that accepts stiffness blocks.
+                if !d.joints.iter().any(|(_, j)| j.bushing.is_some()) {
+                    d.sim.solver = SolverSettings::default();
+                }
                 let model = Model::build_with(d, Frame::IDENTITY, "", quirks)?;
                 let system = self.floating(&model, t, files)?;
                 (model, CoupledSystem::Tdpf(Box::new(system)))
@@ -645,7 +674,7 @@ impl FsiParser {
         if !m.fea_beams.is_empty() {
             return fluid_refusal(
                 f,
-                "a floating system has only bodies, joints, rods, springs, body loads and motors",
+                "a floating system has only bodies, joints, bushings, rods, springs, body loads and motors",
             );
         }
         // The hydrodynamic bodies are those of `fsi_bodies`, in this order.
@@ -705,7 +734,8 @@ impl FsiParser {
         let mut links = Vec::new();
         for (name, j) in &m.joints {
             if j.bushing.is_some() {
-                return refuse(Part::Joint, name, "a bushing is not supported");
+                // The bushing supplies a wrench and a matrix block through the assembly.
+                continue;
             }
             let body1 = end(Part::Joint, name, &j.body1)?;
             let body2 = end(Part::Joint, name, &j.body2)?;
@@ -766,17 +796,30 @@ impl FsiParser {
             .set_links_with_springs(&links, 0.6, Some(&springs))
             .or_else(|e| fluid_refusal(f, e))?;
         system.yaml_loads = FloatingLoads::new(model, place);
-        if !model.constraints.is_empty() || !model.motors.is_empty() || !model.rsdas.is_empty() {
-            let count =
-                links.len() + model.constraints.len() + model.motors.len() + model.rsdas.len();
+        if !model.constraints.is_empty()
+            || !model.motors.is_empty()
+            || !model.rsdas.is_empty()
+            || !model.bushings.is_empty()
+        {
+            let count = links.len()
+                + model.constraints.len()
+                + model.motors.len()
+                + model.rsdas.len()
+                + model.bushings.len();
             if count > crate::tdpf::constraints::MAX_LINKS {
-                return fluid_refusal(f, "too many joints, rods, springs and motors");
+                return fluid_refusal(f, "too many joints, bushings, rods, springs and motors");
             }
             system.install_assembly(FloatingAssembly {
                 system: model.system.clone(),
                 motors: model.motors.clone(),
                 curves: model.curves.clone(),
                 order: (0..model.body_names.len()).filter_map(place).collect(),
+                bushing_blocks: model
+                    .system
+                    .bushings
+                    .iter()
+                    .map(|m| [place(m.a), place(m.b)])
+                    .collect(),
                 compiled_quirks: model.compiled_quirks,
             });
         }

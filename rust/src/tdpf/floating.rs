@@ -261,11 +261,11 @@ impl FloatingSystem {
     /// Joints and springs between the bodies ([FloatingLink], at most
     /// [constraints::MAX_LINKS]), with markers at the current poses, before the first step,
     /// and the clamp `recovery` (m/s, positive) of `C / h`. `Err` (links kept) after the first
-    /// step, for an invalid link or when YAML rods, rotational springs or motors depend on the installed links.
+    /// step, for an invalid link or when YAML rods, bushings, rotational springs or motors depend on the installed links.
     pub fn set_links(&mut self, links: &[FloatingLink], recovery: f64) -> Result<(), String> {
         if self.assembly.is_some() {
             return Err(
-                "cannot replace links of a YAML assembly with rods, rotational springs or motors"
+                "cannot replace links of a YAML assembly with rods, bushings, rotational springs or motors"
                     .into(),
             );
         }
@@ -373,7 +373,7 @@ impl FloatingSystem {
         let (mut loads, pending) = self.model.prepare(&states, self.time, Some(h))?;
         loads.resize(self.bodies.len(), BodyForce::default());
         let n6 = 6 * self.bodies.len();
-        let m = self.mass_matrix();
+        let mut m = self.mass_matrix();
         let u: Vec<f64> = self
             .bodies
             .iter()
@@ -416,6 +416,10 @@ impl FloatingSystem {
         for (r, rhs) in rhs.iter_mut().enumerate() {
             *rhs += h * applied[r];
             *rhs += (0..n6).fold(0., |s, c| s + m[r * n6 + c] * u[c]);
+        }
+        // The old momentum uses the physical and added masses alone.
+        if let Some(state) = &assembly {
+            state.add_bushing_blocks(h, &mut m)?;
         }
         let (next, mut multipliers) = solve_saddle(&m, &rhs, &cq, &qc)?;
         // Our Schur solve subtracts Cqᵀ λ. StateSolveCorrection returns the

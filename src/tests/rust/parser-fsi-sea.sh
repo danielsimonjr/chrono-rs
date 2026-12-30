@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Usage: bash src/tests/rust/parser-fsi-sea.sh BUILD OUT
+# Usage: bash src/tests/rust/parser-fsi-sea.sh BUILD OUT [--legacy]
+# For --legacy use a build with the ChLoad.cpp behavior before 62ea45934.
+# Only the bushing rows depend on that historical damping probe.
 # Requires Python 3 and shared Chrono_core, Chrono_parsers (YAML),
 # Chrono_fsi and Chrono_fsitdpf (SEA-Stack and HDF5). Use the repository's
 # pinned SEA-Stack submodule. This program reads the actual hydrodynamic
@@ -35,7 +37,9 @@ for i, entry in enumerate(cases):
                  'tdpf_model.yaml', 'tdpf_solver.yaml', 'solver.yaml']:
         text = scenes[name]
         if name == 'mbs_model.yaml':
-            text = text.replace('  bodies:\n', block + '  bodies:\n', 1)
+            # Some cases prepend a dry payload to the body's YAML list.
+            prefix = block if '  bodies:\n' in block else block + '  bodies:\n'
+            text = text.replace('  bodies:\n', prefix, 1)
         if name == 'solver.yaml':
             text = text.replace('BARZILAI_BORWEIN', 'SPARSE_LU').replace('1e-3', '2e-3')
         (d / name).write_text(text)
@@ -87,6 +91,43 @@ CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$build" -I"$root/src" \
     -I"$root/src/chrono_thirdparty/yaml-cpp/include" -isystem "$eigen" reference.cpp \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_parsers -lChrono_fsitdpf -lChrono_fsi -lChrono_core -lyaml-cpp -o reference
-OMP_NUM_THREADS=1 ./reference 28 replay.csv
-awk -F, 'NF != 21 || /nan|inf/ { exit 1 } END { if (NR != 560) exit 1 }' replay.csv
-cp replay.csv "$out/parser-fsi-sea.csv"
+OMP_NUM_THREADS=1 ./reference 36 replay.csv
+awk -F, 'NF != 21 || /nan|inf/ { exit 1 } END { if (NR != 720) exit 1 }' replay.csv
+# Bushing Jacobians use differences of nearby wrenches divided by 1e-8.
+# Measure the sensitivity of those eight cases to a second C++ direct solver.
+python3 - <<'PYTHON'
+from pathlib import Path
+
+for case in range(28, 36):
+    path = Path(str(case), 'solver.yaml')
+    text = path.read_text()
+    assert 'SPARSE_LU' in text
+    path.write_text(text.replace('SPARSE_LU', 'SPARSE_QR'))
+PYTHON
+OMP_NUM_THREADS=1 ./reference 36 replay-qr.csv
+python3 - <<'PYTHON'
+import csv
+import math
+
+def bushing_rows(path):
+    with open(path) as stream:
+        rows = list(csv.reader(stream))
+    assert len(rows) == 720
+    return rows[560:]
+
+peak = [0.] * 19
+for lu, qr in zip(bushing_rows('replay.csv'), bushing_rows('replay-qr.csv')):
+    assert lu[:2] == qr[:2] and len(lu) == len(qr) == 21
+    for i, (a, b) in enumerate(zip(lu[2:], qr[2:])):
+        error = abs(float(a) - float(b))
+        assert math.isfinite(error)
+        peak[i] = max(peak[i], error)
+for name, start, end in [('position', 0, 3), ('velocity', 3, 6), ('quaternion', 6, 10),
+                         ('spin', 10, 13), ('force', 13, 16), ('torque', 16, 19)]:
+    print(f'C++ SparseLU vs SparseQR peak {name} difference {max(peak[start:end]):.3g}')
+PYTHON
+case "${3:-}" in
+    "") cp replay.csv "$out/parser-fsi-sea.csv" ;;
+    --legacy) tail -n 160 replay.csv > "$out/parser-fsi-sea-legacy.csv" ;;
+    *) echo "Expected --legacy or no third argument" >&2; exit 1 ;;
+esac
