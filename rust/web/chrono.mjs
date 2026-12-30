@@ -15682,9 +15682,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                     brakeTorques: d.slice(13, 15), brakeSpeeds: d.slice(15, 17).map(v => v < 0 ? null : v),
                     driveshaftSpeed: d[17], powertrainTorque: d[18], motorSpeed: d[19], motorshaftTorque: d[20],
                     motorshaftSpeed: d[21], gear: d[22], driveMode: ["forward", "neutral", "reverse"][d[23]],
-                    disconnected: d[24] === 1, mass: d[25],
-                    com: { position: d.slice(26, 29), rotation: d.slice(29, 33) },
-                    inertia: [d.slice(33, 36), d.slice(36, 39), d.slice(39, 42)],
+                    disconnected: d[24] === 1, ...trackedInertia(d, 25),
                 };
             },
         };
@@ -40871,6 +40869,11 @@ export async function createCosimTrackedRank(source, trace, rank, vehicleJSON, f
     };
 }
 
+function trackedInertia(d, i) {
+    return { mass: d[i], com: { position: d.slice(i + 1, i + 4), rotation: d.slice(i + 4, i + 8) },
+        inertia: [d.slice(i + 8, i + 11), d.slice(i + 11, i + 14), d.slice(i + 14, i + 17)] };
+}
+
 function trackedNodeOutput(wasm, write, timers) {
     check(Array.isArray(timers) && timers.length === 4 && timers.every(Number.isFinite));
     const [results, frame] = [0, 1].map(kind => {
@@ -40899,7 +40902,8 @@ function trackedNodeOutput(wasm, write, timers) {
 // Supply vehicleJSON, engineJSON, transmissionJSON and the part files together
 // to construct a vehicle with matching single-pin or double-pin tracks. A double-pin
 // shoe with two connector bodies requires bushing data in each track assembly.
-// compiledQuirks replays the archived double-pin connector inertia and skipped right arc.
+// compiledQuirks replays the archived double-pin connector inertia, skipped right arc
+// and legacy vehicle and track inertia shifts.
 export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0], yaw = 0, terrainHeight = 0, compiledQuirks = false, chassisFixed = false,
     boxCylinderFaces = false, vehicleJSON, engineJSON, transmissionJSON, files } = {}) {
     check(typeof chassisFixed === "boolean" && typeof boxCylinderFaces === "boolean");
@@ -40920,6 +40924,12 @@ export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0]
     if (chassisFixed) check(wasm.cosim_tracked_vehicle_set_chassis_fixed(true));
     const vector = v => Array.isArray(v) && v.length === 3;
     return {
+        // Live mass (kg), COM frame local to the chassis reference and inertia (kg·m²).
+        inertia() {
+            const n = wasm.cosim_tracked_vehicle_inertia();
+            check(n === 17);
+            return trackedInertia(Array.from(geometryResult(wasm, n)), 0);
+        },
         // OnOutputData: results.dat and frame text for the current time, with solver timers in seconds.
         output(timers = [0, 0, 0, 0]) {
             return trackedNodeOutput(wasm, wasm.cosim_tracked_vehicle_output, timers);

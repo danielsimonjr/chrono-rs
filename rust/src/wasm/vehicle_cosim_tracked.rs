@@ -390,6 +390,18 @@ pub extern "C" fn cosim_tracked_vehicle_state() -> usize {
     .map_or(0, |v| publish(&v))
 }
 
+/// Publish mass (kg), COM position (m) and orientation (wxyz) in the chassis
+/// reference frame and the row-major inertia tensor (kg·m²). Zero on failure.
+#[no_mangle]
+pub extern "C" fn cosim_tracked_vehicle_inertia() -> usize {
+    with_stepped(|node| {
+        let mut row = Vec::with_capacity(17);
+        super::tracked_sync::append_inertia(&mut row, &node.vehicle.inertia()?);
+        Some(publish(&row))
+    })
+    .unwrap_or(0)
+}
+
 /// Publish time, both sprocket torques, driveshaft speed and the standard powertrain queries.
 #[no_mangle]
 pub extern "C" fn cosim_tracked_vehicle_drive_state() -> usize {

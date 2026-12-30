@@ -157,6 +157,14 @@ impl SteppedTrackedVehicle {
         })
     }
 
+    /// Live mass, COM frame and inertia of the vehicle at its current pose.
+    /// None before initialization. The source's compiled quirks setting also
+    /// selects the legacy mass-weighted shift for both tracks and the vehicle.
+    pub fn inertia(&self) -> Option<crate::driveline::track::PartInertia> {
+        let s = self.systems.as_ref()?;
+        s.drive.inertia(&s.world)
+    }
+
     /// Read both sides of the driveline without synchronizing the powertrain again.
     pub fn drive_state(&self) -> Option<TrackedDriveState> {
         let s = self.systems.as_ref()?;

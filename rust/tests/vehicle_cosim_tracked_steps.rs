@@ -611,6 +611,53 @@ fn the_three_json_files_install_and_drive_the_compiled_vehicle() {
             .is_err()
     );
 
+    // Legacy C++ subtracts the shift of the mass-weighted center (#370).
+    // Only the explicit compatibility mode should reproduce the negative tensor.
+    let trajectory = parse_rows(include_str!("vehicle-cosim-tracked-json.csv"));
+    for (quirks, csv) in [
+        (false, include_str!("vehicle-cosim-tracked-inertia.csv")),
+        (
+            true,
+            include_str!("vehicle-cosim-tracked-inertia-legacy.csv"),
+        ),
+    ] {
+        let model =
+            SteppedTrackedVehicle::from_files(&vehicle, &engine, &transmission, read, quirks)
+                .unwrap();
+        assert!(model.inertia().is_none());
+        let mut probe = TrackedVehicleNode::new(model);
+        probe.init_loc = Vec3::new(5., 0., 0.59);
+        probe.initialize_mbs([20., 5.], 0.05, &[]).unwrap();
+        let trace = parse_rows(csv);
+        assert_eq!(trace.len(), 5);
+        let mut worst = 0_f64;
+        for (step, (kind, row)) in trace.iter().enumerate() {
+            assert_eq!((*kind, row[0], row.len()), ('I', step as f64, 18));
+            if step != 0 {
+                let source = step - 1;
+                assert!(probe.vehicle.set_state(&state(&trajectory, source)));
+                let hits: Vec<_> = of(&trajectory, 'C', source).map(|r| hit(r)).collect();
+                replay_step(&mut probe, &trajectory, source, &hits, true);
+            }
+            let own = probe.vehicle.inertia().unwrap();
+            assert!(own.com.position.is_finite() && own.com.rotation.is_finite());
+            assert!(own.inertia.as_flattened().iter().all(|x| x.is_finite()));
+            assert!(row.iter().all(|x| x.is_finite()));
+            assert!((0..3).all(|k| (own.inertia[k][k] < 0.) == quirks));
+            assert!((own.mass - row[1]).abs() <= 1e-12 * row[1]);
+            let q = Quat::new(row[5], row[6], row[7], row[8]);
+            worst = worst
+                .max((own.com.position - v3(&row[2..])).norm())
+                .max((own.com.rotation.conjugate() * q).vector().norm());
+            let largest = row[9..].iter().fold(0_f64, |m, x| m.max(x.abs()));
+            for (a, b) in own.inertia.iter().flatten().zip(&row[9..]) {
+                worst = worst.max((a - b).abs() / largest);
+            }
+        }
+        println!("tracked quirks={quirks} COM and relative tensor {worst:e}");
+        assert!(worst <= 1e-9);
+    }
+
     let mut post = include_str!("vehicle-cosim-tracked-output.csv").lines();
     for (engine_type, gearbox_type, csv, shafts) in [
         (

@@ -247,6 +247,32 @@ function vehicleFiles(folder) {
     };
     for (const bad of [{ files: {} }, { engineJSON: "{}" }, { transmissionJSON: undefined }, { engineJSON: "a\0b" }])
         await assert.rejects(createSteppedTrackedVehicle(wasm, { ...options, ...bad }), RangeError);
+    const trajectory = indexRows(readTable("vehicle-cosim-tracked-json.csv"));
+    for (const [compiledQuirks, file] of [
+        [false, "vehicle-cosim-tracked-inertia.csv"],
+        [true, "vehicle-cosim-tracked-inertia-legacy.csv"],
+    ]) {
+        const probe = await createSteppedTrackedVehicle(wasm, { ...options, compiledQuirks });
+        const trace = readTable(file);
+        assert.equal(trace.length, 5);
+        let worst = 0;
+        for (const [step, row] of trace.entries()) {
+            assert.deepEqual(row.slice(0, 2), ["I", step]);
+            assert.equal(row.length, 19);
+            if (step) {
+                probe.setState(state(step - 1, trajectory));
+                replayStep(probe, trajectory("C", step - 1).map(contact), trajectory, step - 1, true);
+            }
+            const own = probe.inertia();
+            assert(own.inertia.every((r, i) => (r[i] < 0) === compiledQuirks));
+            assert(Math.abs(own.mass - row[2]) <= 1e-12 * row[2]);
+            const largest = Math.max(...row.slice(10).map(Math.abs));
+            worst = Math.max(worst, gap(own.com.position, row.slice(3, 6)), gap(own.com.rotation, row.slice(6, 10)),
+                ...own.inertia.flat().map((x, i) => Math.abs(x - row[10 + i]) / largest));
+        }
+        console.log(file, "COM and relative tensor", worst);
+        assert(worst <= 1e-9);
+    }
     const post = readFileSync(new URL("vehicle-cosim-tracked-output.csv", import.meta.url), "utf8").trim().split("\n");
     assert.equal(post.length, 4);
     for (const [engine, transmission, file, shafts] of [

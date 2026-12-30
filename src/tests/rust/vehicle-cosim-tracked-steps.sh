@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash vehicle-cosim-tracked-steps.sh BUILD OUT [--box-cylinder-reference|--box-cylinder|--box-cylinder-sweep|--wheel-inputs|--json|--mixed|--rollers|--double-pin|--double-pin-legacy|--two-connectors]
+# Usage: bash vehicle-cosim-tracked-steps.sh BUILD OUT [--box-cylinder-reference|--box-cylinder|--box-cylinder-sweep|--wheel-inputs|--json|--json-inertia|--json-inertia-legacy|--mixed|--rollers|--double-pin|--double-pin-legacy|--two-connectors]
 # --wheel-inputs reuses only the archived F rows as incoming terrain messages. It runs the compiled
 # vehicle without resets and checks its full CSV before exporting pre-projection wheel normals.
 # Each N row records the step, zero-based wheel-contact index in that step, and solver normal xyz.
@@ -24,6 +24,9 @@
 # --json runs four steps of the three-file constructor, without the guide-pin displacement,
 # in OUT/vehicle-cosim-tracked-json.csv. The companion vehicle-cosim-tracked-output.csv records the
 # R rows with time and reference position from results.dat and the time from each frame file after Advance.
+# --json-inertia and --json-inertia-legacy reproduce those four advances and write only
+# vehicle-cosim-tracked-inertia[-legacy].csv: I, state n, mass, COM xyz and rotation e0..e3, inertia (row-major).
+# Use --json-inertia-legacy only with a Chrono build predating the tracked inertia correction (#370).
 # The other options below describe the class replay.
 # BUILD as for vehicle-cosim-tracked.sh. Steps the two compiled nodes of that script on the terrain:
 # ChVehicleCosimTrackedVehicleNode (ChSystemSMC, ChSolverBB with 100 iterations) with the class M113_Vehicle_SinglePin and
@@ -234,6 +237,16 @@ static void idler_points(ChSystem& sys) {
 #endif
 
 static void state(ChTrackedVehicle& v, int n) {
+#ifdef CH_TRACKED_INERTIA
+    std::fprintf(csv, "I,%d,%.17g", n, v.GetMass());
+    put(v.GetCOMFrame().GetPos());
+    const auto qcom = v.GetCOMFrame().GetRot();
+    std::fprintf(csv, ",%.17g,%.17g,%.17g,%.17g", qcom.e0(), qcom.e1(), qcom.e2(), qcom.e3());
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c)
+            std::fprintf(csv, ",%.17g", v.GetInertia()(r, c));
+    std::fprintf(csv, "\n");
+#endif
     auto sys = v.GetSystem();
     int i = 0;
     for (auto& b : sys->GetBodies()) {
@@ -429,7 +442,7 @@ flags=(-std=c++17 -O2 -DNDEBUG -I"$root/src" -I"$root/src/chrono/collision/bulle
        -L"$build/lib" -Wl,-rpath,"$build/lib")
 mpi=(mpirun --oversubscribe)
 [ "$(id -u)" = 0 ] && mpi+=(--allow-run-as-root)
-if [[ ${3:-} == --json || ${3:-} == --mixed || ${3:-} == --rollers || ${3:-} == --double-pin || ${3:-} == --double-pin-legacy || ${3:-} == --two-connectors ]]; then
+if [[ ${3:-} == --json || ${3:-} == --json-inertia || ${3:-} == --json-inertia-legacy || ${3:-} == --mixed || ${3:-} == --rollers || ${3:-} == --double-pin || ${3:-} == --double-pin-legacy || ${3:-} == --two-connectors ]]; then
     vehicle=M113/vehicle/M113_Vehicle_SinglePin.json
     power=M113/powertrain/M113_
     type=Shafts
@@ -439,6 +452,8 @@ if [[ ${3:-} == --json || ${3:-} == --mixed || ${3:-} == --rollers || ${3:-} == 
     callback=()
     if [[ $3 == --json ]]; then
         callback=(-DCH_TRACKED_OUTPUT)
+    elif [[ $3 == --json-inertia || $3 == --json-inertia-legacy ]]; then
+        callback=(-DCH_TRACKED_INERTIA)
     fi
     if [[ $3 == --rollers ]]; then
         vehicle=Marder/vehicle/marder_sp_joints_shafts.json
@@ -447,7 +462,7 @@ if [[ ${3:-} == --json || ${3:-} == --mixed || ${3:-} == --rollers || ${3:-} == 
         height=1
         steps=1
         name=rollers
-    elif [[ $3 != --json && $3 != --mixed ]]; then
+    elif [[ $3 == --double-pin || $3 == --double-pin-legacy || $3 == --two-connectors ]]; then
         vehicle=M113/vehicle/M113_Vehicle_DoublePin.json
         steps=0
         name=${3#--}
@@ -484,6 +499,19 @@ if [[ ${3:-} == --json || ${3:-} == --mixed || ${3:-} == --rollers || ${3:-} == 
         (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" "$steps" "$tmp/caller" "$root/data" "$tmp/vdata" 0 "$height" 0 \
             "$vehicle" "${power}Engine${type}.json" "${power}AutomaticTransmission${type}.json" caller > "$tmp/caller.log")
         cmp "$tmp/json.csv" "$tmp/caller.csv"
+    fi
+    if [[ $3 == --json-inertia || $3 == --json-inertia-legacy ]]; then
+        # Reject the other build before replacing any fixture. This M113 has
+        # three negative diagonal entries only with the legacy COM shift.
+        sign=1
+        if [[ $3 == --json-inertia-legacy ]]; then sign=-1; fi
+        awk -F, -v sign="$sign" '$1 == "I" {
+                if (NF != 19 || $2 != i+0 || $11*sign <= 0 || $15*sign <= 0 || $19*sign <= 0) exit 1
+                print; ++i
+            }
+            END { if (i != 5) exit 1 }' "$tmp/json.csv" > "$tmp/inertia.csv"
+        cp "$tmp/inertia.csv" "$out/vehicle-cosim-tracked-${3#--json-}.csv"
+        exit 0
     fi
     if [[ $3 == --json ]]; then
         # Keep the original numeric tokens and exclude only the four wall-clock timers.
