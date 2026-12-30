@@ -40902,8 +40902,7 @@ function trackedNodeOutput(wasm, write, timers) {
 // Supply vehicleJSON, engineJSON, transmissionJSON and the part files together
 // to construct a vehicle with matching single-pin or double-pin tracks. A double-pin
 // shoe with two connector bodies requires bushing data in each track assembly.
-// compiledQuirks replays the archived double-pin connector inertia, skipped right arc
-// and legacy vehicle and track inertia shifts.
+// compiledQuirks replays the archived double-pin connector inertia and skipped right arc.
 export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0], yaw = 0, terrainHeight = 0, compiledQuirks = false, chassisFixed = false,
     boxCylinderFaces = false, vehicleJSON, engineJSON, transmissionJSON, files } = {}) {
     check(typeof chassisFixed === "boolean" && typeof boxCylinderFaces === "boolean");
@@ -40925,6 +40924,7 @@ export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0]
     const vector = v => Array.isArray(v) && v.length === 3;
     return {
         // Live mass (kg), COM frame local to the chassis reference and inertia (kg·m²).
+        // compiledQuirks selects the historical vehicle and track inertia shifts.
         inertia() {
             const n = wasm.cosim_tracked_vehicle_inertia();
             check(n === 17);
