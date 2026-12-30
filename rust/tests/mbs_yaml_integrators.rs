@@ -239,6 +239,36 @@ fn nonfinite_trial_motor_sample_leaves_state_unchanged() {
 fn constrained_integrators_match_cpp() {
     replay(REFERENCE, History::Current);
     replay(ARCHIVE, History::Archived);
+    replay(
+        include_str!("mbs-yaml-euler-force-archive.csv"),
+        History::ForceSeed,
+    );
+}
+
+#[test]
+fn warm_euler_distinguishes_impulse_force_and_cold_seeds() {
+    let solver = settings(3, 1, 0);
+    let mut model = build(&solver, CASES[0], true).unwrap();
+    model.set_legacy_euler_force_seed(true);
+    assert_eq!(model.try_step().unwrap_err().part, Part::Integrator);
+    model.set_legacy_euler_force_seed(false);
+    model.set_legacy_psor_mass_factor(true);
+    model.try_step().unwrap();
+    assert_eq!(
+        model.system().implicit_stepper().unwrap().step_counts(),
+        [7; 3]
+    );
+    let mut cold = build(
+        &solver.replace("warm_start: true", "warm_start: false"),
+        CASES[0],
+        true,
+    )
+    .unwrap();
+    cold.try_step().unwrap();
+    assert_eq!(
+        cold.system().implicit_stepper().unwrap().step_counts(),
+        [5; 3]
+    );
 }
 
 #[test]
@@ -267,6 +297,7 @@ enum History {
     Current,
     Archived,
     WarmHht,
+    ForceSeed,
 }
 
 fn replay(reference: &str, history: History) {
@@ -274,9 +305,15 @@ fn replay(reference: &str, history: History) {
     let (solvers, records, stops, output) = match history {
         History::Current => (
             0..5,
-            10544,
-            465,
+            11006,
+            375,
             include_str!("mbs-yaml-joint-wrenches.csv"),
+        ),
+        History::ForceSeed => (
+            2..4,
+            721,
+            101,
+            include_str!("mbs-yaml-euler-force-wrenches-archive.csv"),
         ),
         History::Archived => (0..2, 208, 16, ""),
         History::WarmHht => (
@@ -297,7 +334,11 @@ fn replay(reference: &str, history: History) {
     let mut index = 0;
     for s in solvers {
         for (m, method) in METHODS.iter().enumerate() {
-            if history == History::WarmHht {
+            if history == History::ForceSeed {
+                if m != 1 {
+                    continue;
+                }
+            } else if history == History::WarmHht {
                 if !matches!(m, 3 | 4) {
                     continue;
                 }
@@ -322,6 +363,8 @@ fn replay(reference: &str, history: History) {
                     let mut model = build(&settings(s, m, r), case, true).unwrap();
                     if legacy {
                         model.set_legacy_psor_mass_factor(true);
+                    } else if history == History::ForceSeed {
+                        model.set_legacy_euler_force_seed(true);
                     }
                     check_integrator(&model, m);
                     let drive = Rc::new(RefCell::new(Drive::default()));
@@ -342,6 +385,9 @@ fn replay(reference: &str, history: History) {
                         if row[4] < 0. {
                             assert!(
                                 s == 3
+                                    && (history == History::ForceSeed
+                                        || c == 50
+                                        || (c == 25 && m == 3))
                                     || m == 5
                                     || legacy && s == 1 && matches!(m, 3 | 4)
                                     || matches!(

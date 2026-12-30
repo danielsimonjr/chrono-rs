@@ -44656,6 +44656,10 @@ export async function parseMbsYaml(source, scene, catalog, options = {}) {
         setCompiledQuirks(on) {
             check(typeof on === "boolean" && wasm.mbs_yaml_set_compiled_quirks(on));
         },
+        // Reproduce the archived force seed on implicit Euler PSOR corrections.
+        setLegacyEulerForceSeed(on) {
+            check(typeof on === "boolean" && wasm.mbs_yaml_set_legacy_euler_force_seed(on));
+        },
         // Reproduce PSOR from before #580 when replaying an archived HHT trajectory.
         setLegacyPsorMassFactor(on) {
             check(typeof on === "boolean" && wasm.mbs_yaml_set_legacy_psor_mass_factor(on));
@@ -44780,6 +44784,10 @@ export async function createMbsYamlParser(source, files = {}, options = {}) {
         info() {
             const { implicit, ...result } = readInfo();
             return result;
+        },
+        // Reproduce the archived force seed on implicit Euler PSOR corrections.
+        setLegacyEulerForceSeed(on) {
+            check(typeof on === "boolean" && wasm.mbs_parser_set_legacy_euler_force_seed(on));
         },
         // Populate at { position (m), rotation } with a prefix for the names; returns the instance.
         populate({ position = [0, 0, 0], rotation = [1, 0, 0, 0] } = {}, prefix = "") {

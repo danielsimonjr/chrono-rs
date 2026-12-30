@@ -912,6 +912,9 @@ mbs-yaml-build.csv	mbs-yaml-build	?	mbs-yaml-build.csv
 mbs-yaml-instances.csv	mbs-yaml-instances		mbs-yaml-instances.csv
 wheel-rig-yaml.csv	wheel-rig-yaml		wheel-rig-yaml.csv
 vehicle-yaml.csv	vehicle-yaml		vehicle-yaml.csv
+# Rebuild both Euler archives with --euler-force against a shared core from 2856d9b86, before #800.
+mbs-yaml-euler-force-archive.csv	mbs-yaml-integrators-archive	?	-
+mbs-yaml-euler-force-wrenches-archive.csv	mbs-yaml-integrators-archive	?	-
 mbs-yaml-kinds.csv	mbs-yaml-kinds		mbs-yaml-kinds.csv
 mbs-yaml-solvers.csv	mbs-yaml-solvers		mbs-yaml-solvers.csv
 parser-fluid-yaml.csv	parser-fluid-yaml		parser-fluid-yaml.csv

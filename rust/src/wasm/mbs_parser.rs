@@ -44,6 +44,18 @@ thread_local! {
     static LOADED: RefCell<Option<Loaded>> = const { RefCell::new(None) };
 }
 
+/// Replay implicit Euler PSOR with the archived force seed.
+#[no_mangle]
+pub extern "C" fn mbs_parser_set_legacy_euler_force_seed(on: bool) -> bool {
+    LOADED.with_borrow_mut(|slot| {
+        let Some(loaded) = slot.as_mut() else {
+            return false;
+        };
+        loaded.model.set_legacy_euler_force_seed(on);
+        true
+    })
+}
+
 /// The base class of the parser, for the exports of `yaml_parser`.
 pub(super) fn with_base<T>(f: impl FnOnce(&mut crate::mbs_yaml::ParserYaml) -> T) -> Option<T> {
     LOADED.with_borrow_mut(|l| Some(f(l.as_mut()?.model.parser_mut())))
