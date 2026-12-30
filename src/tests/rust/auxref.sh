@@ -50,10 +50,16 @@ void sample(int scene, int step, const Body& b) {
         std::cout<<'\n';
     };
     report(0,b);
-    // The cached REF can predate acceleration scatter or a SetFrameRefToCOM
-    // assignment. Use the same transform as ChBodyAuxRef::Update here.
+    // Read the same cached absolute frame as ChSystem::WriteOutput.
     Frame ref(b.GetFrameRefToCOM());
-    report(1,b.TransformLocalToParent(ref));
+    const auto& cached = b.GetFrameRefToAbs();
+    auto composed = b.TransformLocalToParent(ref);
+    if ((cached.GetPos() - composed.GetPos()).Length() > 1e-10 ||
+        (cached.GetPosDt() - composed.GetPosDt()).Length() > 1e-10 ||
+        (cached.GetPosDt2() - composed.GetPosDt2()).Length() > 1e-10 ||
+        (cached.GetAngAccParent() - composed.GetAngAccParent()).Length() > 1e-10)
+        throw std::runtime_error("Stale auxiliary frame");
+    report(1,cached);
     report(2,ref);
 }
 
@@ -127,7 +133,7 @@ int main() {
     trajectory();
 }
 CPP
-"$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$build" -isystem "$eigen" \
+"$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" \
     "$out/auxref.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/auxref"
 "$out/auxref" > "$out/auxref-cpp.csv"
 node --input-type=module - "$js" "$wasm" "$out" <<'JS' | tee "$out/auxref-summary.txt"

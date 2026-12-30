@@ -82,3 +82,86 @@ TEST(ChBodyAuxRef, position_after_velocity) {
     body->SetRot(QuatFromAngleZ(1.2));
     CheckRefFrame(*body);
 }
+
+// Read the cached frame through the public API before running a second Update.
+TEST(ChBodyAuxRef, acceleration_setters) {
+    ChBodyAuxRef body;
+    body.SetFrameRefToCOM(ChFramed(VECT_X, QUNIT));
+    ChFrameMoving<>& base = body;
+    base.SetPosDt2({1, 2, 3});
+    base.SetAngAccParent({0, 0, 5});
+    TestVector(body.GetFrameRefToAbs().GetPosDt2(), {1, 7, 3});
+    TestVector(body.GetFrameRefToAbs().GetAngAccParent(), {0, 0, 5});
+
+    body.SetRot(QuatFromAngleZ(CH_PI_2));
+    body.SetAngVelParent({0, 0, 2});
+    base.SetAngAccLocal(VNULL);
+    auto check = [&](const ChVector3d& acc, const ChVector3d& alpha) {
+        const auto& ref = body.GetFrameRefToAbs();
+        TestVector(ref.GetPos(), VECT_Y);
+        TestVector(ref.GetPosDt(), -2 * VECT_X);
+        TestVector(ref.GetPosDt2(), acc + Vcross(alpha, VECT_Y) - 4 * VECT_Y);
+        TestVector(ref.GetAngAccParent(), alpha);
+        TestVector(body.GetFrameRefToCOM().GetPos(), VECT_X);
+    };
+    check({1, 2, 3}, VNULL);
+    base.SetLinAcc({-1, 4, 2});
+    check({-1, 4, 2}, VNULL);
+    base.SetPosDt2({2, 8, 1});
+    check({2, 8, 1}, VNULL);
+    base.SetAngAccLocal({0, -3, 0});
+    check({2, 8, 1}, {3, 0, 0});
+    base.SetAngAccParent({0, 0, -2});
+    check({2, 8, 1}, {0, 0, -2});
+    // For |omega| = 2, the component of q'' along q is -q.
+    auto q = body.GetRot();
+    base.SetRotDt2(ChQuaterniond(0, 0, 0, 2) * q - q);
+    check({2, 8, 1}, {0, 0, 4});
+    base.SetCoordsysDt2(ChCoordsysd(VECT_X, -q));
+    check(VECT_X, VNULL);
+}
+
+TEST(ChBodyAuxRef, acceleration_after_step) {
+    ChSystemNSC sys;
+    auto aux = chrono_types::make_shared<ChBodyAuxRef>();
+    auto plain = chrono_types::make_shared<ChBody>();
+    aux->SetFrameRefToCOM(ChFramed(VECT_X, QUNIT));
+    sys.AddBody(aux);
+    sys.AddBody(plain);
+
+    for (double az : {-2., 4., 0.}) {
+        sys.SetGravitationalAcceleration(az * VECT_Z);
+        sys.Update(sys.GetChTime(), UpdateFlags::UPDATE_ALL);
+        ASSERT_TRUE(sys.DoStepDynamics(0.125));
+        TestVector(plain->GetFrameRefToAbs().GetPosDt2(), az * VECT_Z);
+        TestVector(aux->GetPosDt2(), az * VECT_Z);
+        TestVector(aux->GetFrameRefToAbs().GetPosDt2(), az * VECT_Z);
+        aux->Update(sys.GetChTime(), UpdateFlags::UPDATE_ALL);
+        TestVector(aux->GetFrameRefToAbs().GetPosDt2(), az * VECT_Z);
+    }
+}
+
+TEST(ChBodyAuxRef, reference_offset_change) {
+    ChBodyAuxRef body;
+    body.SetPos({3, 0, 0});
+    body.SetAngVelParent({0, 0, 2});
+    body.SetAngAccParent(VNULL);
+    body.SetFrameCOMToAbs(ChFramed(3 * VECT_X, QUNIT));
+    body.SetFrameRefToCOM(ChFramed(VECT_X, QuatFromAngleZ(CH_PI_2)));
+    const auto& ref = body.GetFrameRefToAbs();
+    TestVector(ref.GetPos(), 4 * VECT_X);
+    TestVector(ref.GetRot().Rotate(VECT_X), VECT_Y);
+    TestVector(ref.GetPosDt(), 2 * VECT_Y);
+    TestVector(ref.GetPosDt2(), -4 * VECT_X);
+    TestVector(body.GetPos(), 3 * VECT_X);
+    TestVector(body.GetAngVelParent(), 2 * VECT_Z);
+
+    body.SetFrameRefToCOM(ChFramed(-0.5 * VECT_X, QUNIT));
+    TestVector(ref.GetPos(), 2.5 * VECT_X);
+    TestVector(ref.GetPosDt(), -VECT_Y);
+    TestVector(ref.GetPosDt2(), 2 * VECT_X);
+    body.Update(0, UpdateFlags::UPDATE_ALL);
+    TestVector(ref.GetPos(), 2.5 * VECT_X);
+    TestVector(ref.GetPosDt(), -VECT_Y);
+    TestVector(ref.GetPosDt2(), 2 * VECT_X);
+}

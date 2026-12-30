@@ -760,11 +760,11 @@ pub extern "C" fn set_body_reference(
 /// kind 0 `operator=(ChFrameMoving)` (position, quaternion wxyz, velocity, angular velocity, acceleration, angular
 /// acceleration: 19), 1 `operator=(ChFrame)` (position, quaternion: 7), 2 `SetCoordsys` (7), 3 `SetRot(ChMatrix33)`
 /// (nine entries row by row), 4 `SetRotDt` (quaternion derivative: 4), 5 `SetAngVelLocal` (3), 6 `SetCoordsysDt`
-/// (velocity, quaternion derivative: 7). False with the body unchanged for an unknown body or kind, a count that
-/// differs or a value that the setter rejects.
+/// (velocity, quaternion derivative: 7), 7 `SetRotDt2` (4), 8 `SetAngAccLocal` (3) and 9 `SetCoordsysDt2` (7).
+/// Returns false and leaves the body unchanged for an unknown body or kind, a bad count or a rejected value.
 #[no_mangle]
 pub extern "C" fn set_body_motion(id: usize, kind: u32) -> bool {
-    const COUNTS: [usize; 7] = [19, 7, 7, 9, 4, 3, 7];
+    const COUNTS: [usize; 10] = [19, 7, 7, 9, 4, 3, 7, 4, 3, 7];
     let Some(values) = DATA
         .with_borrow(|data| (COUNTS.get(kind as usize) == Some(&data.len())).then(|| data.clone()))
     else {
@@ -796,7 +796,10 @@ pub extern "C" fn set_body_motion(id: usize, kind: u32) -> bool {
             )),
             4 => body.set_rot_dt(q(0)),
             5 => body.set_angular_velocity_local(v(0)),
-            _ => body.set_coordsys_dt(v(0), q(3)),
+            6 => body.set_coordsys_dt(v(0), q(3)),
+            7 => body.set_rot_dt2(q(0)),
+            8 => body.set_angular_acceleration_local(v(0)),
+            _ => body.set_coordsys_dt2(v(0), q(3)),
         }
         .is_ok()
     })

@@ -419,3 +419,78 @@ fn a_copy_drops_the_accumulators_and_an_assignment_keeps_them() {
     assert_eq!(body.accumulator_count(), 1);
     assert_eq!(body.accumulator(a).unwrap().force, Vec3::X);
 }
+
+#[test]
+fn auxiliary_reference_acceleration_after_scatter_and_relocation() {
+    let mut s = System::default();
+    let mut aux = Body::new(1., Vec3::ZERO).unwrap();
+    aux.set_reference_to_com(Frame::new(Vec3::X, Quat::IDENTITY))
+        .unwrap();
+    let id = s.add_body(aux);
+    s.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    for az in [-2., 4., 0.] {
+        s.gravity = Vec3::Z * az;
+        s.step(0.125).unwrap();
+        let frame = s.output_components().unwrap();
+        for row in &frame.bodies {
+            assert_eq!(row.com.lin_acc, s.gravity);
+            assert_eq!(row.reference.lin_acc, s.gravity);
+        }
+        assert_eq!(
+            s.reference_moving_frame(id).unwrap().acceleration,
+            s.gravity
+        );
+    }
+    let b = s.body_mut(id).unwrap();
+    b.acceleration = Vec3::new(1., 2., 3.);
+    b.angular_acceleration = Vec3::Z * 5.;
+    assert_eq!(
+        b.reference_moving_frame().acceleration,
+        Vec3::new(1., 7., 3.)
+    );
+
+    let mut b = Body::new(1., Vec3::X * 3.).unwrap();
+    b.angular_velocity = Vec3::Z * 2.;
+    let quarter = Quat::from_axis_angle(Vec3::Z, std::f64::consts::FRAC_PI_2);
+    let state = b.moving_frame();
+    for distance in [1., -0.5] {
+        b.set_reference_to_com(Frame::new(Vec3::X * distance, quarter))
+            .unwrap();
+        assert_eq!(b.moving_frame(), state);
+        let f = b.reference_moving_frame();
+        assert_eq!(f.frame.position, Vec3::X * (3. + distance));
+        assert!((f.frame.rotation.rotate(Vec3::X) - Vec3::Y).norm() < 1e-10);
+        assert_eq!(f.velocity, Vec3::Y * (2. * distance));
+        assert_eq!(f.acceleration, Vec3::X * (-4. * distance));
+    }
+}
+
+#[test]
+fn acceleration_setters_on_a_rotated_spinning_body() {
+    let mut b = Body::new(1., Vec3::ZERO).unwrap();
+    b.set_reference_to_com(Frame::new(Vec3::X, Quat::IDENTITY))
+        .unwrap();
+    let q = Quat::from_axis_angle(Vec3::Z, std::f64::consts::FRAC_PI_2);
+    b.orientation = q;
+    b.angular_velocity = Vec3::Z * 2.;
+    b.acceleration = Vec3::new(2., 8., 1.);
+    let check = |b: &Body, alpha: Vec3| {
+        let f = b.reference_moving_frame();
+        let expected = b.acceleration + alpha.cross(Vec3::Y) - Vec3::Y * 4.;
+        assert!((f.angular_acceleration - alpha).norm() < 1e-10);
+        assert!((f.acceleration - expected).norm() < 1e-10);
+        assert!((f.velocity + Vec3::X * 2.).norm() < 1e-10);
+    };
+    b.set_angular_acceleration_local(Vec3::Y * -3.).unwrap();
+    check(&b, Vec3::X * 3.);
+    b.set_rot_dt2(Quat::new(0., 0., 0., 2.) * q - q).unwrap();
+    check(&b, Vec3::Z * 4.);
+    b.set_coordsys_dt2(Vec3::X, -q).unwrap();
+    check(&b, Vec3::ZERO);
+    let before = b.reference_moving_frame();
+    assert!(b
+        .set_angular_acceleration_local(Vec3::X * f64::INFINITY)
+        .is_err());
+    assert!(b.set_rot_dt2(q * f64::NAN).is_err());
+    assert_eq!(b.reference_moving_frame(), before);
+}

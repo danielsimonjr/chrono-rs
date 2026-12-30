@@ -18,7 +18,7 @@ measure inventory status and cannot be converted to a completion percentage.
 ### Measured parity
 
 <!-- progress:start -->
-**Declaration coverage is 99.97%** (28,123 of 28,132 applicable entries).
+**Declaration coverage is 99.97%** (28,129 of 28,138 applicable entries).
 Rust covers **99.99%** of its applicable items and JavaScript covers **99.99%**.
 The audit has 9 open and 5,611 inapplicable entries.
 [Rust references](audits/README.md#rust-references) include 2 module-only and 0 mixed entries. Each declaration counts once.
@@ -283,12 +283,12 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 9 | 5611 | 28123 | 99.97% |
-| Rust items | 4 | 5616 | 28123 | 99.99% |
-| JavaScript items | 4 | 5647 | 28092 | 99.99% |
-| Tests | 9 | 5643 | 28091 | 99.97% |
+| Entries | 9 | 5611 | 28129 | 99.97% |
+| Rust items | 4 | 5616 | 28129 | 99.99% |
+| JavaScript items | 4 | 5647 | 28098 | 99.99% |
+| Tests | 9 | 5643 | 28097 | 99.97% |
 
-The 1607 audits have 33743 entries.
+The 1607 audits have 33749 entries.
 Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1. Embedded library folder audits: 1.
 <!-- audits:end -->
 
@@ -7226,9 +7226,11 @@ Run `bash src/tests/rust/moving-frame.sh build out/moving-frame dist-runtime` to
 
 ## Auxiliary body reference frames
 
+The auxiliary body tests compare the current COM and REF accelerations after each step with vertical gravity of −2, 4 and 0 m/s². A rotating body also checks local and world angular acceleration, both quaternion derivative setters, a second change of mounting and checkpoint restore. The [Rust](tests/core_body_motion.rs) and [WebAssembly](tests/core_body_motion.mjs) cases share the inputs and expected values of the [C++ unit tests](../src/tests/unit_tests/physics/utest_CH_body_auxref.cpp).
+
 Run `bash src/tests/rust/auxref.sh build out/auxref dist-runtime` with Chrono_core and Node. The test follows both setter sequences in `utest_CH_body_auxref.cpp`, then drives an asymmetric body for 400 steps. It moves COM relative to REF at step 100 and reattaches REF without moving COM at step 200.
 
-- Of 1,224 frame samples, 1,216 compare all fields. Eight compare poses only after replacing the orientation. Rust retains physical world velocities and accelerations. C++ retains raw quaternion derivatives, so the reported angular rates can differ. The fixture initializes zero angular acceleration explicitly and recomputes REF from COM to avoid stale cached acceleration. It calls `system.Update` after COM relocation to refresh C++ gyroscopic torque before the next step.
+- Of 1,224 frame samples, 1,216 compare all fields. Eight compare poses only after replacing the orientation. Rust retains physical world velocities and accelerations. C++ retains raw quaternion derivatives, so the reported angular rates can differ. The fixture initializes zero angular acceleration explicitly and reads the cached absolute REF directly. It checks that position, velocity and both accelerations agree with independent rigid frame composition at each sample, including immediately after relocation (#911, #912). It calls `system.Update` after COM relocation to refresh C++ gyroscopic torque before the next step.
 - Maximum component errors against C++ were below 5.4 × 10⁻¹³ m in position, 4.1 × 10⁻¹² m/s in velocity and 2.15 × 10⁻¹¹ m/s² in acceleration. Native and Wasm replay agreed within 4.5 × 10⁻¹³ across compared fields. The fixture exercises two Wasm checkpoint restores and an independent native midpoint replay.
 - The optional RF01 section stores each nonidentity REF pose in COM axes. Legacy chassis checkpoints retain their COM-local meshes. New chassis installs store the mesh in REF. Collision bounds, primitives, mesh pairs, sensor targets and default SCM geometry follow REF. Native tests check torque about COM for offset frictionless spheres with penalty contact, PSOR and coupled BB.
 - Outstanding work includes raw quaternion derivative compatibility and automatic rebasing of attached markers.
