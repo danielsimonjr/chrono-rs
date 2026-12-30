@@ -42,13 +42,17 @@ coverage of untested C++ behavior.
 | [main](https://github.com/danielsimonjr/chrono-rs/actions/runs/52523769088) · `f47827c2c1` | 1,205 | [1,205 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52523769088/job/162499747491) | [1,205 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52523769088/job/162505061535) | **1,205 (100.00%)** |
 | [#748](https://github.com/danielsimonjr/chrono-rs/actions/runs/52634959200) · `1f32baeb24` | 1,216 | [1,216 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52634959200/job/162882472736) | [1,216 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52634959200/job/162965709076) | **1,216 (100.00%)** |
 | [#774](https://github.com/danielsimonjr/chrono-rs/actions/runs/52640672705) · `5df6324f8b` | 1,221 | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52640672705/job/162901394580) | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52640672705/job/162978684540) | **1,221 (100.00%)** |
+| [#737](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641714077) · `f4cf6feabf` | 1,223 | [1,223 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641714077/job/162904904065) | [1,223 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641714077/job/162987330129) | **1,223 (100.00%)** |
+| [#782](https://github.com/danielsimonjr/chrono-rs/actions/runs/52648983014) · `94acff75e0` | 1,223 | [1,223 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52648983014/job/162929270283) | [1,223 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52648983014/job/163029784516) | **1,223 (100.00%)** |
+| [#784](https://github.com/danielsimonjr/chrono-rs/actions/runs/52649981089) · `454d2b3faf` | 1,222 | [1,222 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52649981089/job/162932605242) | [1,222 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52649981089/job/163029270894) | **1,222 (100.00%)** |
+| [#796](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656980835) · `0f1028a303` | 1,224 | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656980835/job/162955697078) | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656980835/job/163032631502) | **1,224 (100.00%)** |
 
 Each row uses the fixture inventory from the commit checked out by both
-jobs. For #748 and #774, the hashes are the temporary merge commits that
-Actions tested. The main row covers the push that merged #674. Later
-changes to main require another paired measurement. From #534 onward,
-the report pairs Cargo target names and test summaries in order within
-each output stream.
+jobs. The last six PR rows identify temporary merge commits tested by
+Actions. The main row covers the push that merged #674. Later changes to
+main require another paired measurement. From #534 onward, the report
+pairs Cargo target names and test summaries in order within each output
+stream.
 GitHub Actions can display the next target name before the preceding
 summary. The report rejects logs with unequal counts or duplicate test
 targets.
@@ -60,8 +64,10 @@ suites overall.
 
 The #774 inventory lists 961,237 rows in 1,221 tables. They map to 936
 native test files and 936 Wasm test files. The full Wasm job ran 1,124
-suites. The counts differ from #748 because each branch has its own
-fixtures.
+suites. On #796 the 1,224 tables have 971,810 rows and map to 936 native
+test files and 936 Wasm test files. Each branch has its own fixtures.
+These results cover the native and Wasm jobs. The separate browser checks
+are outside this measurement.
 
 For a new measurement, save the complete native and Wasm Actions job logs
 and the inventory from the **same checkout**. Run
