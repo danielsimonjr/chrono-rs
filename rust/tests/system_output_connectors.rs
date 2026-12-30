@@ -144,22 +144,78 @@ fn trajectory_reactions_use_current_marker_axes() {
 
 #[test]
 fn spherical_reactions_follow_both_markers_across_restart() {
+    check_markers(
+        "pivot",
+        3,
+        include_str!("system-output-spherical.csv"),
+        |pivot, bodies| Joint::lock_spherical(0, 1, pivot, bodies).unwrap(),
+    );
+}
+
+#[test]
+fn revolute_reactions_follow_both_markers_across_restart() {
+    use chrono_rs::math::{Frame, Quat};
+    check_markers(
+        "hinge",
+        5,
+        include_str!("system-output-revolute.csv"),
+        |pivot, bodies| {
+            let frame = Frame::new(pivot, Quat::new(0.5, -0.5, 0.5, 0.5));
+            Joint::lock_revolute(0, 1, frame, bodies).unwrap()
+        },
+    );
+}
+
+#[test]
+fn weld_reactions_follow_both_markers_across_restart() {
+    check_markers(
+        "weld",
+        6,
+        include_str!("system-output-weld.csv"),
+        |pivot, bodies| Joint::weld_at(0, 1, pivot, bodies).unwrap(),
+    );
+}
+
+#[test]
+fn universal_reactions_follow_both_markers_across_restart() {
+    use chrono_rs::math::{Frame, Quat};
+    check_markers(
+        "cardan",
+        4,
+        include_str!("system-output-universal.csv"),
+        |pivot, bodies| {
+            let mut frame = Frame {
+                position: pivot,
+                rotation: Quat::new(0., 0., 0., 0.),
+            };
+            assert!(Joint::universal_frame(0, 1, frame, bodies).is_none());
+            frame.rotation = Quat::new(1., -1., 1., 1.);
+            assert!(Joint::universal_frame(0, 0, frame, bodies).is_none());
+            Joint::universal_frame(0, 1, frame, bodies).unwrap()
+        },
+    );
+}
+
+fn check_markers(
+    name: &str,
+    rows: usize,
+    trace: &str,
+    install: impl FnOnce(Vec3, &[Body]) -> Joint,
+) {
     let (mut s, mut x) = scene();
     let pivot = Vec3::new(0.25, -0.5, 0.125);
-    s.joints
-        .push(Joint::lock_spherical(0, 1, pivot, s.bodies()).unwrap());
-    assert!(s.set_item_name(Item::Joint(0), "pivot"));
-    let trace = include_str!("system-output-spherical.csv");
-    assert_eq!(trace.lines().count(), 9);
+    s.joints.push(install(pivot, s.bodies()));
+    assert!(s.set_item_name(Item::Joint(0), name));
+    assert_eq!(trace.lines().count(), 2 * rows + 3);
     let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
     for (sample, line) in trace.lines().enumerate() {
         let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
-        assert_eq!(row.len(), 19);
+        assert_eq!(row.len(), 13 + 2 * rows);
         assert_eq!(row[0], sample as f64);
         if sample == 1 {
             x[8] += 0.125;
         }
-        if sample == 4 {
+        if sample == rows + 1 {
             x[3..7].copy_from_slice(&[0.5, -0.5, -0.5, -0.5]);
             x[10..14].copy_from_slice(&[0.5, 0.5, 0.5, 0.5]);
         }
@@ -167,14 +223,22 @@ fn spherical_reactions_follow_both_markers_across_restart() {
             .unwrap();
         // Once both bodies have turned, the two original local
         // orientations cannot be recovered from the current poses.
-        if sample == 5 {
+        if sample == rows + 2 {
             let saved = s.checkpoint().unwrap();
             s = System::from_checkpoint(&saved).unwrap();
             assert_eq!(s.checkpoint().unwrap(), saved);
             // Joint output names are application metadata outside this checkpoint.
-            assert!(s.set_item_name(Item::Joint(0), "pivot"));
+            assert!(s.set_item_name(Item::Joint(0), name));
         }
-        s.state_scatter_reactions(&row[1..4]).unwrap();
+        // ChLinkUniversal's point rows use B minus A. The Rust solver
+        // stores A minus B and uses the same sign as C++ for the dot row.
+        let mut lambda = row[1..=rows].to_vec();
+        if name == "cardan" {
+            for l in &mut lambda[..3] {
+                *l = -*l;
+            }
+        }
+        s.state_scatter_reactions(&lambda).unwrap();
         let frame = s.output_components().unwrap();
         let j = &frame.joints[0];
         let mut actual = Vec::new();
@@ -182,11 +246,11 @@ fn spherical_reactions_follow_both_markers_across_restart() {
             actual.extend([v.x, v.y, v.z]);
         }
         actual.extend(&j.violations);
-        assert_eq!(actual, &row[4..], "sample {sample}");
+        assert_eq!(actual, &row[rows + 1..], "sample {sample}");
         s.write_output(sample as i32, &mut db).unwrap();
     }
     let text = String::from_utf8(db.finish().unwrap()).unwrap();
-    assert_eq!(text.matches("'pivot'").count(), 9);
+    assert_eq!(text.matches(&format!("'{name}'")).count(), 2 * rows + 3);
 }
 
 #[test]

@@ -117,7 +117,7 @@ void ChFsiProblemSPH::AddRigidBody(std::shared_ptr<ChBody> body, std::shared_ptr
         cout << "Add rigid body '" << body->GetName() << "'" << endl;
 
     // Add the FSI rigid body to the underlying FSI system
-    auto fsi_body = m_sysFSI->AddRigidBody(body, geometry, check_embedded);
+    auto fsi_body = m_sysFSI->AddRigidBody(body, geometry, check_embedded, use_grid);
     m_fsi_bodies[body] = fsi_body->index;
 }
 

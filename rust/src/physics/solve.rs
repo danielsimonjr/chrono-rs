@@ -92,17 +92,18 @@ impl System {
                 vec![],
             ));
         }
-        let lu = Self::factor_correction(diagonal, &self.load_constraint_jacobians()?)?;
+        let lu = self.factor_correction(diagonal, &self.load_constraint_jacobians()?, [0.; 2])?;
         Self::solve_correction(&lu, r, qc)
     }
 
-    /// Factor `[c_a M, Cqᵀ; Cq, 0]` at the current pose from the scaled mass diagonal `c_a M` (ChSystem::
-    /// StateSolveCorrection with a direct solver: LoadConstraintJacobians and LoadKRMMatrices, then the set-up of the
-    /// factors). The rigid bodies, rods and non-stiff forces of [Self::check_rigid_solve] add no stiffness or damping
-    /// matrix, so `c_v` and `c_x` have no term.
+    /// Factor the correction at the current pose. Elastic bushings contribute
+    /// `-c_v R - c_x K` to the scaled mass block because their Jacobians are
+    /// stored as the negative derivatives of the generalized force.
     pub(super) fn factor_correction(
+        &self,
         diagonal: Vec<f64>,
         rows: &[super::ConstraintRow],
+        [c_v, c_x]: [f64; 2],
     ) -> Result<SparseLu, Error> {
         let n = diagonal.len();
         let m = rows.len();
@@ -116,6 +117,24 @@ impl System {
             .enumerate()
             .map(|(i, m)| (i, i, m))
             .collect();
+        if !self.bushings.is_empty() && (c_v != 0. || c_x != 0.) {
+            let offsets = self.velocity_offsets();
+            for mount in &self.bushings {
+                let jac = mount.jacobians(&self.bodies).ok_or(Error::InvalidBody)?;
+                // A fixed end has no solver rows, but still owns its six
+                // local rows and columns in the twelve-coordinate block.
+                let active = [mount.a, mount.b].map(|id| offsets[id]);
+                let indices = (0..12).filter_map(|j| active[j / 6].map(|o| (j, o + j % 6)));
+                for (i, row) in indices.clone() {
+                    for (j, col) in indices.clone() {
+                        let value = -c_v * jac.damping[i][j] - c_x * jac.stiffness[i][j];
+                        if value != 0. {
+                            entries.push((row, col, value));
+                        }
+                    }
+                }
+            }
+        }
         for (i, row) in rows.iter().enumerate() {
             for &(j, value) in &row.jacobian {
                 entries.extend([(n + i, j, value), (j, n + i, value)]);

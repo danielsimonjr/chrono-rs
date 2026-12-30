@@ -1,4 +1,4 @@
-// The exact dyadic values in both fixtures fit ASCII's six significant digits.
+// The exact dyadic values in these fixtures fit ASCII's six significant digits.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
@@ -88,36 +88,54 @@ for (const [sample, line] of samples.entries()) {
     checkJoint(path.finishOutput(), sample, "path", row.slice(4));
 }
 
-// A spherical joint has three free rotations. Both markers still define output axes.
-const pivotWorld = await createSystem(wasm, [0, 0, 0]);
-pivotWorld.addBody({});
-pivotWorld.addBody({});
-const coords = initial.slice();
-pivotWorld.stateScatter(coords, v, 0);
-const pivotId = pivotWorld.addLockSpherical(0, 1, pivot);
-pivotWorld.setItemName({ kind: "joint", index: pivotId }, "pivot");
-const sphereText = await readFile(new URL("system-output-spherical.csv", import.meta.url), "utf8");
-const sphereTrace = sphereText.trimEnd().split("\n");
-assert.equal(sphereTrace.length, 9);
-for (const [sample, line] of sphereTrace.entries()) {
-    const row = line.split(",").map(Number);
-    assert.equal(row.length, 19);
-    assert.equal(row[0], sample);
-    if (sample === 1) coords[8] += 0.125;
-    if (sample === 4) {
-        coords.splice(3, 4, 0.5, -0.5, -0.5, -0.5);
-        coords.splice(10, 4, 0.5, 0.5, 0.5, 0.5);
+// Exercise each independent row on both sides of a change of orientation.
+await checkMarkers("system-output-spherical.csv", "pivot", 3, world => world.addLockSpherical(0, 1, pivot));
+await checkMarkers("system-output-revolute.csv", "hinge", 5,
+    world => world.addLockRevolute(0, 1, pivot, [0.5, -0.5, 0.5, 0.5]));
+await checkMarkers("system-output-weld.csv", "weld", 6, world => world.addWeld(0, 1, pivot));
+
+await checkMarkers("system-output-universal.csv", "cardan", 4, world => {
+    assert.throws(() => world.addUniversalFrame(0, 1, pivot, [0, 0, 0, 0]), RangeError);
+    assert.throws(() => world.addUniversalFrame(0, 0, pivot, [1, 0, 0, 0]), RangeError);
+    return world.addUniversalFrame(0, 1, pivot, [1, -1, 1, 1]);
+});
+
+async function checkMarkers(file, name, rows, install) {
+    const world = await createSystem(wasm, [0, 0, 0]);
+    world.addBody({});
+    world.addBody({});
+    const coords = initial.slice();
+    world.stateScatter(coords, v, 0);
+    const item = { kind: "joint", index: install(world) };
+    world.setItemName(item, name);
+    const csv = await readFile(new URL(file, import.meta.url), "utf8");
+    const trace = csv.trimEnd().split("\n");
+    assert.equal(trace.length, 2 * rows + 3);
+    for (const [sample, line] of trace.entries()) {
+        const row = line.split(",").map(Number);
+        assert.equal(row.length, 13 + 2 * rows);
+        assert.equal(row[0], sample);
+        if (sample === 1) coords[8] += 0.125;
+        if (sample === rows + 1) {
+            coords.splice(3, 4, 0.5, -0.5, -0.5, -0.5);
+            coords.splice(10, 4, 0.5, 0.5, 0.5, 0.5);
+        }
+        world.stateScatter(coords, v, sample * 0.125);
+        if (sample === rows + 2) {
+            const checkpoint = world.checkpoint();
+            world.restore(checkpoint);
+            assert.deepEqual(world.checkpoint(), checkpoint);
+            // Restore the output label separately from the numerical state.
+            world.setItemName(item, name);
+        }
+        const lambda = row.slice(1, rows + 1);
+        // Only the three point rows of ChLinkUniversal change sign in the solver.
+        if (name === "cardan") {
+            for (let i = 0; i < 3; ++i) lambda[i] = -lambda[i];
+        }
+        world.stateScatterReactions(lambda);
+        world.openOutput({ format: "ascii" });
+        assert.equal(world.writeOutput(sample), true);
+        checkJoint(world.finishOutput(), sample, name, row.slice(rows + 1));
     }
-    pivotWorld.stateScatter(coords, v, sample * 0.125);
-    if (sample === 5) {
-        const checkpoint = pivotWorld.checkpoint();
-        pivotWorld.restore(checkpoint);
-        assert.deepEqual(pivotWorld.checkpoint(), checkpoint);
-        // Restore the output label separately from the numerical state.
-        pivotWorld.setItemName({ kind: "joint", index: pivotId }, "pivot");
-    }
-    pivotWorld.stateScatterReactions(row.slice(1, 4));
-    pivotWorld.openOutput({ format: "ascii" });
-    assert.equal(pivotWorld.writeOutput(sample), true);
-    checkJoint(pivotWorld.finishOutput(), sample, "pivot", row.slice(4));
 }

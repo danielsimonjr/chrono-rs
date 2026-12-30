@@ -141,6 +141,31 @@ const cube = { vertices: [0, 1, 2, 3, 4, 5, 6, 7].map(i => [1, 2, 4].map(b => i 
     [5, 7, 6], [0, 1, 4], [1, 5, 4], [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]] };
 const box = { op: "box", size: [1, 1, 1], pos: [0, 0, 0] };
 const solid = { op: "solid", pos: [0, 0, 0.5], shapes: [] };
+// Same two-layer solids as the host regression in sph-grid-bce.hpp.
+{
+    const sphere = { kind: "sphere", radius: 0.75 };
+    const cylinder = { kind: "cylinder", radius: 0.75, length: 1.5, rot: [Math.cos(0.185), 0, Math.sin(0.185), 0] };
+    const solids = [sphere, sphere, cylinder, cylinder].map((shape, i) => ({
+        op: "solid", pos: [4 * i, 0, 3], shapes: [shape], checkEmbedded: i % 2 === 0,
+        ...(i === 0 ? {} : { useGridBce: i !== 3 }),
+    }));
+    const spec = { spacing: 0.25, layers: 2, ops: [box, ...solids] };
+    const expected = [122, 150, 200, 234];
+    const result = await buildSphProblem(module, spec);
+    assert.deepEqual(result.bodies.map(b => b.numBce), expected);
+    const options = { problem: "cfd", spacing: 0.25, h: 0.25, density: 1000, viscosity: 1e-3, soundSpeed: 10,
+        layers: 2, box: { size: [1, 1, 1], sides: 0 }, bodies: solids };
+    for (const patch of [null, { buffer: 0.5, shift: 0.25 }]) {
+        const fluid = await createSphRun(module, { ...options, patch });
+        assert.deepEqual(solids.map((_, i) => fluid.numBce(i)), expected);
+    }
+    for (const useGridBce of [null, 1, "false"]) {
+        const invalid = { ...solids[0], useGridBce };
+        await assert.rejects(buildSphProblem(module, { ...spec, ops: [box, invalid] }));
+        await assert.rejects(createSphRun(module, { ...options, bodies: [invalid] }));
+    }
+}
+
 const cable = { op: "feaMesh", nodes: [[0, 0, 0.3], [0.2, 0, 0.3]], segments: [{ nodes: [0, 1], owns: [true, true] }], pattern: "STAR" };
 const build = (...ops) => buildSphProblem(module, { spacing: 0.1, layers: 2, ops });
 assert.ok((await build(tank)).wavemaker);
