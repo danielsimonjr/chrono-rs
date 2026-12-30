@@ -101,6 +101,7 @@ await replay(await table("mbs-yaml-hht-warm.csv"), "warmHht", await table("mbs-y
 await replay(await table("mbs-yaml-euler-force-archive.csv"), "forceSeed",
     await table("mbs-yaml-euler-force-wrenches-archive.csv"));
 await replay(await table("mbs-yaml-implicit-apgd.csv"), "apgd", await table("mbs-yaml-implicit-apgd-wrenches.csv"));
+await replay(await table("mbs-yaml-projected-apgd.csv"), "projectedApgd", await table("mbs-yaml-projected-apgd-wrenches.csv"));
 async function replay(rows, history, wrenches) {
     const forceSeed = history === "forceSeed";
     const legacy = history === "archive", warmHht = history === "warmHht";
@@ -110,11 +111,18 @@ async function replay(rows, history, wrenches) {
         forceSeed: [[2, 3], 721, 101],
         warmHht: [[2, 3], 2286, 33],
         apgd: [[5, 6, 7, 8], 2355, 21],
+        projectedApgd: [[5, 6, 7, 8], 2448, 0],
     }[history];
     let index = 0, failures = 0, output = 0;
     for (const s of solvers) for (const [m, method] of methods.entries())
         for (const [c, name] of (legacy ? cases.slice(0, 2) : cases).entries()) for (const r of [0, 1]) {
-            if (forceSeed || history === "apgd" ? m !== 1 : warmHht ? m !== 3 && m !== 4 : (s === 2 && m !== 1 && m !== 2) || (s === 3 && m !== 1)) continue;
+            if (forceSeed || history === "apgd") {
+                if (m !== 1) continue;
+            } else if (history === "projectedApgd") {
+                if (m !== 2) continue;
+            } else if (warmHht) {
+                if (m !== 3 && m !== 4) continue;
+            } else if ((s === 2 && m !== 1 && m !== 2) || (s === 3 && m !== 1)) continue;
             if ((s === 0 || s === 4) && m === 4 && name === "motor_rotation_position_controller") {
                 const solver = settings(s, m, r);
                 await load(solver, name, false);
@@ -322,7 +330,21 @@ for (const [s, count] of [[0, 3], [2, 3], [5, 3], [6, 3], [7, 4], [8, 5]]) {
         ordinary.step();
     }
 }
-for (const m of [2, 3, 4]) for (const s of [5, 6])
+// Projected Euler starts both solves at zero. The budget affects the
+// velocity and the stored reaction, independent of the warm-start flag.
+for (const [solvers, speed, reaction] of [
+    [[5, 6], 0.026159335243541748, -148.68132951291636],
+    [[7, 8], 0.02649232207635102, -148.01535584729783],
+]) for (const s of solvers) {
+    // Zero arm spin keeps the COM and reference frame velocities equal.
+    const model = modelText("joint_lock").replace("initial_angular_velocity: [0.3, -0.1, 0.2]", "initial_angular_velocity: [0, 0, 0]");
+    const sim = await parseMbsYaml(source, scene, { model, solver: settings(s, 2, 0) });
+    checkMethod(sim, 2);
+    assert.ok(Math.abs(sim.step().bodies[1].velocity[0] - speed) <= bounds[1]);
+    assert.deepEqual(sim.integrator().counts, { iterations: 1, setups: 2, solves: 2 });
+    assert.ok(Math.abs(sim.constraintState().reactions[0] - reaction) <= bounds[3]);
+}
+for (const m of [3, 4]) for (const s of [5, 6])
     await assert.rejects(load(settings(s, m, 0), cases[0], false), new RegExp(methods[m] + ".*APGD"));
 for (const [warm, count] of [[false, 9], [true, 13]]) {
     const solver = settings(3, 3, 0).replace("warm_start: true", `warm_start: ${warm}`);

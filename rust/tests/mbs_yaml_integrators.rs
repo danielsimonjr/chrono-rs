@@ -321,6 +321,46 @@ fn implicit_apgd_matches_cpp() {
     replay(include_str!("mbs-yaml-implicit-apgd.csv"), History::Apgd);
 }
 
+// Both projected Euler solves start with zero multipliers. For the
+// 1 ms lock the APGD budget changes the velocity and the stored
+// reaction from the velocity solve, even after position stabilization.
+#[test]
+fn projected_apgd_observes_solver_settings() {
+    // The arm has an offset COM. Set its spin to zero in the C++
+    // control and here so the COM and reference frame velocities agree.
+    let (head, _) = MODELS.split_once("\n# case ").unwrap();
+    let text = format!("{head}\n{}", section("joint_lock")).replace(
+        "initial_angular_velocity: [0.3, -0.1, 0.2]",
+        "initial_angular_velocity: [0, 0, 0]",
+    );
+    for (solvers, speed, reaction) in [
+        ([5, 6], 0.026159335243541748, -148.68132951291636),
+        ([7, 8], 0.02649232207635102, -148.01535584729783),
+    ] {
+        for s in solvers {
+            let solver = settings(s, 2, 0);
+            let files = BTreeMap::from([("model", text.as_str()), ("solver", solver.as_str())]);
+            let mut model = Model::parse(SCENE, &files).unwrap();
+            check_integrator(&model, 2);
+            model.try_step().unwrap();
+            assert_eq!(
+                model.system().implicit_stepper().unwrap().step_counts(),
+                [1, 2, 2]
+            );
+            assert!((model.system().bodies()[1].velocity.x - speed).abs() <= BOUNDS[1]);
+            assert!((model.constraint_state().unwrap().1[0] - reaction).abs() <= BOUNDS[3]);
+        }
+    }
+}
+
+#[test]
+fn projected_apgd_matches_cpp() {
+    replay(
+        include_str!("mbs-yaml-projected-apgd.csv"),
+        History::ProjectedApgd,
+    );
+}
+
 #[derive(PartialEq)]
 enum History {
     Current,
@@ -328,6 +368,7 @@ enum History {
     WarmHht,
     ForceSeed,
     Apgd,
+    ProjectedApgd,
 }
 
 fn replay(reference: &str, history: History) {
@@ -351,6 +392,12 @@ fn replay(reference: &str, history: History) {
             21,
             include_str!("mbs-yaml-implicit-apgd-wrenches.csv"),
         ),
+        History::ProjectedApgd => (
+            5..9,
+            2448,
+            0,
+            include_str!("mbs-yaml-projected-apgd-wrenches.csv"),
+        ),
         History::Archived => (0..2, 208, 16, ""),
         History::WarmHht => (
             2..4,
@@ -372,6 +419,10 @@ fn replay(reference: &str, history: History) {
         for (m, method) in METHODS.iter().enumerate() {
             if matches!(history, History::ForceSeed | History::Apgd) {
                 if m != 1 {
+                    continue;
+                }
+            } else if history == History::ProjectedApgd {
+                if m != 2 {
                     continue;
                 }
             } else if history == History::WarmHht {
@@ -664,7 +715,7 @@ fn reject_invalid_settings_and_unsupported_models_by_method() {
             assert_eq!(err.name, METHODS[m]);
         }
     }
-    for m in [2, 3, 4] {
+    for m in [3, 4] {
         for s in [5, 6] {
             let err = build(&settings(s, m, 0), CASES[0], false).unwrap_err();
             assert_eq!(err.part, Part::Integrator);

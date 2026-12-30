@@ -605,16 +605,16 @@ impl Builder<'_> {
         match solver.kind {
             SolverType::Psor => {}
             SolverType::SparseLu | SolverType::SparseQr if !solver.warm_start => {}
-            SolverType::Apgd if kind == Type::EulerImplicit => {}
+            SolverType::Apgd if matches!(kind, Type::EulerImplicit | Type::EulerImplicitProjected) => {}
             SolverType::Apgd => return refuse(
                 Part::Integrator,
                 kind.name(),
-                "implicit APGD corrections require EULER_IMPLICIT",
+                "implicit APGD corrections require EULER_IMPLICIT or EULER_IMPLICIT_PROJECTED",
             ),
             _ => return refuse(
                 Part::Integrator,
                 kind.name(),
-                "implicit corrections require SPARSE_LU, SPARSE_QR or PSOR, or APGD with EULER_IMPLICIT",
+                "implicit corrections require SPARSE_LU, SPARSE_QR or PSOR, or APGD with EULER_IMPLICIT or EULER_IMPLICIT_PROJECTED",
             ),
         }
         Ok(())
