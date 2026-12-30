@@ -5,6 +5,7 @@
 use super::{applied::Applied, ConstraintRow, Error, System};
 use crate::{
     joints::{AnchorReaction, Joint, Rotation, Solver},
+    links::TorsionCurve,
     loads::{LinkLoad, LoadFunction, Modulation},
     math::Vec3,
     solver::Constraint,
@@ -229,6 +230,7 @@ pub(super) struct RigidWorld<'a> {
     pending_loads: Vec<(usize, Vec3)>,
     // Nonlinear prescribed motor loads, evaluated on every trial-state scatter.
     motor_functions: Vec<(usize, LoadFunction)>,
+    curves: &'a [TorsionCurve],
 }
 
 impl RigidWorld<'_> {
@@ -244,6 +246,7 @@ impl RigidWorld<'_> {
             solves: 0,
             pending_loads: Vec::new(),
             motor_functions: Vec::new(),
+            curves: &[],
         })
     }
 
@@ -298,7 +301,13 @@ impl Integrable for RigidWorld<'_> {
                 }
             }
         }
-        let result = self.system.state_scatter(x, v, time);
+        // ChLinkRSDA::Update samples at every scattered trial state. The
+        // link commits its turn count only after a successful outer step.
+        let result = self.system.state_scatter(x, v, time).and_then(|()| {
+            self.system
+                .sample_torsion_curves(self.curves)
+                .ok_or(Error::InvalidSpring)
+        });
         self.record(result);
     }
     fn state_gather_acceleration(&self, a: &mut [f64]) {
@@ -521,7 +530,17 @@ impl System {
     /// more than [MAX_STEP_SOLVES] correction solves fails with [Error::InvalidStep]. A failed step leaves the state,
     /// the stepper and the queued loads unchanged.
     pub(super) fn advance_implicit(&mut self, dt: f64) -> Result<(), Error> {
-        self.advance_implicit_in(dt, Scope::Rods, Vec::new(), Vec::new())
+        self.advance_implicit_in(dt, Scope::Rods, Vec::new(), Vec::new(), &[])
+    }
+
+    /// Refresh torque without moving either attachment or the turn counter.
+    pub(crate) fn sample_torsion_curves(&mut self, curves: &[TorsionCurve]) -> Option<()> {
+        for &(id, free, ref law) in curves {
+            let [_, angle, rate] = self.torsion(id)?.state(self.bodies())?;
+            let torque = law.evaluate(self.time(), free, angle, rate)?;
+            self.set_torsion_law(id, 0., 0., torque).then_some(())?;
+        }
+        Some(())
     }
 
     /// The YAML parser checks the supported bilateral links and non-stiff motors before publishing the model.
@@ -532,6 +551,7 @@ impl System {
         warm_start: bool,
         pending_loads: Vec<(usize, Vec3)>,
         motor_functions: Vec<(usize, LoadFunction)>,
+        curves: &[TorsionCurve],
     ) -> Result<(), Error> {
         if pending_loads.iter().any(|(id, _)| *id >= self.loads.len()) {
             return Err(Error::InvalidBody);
@@ -544,6 +564,7 @@ impl System {
             },
             pending_loads,
             motor_functions,
+            curves,
         )?;
         // ChTimestepperEulerImplicitProjected scatters the reactions before
         // stabilizing positions. Its last state_scatter swaps the old pose
@@ -604,6 +625,7 @@ impl System {
         scope: Scope,
         pending_loads: Vec<(usize, Vec3)>,
         motor_functions: Vec<(usize, LoadFunction)>,
+        curves: &[TorsionCurve],
     ) -> Result<(), Error> {
         let mut stepper = self.implicit.ok_or(Error::InvalidEnvironment)?;
         let end = self.time + dt;
@@ -642,6 +664,7 @@ impl System {
         let mut world = RigidWorld::new(self, scope)?;
         world.pending_loads = pending_loads;
         world.motor_functions = motor_functions;
+        world.curves = curves;
         // The settings were checked when they were set: the stepper accepts them.
         let mut timestepper =
             Timestepper::new(stepper.kind, world).map_err(|_| Error::InvalidStep)?;
