@@ -1596,6 +1596,17 @@ impl Model {
     /// the model unchanged, without a model file, for an invalid frame, above [`super::instances::MAX_INSTANCES`]
     /// instances or [`super::instances::MAX_PARTS`] elements of several instances, and for a part that cannot be built.
     pub fn populate(&mut self, model_frame: Frame, prefix: &str) -> Result<usize, BuildError> {
+        self.populate_for(model_frame, prefix, false)
+    }
+
+    /// A TDPF cable uses the joined body and mesh solve. Rigid-only
+    /// factorization would omit the cable rows and the added mass.
+    pub(super) fn populate_for(
+        &mut self,
+        model_frame: Frame,
+        prefix: &str,
+        tdpf: bool,
+    ) -> Result<usize, BuildError> {
         let instance = self.starts.len();
         if !self.description.has_model {
             self.created += usize::from(self.compiled_quirks);
@@ -1632,7 +1643,13 @@ impl Model {
             mounts: Vec::new(),
             first_meshes: &self.meshes,
         };
-        b.check_implicit_model()?;
+        let mesh_qr = tdpf
+            && !b.d.fea_beams.is_empty()
+            && b.d.sim.solver.kind == SolverType::SparseQr
+            && b.system.timestepper_type() == Type::EulerImplicitLinearized;
+        if !mesh_qr {
+            b.check_implicit_model()?;
+        }
         let body_names = b.bodies(&self.collision_assets)?;
         let (joints, bushings) = b.joints()?;
         let constraints = b.constraints()?;
@@ -1668,6 +1685,9 @@ impl Model {
             ..
         } = b;
         system.force_update();
+        if mesh_qr && system.enable_mesh_qr().is_none() {
+            return refuse(Part::Solver, "SPARSE_QR", "expected a TDPF cable mesh");
+        }
         for (i, m) in motors.iter_mut().enumerate() {
             m.track_angle(system.bodies());
             // The motors of all instances share one compiled function object.

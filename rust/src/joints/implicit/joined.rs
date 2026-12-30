@@ -1,6 +1,6 @@
 //! The one linear system of a step that also holds finite element meshes: `ChSystemDescriptor` with the bodies, the
 //! shafts and the mesh nodes as variables, the `KRM` blocks of the elements and the loads, and the bilateral rows of
-//! every link. A direct solver of Chrono (ChSolverSparseLU) factors
+//! every link. A direct solver of Chrono (ChSolverSparseLU or ChSolverSparseQR) factors
 //!
 //! `[H, Jᵀ; J, -C] [v; -λ] = [p; -b]`, `H = M + dt R + dt² K`.
 //!
@@ -8,7 +8,7 @@
 //! through its response `J_i K⁻¹ J_jᵀ`; one more solution with their impulses gives all velocities and multipliers.
 use super::{Stiffness, RESIDUAL};
 use crate::{
-    linear::{CsrMatrix, LinearError, SparseLu},
+    linear::{CsrMatrix, LinearError, SparseLu, SparseQr},
     physics::StepFailure,
     solver::Constraint,
 };
@@ -48,6 +48,8 @@ pub(crate) struct WorldRow {
 /// The unknowns of the meshes in the system of the step.
 #[derive(Default)]
 pub(crate) struct Block {
+    /// Use full-rank QR for the complete bordered system, including the body rows.
+    pub use_qr: bool,
     /// The matrix of each mesh with its first unknown, in order: together they cover all unknowns.
     pub matrices: Vec<(usize, CsrMatrix)>,
     pub rhs: Vec<f64>,
@@ -97,11 +99,16 @@ pub(in crate::joints) struct Joined {
 
 const NONE: usize = usize::MAX;
 
+enum Factors {
+    Lu(SparseLu),
+    Qr(SparseQr),
+}
+
 /// The system matrix with its factors. `compliance` is zero, or the one of each redundant row.
 struct Factored {
     matrix: CsrMatrix,
     /// None for a system without unknowns and rows.
-    factors: Option<SparseLu>,
+    factors: Option<Factors>,
     first_row: usize,
     compliance: Vec<f64>,
 }
@@ -118,6 +125,7 @@ impl Factored {
         shifted: Option<CsrMatrix>,
         mesh: std::ops::Range<usize>,
         compliance: Vec<f64>,
+        use_qr: bool,
     ) -> Result<Self, (LinearError, CsrMatrix)> {
         let first_row = mesh.end;
         if first_row + compliance.len() == 0 {
@@ -128,10 +136,16 @@ impl Factored {
                 compliance,
             });
         }
-        let factors = shifted
-            .as_ref()
-            .unwrap_or(&matrix)
-            .factor_lu_joined(mesh, MAX_FACTOR_ENTRIES);
+        let factors = if use_qr {
+            // Limit stored Givens rotations as well as nonzero entries on both targets.
+            matrix.factor_qr_with_limit(1_000_000).map(Factors::Qr)
+        } else {
+            shifted
+                .as_ref()
+                .unwrap_or(&matrix)
+                .factor_lu_joined(mesh, MAX_FACTOR_ENTRIES)
+                .map(Factors::Lu)
+        };
         let factors = match factors {
             Ok(factors) => factors,
             Err(error) => return Err((error, matrix)),
@@ -166,7 +180,10 @@ impl Factored {
         );
         let mut best = f64::INFINITY;
         for _ in 0..steps {
-            let step = factors.solve(&left).ok()?;
+            let step = match factors {
+                Factors::Lu(lu) => lu.solve(&left).ok()?,
+                Factors::Qr(qr) => qr.solve(&left).ok()?.x,
+            };
             let next: Vec<f64> = x.iter().zip(&step).map(|(a, b)| a + b).collect();
             self.matrix.multiply(&next, &mut product);
             left = rhs.iter().zip(&product).map(|(b, p)| b - p).collect();
@@ -271,8 +288,8 @@ impl Joined {
             .sum()
         };
         let none = vec![0.; removed.len()];
-        let direct =
-            Factored::new(matrix, None, base..size, none).map_err(|(e, m)| (failure(e), m));
+        let direct = Factored::new(matrix, None, base..size, none, block.use_qr)
+            .map_err(|(e, m)| (failure(e), m));
         let direct = match direct {
             Ok(f) => match f.solve(&rhs, 0.) {
                 Some(x) => Ok((f, x)),
@@ -283,6 +300,9 @@ impl Joined {
         };
         let (system, solution) = match direct {
             Ok(found) => found,
+            // A QR request requires independent rows. Do not retry with a
+            // modified constraint matrix or fall back to a different solver.
+            Err(_) if block.use_qr => return Err(SINGULAR),
             // Rows that repeat each other, such as those of a closed loop of hinges, have a velocity but no unique
             // multipliers. Rows that contradict each other have no solution.
             Err(matrix) => {
@@ -292,8 +312,14 @@ impl Joined {
                     .collect();
                 entries.extend((size..).zip(&soft).map(|(i, &c)| (i, i, -c)));
                 let shifted = CsrMatrix::bordered(total, &blocks, entries, MAX_MATRIX_ENTRIES);
-                let f = Factored::new(matrix, Some(shifted.map_err(failure)?), base..size, soft)
-                    .map_err(|(e, _)| failure(e))?;
+                let f = Factored::new(
+                    matrix,
+                    Some(shifted.map_err(failure)?),
+                    base..size,
+                    soft,
+                    false,
+                )
+                .map_err(|(e, _)| failure(e))?;
                 let x = f.solve(&rhs, 0.).ok_or(SINGULAR)?;
                 (f, x)
             }

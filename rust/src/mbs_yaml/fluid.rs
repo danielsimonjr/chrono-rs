@@ -739,7 +739,7 @@ impl FsiParser {
     /// Dry moving bodies participate in the multibody solve without direct fluid loading.
     /// Both wet and dry bodies may use an offset or rotated COM frame, with a positive-definite inertia tensor in its axes.
     /// Fixed wet bodies retain their state and receive fluid loads without a mechanical equation.
-    /// Dry ANCF cables may connect to the bodies through FEA constraints with SPARSE_LU
+    /// Dry ANCF cables may connect to the bodies through FEA constraints with SPARSE_LU or SPARSE_QR
     /// and linearized Euler. Dry cables support rigid joints, distance constraints, motors,
     /// elastic bushings, translational and rotational springs and body loads.
     /// Refused for a potential-flow fluid: FSI meshes, frame acceleration,
@@ -765,7 +765,8 @@ impl FsiParser {
                 if d.fea_beams.is_empty() && !d.joints.iter().any(|(_, j)| j.bushing.is_some()) {
                     d.sim.solver = SolverSettings::default();
                 }
-                let mut model = Model::build_with(d, Frame::IDENTITY, "", quirks)?;
+                let mut model = Model::new(d, quirks)?;
+                model.populate_for(Frame::IDENTITY, "", true)?;
                 let system = self.floating(&mut model, t, files)?;
                 (model, CoupledSystem::Tdpf(Box::new(system)))
             }
@@ -798,10 +799,15 @@ impl FsiParser {
         let m = &d.mbs;
         let cables = !m.fea_beams.is_empty();
         if cables
-            && (m.sim.solver.kind != SolverType::SparseLu
-                || m.sim.integrator.kind != IntegratorType::EulerImplicitLinearized)
+            && (!matches!(
+                m.sim.solver.kind,
+                SolverType::SparseLu | SolverType::SparseQr
+            ) || m.sim.integrator.kind != IntegratorType::EulerImplicitLinearized)
         {
-            return fluid_refusal(f, "dry cables require linearized Euler and SPARSE_LU");
+            return fluid_refusal(
+                f,
+                "dry cables require linearized Euler and SPARSE_LU or SPARSE_QR",
+            );
         }
         // The hydrodynamic bodies are those of `fsi_bodies`, in this order.
         let mut bodies = Vec::new();

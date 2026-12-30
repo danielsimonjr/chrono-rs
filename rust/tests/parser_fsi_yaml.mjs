@@ -651,7 +651,7 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     const cableBounds = ["FREE", "FLOOR", "BALL", "JOINT", "MOTOR", "ROD", "BUSHING", "LEGACY"].map(name => list("CABLE_" + name));
     const reactionLimit = constant("CABLE_REACTION");
     let cablePeak = 0;
-    for (const compiledQuirks of [false, true]) {
+    for (const solver of ["SPARSE_LU", "SPARSE_QR"]) for (const compiledQuirks of [false, true]) {
         const activeLinked = compiledQuirks ? compiledLinked : linkedRows;
         const alternate = compiledQuirks ? linkedRows : compiledLinked;
         for (const { test, entry, linked } of [...plain, ...mounted]) {
@@ -665,7 +665,7 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
             const extended = model + rope + (linked ? anchor : "") + block;
             const edits = [
                 ["mbs_model.yaml", modelText, extended],
-                ["solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"],
+                ["solver.yaml", "BARZILAI_BORWEIN", solver],
                 ["solver.yaml", "1e-3", "2e-3"],
             ];
             if (guide) edits.push(["fluid_only.yaml", "mbs_quiet.yaml", "mbs.yaml"], ["mbs.yaml", "fps: 25", "fps: 500"]);
@@ -737,7 +737,27 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
         const bad = await changed("fluid_only.yaml", [["mbs_model.yaml", modelText, modelText + rope]], compiledQuirks);
         assert.throws(() => bad.createFsiSystem());
     }
-    console.log("720 dry cable records across both modes, peak error", cablePeak);
+    console.log("720 dry cable records per solver across both modes, peak error", cablePeak);
+
+    // A duplicate lock distinguishes full-rank QR from the regularized LU path.
+    const lock = seaCases[1].slice("LOCK\n".length);
+    const copy = lock.slice("  joints:\n".length).replace("name: guide", "name: copy");
+    for (const solver of ["SPARSE_LU", "SPARSE_QR"]) {
+        const parser = await changed("fluid_only.yaml", [
+            ["mbs_model.yaml", modelText, modelText + rope + anchor + lock + copy],
+            ["solver.yaml", "BARZILAI_BORWEIN", solver],
+            ["solver.yaml", "1e-3", "2e-3"],
+        ], false);
+        const system = parser.createFsiSystem();
+        if (solver === "SPARSE_LU") system.step(0.002);
+        else {
+            const initial = parser.cableNode(0, 0);
+            for (let i = 0; i < 2; ++i) {
+                assert.throws(() => system.step(0.002));
+                assert.deepEqual(parser.cableNode(0, 0), initial);
+            }
+        }
+    }
 
     const wetFrames = (await text("parser-fsi-wet-frames.yaml")).split(/^# case /m).slice(1);
     const wetRows = (await text("parser-fsi-wet-frames.csv")).trim().split("\n").map(line => line.split(",").map(Number));

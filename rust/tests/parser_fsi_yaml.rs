@@ -1492,6 +1492,15 @@ const CABLE_REACTION: f64 = 5e-6;
 /// hydrodynamic file. An attachment to the ball must feed back into its motion.
 #[test]
 fn floating_dry_cable() {
+    compare_floating_cable("SPARSE_LU");
+}
+
+#[test]
+fn floating_dry_cable_qr() {
+    compare_floating_cable("SPARSE_QR");
+}
+
+fn compare_floating_cable(solver: &str) {
     use chrono_rs::mbs_yaml::fluid::CoupledRef;
     let model = scene("mbs_model.yaml").unwrap();
     let mut cases = include_str!("parser-fsi-dry-cable.yaml").split("# case ");
@@ -1562,7 +1571,7 @@ fn floating_dry_cable() {
             };
             let mut edits = vec![
                 ("mbs_model.yaml", model.as_str(), extended.as_str()),
-                ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
+                ("solver.yaml", "BARZILAI_BORWEIN", solver),
                 ("solver.yaml", "1e-3", "2e-3"),
             ];
             let guide = has_link && (case < 8 || case == 27);
@@ -1727,7 +1736,49 @@ fn floating_dry_cable() {
         .unwrap();
         assert!(parser.create_fsi_system(&sphere).is_err());
     }
-    eprintln!("720 dry cable records across both modes, peak error {peak:e}");
+    eprintln!("{solver}: 720 dry cable records across both modes, peak error {peak:e}");
+}
+
+// Two identical locks are consistent but have dependent rows. LU can
+// regularize them. A requested full-rank QR solve must instead fail atomically.
+#[test]
+fn floating_dry_cable_dependent_rows() {
+    let model = scene("mbs_model.yaml").unwrap();
+    let mut cases = include_str!("parser-fsi-dry-cable.yaml").split("# case ");
+    let rope = cases.next().unwrap();
+    let anchor = cases.nth(2).unwrap().strip_prefix("ball\n").unwrap();
+    let lock = include_str!("parser-fsi-sea.yaml")
+        .split("# case ")
+        .nth(2)
+        .unwrap()
+        .strip_prefix("LOCK\n")
+        .unwrap();
+    let second = lock
+        .strip_prefix("  joints:\n")
+        .unwrap()
+        .replace("name: guide", "name: copy");
+    let extended = format!("{model}{rope}{anchor}{lock}{second}");
+    for solver in ["SPARSE_LU", "SPARSE_QR"] {
+        let edits = [
+            ("mbs_model.yaml", model.as_str(), extended.as_str()),
+            ("solver.yaml", "BARZILAI_BORWEIN", solver),
+            ("solver.yaml", "1e-3", "2e-3"),
+        ];
+        let mut parser = changed_with("fluid_only.yaml", &edits, DOCUMENTED).unwrap();
+        let CoupledSystem::Tdpf(mut t) = parser.create_fsi_system(&sphere).unwrap() else {
+            panic!("not TDPF")
+        };
+        let initial = t.system.bodies().to_vec();
+        if solver == "SPARSE_LU" {
+            assert!(t.system.step(0.002).is_some());
+        } else {
+            for _ in 0..2 {
+                assert!(t.system.step(0.002).is_none());
+                assert_eq!(t.system.time(), 0.);
+                assert_eq!(t.system.bodies(), initial);
+            }
+        }
+    }
 }
 
 /// The hydro load samples the COM, while added mass follows the reference
