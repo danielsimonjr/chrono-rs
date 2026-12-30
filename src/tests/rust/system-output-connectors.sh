@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash system-output-connectors.sh BUILD OUT [--trajectory|--spherical|--revolute]
+# Usage: bash system-output-connectors.sh BUILD OUT [--trajectory|--spherical|--revolute|--weld]
 # cpp.csv: sample, six multipliers, then the revolute-translational and revolute-spherical
 # reactions (force 1, force 2, torque 1, torque 2, each xyz) and violations (4 then 2).
 # Sample 0 combines all rows. Samples 1-6 isolate each row after a 1/8 m slide.
@@ -9,7 +9,8 @@
 # --spherical: the same 19 columns for a ChLinkLockSpherical. Turn both bodies
 # independently, repeat each basis load and finish with zero multipliers.
 # --revolute: five multipliers and five violations with a rotated hinge frame.
-# For both lock joints, exercise every row before and after rotating both bodies.
+# --weld: six multipliers and six violations for a ChLinkLockLock.
+# For all three lock joints, exercise every row before and after rotating both bodies.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -25,7 +26,8 @@ case ${3:-} in
     --trajectory) mode=(trajectory) ;;
     --spherical) mode=(spherical) ;;
     --revolute) mode=(revolute) ;;
-    *) echo "Expected --trajectory, --spherical, --revolute or no option" >&2; exit 1 ;;
+    --weld) mode=(weld) ;;
+    *) echo "Expected --trajectory, --spherical, --revolute, --weld or no option" >&2; exit 1 ;;
 esac
 cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/functions/ChFunctionRamp.h"
@@ -45,7 +47,8 @@ using namespace chrono;
 int main(int argc, char** argv) {
     const bool spherical = argc == 2 && std::string(argv[1]) == "spherical";
     const bool revolute = argc == 2 && std::string(argv[1]) == "revolute";
-    const bool lock = spherical || revolute;
+    const bool weld = argc == 2 && std::string(argv[1]) == "weld";
+    const bool lock = spherical || revolute || weld;
     const bool single = argc == 2;
     const bool trajectory = single && !lock;
     ChSystemNSC sys;
@@ -61,6 +64,11 @@ int main(int argc, char** argv) {
         auto link = chrono_types::make_shared<ChLinkLockRevolute>();
         link->Initialize(a, b, ChFramed({0.25, -0.5, 0.125}, ChQuaterniond(0.5, -0.5, 0.5, 0.5)));
         link->SetName("hinge");
+        sys.AddLink(link);
+    } else if (weld) {
+        auto link = chrono_types::make_shared<ChLinkLockLock>();
+        link->Initialize(a, b, ChFramed({0.25, -0.5, 0.125}, QUNIT));
+        link->SetName("weld");
         sys.AddLink(link);
     } else if (spherical) {
         auto link = chrono_types::make_shared<ChLinkLockSpherical>();
@@ -88,7 +96,7 @@ int main(int argc, char** argv) {
     }
     sys.Setup();
     std::cout << std::setprecision(17);
-    const int rows = revolute ? 5 : single ? 3 : 6;
+    const int rows = !single || weld ? 6 : revolute ? 5 : 3;
     const int samples = lock ? 2 * rows + 3 : trajectory ? 6 : 8;
     for (int sample = 0; sample < samples; ++sample) {
         if (single) {
@@ -107,7 +115,7 @@ int main(int argc, char** argv) {
             L.head(3) << 2, -3, 5;
             if (revolute)
                 L.tail(2) << -7, -4;
-            if (!single)
+            if (rows == 6)
                 L.tail(3) << -7, -4, 3;
         } else if (sample <= rows) {
             L(sample - 1) = 1;
@@ -124,7 +132,8 @@ int main(int argc, char** argv) {
             std::cout << ',' << L(i);
         for (int j = 0; j < (single ? 1 : 2); ++j) {
             const int count = single ? rows : (j == 0 ? 4 : 2);
-            const char* name = revolute ? "'hinge'" : spherical ? "'pivot'" : single ? "'path'" : (j == 0 ? "'slide'" : "'ball'");
+            const char* name = weld ? "'weld'" : revolute ? "'hinge'" : spherical ? "'pivot'" :
+                               single ? "'path'" : (j == 0 ? "'slide'" : "'ball'");
             std::string key;
             while (text >> key && key != "Joint") {}
             if (!(text >> key >> key) || key != name)
