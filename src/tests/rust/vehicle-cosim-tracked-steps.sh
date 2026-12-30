@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash vehicle-cosim-tracked-steps.sh BUILD OUT [--wheel-inputs|--json|--mixed|--rollers|--double-pin|--double-pin-legacy|--two-connectors]
+# Usage: bash vehicle-cosim-tracked-steps.sh BUILD OUT [--box-cylinder|--box-cylinder-sweep|--wheel-inputs|--json|--mixed|--rollers|--double-pin|--double-pin-legacy|--two-connectors]
 # --wheel-inputs reuses only the archived F rows as incoming terrain messages. It runs the compiled
 # vehicle without resets and checks its full CSV before exporting pre-projection wheel normals.
 # Each N row records the step, zero-based wheel-contact index in that step, and solver normal xyz.
@@ -12,7 +12,11 @@
 # --double-pin-legacy replays the archived C++ inertia and right-arc call in vehicle-cosim-tracked-double-pin-legacy.csv.
 # --box-cylinder runs four isolated #621 replays with identical step 0, changing
 # only body 89 orientation (rotate2) and enabling the test query from step 1 (face).
-# This option needs a shared build with ELF symbol interposition.
+# --box-cylinder-sweep additionally checks child identities and idler wrenches in
+# those four cases and seven signed perturbations. I rows carry the manifold
+# child indices and the witness pair on bodies 89 and 123 at label 1.
+# Q gives body 89 orientation immediately before synchronizing label 1.
+# Both options need a shared build with ELF symbol interposition. The sweep needs Python 3.8+.
 # --mixed runs the same four steps with each mixed pair of stock M113 powertrain components.
 # --json runs four steps of the three-file constructor, without the guide-pin displacement,
 # in OUT/vehicle-cosim-tracked-json.csv. The other options below describe the class replay.
@@ -51,6 +55,11 @@ trap 'rm -rf -- "$tmp"' EXIT
 
 cat >"$tmp/tracked.cpp" <<'CPP'
 #include <mpi.h>
+#ifdef CH_BOX_CYLINDER_SWEEP
+#include "chrono/collision/bullet/ChCollisionSystemBullet.h"
+#include "chrono/collision/bullet/ChCollisionModelBullet.h"
+#include "chrono/collision/bullet/BulletCollision/CollisionDispatch/cbtCollisionWorld.h"
+#endif
 #ifdef CH_BOX_CYLINDER_TEST
 void EnableBoxCylinderFace(bool);
 #endif
@@ -148,7 +157,12 @@ struct Contacts : ChContactContainer::ReportContactCallback {
 #endif
     int step = 0;
     virtual bool OnReportContact(const ChVector3d& pA, const ChVector3d& pB, const ChMatrix33<>& plane, double distance, double,
-                                 const ChVector3d& force, const ChVector3d&, ChContactable* a, ChContactable* b, int) override {
+                                 const ChVector3d& force, const ChVector3d& torque, ChContactable* a, ChContactable* b, int) override {
+#ifdef CH_BOX_CYLINDER_SWEEP
+        // The default SMC law supplies only a force. The sweep takes its moment about the idler COM.
+        if (step == 1 && (ids.at(a) == 89 || ids.at(b) == 89) && torque != VNULL)
+            throw std::runtime_error("Unexpected SMC contact couple");
+#endif
 #ifdef CH_WHEEL_INPUTS
         if (ids.at(a) != 1 && ids.at(a) != 77 && ids.at(b) != 1 && ids.at(b) != 77) {
             const auto& info = inputs->contacts.at(index);
@@ -168,6 +182,36 @@ struct Contacts : ChContactContainer::ReportContactCallback {
         return true;
     }
 };
+
+#ifdef CH_BOX_CYLINDER_SWEEP
+// The two wheels share a shape. Only the manifold distinguishes their child indices.
+// Inspect the solver's points without refreshing the persistent manifold.
+static void idler_points(ChSystem& sys) {
+    auto& system = dynamic_cast<ChCollisionSystemBullet&>(*sys.GetCollisionSystem());
+    auto dispatcher = system.GetBulletCollisionWorld()->getDispatcher();
+    auto model = [&sys](int id) {
+        auto impl = sys.GetBodies().at(id)->GetCollisionModel()->GetImplementation();
+        auto ptr = dynamic_cast<ChCollisionModelBullet*>(impl);
+        if (!ptr)
+            throw std::runtime_error("Missing Bullet collision model");
+        return ptr;
+    };
+    auto wheel = model(89);
+    auto shoe = model(123);
+    for (int i = 0; i < dispatcher->getNumManifolds(); ++i) {
+        auto m = dispatcher->getManifoldByIndexInternal(i);
+        if (m->getBody0()->getUserPointer() != wheel || m->getBody1()->getUserPointer() != shoe)
+            continue;
+        for (int j = 0; j < m->getNumContacts(); ++j) {
+            const auto& pt = m->getContactPoint(j);
+            const auto& a = pt.getPositionWorldOnA();
+            const auto& b = pt.getPositionWorldOnB();
+            std::fprintf(csv, "I,1,%d,%d,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n", pt.m_index0, pt.m_index1,
+                         a.x(), a.y(), a.z(), b.x(), b.y(), b.z());
+        }
+    }
+}
+#endif
 
 static void state(ChTrackedVehicle& v, int n) {
     auto sys = v.GetSystem();
@@ -289,8 +333,21 @@ int main(int argc, char** argv) {
             if (move == 2) {
                 auto wheel = car->GetVehicle()->GetSystem()->GetBodies().at(89);
                 auto q = wheel->GetRot();
-                wheel->SetRot(ChQuaterniond(q.e0(), -2.451058868619425e-8, q.e2(), 1.6242901458265034e-8));
+                double x = -2.451058868619425e-8;
+                double z = 1.6242901458265034e-8;
+#ifdef CH_BOX_CYLINDER_SWEEP
+                if (argc > 8) {
+                    const double scale = std::stod(argv[8]);
+                    x = q.e1() + scale * (x - q.e1());
+                    z = q.e3() + scale * (z - q.e3());
+                }
+#endif
+                wheel->SetRot(ChQuaterniond(q.e0(), x, q.e2(), z));
             }
+#ifdef CH_BOX_CYLINDER_SWEEP
+            const auto& q = car->GetVehicle()->GetSystem()->GetBodies().at(89)->GetRot();
+            std::fprintf(csv, "Q,1,89,%.17g,%.17g,%.17g,%.17g\n", q.e0(), q.e1(), q.e2(), q.e3());
+#endif
         }
 #else
         if (car && move && is == move_at) {
@@ -314,6 +371,10 @@ int main(int argc, char** argv) {
 #endif
         node->Advance(step);
         if (car) {
+#ifdef CH_BOX_CYLINDER_SWEEP
+            if (n == 1)
+                idler_points(*car->GetVehicle()->GetSystem());
+#endif
             contacts->step = n;
             car->GetVehicle()->GetSystem()->GetContactContainer()->ReportAllContacts(contacts);
             state(*car->GetVehicle(), n + 1);
@@ -412,7 +473,8 @@ if [[ ${3:-} == --wheel-inputs ]]; then
     cp "$tmp/inputs-normals.csv" "$out/vehicle-cosim-tracked-wheel-inputs.csv"
     exit 0
 fi
-if [[ ${3:-} == --box-cylinder ]]; then
+if [[ ${3:-} == --box-cylinder || ${3:-} == --box-cylinder-sweep ]]; then
+    if [[ $3 == --box-cylinder-sweep ]]; then flags+=(-DCH_BOX_CYLINDER_SWEEP); fi
     here=$(dirname "$(realpath "$0")")
     mpicxx "${flags[@]}" -DCH_BOX_CYLINDER_TEST -rdynamic "$tmp/tracked.cpp" "$here/box-cylinder-query.cpp" \
         "$obj"/*.o -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_core -o "$tmp/probe"
@@ -456,6 +518,16 @@ if [[ ${3:-} == --box-cylinder ]]; then
             }
             if (count[ARGV[3]] != count[ARGV[4]]) exit 1
         }' "$out"/{legacy,face}-rotate{0,2}.csv
+    if [[ $3 == --box-cylinder-sweep ]]; then
+        scales=(-1 -0.1 0.1 -0.01 0.01 -0.001 0.001)
+        for scale in "${scales[@]}"; do
+            name=face-scale$scale
+            (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/probe" 4 "$tmp/$name" \
+                "$root/data" "$tmp/vdata" 2 0.59 1 "$scale" > "$tmp/$name.log")
+            cp "$tmp/$name.csv" "$out/$name.csv"
+        done
+        python3 "$here/box-cylinder-wrench.py" "$out" "${scales[@]}"
+    fi
     exit 0
 fi
 if [[ -n ${MATCH_ARCHIVE:-} ]]; then

@@ -191,8 +191,16 @@ C++ reference tests. The generated inventory is the current count.
   contact force by 238.88 N. The trial face calculation gives the same depth
   and force to within 1e-5 N and 26 third-step contacts for both poses,
   compared with 34 and 33 in the original. The changed contact set affects
-  the subsequent trajectory. This separate geometry experiment leaves the
-  production collision algorithm unchanged. The installed M113 now has a
+  the subsequent trajectory.
+  Use `--box-cylinder-sweep` instead for the four original cases and seven
+  more signed rotations (Python 3.8+). It matches both witnesses to Bullet
+  children (1, 1), then checks the point and total contact force and moment
+  on the idler about its center of mass. In the stock pair the net force
+  changes by 238.84 N and the net moment by 11.70 N·m. The face experiment
+  checks both signs at 1, 0.1, 0.01 and 0.001 times the original perturbation,
+  including the subsequent body pairs and their multiplicities.
+  This separate experiment leaves the production collision algorithm
+  unchanged. The installed M113 now has a
   continuous test with automatic contacts and another with supplied
   [solver normals](tests/vehicle-cosim-tracked-wheel-inputs.csv). Both keep
   the original BB settings and tolerances. These tests do not establish stability under perturbations.
