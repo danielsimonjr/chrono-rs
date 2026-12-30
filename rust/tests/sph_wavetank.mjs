@@ -251,5 +251,31 @@ assert.equal(surface.file.name, "out/surf.json");
 assert.equal(JSON.parse(surface.file.text).length, first.fluid);
 assert.equal(surface.command, "splashsurf reconstruct out/surf.json  -r 0.050000 -l 2.000000 -c 0.750000 -t 0.500000 -q  --subdomain-grid=on    -o out/surf.obj &");
 assert.throws(() => run.reconstructedSurface("out", "surf", { cubeSize: NaN }));
+
+// #776, utest_FSI-SPH_flex2D_pruning.cpp. Check the exact three layers under test.
+for (const [pattern, omit, otherOmit, bottom, solidCount] of [
+    ["CENTERED", true, false, 3, 30], ["INWARD", false, true, 2, 30], ["OUTWARD", false, true, 4, 30],
+    ["CENTERED", true, true, 3, 24], ["CENTERED", false, false, 3, 36],
+]) {
+    const expected = new Set();
+    for (let x = -4; x <= 4; ++x) for (let y = -4; y <= 4; ++y) for (let z = 0; z <= 8; ++z) {
+        if (z < bottom || z >= bottom + 3 || x < 0 || y < 0 || x + y > 2) expected.add([x, y, z].join());
+    }
+    const shell = (z, pattern, removeCenter, checkEmbedded) => ({
+        nodes: [[0, 0, z], [0.09, 0, z], [0, 0.09, z]], pattern, removeCenter, checkEmbedded,
+        triangles: [{ nodes: [0, 1, 2], ownsNode: [true, true, true], ownsEdge: [true, true, true] }],
+    });
+    const a = shell(0.2, pattern, omit, true), b = shell(0.35, "CENTERED", otherOmit, false);
+    for (const meshes of [[a, b], [b, a]]) {
+        const system = await createSphRun(module, { spacing: 0.05, layers: 3, viscosity: 1,
+            box: { size: [0.4, 0.4, 0.4], sides: 0 }, meshes });
+        const { fluid, markers } = system.state();
+        assert.equal(fluid, 711);
+        assert.equal(markers.filter(m => m.code === 3).length, solidCount);
+        const cells = markers.filter(m => m.code === -1).map(m => m.position.map(x => Math.round(x / 0.05)).join());
+        assert.deepEqual(new Set(cells), expected);
+    }
+}
+
 close(0, 0, "end");
 console.log(`sph_wavetank: ${cases.size} cases, largest relative error ${largest()}, memory ${Math.max(...peaks) / 2 ** 20} MiB`);

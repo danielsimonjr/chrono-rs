@@ -1257,8 +1257,9 @@ void ChFsiFluidSystemSPH::OnAddFeaMesh2D(std::shared_ptr<FsiMesh2D> fsi_mesh, bo
     FsiSphMesh2D m;
     m.fsi_mesh = fsi_mesh;
     m.check_embedded = check_embedded;
+    m.missing_center = m_pattern2D == BcePatternMesh2D::CENTERED && m_remove_center2D;
 
-    CreateFeaMesh2DBce(fsi_mesh, m_pattern2D, m_remove_center2D, m.bce_ids, m.bce_coords, m.bce);
+    CreateFeaMesh2DBce(fsi_mesh, m_pattern2D, m.missing_center, m.bce_ids, m.bce_coords, m.bce);
     m_num_flex2D_meshes++;
     m_num_flex2D_nodes += fsi_mesh->GetNumNodes();
     m_num_flex2D_elements += fsi_mesh->GetNumElements();
