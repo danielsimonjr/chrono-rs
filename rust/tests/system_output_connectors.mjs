@@ -339,7 +339,7 @@ for (const [kind, n] of [3, 5, 4].entries()) {
         }
         if (kind < 2 && sample === n + 2) {
             const residual = world.loadResidualCqL(Array(12).fill(0), row.slice(3, 3 + n), 1);
-            assert.deepEqual(residual.slice(9), [0.75, -0.375, 0]);
+            assert.deepEqual(Array.from(residual.slice(9)), [0.75, -0.375, 0]);
             assert.equal(actual[9], 0.125);
         }
     }
