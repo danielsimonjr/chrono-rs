@@ -65,6 +65,7 @@ pub mod gauss_rule;
 pub mod gear;
 pub mod geometry;
 pub mod glyphs;
+mod gnu_order;
 pub mod harmonic;
 pub mod hdf5;
 pub mod hexa;

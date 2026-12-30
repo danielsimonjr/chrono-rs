@@ -108,6 +108,6 @@
     },
 
     "Visualization": {
-        "Mesh": "vehicle/M113/TrackShoeBandBushing.obj"
+        "Mesh": "M113/meshes/TrackShoeBand.obj"
     }
 }
