@@ -50,7 +50,7 @@ namespace vehicle {
 class CH_VEHICLE_API ChWheeledVehicle : public ChVehicle {
   public:
     /// Destructor.
-    virtual ~ChWheeledVehicle() {}
+    virtual ~ChWheeledVehicle();
 
     /// Get the name of the vehicle system template.
     virtual std::string GetTemplateName() const override { return "WheeledVehicle"; }
