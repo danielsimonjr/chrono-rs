@@ -221,6 +221,26 @@ fn actuator_output_follows_the_changing_line_of_action() {
 }
 
 #[test]
+fn clearance_output_reports_the_stop_load_and_only_the_two_mask_gaps() {
+    check_markers(
+        "clearance",
+        3,
+        include_str!("system-output-clearance.csv"),
+        |pivot, bodies| {
+            Joint::clearance(
+                0,
+                1,
+                Frame::new(pivot, Quat::IDENTITY),
+                Frame::new(Vec3::new(0.125, -0.5, -0.25), Quat::IDENTITY),
+                0.125,
+                bodies,
+            )
+            .unwrap()
+        },
+    );
+}
+
+#[test]
 fn gear_output_uses_both_contact_markers() {
     check_markers(
         "gear",
@@ -307,7 +327,7 @@ fn check_markers(
     let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
     for (sample, line) in trace.lines().enumerate() {
         let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
-        assert_eq!(row.len(), 13 + 2 * rows);
+        assert_eq!(row.len(), 13 + 2 * rows - usize::from(name == "clearance"));
         assert_eq!(row[0], sample as f64);
         if sample == 1 {
             x[8] += 0.125;
@@ -344,7 +364,10 @@ fn check_markers(
         }
         actual.extend(&j.violations);
         let expected = &row[rows + 1..];
-        if matches!(name, "actuator" | "spline" | "pulley" | "gear") {
+        if matches!(
+            name,
+            "actuator" | "spline" | "pulley" | "gear" | "clearance"
+        ) {
             // C++ converts the moving marker basis through a quaternion.
             assert_eq!(actual.len(), expected.len());
             for (k, (x, y)) in actual.iter().zip(expected).enumerate() {

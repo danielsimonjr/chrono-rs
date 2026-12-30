@@ -14355,6 +14355,10 @@ Each frame is a world pose `{position, rotation}` with Z along the axis. `cleara
 in metres. Two rows hold the axes parallel. One limit row keeps the pin center inside the clearance circle, with its
 normal from the hole center to the pin center at the start of each step. The pin is free to turn and free along the axis.
 `world.linkMultipliers` returns the two axis moments and the normal force of the wall. In Rust, use `Joint::clearance`.
+The [system output replay](tests/system-output-clearance.csv) checks forces and torques in the pin
+and hole frames. The wall force acts at the pin origin. The torque at the hole includes the moment
+of that force about the hole origin. As in C++, output includes the two alignment violations.
+The unilateral stop still contributes a third solver row and a reaction force.
 
 This system joint models frictionless, inelastic contact. The C++ reference generator explicitly sets both
 coefficients to zero for these trajectories. The standalone `LinkLockClearance` and `createLinkLockClearance`

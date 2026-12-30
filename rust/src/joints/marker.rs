@@ -142,6 +142,11 @@ fn spline_frame(line: LineSegment, tolerance: f64, p: Vec3) -> Option<(Vec3, [Ve
 }
 
 impl MarkerLink {
+    // ChLinkLock::GetConstraintViolation includes the mask rows, excluding unilateral stops.
+    pub(crate) fn has_clearance_stop(&self) -> bool {
+        matches!(self.rule, MarkerRule::Clearance { .. })
+    }
+
     /// Translation multipliers act in marker 2's axes. Marker 1 carries
     /// the force at its origin. Marker 2 also carries the moment about its
     /// own origin, including any separation transverse to the line.
@@ -160,6 +165,30 @@ impl MarkerLink {
             (MarkerRule::Actuator { .. }, &[x]) => {
                 let axis = (p - b.point_to_world(self.p2)).normalized();
                 (axis * x, Vec3::X * x, Vec3::ZERO)
+            }
+            (
+                MarkerRule::Clearance {
+                    marker_a, axis_b, ..
+                },
+                &[rx, ry, upper],
+            ) => {
+                let d = p - b.point_to_world(self.p2);
+                let [x, y, z] = clearance_axes(b.orientation.rotate(axis_b), d);
+                let hole = Quat::from_axes(x, y, z);
+                let delta = hole.conjugate() * (a.orientation * marker_a);
+                let moment = super::lock_rotation_gradient(delta, Vec3::new(rx, ry, 0.));
+                // The upper stop pushes the hole along its local X at the pin's origin.
+                let force = Vec3::X * upper;
+                return Some([
+                    Wrench {
+                        force: delta.conjugate().rotate(-force),
+                        torque: delta.conjugate().rotate(moment),
+                    },
+                    Wrench {
+                        force,
+                        torque: hole.conjugate().rotate(d).cross(force) - moment,
+                    },
+                ]);
             }
             (MarkerRule::Gear(state), &[x]) => {
                 // The phase correction separates the markers. Transport the

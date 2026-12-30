@@ -1,4 +1,4 @@
-// Compare gear values at ASCII precision. Other targets fit six significant digits up to roundoff.
+// Compare gear and clearance values at ASCII precision. Other targets fit six significant digits up to roundoff.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
@@ -57,9 +57,9 @@ function checkJoint(text, sample, name, expected) {
         actual.push(...values.trim().split(/\s+/).filter(v => v !== "|").map(Number));
     }
     assert.equal(actual.length, expected.length);
-    // The C++ gear trace records 17 digits. Public ASCII output writes six.
-    if (name === "gear") expected = expected.map(x => Number(x.toPrecision(6)));
-    const tolerance = ["spline", "actuator", "pulley", "gear"].includes(name) ? 1e-13 : 0;
+    // The C++ generator records 17 digits. Public ASCII output writes six.
+    if (name === "gear" || name === "clearance") expected = expected.map(x => Number(x.toPrecision(6)));
+    const tolerance = ["spline", "actuator", "pulley", "gear", "clearance"].includes(name) ? 1e-13 : 0;
     for (const [i, value] of actual.entries())
         assert.ok(Math.abs(value - expected[i]) <= tolerance, `sample ${sample} ${name} field ${i}: ${value} vs ${expected[i]}`);
 }
@@ -106,6 +106,9 @@ await checkMarkers("system-output-universal.csv", "cardan", 4, world => {
 await checkMarkers("system-output-actuator.csv", "actuator", 1,
     world => world.addLinActuator(0, 1, [0.25, -0.5, 1.625], [0.25, -0.125, 1.625],
         { kind: "ramp", intercept: 0.25, slope: 0.5 }, 0.125));
+await checkMarkers("system-output-clearance.csv", "clearance", 3,
+    world => world.addClearance(0, 1, { position: pivot, rotation: [1, 0, 0, 0] },
+        { position: [0.125, -0.5, -0.25], rotation: [1, 0, 0, 0] }, 0.125));
 await checkMarkers("system-output-gear.csv", "gear", 1,
     world => world.addLockGear(0, 1, {
         shaftA: { position: [-0.5, 0.25, 0], rotation: [1, 0, 0, 0] },
@@ -133,7 +136,7 @@ async function checkMarkers(file, name, rows, install) {
     assert.equal(trace.length, 2 * rows + 3);
     for (const [sample, line] of trace.entries()) {
         const row = line.split(",").map(Number);
-        assert.equal(row.length, 13 + 2 * rows);
+        assert.equal(row.length, 13 + 2 * rows - Number(name === "clearance"));
         assert.equal(row[0], sample);
         if (sample === 1) coords[8] += 0.125;
         if (sample === rows + 1) {

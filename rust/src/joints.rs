@@ -531,6 +531,12 @@ fn perpendiculars(axis: Vec3) -> [Vec3; 2] {
     [u, axis.cross(u)]
 }
 
+// In marker B axes, delta_dot = (0, omega_A - omega_B) * delta / 2.
+// Project on one axis for a solver row or on the weighted sum for output.
+fn lock_rotation_gradient(delta: Quat, axis: Vec3) -> Vec3 {
+    0.5 * (delta.w * axis + delta.vector().cross(axis))
+}
+
 /// ChLinkLock rotation rows: the listed vector components of the quaternion
 /// of marker A in marker B axes, which is the identity when the markers agree.
 fn lock_rows(
@@ -544,9 +550,8 @@ fn lock_rows(
     let ([a, b], [qa, qb], [marker_a, marker_b]) = (indices, orientations, markers);
     let basis = qb * marker_b;
     let delta = basis.conjugate() * (qa * marker_a);
-    // In marker B axes, delta_dot = (0, omega_A - omega_B) * delta / 2.
     for &axis in axes {
-        let gradient = 0.5 * (delta.w * axis + delta.vector().cross(axis));
+        let gradient = lock_rotation_gradient(delta, axis);
         let n = basis.rotate(gradient);
         let mut jac = components(6 * a + 3, qa.conjugate().rotate(n)).to_vec();
         jac.extend(components(6 * b + 3, qb.conjugate().rotate(-n)));
