@@ -331,7 +331,9 @@ void ChLoadBodyBody::ComputeQ(ChState* state_x, ChStateDelta* state_w) {
 
     frame_Aw = ChFrameMoving<>(loc_application_A) >> bodycoordA;
     frame_Bw = ChFrameMoving<>(loc_application_B) >> bodycoordB;
-    ChFrameMoving<> rel_AB = frame_Aw >> frame_Bw.GetInverse();
+    // Compute the relative velocity with the separation between the two application points.
+    // Composing with the inverse frame cancels two spin terms proportional to the world position.
+    ChFrameMoving<> rel_AB = frame_Bw.TransformParentToLocal(frame_Aw);
 
     // COMPUTE THE FORCE
 

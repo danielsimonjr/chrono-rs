@@ -18,7 +18,9 @@ fn input(case: usize) -> (String, String) {
     if case >= 4 {
         solver = solver.replace("SMC", "NSC");
     }
-    if case >= 8 {
+    if case >= 12 {
+        solver = solver.replace("Barzilai_Borwein", "APGD");
+    } else if case >= 8 {
         solver = solver.replace("Barzilai_Borwein", "PSOR");
     }
     let model = match case % 4 {
@@ -42,7 +44,7 @@ fn input(case: usize) -> (String, String) {
 #[test]
 fn obj_contacts_follow_cpp() {
     let mut rows = REFERENCE.lines();
-    for case in 0..12 {
+    for case in 0..16 {
         let (model, solver) = input(case);
         let files = BTreeMap::from([
             ("model.yaml", model.as_str()),

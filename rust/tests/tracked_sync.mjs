@@ -129,12 +129,28 @@ for (const [compiledQuirks, left] of [[false, 10000], [true, 15000]]) {
     assert.deepEqual(car.state().sprocketTorques, compiledQuirks ? before : [0, 0]);
 }
 
+// Mixed shaft and map components share the tracked drive modes and gear convention.
+for (const [engine, transmission] of [["shafts", "automaticSimpleMap"], ["simpleMap", "automaticShafts"]]) {
+    const system = await createShaftCoupledSystem(module, GRAVITY);
+    const car = system.addTrackedVehicleModel("M113", { createTrack: false, engine, transmission });
+    car.setDirectSolver();
+    for (const [mode, gear] of [["forward", 1], ["neutral", 0], ["reverse", -1]]) {
+        car.setDriveMode(mode);
+        car.synchronize(inputs(0));
+        car.advance(DT);
+        const state = car.state();
+        assert.equal(state.gear, gear);
+        assert.ok([state.motorSpeed, state.motorshaftTorque, state.powertrainTorque].every(Number.isFinite));
+    }
+}
+
 // Rejections leave the system unchanged.
 {
     const system = await createShaftCoupledSystem(module, GRAVITY);
     const bodies = system.checkpoint();
     for (const bad of [{ motorBlockDirection: [0, 0, 0] }, { axleDirection: [0, 2, 0] }, { axleDirection: [0, NaN, 1] },
-        { engine: "shafts", transmission: "automaticSimpleMap" }, { contactMethod: "dem" }, { nothing: 1 }]) {
+        { engine: "shafts", transmission: "automaticSimpleMap", motorBlockDirection: [0, 0, 0] },
+        { contactMethod: "dem" }, { nothing: 1 }]) {
         assert.throws(() => system.addTrackedVehicleModel("M113", { createTrack: false, ...bad }), RangeError,
             JSON.stringify(bad));
     }

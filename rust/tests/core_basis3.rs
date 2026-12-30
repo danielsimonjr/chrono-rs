@@ -4,7 +4,7 @@ use chrono_rs::{basis::Basis3, math::Vec3};
 #[test]
 fn matches_direction_axes_and_quaternions() {
     let probe = Vec3::new(0.25, -2., 1.5);
-    let mut counts = [0; 2];
+    let mut count = 0;
     for line in include_str!("core-basis3.csv").lines() {
         let row: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
         assert_eq!(row.len(), 28);
@@ -18,9 +18,15 @@ fn matches_direction_axes_and_quaternions() {
             _ => unreachable!(),
         };
         assert_eq!(basis.map(Basis3::axes), direct);
-        assert_eq!(basis.is_some(), row[27] == 1., "{line}");
-        counts[usize::from(basis.is_some())] += 1;
-        let Some(basis) = basis else { continue };
+        assert_eq!(row[27], 1., "{line}");
+        let basis = basis.unwrap();
+        count += 1;
+        if d.norm_squared() > 0. {
+            assert!(
+                (basis.axes()[row[0] as usize] - d / d.norm()).norm() < 1e-13,
+                "{line}"
+            );
+        }
         let [x, y, z] = basis.axes();
         assert!((x - vector(8)).norm() < 1e-13);
         assert!((y - vector(11)).norm() < 1e-13);
@@ -35,7 +41,7 @@ fn matches_direction_axes_and_quaternions() {
         assert!((q.rotate(probe) - parent).norm() < 1e-13);
         assert!((basis.inverse_transform(parent).unwrap() - probe).norm() < 1e-13);
     }
-    assert_eq!(counts, [3, 54]);
+    assert_eq!(count, 57);
 }
 
 #[test]
@@ -51,7 +57,25 @@ fn fallback_order_and_invalid_inputs() {
     assert_eq!(Vec3::ZERO.direction_axes_as_z(None), Some(standard));
     let primary = Vec3::new(1., 2., 3.);
     let cancelled = Vec3::new(1., 2. + 1e-14, 3.);
-    assert!(Basis3::from_axis_y(primary, Some(cancelled)).is_none());
+    let y = Basis3::from_axis_y(primary, Some(cancelled))
+        .unwrap()
+        .axes()[1];
+    assert!((y - primary / primary.norm()).norm() < 1e-13);
+    let diagonal = Vec3::new(1., 1., 1.);
+    for hint in [1e30 * diagonal, -1e30 * diagonal] {
+        for (i, axes) in [
+            diagonal.direction_axes_as_x(Some(hint)),
+            diagonal.direction_axes_as_y(Some(hint)),
+            diagonal.direction_axes_as_z(Some(hint)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let actual = axes.unwrap();
+            assert!((actual[i] - diagonal / diagonal.norm()).norm() < 1e-13);
+            assert!((actual[0].cross(actual[1]) - actual[2]).norm() < 1e-13);
+        }
+    }
     let basis = Basis3::from_axis_z(primary, None).unwrap();
     for value in [f64::NAN, f64::INFINITY, f64::MAX] {
         let v = Vec3::new(value, value, value);
