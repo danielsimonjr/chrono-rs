@@ -97,7 +97,7 @@ await assert.rejects(load("scenes/rig_bare.yaml", {}, padded(2 ** 20 + 1)));
 assert.ok(memory < 96 * 2 ** 20, `${memory}`);
 for (const options of [{ crm: 1 }, { crm: false, compiledQuirks: true }]) await assert.rejects(load("scenes/rig_bare.yaml", options));
 
-// The test rig of the port has no CRM patch: createRig says so and no rig appears.
+// The stock Polaris patch exceeds the Wasm marker capacity. Construction must leave the parser empty.
 {
     const folder = "data/yaml/vehicle/wheel_rig";
     const body = await text(`../../${folder}/wheel_rig_crm.yaml`), files = await filesOf(folder, body);
@@ -107,7 +107,7 @@ for (const options of [{ crm: 1 }, { crm: false, compiledQuirks: true }]) await 
         files[mesh] = await text(`../../data/vehicle/${mesh}`);
     }
     const parser = await createWheelRigYamlParser(source, body, files, folder);
-    assert.throws(() => parser.createRig(), /CRM terrain is not supported/);
+    assert.throws(() => parser.createRig(), /cannot build CRM rig .*requires a rigid mesh tire and a supported SPH patch/);
     assert.equal(parser.info().hasRig, false);
 }
 console.log(`rig_crm_yaml: ${compared} members and ${errors} refusals match, memory ${memory} bytes`);

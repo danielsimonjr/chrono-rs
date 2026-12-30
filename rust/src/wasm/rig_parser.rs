@@ -174,6 +174,33 @@ pub extern "C" fn rig_parser_state() -> isize {
     })
 }
 
+/// Initial SPH bounds, marker counts and fluid time for the current CRM rig.
+#[no_mangle]
+pub extern "C" fn rig_parser_crm() -> isize {
+    call(|l| {
+        let rig = l.parser.rig().ok_or("there is no rig")?;
+        let Some(patch) = rig.crm_patch() else {
+            return Ok(0);
+        };
+        let bounds = rig.terrain_sph_bounds().ok_or("missing CRM bounds")?;
+        let fluid = patch.fluid();
+        let markers = fluid.num_body_markers(0).ok_or("missing CRM spindle")?;
+        DATA.set(vec![
+            bounds.min.x,
+            bounds.min.y,
+            bounds.min.z,
+            bounds.max.x,
+            bounds.max.y,
+            bounds.max.z,
+            fluid.num_fluid() as f64,
+            fluid.num_wall() as f64,
+            markers as f64,
+            fluid.time(),
+        ]);
+        Ok(10)
+    })
+}
+
 /// `WriteOutput(frame, time)`: 1, or 0 without a rig.
 #[no_mangle]
 pub extern "C" fn rig_parser_write_output(frame: i32, time: f64) -> isize {

@@ -204,7 +204,7 @@ async function wrapperCalls(label, body) {
     const on = name => sph ? name : `ChFsiSystem::${name}`;
     const gravity = below(rows, "fsi.sim.gravity", "gravity");
     const bodies = [...mbs.keys()].filter(p => /^body\.[^.]+\.pos\.x$/.test(p));
-    calls.push(["ChFsiFluidSystem::SetGravitationalAcceleration", gravity]);
+    calls.push([sph ? "SetGravitationalAcceleration" : "ChFsiFluidSystem::SetGravitationalAcceleration", gravity]);
     calls.push([on("AttachMultibodySystem"), { ...gravity, bodies: bodies.length }]);
     for (let i = 0; rows.has(`fsi.bodies[${i}].name`); i++) {
         const name = rows.get(`fsi.bodies[${i}].name`);
@@ -426,8 +426,9 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
 
 // Wrapper overrides and rejections, as in the native test.
 {
+    const cube = await text("parser-fsi-hull.obj");
     const changed = (name, edits) => {
-        const all = { ...scenes };
+        const all = { ...scenes, "scenes/./cube.obj": cube };
         for (const [file, from, to] of edits) {
             assert.ok(all[file].includes(from));
             all[file] = all[file].replace(from, to);
@@ -514,6 +515,35 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
         assert.throws(() => controlled.createFsiSystem(), /External motor/);
     }
 
+    // The free ball in parser-fsi-motors.sh's gravity controls integrates only gravity.
+    for (const [base, nested] of [[-9.81, -5], [-3, -7], [-3, -3]]) {
+        for (const amplitude of [null, 0, 2]) {
+            let simulation = `time_step: 1e-3
+  gravity: [0, 0, ${base}]`;
+            if (amplitude !== null) simulation += `
+  frame_acceleration:
+    direction: [1, 0, 0]
+    function:
+      type: SINE
+      amplitude: ${amplitude}
+      frequency: 0.5
+      phase: 90`;
+            const p = await changed("neither.yaml", [
+                ["neither.yaml", "time_step: 1e-3", simulation],
+                ["sph_quiet.yaml", "0, 0, -5", `0, 0, ${nested}`],
+            ]);
+            const s = p.createFsiSystem();
+            const v = [0.1, 0, -0.2];
+            near(p.multibodySystem().bodies[0].velocity, v);
+            for (let step = 0; step < 2; step++) {
+                s.step(1e-3);
+                v[0] -= 1e-3 * (amplitude ?? 0) * Math.cos(Math.PI * step * 1e-3);
+                v[2] += 1e-3 * base;
+                near(p.multibodySystem().bodies[0].velocity, v);
+            }
+        }
+    }
+
     // Scene 6 of fsi-coupling.csv supplies gravity before each C++ step.
     // With no coupled bodies the free ball only accelerates under gravity.
     const frame = `time_step: 1e-3
@@ -540,6 +570,13 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     }
     assert.equal(seen, 20);
 
+    // #742. Reject a compound with an unsupported shape in either order.
+    const hull = "        - type: HULL\n          filename: cube.obj\n";
+    const sphereShape = "        - type: SPHERE\n          location: [0, 0, 0.01]\n          radius: 0.1\n";
+    for (const pair of [hull + sphereShape, sphereShape + hull]) {
+        const p = await changed("both.yaml", [["both.yaml", sphereShape, pair]]);
+        assert.throws(() => p.createFsiSystem(), /hull/);
+    }
     const mass = "      mass: 3.5\n";
     const joint = kind => `  joints:\n    - name: guide\n      type: ${kind}\n      body1: ball\n      body2: floor\n` +
         "      location: [0.05, 0, 0.3]\n      axis: [0, 0, 1]\n  bodies:\n";

@@ -1,5 +1,5 @@
 //! The multibody model of `ChWheelTestRig`: `CreateMechanism`, `CreateTerrain`, `Initialize` and `Advance` for the
-//! wheel assemblies of its class VehicleWheelAssembly, on rigid, SCM and granular terrain.
+//! wheel assemblies of its class VehicleWheelAssembly, on rigid, SCM, granular and CRM terrain.
 use super::{
     hub_yaw, loaded_travel, steering_map, HubState, LoadedTravel, RigEvents, RigOutputs,
     TerrainParamsGranular, TerrainParamsRigid, TerrainParamsScm, WheelRigMode, WheelRigTerrain,
@@ -8,11 +8,12 @@ use super::{
 use crate::{
     coupled::{Coupling, Couplings},
     drive::Drive,
+    fsi::FsiSystem,
     functions::forward_derivative,
-    geometry::CollisionMesh,
+    geometry::{Aabb, CollisionMesh},
     joints::Joint,
     math::{Frame, Quat, Vec3},
-    mbs_yaml::vehicle::SteeringInput,
+    mbs_yaml::vehicle::{CrmPatch, SteeringInput},
     physics::{Body, HertzMaterial, SmcMaterial, System},
     rotation::AngleSequence,
     scm::{ActiveDomain, Grid},
@@ -27,7 +28,9 @@ use crate::{
 };
 
 /// Wheel centre without a suspension and mounting point of a suspension on the chassis, in m.
-const WHEEL_AT: Vec3 = Vec3::new(0., 0.3, -0.4);
+// Match CreateMechanism's 3 * dim. Rounding the offset to 0.3 moves
+// the whole CRM grid by one ulp before several hundred SPH substeps.
+pub(super) const WHEEL_AT: Vec3 = Vec3::new(0., 3. * 0.1, -4. * 0.1);
 const MOUNT_AT: Vec3 = Vec3::new(0., 0., -0.4);
 /// Largest speed in m/s at which a motor corrects its position, the default of a ChSystem.
 const RECOVERY_SPEED: f64 = 0.6;
@@ -278,8 +281,8 @@ struct Parts {
 /// The ground is body 0 of the rig, the carrier slides on it along X and the chassis on the carrier along Z. The
 /// chassis holds the wheel through the slip body, or the suspension. Each substep has the order of the C++: the tire
 /// loads of the substep before act on the hub, the speed motors follow their functions at the start of the substep and
-/// the position motors correct toward the function at the last update. CRM terrain and the terrain type
-/// NONE, which `Advance` dereferences as a null pointer, are refused.
+/// the position motors correct toward the function at the last update. Use [Self::new_crm] for CRM. Terrain type
+/// NONE, which `Advance` dereferences as a null pointer, is refused.
 #[derive(Clone, Debug)]
 pub struct WheelRigModel {
     rig: WheelTestRig,
@@ -295,6 +298,13 @@ pub struct WheelRigModel {
     steer_held: f64,
     force: TerrainForce,
     granular: Option<GranularTerrain>,
+    crm: Option<Box<Crm>>,
+}
+
+#[derive(Clone, Debug)]
+struct Crm {
+    fsi: FsiSystem,
+    bounds: Aabb,
 }
 
 fn position(world: &System, id: usize) -> Option<Vec3> {
@@ -348,8 +358,8 @@ impl WheelRigModel {
     /// suspension or outside TEST mode is dropped, as in the C++. None for invalid input, an assembly that fails, a
     /// tire that the terrain does not take and a terrain that cannot be built.
     pub fn new(
-        mut world: System,
-        mut rig: WheelTestRig,
+        world: System,
+        rig: WheelTestRig,
         assembly: &WheelAssembly,
         soil: WheelRigSoil,
         mode: WheelRigMode,
@@ -360,6 +370,19 @@ impl WheelRigModel {
             WheelRigSoil::Scm(_) => WheelRigTerrain::Scm,
             WheelRigSoil::Granular(_) => WheelRigTerrain::Granular,
         };
+        let mut model = Self::assemble(world, rig, assembly, kind, mode, drop_speed)?;
+        model.lay_terrain(soil)?;
+        Some(model)
+    }
+
+    fn assemble(
+        mut world: System,
+        mut rig: WheelTestRig,
+        assembly: &WheelAssembly,
+        kind: WheelRigTerrain,
+        mode: WheelRigMode,
+        drop_speed: f64,
+    ) -> Option<Self> {
         let rigid = matches!(assembly.tire, WheelRigTire::Rigid(..));
         if !world.bodies().is_empty() || rig.terrain != kind || !rig.valid_settings() {
             return None;
@@ -570,6 +593,7 @@ impl WheelRigModel {
             steer_held: 0.,
             force: TerrainForce::default(),
             granular: None,
+            crm: None,
         };
         model.settle()?;
         let hub = position(&model.world, parts.hub)?;
@@ -577,7 +601,6 @@ impl WheelRigModel {
             .rig
             .initialize(mode, drop_speed, hub, radius)
             .then_some(())?;
-        model.lay_terrain(soil)?;
         Some(model)
     }
 
@@ -711,6 +734,126 @@ impl WheelRigModel {
         Some(())
     }
 
+    /// SetTerrainCRM and Initialize with a rigid mesh tire on a Cartesian
+    /// continuum patch. The rig supplies the patch size and location. The
+    /// SPH and multibody solvers retain their own substep sizes.
+    pub fn new_crm(
+        world: System,
+        rig: WheelTestRig,
+        assembly: &WheelAssembly,
+        patch: &CrmPatch,
+        mode: WheelRigMode,
+        drop_speed: f64,
+    ) -> Option<Self> {
+        use crate::mbs_yaml::sph::{BoxDomain, Domain, Problem as Physics, SphDescription};
+        use crate::sph::{
+            problem::{BodyMesh, Problem, RigidBody},
+            run::Config,
+        };
+        let WheelRigTire::Rigid(_, Some(mesh)) = &assembly.tire else {
+            return None;
+        };
+        let mut model =
+            Self::assemble(world, rig, assembly, WheelRigTerrain::Crm, mode, drop_speed)?;
+        let rig = &mut model.rig;
+        let size = rig.size;
+        if ![size.length, size.width, size.depth]
+            .iter()
+            .all(|x| *x > 0.)
+            || !patch.step.is_finite()
+        {
+            return None;
+        }
+        // Keep the lowest tire surface out of the kernel during settling.
+        let gap = (2. * patch.sph.d0_multiplier * patch.sph.initial_spacing).max(0.01);
+        let hub = model.parts.hub;
+        rig.terrain_height = position(&model.world, hub)?.z - rig.radius - gap;
+        let (height, offset) = rig.terrain_location();
+        let domain = BoxDomain {
+            dimensions: Vec3::new(size.length, size.width, size.depth),
+            origin: Vec3::new(rig.patch_center_x(), offset, height - size.depth),
+            wall_code: patch.sides,
+        };
+        let step = if patch.step > 0. {
+            patch.step
+        } else {
+            rig.step_size
+        };
+        let d = SphDescription {
+            physics_problem: Physics::Crm,
+            gravity: model.world.gravity,
+            time_step: step,
+            sph: patch.sph,
+            soil_props: patch.soil,
+            fluid_domain: Some(Domain::Box(domain)),
+            depth_based_pressure: patch.depth_based_pressure,
+            zero_height: Some(height),
+            ..Default::default()
+        };
+        let (mut problem, props) = Problem::from_coupled_description(&d).ok()?;
+        problem.set_compiled_quirks(rig.compiled_quirks);
+        let config = Config::from_description(&d, &props).ok()?;
+        // VehicleWheelAssembly::AddFSIBodies uses the tire contact mesh
+        // at identity on the spindle and disables embedded particle removal.
+        problem.add_body_mesh(
+            0,
+            BodyMesh::new(
+                mesh.vertices(),
+                mesh.faces(),
+                Vec3::ZERO,
+                1.,
+                Frame::IDENTITY,
+            )?,
+        );
+        let bodies = [RigidBody {
+            id: hub,
+            shapes: Vec::new(),
+            check_embedded: false,
+        }];
+        let mut fsi = problem
+            .build_fsi(&mut model.world, &bodies, &props, config, step)
+            .ok()?
+            .fsi;
+        fsi.set_step_size_mbd(rig.step_size).then_some(())?;
+        fsi.set_compiled_quirks(rig.compiled_quirks);
+        fsi.fluid_mut().set_compiled_quirks(rig.compiled_quirks);
+        if mode == WheelRigMode::Test && rig.settling_time() > 0. {
+            fsi.fluid_mut()
+                .set_free_flow_duration(rig.settling_time())
+                .then_some(())?;
+        }
+        // ChFsiProblemSPH keeps the box of the initial SPH particles,
+        // excluding container and spindle markers.
+        let fluid = fsi.fluid();
+        let mut bounds = Aabb::default();
+        for &point in &fluid.state().position[..fluid.num_fluid()] {
+            bounds.include(point);
+        }
+        model.crm = Some(Box::new(Crm { fsi, bounds }));
+        Some(model)
+    }
+
+    /// The coupled CRM patch, including the single FSI spindle at index zero.
+    pub fn crm_patch(&self) -> Option<&FsiSystem> {
+        Some(&self.crm.as_ref()?.fsi)
+    }
+
+    /// SetWheelActiveDomain in spindle coordinates (m). The entire patch
+    /// remains active during the rig's initial free-flow interval.
+    pub fn set_wheel_active_domain(&mut self, bounds: Aabb) -> bool {
+        self.crm.as_mut().is_some_and(|patch| {
+            patch
+                .fsi
+                .fluid_mut()
+                .set_active_domain_body(0, bounds.min, bounds.max)
+        })
+    }
+
+    /// GetTerrainSPHBoundingBox in world axes (m), before settling.
+    pub fn terrain_sph_bounds(&self) -> Option<Aabb> {
+        Some(self.crm.as_ref()?.bounds)
+    }
+
     /// `CreateTerrainGranular` centers the container on X=0, unlike a rigid patch.
     fn lay_granular(&mut self, p: TerrainParamsGranular) -> Option<()> {
         let size = self.rig.size;
@@ -830,14 +973,36 @@ impl WheelRigModel {
             let yaw = next.yaw()?;
             next.rig.correct_steering(time, step, yaw, coordinate);
         }
-        let mut t = 0.;
-        while t < step {
-            let h = size.min(step - t);
-            if h <= 1e-6 * size {
-                break;
+        if let Some(mut crm) = next.crm.take() {
+            let mut staged = crm.fsi.begin_step(&next.world, step).ok()?;
+            // The staged world holds the FSI forces. Keep the train and motor
+            // histories on the same trial rig until both phases succeed.
+            let mut solve = |world: &mut System, h| {
+                std::mem::swap(&mut next.world, world);
+                let result = next.substep(h);
+                std::mem::swap(&mut next.world, world);
+                result.ok_or(crate::fsi::Error::InvalidInput)
+            };
+            while staged.advance_with(&mut solve).ok()? {}
+            staged.finish(&mut crm.fsi, &mut next.world).then_some(())?;
+            let (force, moment) = crm.fsi.body_load(0)?;
+            let point = position(&next.world, next.parts.hub)?;
+            next.force = TerrainForce {
+                point,
+                force,
+                moment,
+            };
+            next.crm = Some(crm);
+        } else {
+            let mut t = 0.;
+            while t < step {
+                let h = size.min(step - t);
+                if h <= 1e-6 * size {
+                    break;
+                }
+                next.substep(h)?;
+                t += h;
             }
-            next.substep(h)?;
-            t += h;
         }
         *self = next;
         Some(events)
