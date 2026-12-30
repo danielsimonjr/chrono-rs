@@ -32,7 +32,8 @@
 //! metric. The velocity, its reactions and the fluid history are retained.
 //! Fully implicit Euler re-evaluates mechanical loads, added mass and constraints
 //! at each Newton iterate, holding the exchanged fluid wrench for the step.
-//! HHT still follows the linearized Euler path.
+//! HHT uses the same trial assembly with acceleration and reaction history
+//! and a separate integrated command for each speed motor.
 mod implicit;
 use super::added_mass::{shift_transformation, AddedMass, AddedMassFrame, Pose};
 use super::constraints::{self, Compiled, FloatingLink};
@@ -99,6 +100,7 @@ pub struct FloatingSystem {
     // Only selected through the rigid YAML multibody integrator.
     pub(crate) projected: bool,
     pub(crate) implicit: Option<crate::timestepper::ImplicitControls>,
+    hht: Option<implicit::History>,
 }
 
 /// `M u = r` with `Cq u = b`: `u* = M⁻¹ r`, `(Cq M⁻¹ Cqᵀ) λ = Cq u* − b`, `u = u* − M⁻¹ Cqᵀ λ`.
@@ -277,6 +279,7 @@ impl FloatingSystem {
             recovery: 0.6,
             projected: false,
             implicit: None,
+            hht: None,
         })
     }
 
@@ -362,6 +365,9 @@ impl FloatingSystem {
         self.yaml_loads.reset();
         self.assembly.clone_from(&self.initial_assembly);
         self.multipliers.clear();
+        if self.hht.is_some() {
+            self.enable_hht();
+        }
         self.time = 0.;
     }
 
@@ -581,7 +587,7 @@ impl FloatingSystem {
         }
         // The old momentum uses the physical and added masses alone.
         if let Some(state) = &assembly {
-            state.add_bushing_blocks(h, n6, &mut m)?;
+            state.add_bushing_blocks([h, h * h], n6, &mut m)?;
         }
         self.hold_fixed(&mut m, &mut rhs, &mut cq);
         let (next, mut multipliers) = solve_saddle(&m, &rhs, &cq, &qc)?;

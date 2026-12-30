@@ -443,10 +443,11 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     await replaySea("parser-fsi-sea.csv", "EULER_IMPLICIT_LINEARIZED");
     await replaySea("parser-fsi-sea-projected.csv", "EULER_IMPLICIT_PROJECTED");
     await replaySea("parser-fsi-sea-implicit.csv", "EULER_IMPLICIT");
+    await replaySea("parser-fsi-sea-hht.csv", "HHT");
     async function replaySea(file, integrator) {
-        const previous = integrator === "EULER_IMPLICIT"
-            ? await text("parser-fsi-sea-implicit-legacy.csv")
-            : await text("parser-fsi-sea-legacy.csv");
+        const previous = integrator === "HHT" ? await text("parser-fsi-sea-hht-legacy.csv")
+            : integrator === "EULER_IMPLICIT" ? await text("parser-fsi-sea-implicit-legacy.csv")
+                : await text("parser-fsi-sea-legacy.csv");
         const historical = previous.trim().split("\n").map(line => line.split(",").map(Number));
         assert.equal(historical.length, 160);
         const sea = (await text(file)).trim().split("\n").map(line => line.split(",").map(Number));
@@ -495,6 +496,31 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
             }
             console.log(integrator, "720 SEA-Stack records, peak error", peak);
         }
+    }
+
+    // HHT integrates the command independently of the fluid mass.
+    {
+        const entry = seaCases[10];
+        assert.ok(entry.startsWith("LINEAR SPEED\n"));
+        const parser = await changed("fluid_only.yaml", [
+            ["mbs_model.yaml", "  bodies:\n", entry.slice(entry.indexOf("\n") + 1) + "  bodies:\n"],
+            ["solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"],
+            ["solver.yaml", "1e-3", "2e-3"],
+            ["solver.yaml", "EULER_IMPLICIT_LINEARIZED", "HHT\n  use_stepsize_control: true\n  use_modified_newton: true"],
+        ]);
+        const system = parser.createFsiSystem();
+        const h = 0.002, rate = i => 0.08 + 0.8 * i * h;
+        let z = 0.3, old = 0, first;
+        for (let i = 1; i <= 20; ++i) {
+            const next = 0.8 * rate(i) + 0.2 * rate(i - 1);
+            z += h * (0.3 * old + 0.7 * next);
+            old = next;
+            const state = system.step(h);
+            if (i === 1) first = state;
+            assert.ok(Math.abs(state.bodies[0].position[2] - z) < 1e-12);
+        }
+        system.reset();
+        assert.deepEqual(system.step(h), first);
     }
 
     // An exhausted Newton budget leaves the accepted state and fluid history intact.

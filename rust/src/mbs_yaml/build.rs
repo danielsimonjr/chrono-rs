@@ -525,6 +525,14 @@ impl super::description::IntegratorSettings {
         controls.multiplier_tolerance = self.atol_multipliers;
         // Do not commit a step that C++ marks as having exhausted its Newton iteration budget.
         controls.accept_terminated = false;
+        if self.kind == IntegratorType::Hht {
+            controls.jacobian_update = if self.use_modified_newton {
+                JacobianUpdate::EveryStep
+            } else {
+                JacobianUpdate::EveryIteration
+            };
+            controls.step_control = self.use_stepsize_control;
+        }
         Ok(())
     }
 }
@@ -584,14 +592,6 @@ impl Builder<'_> {
         let mut controls = stepper.controls;
         if matches!(kind, Type::EulerImplicit | Type::Hht) {
             i.configure_newton(&mut controls)?;
-        }
-        if kind == Type::Hht {
-            controls.jacobian_update = if i.use_modified_newton {
-                JacobianUpdate::EveryStep
-            } else {
-                JacobianUpdate::EveryIteration
-            };
-            controls.step_control = i.use_stepsize_control;
         }
         self.system
             .set_implicit_stepper(stepper.kind, controls)

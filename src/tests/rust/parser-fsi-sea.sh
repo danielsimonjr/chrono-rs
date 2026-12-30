@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Usage: bash src/tests/rust/parser-fsi-sea.sh BUILD OUT [--projected|--implicit|--implicit-legacy|--legacy|--anchored|--inertia|--cable|--cable-qr|--cable-legacy]
-# --projected and --implicit select the corresponding Euler stepper for the rigid SEA-Stack cases.
+# Usage: bash src/tests/rust/parser-fsi-sea.sh BUILD OUT [--projected|--implicit|--implicit-legacy|--hht|--hht-legacy|--legacy|--anchored|--inertia|--cable|--cable-qr|--cable-legacy]
+# --projected, --implicit and --hht select the corresponding stepper for the rigid SEA-Stack cases.
 # --anchored and --inertia each run only their respective fixture.
 # Both include fixed wet bodies and require the inactive-body
 # residual fix in #838 and the empty SparseLU solve from #523.
-# For --legacy, --implicit-legacy and --cable-legacy use a build with the ChLoad.cpp behavior before 62ea45934.
+# For --legacy, --implicit-legacy, --hht-legacy and --cable-legacy use a build with the ChLoad.cpp behavior before 62ea45934.
 # Only the bushing rows depend on that historical damping probe.
 # Requires Python 3 and shared Chrono_core, Chrono_parsers (YAML),
 # Chrono_fsi and Chrono_fsitdpf (SEA-Stack and HDF5). Use the repository's
@@ -60,7 +60,7 @@ if sys.argv[3] in ('--cable', '--cable-qr', '--cable-legacy'):
         runs.append(('linked', i, name + '\n' + anchor + block))
 for group, i, entry in runs:
     case, block = entry.split('\n', 1)
-    if group == '' and sys.argv[3] in ('--projected', '--implicit', '--implicit-legacy'):
+    if group == '' and sys.argv[3] in ('--projected', '--implicit', '--implicit-legacy', '--hht', '--hht-legacy'):
         group = sys.argv[3][2:].removesuffix('-legacy')
     d = Path(group + str(i))
     d.mkdir()
@@ -88,7 +88,9 @@ for group, i, entry in runs:
         if name == 'solver.yaml':
             solver = 'SPARSE_QR' if group in ('cable', 'linked') and sys.argv[3] == '--cable-qr' else 'SPARSE_LU'
             text = text.replace('BARZILAI_BORWEIN', solver).replace('1e-3', '2e-3')
-            if group in ('projected', 'implicit'):
+            if group == 'hht':
+                text = text.replace('EULER_IMPLICIT_LINEARIZED', 'HHT')
+            elif group in ('projected', 'implicit'):
                 method = 'EULER_IMPLICIT_PROJECTED' if group == 'projected' else 'EULER_IMPLICIT'
                 text = text.replace('EULER_IMPLICIT_LINEARIZED', method)
         (d / name).write_text(text)
@@ -120,6 +122,9 @@ int main(int argc, char** argv) {
             return 5;
         if (group == "implicit" &&
             parser.GetMultibodySystem()->GetTimestepperType() != chrono::ChTimestepper::Type::EULER_IMPLICIT)
+            return 5;
+        if (group == "hht" &&
+            parser.GetMultibodySystem()->GetTimestepperType() != chrono::ChTimestepper::Type::HHT)
             return 5;
         auto fsi = parser.GetFsiSystem();
         auto bodies = parser.GetMbsParser().FindBodiesByName("ball");
@@ -204,13 +209,13 @@ CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$build" -I"$root/src" \
     -I"$root/src/chrono_thirdparty/yaml-cpp/include" -isystem "$eigen" reference.cpp \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_parsers -lChrono_fsitdpf -lChrono_fsi -lChrono_core -lyaml-cpp -o reference
-if [[ "${3:-}" == --projected || "${3:-}" == --implicit || "${3:-}" == --implicit-legacy ]]; then
+if [[ "${3:-}" == --projected || "${3:-}" == --implicit || "${3:-}" == --implicit-legacy || "${3:-}" == --hht || "${3:-}" == --hht-legacy ]]; then
     mode=${3#--}
     mode=${mode%-legacy}
     OMP_NUM_THREADS=1 ./reference 36 "$mode.csv" "$mode"
     awk -F, 'NF != 21 || /nan|inf/ { exit 1 } END { if (NR != 720) exit 1 }' "$mode.csv"
-    if [[ "$3" == --implicit-legacy ]]; then
-        tail -n 160 "$mode.csv" > "$out/parser-fsi-sea-implicit-legacy.csv"
+    if [[ "$3" == *-legacy ]]; then
+        tail -n 160 "$mode.csv" > "$out/parser-fsi-sea-$mode-legacy.csv"
     else
         cp "$mode.csv" "$out/parser-fsi-sea-$mode.csv"
     fi
@@ -288,5 +293,5 @@ PYTHON
 case "${3:-}" in
     "") cp replay.csv "$out/parser-fsi-sea.csv" ;;
     --legacy) tail -n 160 replay.csv > "$out/parser-fsi-sea-legacy.csv" ;;
-    *) echo "Expected --projected, --implicit, --implicit-legacy, --legacy, --anchored, --inertia, --cable, --cable-qr, --cable-legacy or no third argument" >&2; exit 1 ;;
+    *) echo "Expected --projected, --implicit, --implicit-legacy, --hht, --hht-legacy, --legacy, --anchored, --inertia, --cable, --cable-qr, --cable-legacy or no third argument" >&2; exit 1 ;;
 esac

@@ -2628,11 +2628,68 @@ fn tdpf_projected_euler() {
 }
 
 #[test]
+fn tdpf_hht() {
+    replay_sea("HHT", include_str!("parser-fsi-sea-hht.csv"));
+}
+
+#[test]
 fn tdpf_implicit_euler() {
     replay_sea(
         "EULER_IMPLICIT",
         include_str!("parser-fsi-sea-implicit.csv"),
     );
+}
+
+// The auxiliary speed equation is independent of the hydrodynamic mass.
+// With alpha = -0.2 and gamma = 0.7, start from zero auxiliary acceleration.
+#[test]
+fn tdpf_hht_speed_history_and_reset() {
+    let entry = include_str!("parser-fsi-sea.yaml")
+        .split("# case ")
+        .nth(11)
+        .unwrap();
+    let (name, block) = entry.split_once('\n').unwrap();
+    assert_eq!(name, "LINEAR SPEED");
+    let mut parser = changed_with(
+        "fluid_only.yaml",
+        &[
+            (
+                "mbs_model.yaml",
+                "  bodies:\n",
+                &format!("{block}  bodies:\n"),
+            ),
+            ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
+            ("solver.yaml", "1e-3", "2e-3"),
+            (
+                "solver.yaml",
+                "EULER_IMPLICIT_LINEARIZED",
+                "HHT\n  use_stepsize_control: true\n  use_modified_newton: true",
+            ),
+        ],
+        DOCUMENTED,
+    )
+    .unwrap();
+    let CoupledSystem::Tdpf(mut coupled) = parser.create_fsi_system(&sphere).unwrap() else {
+        unreachable!()
+    };
+    let system = &mut coupled.system;
+    let (h, mut z, mut old) = (0.002, 0.3, 0.);
+    let mut first = None;
+    for step in 1..=20 {
+        let rate = |i: i32| 0.08 + 0.8 * h * f64::from(i);
+        let next = 0.8 * rate(step) + 0.2 * rate(step - 1);
+        z += h * (0.3 * old + 0.7 * next);
+        old = next;
+        let loads = system.step(h).unwrap();
+        let ball = system.bodies()[0];
+        if step == 1 {
+            first = Some((ball, loads));
+        }
+        assert!((ball.position.z - z).abs() < 1e-12, "step {step}");
+    }
+    system.reset();
+    let loads = system.step(h).unwrap();
+    assert_eq!(Some((system.bodies()[0], loads)), first);
 }
 
 #[test]
@@ -2743,7 +2800,9 @@ fn replay_sea(integrator: &str, csv: &str) {
         // ChLoadBase::Update previously left a perturbed wrench after evaluating
         // the damping matrix. Compiled compatibility preserves that behavior.
         let mut rows = csv.lines();
-        let mut historical = if integrator == "EULER_IMPLICIT" {
+        let mut historical = if integrator == "HHT" {
+            include_str!("parser-fsi-sea-hht-legacy.csv")
+        } else if integrator == "EULER_IMPLICIT" {
             include_str!("parser-fsi-sea-implicit-legacy.csv")
         } else {
             include_str!("parser-fsi-sea-legacy.csv")

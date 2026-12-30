@@ -405,11 +405,19 @@ impl FloatingAssembly {
         Some(())
     }
 
-    // ChTimestepperEulerImplicitLinearized adds h R + h² K only to
-    // the left side. Keep both off-diagonal blocks, without symmetrizing.
-    pub(crate) fn add_bushing_blocks(&self, h: f64, n: usize, matrix: &mut [f64]) -> Option<()> {
+    // Keep both off-diagonal blocks, without symmetrizing. Euler uses
+    // h R + h² K and HHT uses gamma h R + beta h² K.
+    pub(crate) fn add_bushing_blocks(
+        &self,
+        [r, k]: [f64; 2],
+        n: usize,
+        matrix: &mut [f64],
+    ) -> Option<()> {
         for (mount, ends) in self.system.bushings.iter().zip(&self.bushing_blocks) {
-            let mut terms = mount.implicit_terms(self.system.bodies(), h)?;
+            let jac = mount.jacobians(self.system.bodies())?;
+            let mut block: [[f64; 12]; 12] = std::array::from_fn(|i| {
+                std::array::from_fn(|j| k * jac.stiffness[i][j] + r * jac.damping[i][j])
+            });
             // Each pair block maps velocities to wrenches. Rotate its
             // angular rows and columns, including mixed-body terms.
             for (end, &slot) in ends.iter().enumerate() {
@@ -419,18 +427,18 @@ impl FloatingAssembly {
                     continue;
                 }
                 let k = end * 6 + 3;
-                for row in &mut terms.matrix {
+                for row in &mut block {
                     rotate_triplet(q, &mut row[k..]);
                 }
                 for col in 0..12 {
-                    let mut v = std::array::from_fn::<_, 3, _>(|i| terms.matrix[k + i][col]);
+                    let mut v = std::array::from_fn::<_, 3, _>(|i| block[k + i][col]);
                     rotate_triplet(q, &mut v);
                     for (i, x) in v.into_iter().enumerate() {
-                        terms.matrix[k + i][col] = x;
+                        block[k + i][col] = x;
                     }
                 }
             }
-            for (i, row) in terms.matrix.iter().enumerate() {
+            for (i, row) in block.iter().enumerate() {
                 let Some(a) = ends[i / 6] else { continue };
                 let start = (6 * a + i % 6) * n;
                 for (j, value) in row.iter().enumerate() {
@@ -808,10 +816,9 @@ impl FsiParser {
     /// and any part but the eight rigid joint types, lock, spherical, revolute or universal bushings, distance constraints, validated TSDA and RSDA
     /// laws, body loads and linear or rotary motors. Loads and motors can be prescribed or controlled.
     /// The floating step uses a direct solve. Rigid models requesting projected Euler also
-    /// apply a position correction. Fully implicit Euler iterates the mechanical
-    /// solve at a fixed fluid exchange. The other choices use linearized Euler.
-    /// A model with bushings must
-    /// specify a multibody solver that accepts stiffness and damping matrices.
+    /// apply a position correction. Fully implicit Euler and HHT iterate the mechanical
+    /// solve at a fixed fluid exchange. Dry cables require linearized Euler.
+    /// Models with bushings require a solver that accepts stiffness and damping matrices.
     pub fn create_fsi_system(&mut self, files: &Files) -> Result<CoupledSystem, BuildError> {
         let mut d = self.description.mbs.clone();
         let quirks = self.options.compiled_quirks;
@@ -1029,13 +1036,19 @@ impl FsiParser {
             .set_links_with_springs(&links, 0.6, Some(&springs))
             .or_else(|e| fluid_refusal(f, e))?;
         system.projected = m.sim.integrator.kind == IntegratorType::EulerImplicitProjected;
-        if m.sim.integrator.kind == IntegratorType::EulerImplicit {
+        if matches!(
+            m.sim.integrator.kind,
+            IntegratorType::EulerImplicit | IntegratorType::Hht
+        ) {
             let mut controls = crate::timestepper::ImplicitControls::default();
             m.sim
                 .integrator
                 .configure_newton(&mut controls)
                 .or_else(|e| fluid_refusal(f, e.to_string()))?;
             system.implicit = Some(controls);
+            if m.sim.integrator.kind == IntegratorType::Hht {
+                system.enable_hht();
+            }
         }
         system.yaml_loads = FloatingLoads::new(model, place);
         if cables

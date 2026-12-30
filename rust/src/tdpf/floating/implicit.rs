@@ -1,12 +1,25 @@
-//! Rigid TDPF adapter for the shared implicit Euler Newton loop. Positions here
-//! are increments from the accepted pose. Euler always forms x0 + h v_trial,
-//! including a single local quaternion exponential for each trial.
+//! TDPF adapter for the shared implicit Euler and HHT steppers. StateLayout
+//! composes each quaternion increment separately in the Newmark predictor.
 use super::{
     constraints, solve_saddle, BodyForce, FloatingAssembly, FloatingBody, FloatingSystem, Quat,
     Vec3,
 };
 use crate::linear::LinearError;
-use crate::timestepper::{Correction, ImplicitControls, Integrable, Timestepper, TimestepperKind};
+use crate::timestepper::{
+    Correction, ImplicitControls, Integrable, StateLayout, Timestepper, TimestepperKind,
+};
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct History {
+    acceleration: Vec<f64>,
+    reactions: Vec<f64>,
+    adaptive: Option<(f64, usize)>,
+}
+
+struct Tangent {
+    matrix: Vec<f64>,
+    rows: Vec<Vec<f64>>,
+}
 
 struct Trial {
     bodies: Vec<FloatingBody>,
@@ -20,7 +33,8 @@ struct Trial {
 struct RigidStep<'a> {
     source: &'a FloatingSystem,
     loads: &'a [BodyForce],
-    h: f64,
+    layout: StateLayout,
+    tangent: Option<Tangent>,
     constraints: usize,
     locks: usize,
     lock_mask: Vec<Vec<f64>>,
@@ -28,6 +42,10 @@ struct RigidStep<'a> {
 }
 
 impl FloatingSystem {
+    pub(crate) fn enable_hht(&mut self) {
+        self.hht = Some(History::default());
+    }
+
     pub(super) fn step_implicit(
         &mut self,
         h: f64,
@@ -41,19 +59,47 @@ impl FloatingSystem {
                 .clone()
                 .projection_rows(6 * self.bodies.len(), &mut rows, &mut gaps)?;
         }
-        let step = RigidStep {
+        let n = 6 * self.bodies.len();
+        let aux = self
+            .assembly
+            .as_deref()
+            .map_or(0, FloatingAssembly::speed_count);
+        let layout = StateLayout::new(n + aux, &(0..n).step_by(6).collect::<Vec<_>>()).ok()?;
+        let mut step = RigidStep {
+            layout,
+            tangent: None,
             source: self,
             loads,
-            h,
             constraints: rows.len(),
             locks,
             lock_mask: Vec::new(),
             trial: None,
         };
-        let mut method = Timestepper::new(TimestepperKind::EulerImplicit, step).ok()?;
+        let kind = if self.hht.is_some() {
+            // PrepareStep needs the accepted mechanical loads and lock rows
+            // before the first trial. The exchanged SEA wrench is already fixed.
+            let (mut x, mut v) = (
+                vec![0.; step.num_positions()],
+                vec![0.; step.num_velocities()],
+            );
+            step.state_gather(&mut x, &mut v);
+            step.trial = Some(step.evaluate(&x, &v, self.time)?);
+            TimestepperKind::Hht { alpha: -0.2 }
+        } else {
+            TimestepperKind::EulerImplicit
+        };
+        let mut method = Timestepper::new(kind, step).ok()?;
+        if let Some((dt, successes)) = self.hht.as_ref().and_then(|a| a.adaptive) {
+            method.set_internal_state(dt, successes).ok()?;
+        }
         method.set_controls(controls).ok()?;
         method.advance(h).ok()?;
         let mut lambda = method.lagrange_multipliers().to_vec();
+        let history = self.hht.as_ref().map(|_| History {
+            acceleration: method.state_acc().to_vec(),
+            reactions: lambda.clone(),
+            adaptive: Some(method.internal_state()),
+        });
         let Trial {
             bodies,
             mut assembly,
@@ -66,6 +112,7 @@ impl FloatingSystem {
         }
         lambda.truncate(locks);
         self.multipliers = lambda;
+        self.hht = history;
         self.assembly = assembly;
         self.bodies = bodies;
         Some(())
@@ -81,9 +128,9 @@ impl RigidStep<'_> {
                 continue;
             }
             let j = 6 * i;
-            b.position += Vec3::new(x[j], x[j + 1], x[j + 2]);
-            b.rotation =
-                b.rotation * Quat::from_rotation_vector(Vec3::new(x[j + 3], x[j + 4], x[j + 5]))?;
+            let k = 7 * i;
+            b.position = Vec3::new(x[k], x[k + 1], x[k + 2]);
+            b.rotation = Quat::new(x[k + 3], x[k + 4], x[k + 5], x[k + 6]);
             b.velocity = Vec3::new(v[j], v[j + 1], v[j + 2]);
             b.angular_velocity = Vec3::new(v[j + 3], v[j + 4], v[j + 5]);
             if !b.position.is_finite() || !b.rotation.is_finite() {
@@ -135,15 +182,10 @@ impl RigidStep<'_> {
 
 impl Integrable for RigidStep<'_> {
     fn num_positions(&self) -> usize {
-        self.num_velocities()
+        self.layout.position_size()
     }
     fn num_velocities(&self) -> usize {
-        6 * self.source.bodies.len()
-            + self
-                .source
-                .assembly
-                .as_deref()
-                .map_or(0, FloatingAssembly::speed_count)
+        self.layout.velocity_size()
     }
     fn num_constraints(&self) -> usize {
         self.constraints
@@ -153,6 +195,8 @@ impl Integrable for RigidStep<'_> {
         x.fill(0.);
         v.fill(0.);
         for (i, b) in self.source.bodies.iter().enumerate() {
+            let (p, q) = (b.position, b.rotation);
+            x[7 * i..7 * i + 7].copy_from_slice(&[p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
             if !self.source.fixed.contains(&i) {
                 let u = b.velocity;
                 let w = b.angular_velocity;
@@ -164,11 +208,35 @@ impl Integrable for RigidStep<'_> {
     fn state_scatter(&mut self, x: &[f64], v: &[f64], time: f64, _full: bool) {
         self.trial = self.evaluate(x, v, time);
     }
-    // The rigid wrapper exchanges velocities and poses, with no acceleration history.
+    fn state_increment_x(&self, next: &mut [f64], x: &[f64], dx: &[f64]) {
+        match self.layout.increment(x, dx) {
+            Ok(y) => next.copy_from_slice(&y),
+            Err(_) => next.fill(f64::NAN),
+        }
+    }
+
     fn state_gather_acceleration(&self, a: &mut [f64]) {
         a.fill(0.);
+        if let Some(h) = &self.source.hht {
+            if a.len() == h.acceleration.len() {
+                a.copy_from_slice(&h.acceleration);
+            }
+        }
     }
     fn state_scatter_acceleration(&mut self, _a: &[f64]) {}
+    fn state_gather_reactions(&self, l: &mut [f64]) {
+        l.fill(0.);
+        if let Some(h) = &self.source.hht {
+            if l.len() == h.reactions.len() {
+                l.copy_from_slice(&h.reactions);
+            }
+        }
+    }
+    fn load_constraint_jacobians(&mut self) {
+        if let Some(t) = &self.trial {
+            self.lock_mask = t.rows[..self.locks].to_vec();
+        }
+    }
 
     fn load_residual_f(&self, r: &mut [f64], c: f64) {
         let Some(t) = &self.trial else {
@@ -218,20 +286,36 @@ impl Integrable for RigidStep<'_> {
     ) -> Result<(), LinearError> {
         let err = LinearError::NumericalBreakdown;
         let t = self.trial.as_mut().ok_or(err)?;
-        self.lock_mask = t.rows[..self.locks].to_vec();
-        // Only the correction matrix contains h R + h² K. The residual uses
-        // physical and added mass alone. Each correction follows a fresh scatter.
-        if let Some(state) = &t.assembly {
-            state
-                .add_bushing_blocks(self.h, 6 * t.bodies.len(), &mut t.mass)
-                .ok_or(err)?;
-        }
-        let target = system.constraints.iter().map(|x| -x).collect::<Vec<_>>();
         let n = 6 * t.bodies.len();
-        let (du, impulse) =
-            solve_saddle(&t.mass, &system.residual[..n], &t.rows, &target).ok_or(err)?;
+        let [cm, cv, cx] = system.factors;
+        // Modified Newton reuses the correction matrix and its constraint
+        // rows, while the residual always uses the current physical mass.
+        if system.setup || self.tangent.is_none() {
+            self.lock_mask = t.rows[..self.locks].to_vec();
+            let mut matrix = t.mass.iter().map(|x| x * cm).collect::<Vec<_>>();
+            if let Some(state) = &t.assembly {
+                state
+                    .add_bushing_blocks([-cv, -cx], n, &mut matrix)
+                    .ok_or(err)?;
+            }
+            self.tangent = Some(Tangent {
+                matrix,
+                rows: t.rows.clone(),
+            });
+        }
+        let tangent = self.tangent.as_ref().ok_or(err)?;
+        let target = system.constraints.iter().map(|x| -x).collect::<Vec<_>>();
+        let (du, impulse) = solve_saddle(
+            &tangent.matrix,
+            &system.residual[..n],
+            &tangent.rows,
+            &target,
+        )
+        .ok_or(err)?;
         dv[..n].copy_from_slice(&du);
-        dv[n..].copy_from_slice(&system.residual[n..]);
+        for (out, rhs) in dv[n..].iter_mut().zip(&system.residual[n..]) {
+            *out = rhs / cm;
+        }
         for (out, x) in l.iter_mut().zip(impulse) {
             *out = -x;
         }
