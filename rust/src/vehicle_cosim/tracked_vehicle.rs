@@ -313,7 +313,7 @@ impl InitialTrackedVehicle {
     /// file and `read`, which maps a file name of the description (relative
     /// to the vehicle data directory) to its text. The shoe ground contact
     /// geometry takes the materials and the shapes flagged "Ground Contact"
-    /// of the left shoe file. Band-bushing tracks send only the pad box and
+    /// of the left shoe file. Band tracks send only the pad box and
     /// pad material. The tread and web contribute to the shared mass.
     /// For dynamics, use the three-file constructor of SteppedTrackedVehicle.
     pub fn from_files(
@@ -328,7 +328,7 @@ impl InitialTrackedVehicle {
         let left = &parts.tracks[0].shoe;
         let geometry = match (left, &parts.tracks[1].shoe) {
             (TrackShoe::Band(a), TrackShoe::Band(b))
-                if a.ancf().is_none() && b.ancf().is_none() =>
+                if a.ancf().is_some() == b.ancf().is_some() =>
             {
                 let pad = a.contact_boxes()[2];
                 let material = shoe

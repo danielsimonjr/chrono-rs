@@ -23,6 +23,7 @@ on:
       - 'rust/tests/vehicle-cosim-tracked-two-connectors.csv'
       - 'rust/tests/vehicle_cosim_tracked*'
       - 'rust/tests/vehicle-cosim-tracked-band.csv'
+      - 'rust/tests/vehicle-cosim-tracked-ancf.csv'
   workflow_dispatch:
 
 permissions:
