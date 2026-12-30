@@ -756,3 +756,62 @@ fn cached_spring_keeps_the_old_moment_arm_after_translation() {
         sys.spring_state(0).unwrap().force
     );
 }
+
+#[test]
+fn shaft_loads_are_not_shaft_couples() {
+    use chrono_rs::shaft::ElasticGear;
+    let reference = include_str!("system-output-shaft-loads.csv");
+    assert_eq!(reference.lines().count(), 5);
+    for compiled_quirks in [false, true] {
+        let mut s = System::default();
+        let mut add = |angle| {
+            s.add_shaft(Shaft {
+                angle,
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        let a = add(2.);
+        let b = add(-1.);
+        for (frame, line) in reference.lines().enumerate() {
+            let shafts = &s.shaft_train().unwrap().shafts;
+            let link = match frame {
+                0 => None,
+                1 if compiled_quirks => Link::torsion_damper_compiled(a, b, 12., 1., 0., shafts),
+                1 => Link::torsion(a, b, 12., 1., 0., shafts),
+                2 => Some(Link::Gear { a, b, ratio: 2. }),
+                3 => Link::elastic_gear(
+                    a,
+                    b,
+                    ElasticGear {
+                        stiffness: 20.,
+                        damping: 2.,
+                        radius_a: 0.5,
+                        ratio: -2.,
+                        rest: 0.,
+                        compiled_quirks,
+                    },
+                    shafts,
+                ),
+                4 => Link::torsion_load(b, a, 10., 0., shafts),
+                _ => unreachable!(),
+            };
+            if frame > 0 {
+                assert_eq!(s.add_shaft_link(link.unwrap()), Some(frame - 1));
+            }
+            let c = s.output_components().unwrap();
+            let mut actual = vec![
+                frame as f64,
+                c.shafts.len() as f64,
+                c.bushings.len() as f64,
+                c.couples.len() as f64,
+            ];
+            actual.extend(c.couples.iter().map(|couple| couple.pos));
+            let expected: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
+            assert_eq!(
+                actual, expected,
+                "frame {frame}, compiled_quirks={compiled_quirks}"
+            );
+        }
+    }
+}

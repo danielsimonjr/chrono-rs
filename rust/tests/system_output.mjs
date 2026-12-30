@@ -1,7 +1,7 @@
 // Same live assembly, clock and refusal as system_output.rs.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createSystem } from "../web/chrono.mjs";
+import { createShaftCoupledSystem, createSystem } from "../web/chrono.mjs";
 
 const s = await createSystem(await readFile(process.argv[2]));
 const a = s.addBody({}), old = s.addBody({ position: [0, 1, 0] }), b = s.addBody({ position: [2, 0, 0] });
@@ -310,6 +310,33 @@ for (const [moving, legacy] of [[false, false], [true, false], [true, true]]) {
             // The body state is full precision. The ASCII fields have six significant figures.
             const halfUnit = j < 5 || ref === 0 ? 0 : 0.5 * 10 ** (Math.floor(Math.log10(Math.abs(ref))) - 5);
             assert.ok(Math.abs(values[j] - ref) <= halfUnit + 1e-12, `frame ${i} field ${j}: ${values[j]} vs ${ref}`);
+        }
+    }
+}
+
+// Implicit shaft loads share a train with the gear and explicit spring.
+// ChSystem::WriteOutput includes only the latter two as couples.
+{
+    const module = await WebAssembly.compile(await readFile(process.argv[2]));
+    const file = new URL("system-output-shaft-loads.csv", import.meta.url);
+    const rows = (await readFile(file, "utf8")).trim().split("\n");
+    assert.equal(rows.length, 5);
+    for (const compiledQuirks of [false, true]) {
+        const { world, train } = await createShaftCoupledSystem(module);
+        const a = train.addShaft({ angle: 2 }), b = train.addShaft({ angle: -1 });
+        assert.throws(() => world.writeOutput(0), RangeError);
+        for (const [i, row] of rows.entries()) {
+            if (i === 1) assert.equal(train.addTorsion(a, b, 12, 1, 0, { compiledQuirks }), 0);
+            if (i === 2) assert.equal(world.addShaftGear(a, b, 2), 1);
+            if (i === 3) assert.equal(train.addElasticGear(a, b, 20, 2, 0.5, -2, 0, { compiledQuirks }), 2);
+            if (i === 4) assert.equal(world.addShaftTorsionLoad(b, a, 10, 0), 3);
+            world.openOutput({ format: "ascii" });
+            assert.equal(world.writeOutput(i), true);
+            const text = world.finishOutput();
+            const positions = [...text.matchAll(/^  REL POS\/VEL\/ACC: (\S+)/gm)].map(m => Number(m[1]));
+            const actual = [i, ...[/^Shaft /gm, /^Body-body load /gm, /^Couple /gm]
+                .map(re => [...text.matchAll(re)].length), ...positions];
+            assert.deepEqual(actual, row.split(",").map(Number), `frame ${i}, compiledQuirks=${compiledQuirks}`);
         }
     }
 }

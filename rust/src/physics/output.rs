@@ -45,22 +45,24 @@ impl System {
             for (i, &link) in train.links.iter().enumerate() {
                 let r = train.reactions.get(i).copied().unwrap_or_default();
                 let ([a, b], [reaction1, reaction2]) = match link {
-                    Link::Planetary { .. } | Link::PhasedPlanetary(_) => continue,
+                    // WriteOutput collects ChShaftsCouple objects. The implicit
+                    // damper and elastic gear are loads in a ChLoadContainer.
+                    // ChShaftsTorsionSpring (TorsionLoad) is a couple.
+                    Link::Planetary { .. }
+                    | Link::PhasedPlanetary(_)
+                    | Link::Torsion { .. }
+                    | Link::CompliantGear { .. } => continue,
                     Link::PhasedGear(_) => {
                         let g = train.phased_gear_state(i)?;
                         (g.shafts, g.reactions)
                     }
                     Link::DrivenMotor(_) => (train.driven_motor_state(i)?.shafts, [r, -r]),
                     Link::Gear { a, b, ratio } => ([a, b], [ratio * r, -r]),
-                    Link::CompliantGear { a, b, .. } => {
-                        ([a, b], link.compliant_gear_state(&train.shafts)?.torques)
-                    }
                     Link::TorsionLoad { a, b, .. } => {
                         let torque = self.shaft_spring_output(i)?;
                         ([a, b], [torque, -torque])
                     }
                     Link::Motor { a, b, .. }
-                    | Link::Torsion { a, b, .. }
                     | Link::Freewheel { a, b, .. }
                     | Link::ControlledClutch { a, b, .. }
                     | Link::Clutch { a, b, .. } => ([a, b], [r, -r]),

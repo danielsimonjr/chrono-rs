@@ -2073,6 +2073,14 @@ The default evaluates the law on the edited state. The test restarts
 before enabling cached loads. As with other compiled quirks, checkpoints
 are unavailable while the option is active.
 
+The [mixed shaft reference](tests/system-output-shaft-loads.csv) checks
+which train entries appear in the output. The gear and explicit shaft
+spring are couples. The implicit torsion damper and elastic gear are
+shaft loads. They remain in the train and have their own state queries.
+On `createShaftCoupledSystem`, use `world.openOutput`, `world.writeOutput`
+and `world.finishOutput` to inspect the shared system after adding links
+through either `world` or `train`.
+
 The [rotated mate reference](tests/system-output-mate.csv) compares both
 reaction wrenches in their marker axes and checks that the output link ID
 matches the hierarchy. Links assigned identities by `set_item_name` or
