@@ -102,6 +102,7 @@ await replay(await table("mbs-yaml-euler-force-archive.csv"), "forceSeed",
     await table("mbs-yaml-euler-force-wrenches-archive.csv"));
 await replay(await table("mbs-yaml-implicit-apgd.csv"), "apgd", await table("mbs-yaml-implicit-apgd-wrenches.csv"));
 await replay(await table("mbs-yaml-projected-apgd.csv"), "projectedApgd", await table("mbs-yaml-projected-apgd-wrenches.csv"));
+await replay(await table("mbs-yaml-hht-apgd.csv"), "hhtApgd", await table("mbs-yaml-hht-apgd-wrenches.csv"));
 async function replay(rows, history, wrenches) {
     const forceSeed = history === "forceSeed";
     const legacy = history === "archive", warmHht = history === "warmHht";
@@ -112,15 +113,16 @@ async function replay(rows, history, wrenches) {
         warmHht: [[2, 3], 2286, 33],
         apgd: [[5, 6, 7, 8], 2355, 21],
         projectedApgd: [[5, 6, 7, 8], 2448, 0],
+        hhtApgd: [[5, 6, 7, 8], 4616, 57],
     }[history];
-    let index = 0, failures = 0, output = 0;
+    let index = 0, failures = 0, output = 0, earlier = 0;
     for (const s of solvers) for (const [m, method] of methods.entries())
         for (const [c, name] of (legacy ? cases.slice(0, 2) : cases).entries()) for (const r of [0, 1]) {
             if (forceSeed || history === "apgd") {
                 if (m !== 1) continue;
             } else if (history === "projectedApgd") {
                 if (m !== 2) continue;
-            } else if (warmHht) {
+            } else if (warmHht || history === "hhtApgd") {
                 if (m !== 3 && m !== 4) continue;
             } else if ((s === 2 && m !== 1 && m !== 2) || (s === 3 && m !== 1)) continue;
             if ((s === 0 || s === 4) && m === 4 && name === "motor_rotation_position_controller") {
@@ -159,7 +161,7 @@ async function replay(rows, history, wrenches) {
                 }
                 if (row[4] < 0) {
                     assert.ok((s === 3 && (forceSeed || c === 50 || (c === 25 && m === 3))) ||
-                        (s === 8 && c === 50) || m === 5 || (legacy && s === 1 && (m === 3 || m === 4)) ||
+                        (s === 8 && (c === 50 || (c === 25 && m === 3))) || m === 5 || (legacy && s === 1 && (m === 3 || m === 4)) ||
                         (c === 23 && [1, 3, 4].includes(m)) || (c === 24 && [3, 4].includes(m)) ||
                         (c === 25 && m === 4) || (c === 49 && [1, 3, 4].includes(m)) ||
                         (c === 50 && r === 1 && [1, 3].includes(m)));
@@ -199,7 +201,21 @@ async function replay(rows, history, wrenches) {
                     for (const [b, body] of result.bodies.entries())
                         for (const field of Object.keys(body)) assert.deepEqual(body[field], state.bodies[b][field]);
                 }
-                if (m) assert.deepEqual(sim.integrator().counts, { iterations: row[6], setups: row[7], solves: row[8] });
+                if (m) {
+                    const cpp = { iterations: row[6], setups: row[7], solves: row[8] };
+                    // #582: pin both sides of the six first-step HHT count differences.
+                    let observed;
+                    if (history === "hhtApgd" && step === 1) {
+                        if ((s === 7 || s === 8) && name === "joint_point_line" && r === 1) observed = [7, 6];
+                        if (s === 8 && name === "motor_linear_position_data" && r === 0) observed = [15, 14];
+                    }
+                    if (observed) {
+                        ++earlier;
+                        const counts = n => ({ iterations: n, setups: m === 4 ? 1 : n, solves: n });
+                        assert.deepEqual(cpp, counts(observed[0]));
+                        assert.deepEqual(sim.integrator().counts, counts(observed[1]));
+                    } else assert.deepEqual(sim.integrator().counts, cpp);
+                }
                 const check = (group, value, col) => {
                     const err = Math.abs(value - row[col]);
                     worst[group] = Math.max(worst[group], err);
@@ -226,6 +242,7 @@ async function replay(rows, history, wrenches) {
                 }
             }
         }
+    assert.equal(earlier, history === "hhtApgd" ? 6 : 0);
     assert.deepEqual([index, failures], [records, stops]);
     assert.equal(rows.length, index);
     assert.equal(output, wrenches.length);
@@ -344,8 +361,18 @@ for (const [solvers, speed, reaction] of [
     assert.deepEqual(sim.integrator().counts, { iterations: 1, setups: 2, solves: 2 });
     assert.ok(Math.abs(sim.constraintState().reactions[0] - reaction) <= bounds[3]);
 }
-for (const m of [3, 4]) for (const s of [5, 6])
-    await assert.rejects(load(settings(s, m, 0), cases[0], false), new RegExp(methods[m] + ".*APGD"));
+// Warm 15-iteration APGD needs two more corrections on the lock.
+for (const [s, iterations] of [[5, 8], [6, 8], [7, 8], [8, 10]]) {
+    for (const [m, setups] of [[3, iterations], [4, 1]]) {
+        const solver = settings(s, m, 0);
+        const ordinary = await load(solver, cases[0], false);
+        checkMethod(ordinary, m);
+        ordinary.step();
+        const sim = await load(solver, cases[0]);
+        sim.step();
+        assert.deepEqual(sim.integrator().counts, { iterations, setups, solves: iterations });
+    }
+}
 for (const [warm, count] of [[false, 9], [true, 13]]) {
     const solver = settings(3, 3, 0).replace("warm_start: true", `warm_start: ${warm}`);
     const ordinary = await load(solver, cases[0], false);

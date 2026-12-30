@@ -603,19 +603,15 @@ impl Builder<'_> {
             .map_err(invalid)?;
         let solver = &self.d.sim.solver;
         match solver.kind {
-            SolverType::Psor => {}
+            SolverType::Psor | SolverType::Apgd => {}
             SolverType::SparseLu | SolverType::SparseQr if !solver.warm_start => {}
-            SolverType::Apgd if matches!(kind, Type::EulerImplicit | Type::EulerImplicitProjected) => {}
-            SolverType::Apgd => return refuse(
-                Part::Integrator,
-                kind.name(),
-                "implicit APGD corrections require EULER_IMPLICIT or EULER_IMPLICIT_PROJECTED",
-            ),
-            _ => return refuse(
-                Part::Integrator,
-                kind.name(),
-                "implicit corrections require SPARSE_LU, SPARSE_QR or PSOR, or APGD with EULER_IMPLICIT or EULER_IMPLICIT_PROJECTED",
-            ),
+            _ => {
+                return refuse(
+                    Part::Integrator,
+                    kind.name(),
+                    "implicit corrections require PSOR, APGD or cold-start SPARSE_LU or SPARSE_QR",
+                )
+            }
         }
         Ok(())
     }
