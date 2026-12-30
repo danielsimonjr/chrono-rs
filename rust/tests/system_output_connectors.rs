@@ -141,3 +141,88 @@ fn trajectory_reactions_use_current_marker_axes() {
     let text = String::from_utf8(db.finish().unwrap()).unwrap();
     assert_eq!(text.matches("'path'").count(), 6);
 }
+
+#[test]
+fn spherical_reactions_follow_both_markers_across_restart() {
+    let (mut s, mut x) = scene();
+    let pivot = Vec3::new(0.25, -0.5, 0.125);
+    s.joints
+        .push(Joint::lock_spherical(0, 1, pivot, s.bodies()).unwrap());
+    assert!(s.set_item_name(Item::Joint(0), "pivot"));
+    let trace = include_str!("system-output-spherical.csv");
+    assert_eq!(trace.lines().count(), 9);
+    let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
+    for (sample, line) in trace.lines().enumerate() {
+        let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
+        assert_eq!(row.len(), 19);
+        assert_eq!(row[0], sample as f64);
+        if sample == 1 {
+            x[8] += 0.125;
+        }
+        if sample == 4 {
+            x[3..7].copy_from_slice(&[0.5, -0.5, -0.5, -0.5]);
+            x[10..14].copy_from_slice(&[0.5, 0.5, 0.5, 0.5]);
+        }
+        s.state_scatter(&x, &[0.; 12], sample as f64 * 0.125)
+            .unwrap();
+        // Once both bodies have turned, the two original local
+        // orientations cannot be recovered from the current poses.
+        if sample == 5 {
+            let saved = s.checkpoint().unwrap();
+            s = System::from_checkpoint(&saved).unwrap();
+            assert_eq!(s.checkpoint().unwrap(), saved);
+            // Joint output names are application metadata outside this checkpoint.
+            assert!(s.set_item_name(Item::Joint(0), "pivot"));
+        }
+        s.state_scatter_reactions(&row[1..4]).unwrap();
+        let frame = s.output_components().unwrap();
+        let j = &frame.joints[0];
+        let mut actual = Vec::new();
+        for v in [j.force1, j.force2, j.torque1, j.torque2] {
+            actual.extend([v.x, v.y, v.z]);
+        }
+        actual.extend(&j.violations);
+        assert_eq!(actual, &row[4..], "sample {sample}");
+        s.write_output(sample as i32, &mut db).unwrap();
+    }
+    let text = String::from_utf8(db.finish().unwrap()).unwrap();
+    assert_eq!(text.matches("'pivot'").count(), 9);
+}
+
+#[test]
+fn legacy_spherical_checkpoint_keeps_body_a_axes() {
+    use chrono_rs::{joints::Rotation, math::Quat};
+
+    // Both bodies have turned. Old records contain no marker A and cannot
+    // reconstruct its initial world orientation from the current pose.
+    let (mut s, _) = scene();
+    let joint = Joint::Anchored {
+        a: 0,
+        b: 1,
+        local_a: Vec3::X,
+        local_b: Vec3::Y,
+        rotation: Rotation::LockSpherical {
+            marker_a: Quat::IDENTITY,
+            marker_b: Quat::new(0.5, -0.5, 0.5, 0.5),
+        },
+    };
+    s.joints.push(joint);
+    let saved = s.checkpoint().unwrap();
+
+    // Legacy wire format: Anchored, two body indices, two local points,
+    // spherical subtag 6, then only the quaternion for marker B.
+    let mut legacy = vec![1u8];
+    legacy.extend(0u32.to_le_bytes());
+    legacy.extend(1u32.to_le_bytes());
+    legacy.extend(
+        [1f64, 0., 0., 0., 1., 0.]
+            .into_iter()
+            .flat_map(f64::to_le_bytes),
+    );
+    legacy.push(6);
+    legacy.extend([0.5, -0.5, 0.5, 0.5].into_iter().flat_map(f64::to_le_bytes));
+    assert!(saved.windows(legacy.len()).any(|record| record == legacy));
+    let restored = System::from_checkpoint(&saved).unwrap();
+    assert_eq!(restored.joints, [joint]);
+    assert_eq!(restored.checkpoint().unwrap(), saved);
+}

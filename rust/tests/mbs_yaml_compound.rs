@@ -222,22 +222,68 @@ fn binding_input(case: usize) -> (String, String) {
     (text, settings)
 }
 
-// A second fixed body also touches the sphere at x=1. The two-key
-// registration rule cannot determine the order of this larger map.
-#[test]
-fn three_body_cylinder_is_still_explicitly_unsupported() {
-    let (mut text, solver) = binding_input(0);
-    let other = text[text.find("    - name: probe").unwrap()..]
-        .replace("name: probe", "name: other")
-        .replace("location: [-1, 0, -0.297]", "location: [1, 0, -0.297]");
-    text.push_str(&other);
-    let error = build(&text, &solver).unwrap_err();
-    assert_eq!(error.part, Part::Contact);
-    assert_eq!(error.name, "block");
-    assert_eq!(
-        error.reason,
-        "NSC cylinder contact requires at most two bodies per model"
-    );
+fn proxy_input(case: usize) -> (String, String, usize) {
+    let count = [3, 4, 13, 14, 29, 30][case % 6];
+    let (mut text, solver) = binding_input(2 * (case / 6));
+    let probe = text[text.find("    - name: probe").unwrap()..].to_owned();
+    for i in 2..count {
+        let (name, x) = if i == 2 {
+            ("other".to_owned(), 1)
+        } else {
+            (format!("fixed_{i}"), 2 * i)
+        };
+        text += &probe
+            .replace("name: probe", &format!("name: {name}"))
+            .replace(
+                "location: [-1, 0, -0.297]",
+                &format!("location: [{x}, 0, -0.297]"),
+            );
+    }
+    if count == 4 {
+        text = text
+            .replace("name: probe", "name: near")
+            .replace("name: other", "name: probe");
+    }
+    (text, solver, count)
+}
+
+fn compare_binding(mut model: Model, block: usize, case: usize, rows: &mut std::str::Lines<'_>) {
+    for step in 0..=100 {
+        if step > 0 {
+            model.step().unwrap();
+        }
+        let row: Vec<f64> = rows
+            .next()
+            .unwrap()
+            .split(',')
+            .map(|v| v.parse().unwrap())
+            .collect();
+        assert_eq!(row.len(), 17);
+        let world = model.system();
+        assert_eq!(
+            row[..4],
+            [
+                case as f64,
+                step as f64,
+                world.contact_reports().len() as f64,
+                world.time()
+            ]
+        );
+        let b = &world.bodies()[block];
+        let (p, q, v, w) = (b.position, b.orientation, b.velocity, b.angular_velocity);
+        for (j, value) in [
+            p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let expected = row[j + 4];
+            assert!(
+                (value - expected).abs() <= 1e-12,
+                "case {case} step {step} field {j}: {value} vs {expected}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -245,48 +291,47 @@ fn compound_binding_preserves_body_ids_and_cpp_contact_order() {
     let mut rows = include_str!("mbs-yaml-binding.csv").lines();
     for case in 0..14 {
         let (text, solver) = binding_input(case);
-        let mut model = build(&text, &solver).unwrap();
+        let model = build(&text, &solver).unwrap();
         let block = usize::from(matches!(case, 6 | 7));
         assert_eq!(model.system().bodies()[block].name(), "block");
         assert_eq!(model.system().bodies()[1 - block].name(), "probe");
-        for step in 0..=100 {
-            if step > 0 {
-                model.step().unwrap();
-            }
-            let row: Vec<f64> = rows
-                .next()
-                .unwrap()
-                .split(',')
-                .map(|v| v.parse().unwrap())
-                .collect();
-            assert_eq!(row.len(), 17);
-            let world = model.system();
-            assert_eq!(
-                row[..4],
-                [
-                    case as f64,
-                    step as f64,
-                    world.contact_reports().len() as f64,
-                    world.time()
-                ]
-            );
-            let b = &world.bodies()[block];
-            let (p, q, v, w) = (b.position, b.orientation, b.velocity, b.angular_velocity);
-            for (j, value) in [
-                p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let expected = row[j + 4];
-                assert!(
-                    (value - expected).abs() <= 1e-12,
-                    "case {case} step {step} field {j}: {value} vs {expected}"
-                );
-            }
-        }
+        compare_binding(model, block, case, &mut rows);
     }
     assert!(rows.next().is_none());
+}
+
+#[test]
+fn proxy_order_includes_bucket_collisions_and_rehashes() {
+    let mut rows = include_str!("mbs-yaml-proxies.csv").lines();
+    for case in 0..18 {
+        let (text, solver, count) = proxy_input(case);
+        let model = build(&text, &solver).unwrap();
+        assert_eq!(model.system().bodies().len(), count);
+        assert_eq!(model.find_bodies("block"), [0]);
+        assert_eq!(model.find_bodies("probe"), [if count == 4 { 2 } else { 1 }]);
+        compare_binding(model, 0, case, &mut rows);
+    }
+    assert!(rows.next().is_none());
+}
+
+#[test]
+fn instance_prefixes_do_not_participate_in_hashing() {
+    use chrono_rs::math::{Frame, Quat, Vec3};
+    let (text, solver, _) = proxy_input(2);
+    let mut model = build(&text, &solver).unwrap();
+    let shift = Frame::new(Vec3::new(0., 4., 0.), Quat::IDENTITY);
+    model.populate(shift, "second_").unwrap();
+    assert_eq!(model.find_bodies("block"), [0, 13]);
+    model.step().unwrap();
+    let world = model.system();
+    assert_eq!(world.contact_reports().len(), 4);
+    let mut pairs: Vec<_> = world
+        .contact_reports()
+        .iter()
+        .map(|r| (r.hit.a, r.hit.b))
+        .collect();
+    pairs.sort_unstable();
+    assert_eq!(pairs, [(1, 0), (2, 0), (14, 13), (15, 13)]);
 }
 
 #[test]

@@ -21,6 +21,7 @@
 #include <cmath>
 #include <algorithm>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 
 #include "chrono/core/ChTypes.h"
@@ -1176,6 +1177,14 @@ void PrintRefArrays(const thrust::host_vector<int4>& referenceArray, const thrus
 ////   - eliminate duplicate BCE markers (from multiple volumes). Easiest if BCE created on a grid!
 //// TODO FSI meshes:
 ////   - consider using monotone cubic Hermite interpolation instead of cubic Bezier
+
+void ChFsiFluidSystemSPH::ValidateRigidBodyGeometry(const ChBodyGeometry& geometry) const {
+    // Marker creation and embedded-particle pruning must cover every shape in the compound.
+    if (!geometry.coll_hulls.empty())
+        throw std::invalid_argument("SPH rigid bodies do not support convex hulls. Use a closed triangle mesh.");
+    if (!geometry.coll_cones.empty())
+        throw std::invalid_argument("SPH rigid bodies do not support cones. Use a closed triangle mesh.");
+}
 
 void ChFsiFluidSystemSPH::OnAddRigidBody(std::shared_ptr<FsiBody> fsi_body, bool check_embedded) {
     ChAssertAlways(!m_is_initialized);

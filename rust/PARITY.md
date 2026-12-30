@@ -18,7 +18,7 @@ measure inventory status and cannot be converted to a completion percentage.
 ### Measured parity
 
 <!-- progress:start -->
-**Declaration coverage is 99.97%** (28,118 of 28,127 applicable entries).
+**Declaration coverage is 99.97%** (28,120 of 28,129 applicable entries).
 Rust covers **99.99%** of its applicable items and JavaScript covers **99.99%**.
 The audit has 9 open and 5,611 inapplicable entries.
 [Rust references](audits/README.md#rust-references) include 2 module-only and 0 mixed entries. Each declaration counts once.
@@ -226,7 +226,11 @@ C++ reference tests. The generated inventory is the current count.
   adds transformed collision meshes and grouped convex hulls with both
   contact methods. The [binding replay](tests/mbs-yaml-binding.csv) covers
   NSC cylinders in two-body models, reversed declarations and one-iteration
-  solver runs. Models with more than two bodies still reject NSC cylinders.
+  solver runs. The [multi-body replay](tests/mbs-yaml-proxies.csv) covers
+  NSC proxy registration across the first two libstdc++ rehashes. One
+  remaining gap is the revolute speed motor with HHT and SPARSE_LU.
+  The C++ parser accepts this model. Both ports reject it during
+  population (see [#582](https://github.com/danielsimonjr/chrono-rs/issues/582)).
 - [The tire exchange workflow](https://github.com/danielsimonjr/chrono-rs/pull/441)
   checks the empty joint block in component files and sends five Wasm
   checkpoints through a separate C++ build. All five cases passed at
@@ -279,12 +283,12 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 9 | 5611 | 28118 | 99.97% |
-| Rust items | 4 | 5616 | 28118 | 99.99% |
-| JavaScript items | 4 | 5647 | 28087 | 99.99% |
-| Tests | 9 | 5643 | 28086 | 99.97% |
+| Entries | 9 | 5611 | 28120 | 99.97% |
+| Rust items | 4 | 5616 | 28120 | 99.99% |
+| JavaScript items | 4 | 5647 | 28089 | 99.99% |
+| Tests | 9 | 5643 | 28088 | 99.97% |
 
-The 1607 audits have 33738 entries.
+The 1607 audits have 33740 entries.
 Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1. Embedded library folder audits: 1.
 <!-- audits:end -->
 
@@ -494,6 +498,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [system-output-setpoint](tests/system-output-setpoint.csv) | 240 × 5 | ChSystem::WriteOutput after intermittent and repeated commands, including motion beyond π. Scene, step, measured angle or position, rate and torque or force. Restore after every step. | [Rust](tests/motor_setpoint_substeps.rs) · [Wasm](tests/motor_setpoint_substeps.mjs) | [Generator](../src/tests/rust/motor-setpoint-substeps.sh) `--output` |
 | [system-output-connectors](tests/system-output-connectors.csv) | 8 × 37 | ChSystem::WriteOutput with a revolute-translational and a revolute-spherical link. Two rotated bodies, offset anchors, six independent row loads, a combined load and a zero reset. Compare both marker forces and torques and all six violations after #729. | [Rust](tests/system_output_connectors.rs) · [Wasm](tests/system_output_connectors.mjs) | [Generator](../src/tests/rust/system-output-connectors.sh) |
 | [system-output-trajectory](tests/system-output-trajectory.csv) | 6 × 19 | ChSystem::WriteOutput for ChLinkLockTrajectory on a line segment. Check both marker forces and torques and three violations as the time law wraps and both bodies rotate. Includes individual rows, combined loads and a zero reset. | [Rust](tests/system_output_connectors.rs) · [Wasm](tests/system_output_connectors.mjs) | [Generator](../src/tests/rust/system-output-connectors.sh) |
+| [system-output-spherical](tests/system-output-spherical.csv) | 9 × 19 | ChLinkLockSpherical with a displaced pivot and independent rotations. Compare both marker forces and torques and the three violations with ChSystem::WriteOutput, including a checkpoint restart after the bodies turn. | [Rust](tests/system_output_connectors.rs) · [Wasm](tests/system_output_connectors.mjs) | [Generator](../src/tests/rust/system-output-connectors.sh) |
 | [system-output-linear](tests/system-output-linear.csv) | 9 × 4 | ChSystem::WriteOutput for a linear speed motor with off-center anchors, a restart and a reversal. Step, displacement, speed and force. | [Rust](tests/system_output.rs) · [Wasm](tests/system_output.mjs) | [Generator](../src/tests/rust/system-output-linear.sh) |
 | [system-output-mate-archive](tests/system-output-mate-archive.csv) | 6 × 20 | Before [#671](https://github.com/danielsimonjr/chrono-rs/issues/671), imposed-motion output measured the torque arm from the original second marker. Replay with `imposed_reaction_arm` and `imposedReactionArm`. | [Rust](tests/system_output.rs) · [Wasm](tests/system_output.mjs) | [Generator](../src/tests/rust/system-output-mate-archive.sh) |
 | [system-output-identities](tests/system-output-identities.csv) | 3 × 3 | ChSystem::WriteOutput before and after ShowHierarchy and after renaming a distance joint and spring. Check frame, distinct ID count and default name count for two bodies, two shafts, a gear, rod, TSDA and bushing. Compare identity across frames independently of process counter values. | [Rust](tests/system_output.rs) · [Wasm](tests/system_output.mjs) | [Generator](../src/tests/rust/system-output-identities.sh) |
@@ -922,6 +927,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [mbs-yaml-build](tests/mbs-yaml-build.csv) | 549 × 17 | Five models of `data/yaml/mbs`, a synthetic model, a model with a point-line and a point-plane joint, a model with SPEED rotation motors on the REVOLUTE, CYLINDRICAL and FREE spindles, and a framed model (placed by `Populate` with a model frame and a name prefix) built from their YAML files by the real ChParserMbsYAML and stepped 400 times with load and motor controllers (bodies every 20 steps); the bushing model is refused by ChSolverBB, as by the port; the Wasm replay builds at the identity frame and skips the framed model | [Rust](tests/mbs_yaml_build.rs) · [Wasm](tests/mbs_yaml_build.mjs) | [Generator](../src/tests/rust/mbs-yaml-build.sh) · [Cylindrical joint reproduction](reviews/556.md) |
 | [mbs-yaml-compound](tests/mbs-yaml-compound.csv) | 2020 × 17 | `ChParserMbsYAML::CreateSystem` and `Populate` with fixed probes against a free body. The original five SMC cases cover a box, offset sphere, transverse cylinder and mixed stiffness. NSC cases 5–9 (PSOR), 10–14 (Barzilai–Borwein) and 15–19 (APGD) exercise the box and sphere separately and together, then compare sliding at 2 m/s with friction 0.5 and 0.9. Both replays compare contact count, pose and velocities over 100 steps of 0.1 ms per case. | [Rust](tests/mbs_yaml_compound.rs) · [Wasm](tests/mbs_yaml_compound.mjs) | [Generator](../src/tests/rust/mbs-yaml-compound.sh) |
 | [mbs-yaml-binding](tests/mbs-yaml-binding.csv) | 1414 × 17 | Two-body NSC contacts under PSOR, Barzilai–Borwein and APGD. Cases 0–5 cover the cylinder alone and with simultaneous box and sphere contacts. Cases 6–7 reverse the body declarations. Cases 8–10 limit PSOR and APGD to one iteration, including both fixed shape orders with PSOR. Cases 11–13 check a single cylinder against a centered sphere. | [Rust](tests/mbs_yaml_compound.rs) · [Wasm](tests/mbs_yaml_compound.mjs) | [Generator](../src/tests/rust/mbs-yaml-compound.sh) |
+| [mbs-yaml-proxies](tests/mbs-yaml-proxies.csv) | 1818 × 17 | NSC cylinder and sphere contacts with 3, 4, 13, 14, 29 and 30 bodies under PSOR, Barzilai–Borwein and APGD. Includes renamed keys and both sides of two libstdc++ rehashes. | [Rust](tests/mbs_yaml_compound.rs) · [Wasm](tests/mbs_yaml_compound.mjs) | [Generator](../src/tests/rust/mbs-yaml-compound.sh) |
 | [mbs-yaml-obj](tests/mbs-yaml-obj.csv) | 1616 × 17 | `ChParserMbsYAML::Populate` with OBJ triangle meshes and convex hulls, including a translated, rotated and scaled mesh with a 1 mm contact radius and a file containing two hulls. The sphere touches only the second hull. Compare 100 steps, poses, velocities and contact counts per case with SMC and Barzilai–Borwein, then NSC with Barzilai–Borwein, PSOR and APGD. Both APIs reject missing and malformed collision geometry without adding partial instances. | [Rust](tests/mbs_yaml_obj.rs) · [Wasm](tests/mbs_yaml_obj.mjs) | [Generator](../src/tests/rust/mbs-yaml-compound.sh) |
 | [mbs-yaml-instances](tests/mbs-yaml-instances.csv) | 2412 × 44 | The CSV preserves 15 legacy C++ cases (controllers, output, removal, cable meshes and invalid calls) with up to 20 SparseLU steps. Use `compiled_quirks` to replay old behavior. The current [C++ instance tests](../src/tests/unit_tests/parsers/utest_PARSERS_mbs_instances.cpp), Rust and Wasm independently verify all five ANCF node positions and slopes in four placements to 1e-12. C++ also checks removal, rollback and Euler placement using an in-memory section. Euler YAML input remains unsupported. | [Rust](tests/mbs_yaml_instances.rs) · [Wasm](tests/mbs_yaml_instances.mjs) | [Generator](../src/tests/rust/mbs-yaml-instances.sh) |
 | [mbs-yaml-node-pair](tests/mbs-yaml-node-pair.csv) | 34 × 23 | [C++](https://github.com/danielsimonjr/chrono-rs/issues/578) and [Rust/Wasm](https://github.com/danielsimonjr/chrono-rs/issues/579) join two cable meshes per instance with `NODE_NODE`. Two placements, 16 SparseLU steps of 1 ms. Bounds for each endpoint and the three residuals 1e-10 m, velocities 1e-8 m/s, reactions on both nodes 1e-6 N. Peak errors across native Rust and Wasm were 6.05e-12 m, 7.12e-9 m/s and 3.75e-7 N (rounded up). A separate test projects signed XYZ offsets in one step. Both cable profiles replay the first placement. They require coincident tips and independent constraints. Legacy `compiled_quirks` retains the former refusal. | [Rust](tests/mbs_yaml_node_pair.rs) · [Wasm](tests/mbs_yaml_node_pair.mjs) | [Generator](../src/tests/rust/mbs-yaml-node-pair.sh) |
