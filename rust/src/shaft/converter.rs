@@ -122,7 +122,10 @@ impl Converter {
             .max(0.);
             // Chrono uses absolute pump shaft speed here even though the
             // ratio and direction checks use speeds relative to the stator.
-            let magnitude = (pump / lookup(&self.capacity, ratio)).powi(2);
+            // In debug builds powi can call the Windows CRT pow, which
+            // rounds some squares differently from a single multiplication.
+            let scaled = pump / lookup(&self.capacity, ratio);
+            let magnitude = scaled * scaled;
             let (a, b) = if reverse_flow {
                 (magnitude, -magnitude)
             } else {
@@ -183,6 +186,28 @@ mod tests {
         assert_eq!(
             c.evaluate(&shafts([12., 12., 0.])).unwrap().torques,
             [-9., 9., 0.]
+        );
+    }
+
+    #[test]
+    fn reverse_converter_square_rounds_once() {
+        // The HMMWV in reverse at 0.536 s. The exact square of the rounded
+        // quotient is just above the midpoint between adjacent floats.
+        let c = Converter {
+            shafts: [0, 1, 2],
+            capacity: vec![[0., 15.], [0.25, 15.]],
+            torque_ratio: vec![[0., 2.], [0.25, 1.8]],
+        };
+        let state = c
+            .evaluate(&shafts([
+                60.38322788211137,
+                8.79188373892562,
+                0.0033238252909882585,
+            ]))
+            .unwrap();
+        assert_eq!(
+            state.torques,
+            [-16.205040930946634, 30.523110024501765, -14.318069093555131]
         );
     }
 

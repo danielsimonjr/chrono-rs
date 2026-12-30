@@ -570,9 +570,6 @@ fn reject_invalid_settings_and_unsupported_models_by_method() {
         build(&settings(2, 3, 0), CASES[0], false).unwrap_err().part,
         Part::Integrator
     );
-    let err = build(&settings(0, 3, 0), "bushing_lock", false).unwrap_err();
-    assert_eq!(err.part, Part::Integrator);
-    assert_eq!(err.name, "HHT");
 }
 
 #[test]

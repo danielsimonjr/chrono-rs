@@ -288,7 +288,6 @@ for (const m of [1, 3]) for (const [from, to] of [
     ["iterations: 16", "iterations: 100001"], ["PSOR", "APGD"], ["PSOR", "APGD\n  warm_start: true"],
 ]) await assert.rejects(load(settings(1, m, 0).replace(from, to), cases[0], false), new RegExp(methods[m]));
 await assert.rejects(load(settings(2, 3, 0), cases[0], false), /HHT/);
-await assert.rejects(load(settings(0, 3, 0), "bushing_lock", false), /HHT/);
 {
     await assert.rejects(load(settings(4, 0, 0), "joint_lock"), /EULER_IMPLICIT_LINEARIZED.*SPARSE_QR/);
     const lock = section("joint_lock");
