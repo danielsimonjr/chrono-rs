@@ -95,6 +95,7 @@ for (const supplied of [false, true]) {
                 if (step === 23) {
                     assert.deepEqual(near.point, want.point);
                     assert.equal(near.distance, want.distance);
+                    assert.deepEqual(near.normal, want.normal);
                 }
                 if (Math.abs(want.normal[1]) > 0.9) guides++;
                 point = Math.max(point, gap(near.point, want.point), Math.abs(near.distance - want.distance));
@@ -109,6 +110,23 @@ for (const supplied of [false, true]) {
     assert(worst.every((e, k) => e <= STATE[k]));
     assert(force <= FORCE && point <= POINT && onGears > 10);
     assert.equal(guides, 13);
+}
+
+// Static step-23 geometry isolates the rotation of the Hertz force into the
+// contact frame by GetContactForce, then back to world axes by OnReportContact.
+{
+    const car = await createSteppedTrackedVehicle(wasm, place);
+    const stationary = state(23);
+    stationary.shaftSpeeds.fill(0);
+    for (const body of stationary.bodies) {
+        body.velocity.fill(0);
+        body.angularVelocity.fill(0);
+    }
+    car.setState(stationary);
+    car.wheelContacts([]);
+    car.advance(STEP);
+    const inner = car.contacts().find(c => c.a === 1 && c.b === 18 && c.point[1] < 1);
+    assert.deepEqual(inner.force, [994.9312314238474, 0.013137551543499793, 595.1462586505227]);
 }
 
 // Rejections keep the vehicle.

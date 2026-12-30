@@ -13,6 +13,7 @@ use crate::driver::DriverInputs;
 use crate::geometry::Contact;
 use crate::joints::Solver;
 use crate::math::{Frame, Vec3};
+use crate::mbd_matrix::Matrix33;
 use crate::physics::contact_material::ContactMethod;
 use crate::physics::{BbContactSettings, Body, ContactReport, Hit, Smc, System};
 use crate::shaft::checkpoint::Train;
@@ -204,15 +205,28 @@ impl SteppedTrackedVehicle {
             return Vec::new();
         };
         let gears = [0, 1].map(|i| s.drive.installed.tracks[i].sprocket);
-        let gear_first = |r: &ContactReport| {
-            // [crate::driveline::track::connect_sprockets] gives the contacts of the guide pins in the other order.
-            if gears.contains(&r.hit.b) {
-                reversed(r)
+        let mut reports = Vec::with_capacity(s.world.contact_reports().len());
+        s.world.report_all_contacts(0, |r| {
+            // Match OnReportContact: the first axis is the reported normal.
+            // Resolve reactions from the contact frame back into world axes.
+            let [n, u, v] = r.plane;
+            let plane = Matrix33::from_columns(n, u, v);
+            let mut hit = r.hit;
+            hit.contact.normal = n;
+            let report = ContactReport {
+                hit,
+                force: plane * r.force,
+                torque: plane * r.torque,
+            };
+            // connect_sprockets gives guide pins in the other order.
+            reports.push(if gears.contains(&hit.b) {
+                reversed(&report)
             } else {
-                *r
-            }
-        };
-        s.world.contact_reports().iter().map(gear_first).collect()
+                report
+            });
+            true
+        });
+        reports
     }
 
     fn build(&self, pose: Frame) -> Option<TrackedSystems> {

@@ -142,6 +142,33 @@ fn replay_step(
 }
 
 #[test]
+fn stationary_sprocket_reports_the_force_through_the_contact_plane() {
+    // Keep the step-23 geometry but remove slip and damping. For the left
+    // gear's inner plane ChDefaultContactForceTorqueSMC gives 994.9312314238472 N
+    // along X before ChContactSMC::GetContactForce and OnReportContact.
+    let mut n = node();
+    let mut stationary = state(&rows(), 23);
+    stationary.shaft_speeds.fill(0.);
+    for body in &mut stationary.bodies {
+        body.lin_vel = Vec3::ZERO;
+        body.ang_vel = Vec3::ZERO;
+    }
+    assert!(n.vehicle.set_state(&stationary));
+    assert!(n.vehicle.set_wheel_contacts(&[]));
+    n.advance(STEP).unwrap();
+    let report = n
+        .vehicle
+        .contacts()
+        .into_iter()
+        .find(|c| (c.hit.a, c.hit.b) == (1, 18) && c.hit.contact.point_a.y < 1.)
+        .unwrap();
+    assert_eq!(
+        report.force,
+        Vec3::new(994.9312314238474, 0.013137551543499793, 595.1462586505227)
+    );
+}
+
+#[test]
 fn each_step_matches_the_compiled_node() {
     replay(false);
 }
@@ -186,6 +213,7 @@ fn replay(supplied: bool) {
                     assert_eq!(c.hit.contact.point_a, want.contact.point_a);
                     assert_eq!(c.hit.contact.point_b, want.contact.point_b);
                     assert_eq!(c.hit.contact.depth, want.contact.depth);
+                    assert_eq!(c.hit.contact.normal, want.contact.normal);
                 }
                 // The guide pins touch the side of the gear.
                 guides += usize::from(want.contact.normal.y.abs() > 0.9);
