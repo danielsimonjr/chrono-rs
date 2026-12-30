@@ -47,10 +47,26 @@ open counts above include the remaining work in each area.
 
 | Change | Tested revision | Native Rust and WebAssembly results |
 | --- | --- | --- |
-| [HMMWV Reduced tires](https://github.com/danielsimonjr/chrono-rs/pull/908) | `74669726f` | Both targets passed all 408 rows, including the first step with four stock tires. Longer trajectories and the Full model need separate checks. |
+| [HMMWV Reduced tires](https://github.com/danielsimonjr/chrono-rs/pull/908) | `74669726f` | Both targets passed all 408 rows, including the first step with four stock tires. Longer trajectories still need testing. |
+| [HMMWV Full tires](https://github.com/danielsimonjr/chrono-rs/pull/930) | `10abe46b5` | Both targets passed all 12 wheel records for the Full, Reduced and mixed-resolution configurations. The Full model matched the C++ count of 148 contacts on the first step. |
 | [Warm MINRES](https://github.com/danielsimonjr/chrono-rs/pull/916) | `7375a7d46` | Both targets passed 12 suites. The linearized Euler comparison included 408 solver histories. |
 | [Distance link output](https://github.com/danielsimonjr/chrono-rs/pull/919) | `eb072cdc8` | Both targets passed seven suites, including 13 frames with two reads per frame, edits and a checkpoint. |
 | [Tracked vehicle output](https://github.com/danielsimonjr/chrono-rs/pull/920) | `586b4a7a2` | Two WebAssembly suites matched the four post-step output records. The same test sources passed 27 native tests in the combined build at `c7777d24c`. |
+
+### Tracked vehicle checks
+
+The [M113 idler sweep](https://github.com/danielsimonjr/chrono-rs/pull/929)
+at `1652c83d6` reproduced all 11 C++ files using the vehicle’s own
+Bullet dispatcher. Both uninterrupted 36-step trajectories and their
+solver normals matched the references byte for byte. Replacing the
+corrected result with the stock result failed the contact check.
+
+At `c7777d24c`, the 19 native stepped-vehicle tests and the release
+WebAssembly replay passed. With automatic contacts and with supplied
+solver normals, peak M113 position errors were 1.1 × 10⁻¹¹ m for the
+default query and 3.9 × 10⁻¹³ m for the optional face query. These
+comparisons cover the guide-pin displacement and the Marder roller
+control. Inertia and other post-step outputs need their own comparisons.
 
 ### Freewheel regression checks
 
@@ -96,6 +112,9 @@ coverage of untested C++ behavior.
 | [#752](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709620577) · `37c519bf46` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709620577/job/163128361133) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709620577/job/163230306472) | **1,231 (100.00%)** |
 | [#753](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641710660) · `191520399a` | 1,219 | [1,219 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641710660/job/162905041605) | [1,219 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641710660/job/163003130513) | **1,219 (100.00%)** |
 | [#754](https://github.com/danielsimonjr/chrono-rs/actions/runs/52627783580) · `750ff94d2c` | 1,215 | [1,215 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52627783580/job/162858235560) | [1,215 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52627783580/job/162892375190) | **1,215 (100.00%)** |
+| [#755](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709734879) · `91d734dfa0` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709734879/job/163128743180) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709734879/job/163240078954) | **1,231 (100.00%)** |
+| [#756](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709875897) · `fc6e1093db` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709875897/job/163129206894) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709875897/job/163239654771) | **1,231 (100.00%)** |
+| [#759](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710334142) · `5de597d8cd` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710334142/job/163130717854) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710334142/job/163244185528) | **1,231 (100.00%)** |
 | [#760](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641710659) · `cf491c139e` | 1,219 | [1,219 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641710659/job/162905016121) | [1,219 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641710659/job/163005535764) | **1,219 (100.00%)** |
 | [#763](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641710516) · `1c6a89c0e4` | 1,219 | [1,219 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641710516/job/162904885223) | [1,219 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641710516/job/162962926448) | **1,219 (100.00%)** |
 | [#771](https://github.com/danielsimonjr/chrono-rs/actions/runs/52639621090) · `705c37fdf2` | 1,223 | [1,223 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52639621090/job/162897878190) | [1,223 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52639621090/job/162939459548) | **1,223 (100.00%)** |
@@ -131,7 +150,7 @@ coverage of untested C++ behavior.
 | [#854](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709103134) · `c43844f2c7` | 1,220 | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709103134/job/163126662909) | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709103134/job/163214268963) | **1,220 (100.00%)** |
 
 Each row uses the fixture inventory from the commit checked out by both
-jobs. The main row covers the push that merged #674. The 42 PR rows
+jobs. The main row covers the push that merged #674. The 45 PR rows
 below it identify temporary merge commits tested by Actions. Each pair
 verifies one revision. A combined build needs its own paired measurement. From #534 onward, the report
 pairs Cargo target names and test summaries in order within each output
@@ -154,7 +173,7 @@ On #838 the 1,225 tables contain 971,828 rows across 936 native and
 936 Wasm test files. The most tables were tested on #823 with
 973,624 recorded rows in 1,233 tables. Both targets passed every table
 across 936 native and 936 Wasm test files. The largest row count was
-975,023 on #752. Both targets passed all 1,231 tables across 938 native
+977,873 on #759. Both targets passed all 1,231 tables across 938 native
 and 938 Wasm files. Each branch has its own fixtures.
 These results cover the native and Wasm jobs. The separate browser checks
 are outside this measurement.
