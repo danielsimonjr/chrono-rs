@@ -45,7 +45,8 @@ int main(int argc, char** argv) {
     const bool linearized_bicgstab = argc == 5 && std::string(argv[4]) == "--linearized-bicgstab";
     const bool projected_gmres = argc == 5 && std::string(argv[4]) == "--projected-gmres";
     const bool linearized_gmres = argc == 5 && std::string(argv[4]) == "--linearized-gmres";
-    const bool gmres = projected_gmres || linearized_gmres;
+    const bool implicit_gmres = argc == 5 && std::string(argv[4]) == "--implicit-gmres";
+    const bool gmres = projected_gmres || linearized_gmres || implicit_gmres;
     const bool linearized_minres = argc == 5 && std::string(argv[4]) == "--linearized-minres";
     const bool projected_minres = argc == 5 && std::string(argv[4]) == "--projected-minres";
     const bool implicit_minres = argc == 5 && std::string(argv[4]) == "--implicit-minres";
@@ -140,7 +141,7 @@ int main(int argc, char** argv) {
         } else if (projected_minres || projected_gmres) {
             if (m != 2)
                 continue;
-        } else if (implicit_minres) {
+        } else if (implicit_minres || implicit_gmres) {
             if (m != 1)
                 continue;
         } else if (bb) {
@@ -334,3 +335,6 @@ awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 168) exit 1 }' "$out/m
 ./reference "$out/mbs-yaml-implicit-minres.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-implicit-minres-wrenches.csv" --implicit-minres
 awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 2234) exit 1 }' "$out/mbs-yaml-implicit-minres.csv"
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 96) exit 1 }' "$out/mbs-yaml-implicit-minres-wrenches.csv"
+./reference "$out/mbs-yaml-implicit-gmres.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-implicit-gmres-wrenches.csv" --implicit-gmres
+awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 3685) exit 1 }' "$out/mbs-yaml-implicit-gmres.csv"
+awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 168) exit 1 }' "$out/mbs-yaml-implicit-gmres-wrenches.csv"

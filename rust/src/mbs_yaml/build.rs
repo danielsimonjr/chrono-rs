@@ -541,9 +541,10 @@ fn rigid_krylov(integrator: Type, kind: SolverType) -> Option<crate::linear::Ite
             Type::EulerImplicit | Type::EulerImplicitProjected | Type::EulerImplicitLinearized,
             SolverType::Minres,
         ) => Some(IterativeLsMethod::Minres),
-        (Type::EulerImplicitProjected | Type::EulerImplicitLinearized, SolverType::Gmres) => {
-            Some(IterativeLsMethod::Gmres)
-        }
+        (
+            Type::EulerImplicit | Type::EulerImplicitProjected | Type::EulerImplicitLinearized,
+            SolverType::Gmres,
+        ) => Some(IterativeLsMethod::Gmres),
         _ => None,
     }
 }
@@ -659,18 +660,14 @@ impl Builder<'_> {
             SolverType::Psor | SolverType::Apgd | SolverType::BarzilaiBorwein => {}
             SolverType::SparseLu | SolverType::SparseQr if !solver.warm_start => {}
             _ if krylov.is_some() => {}
-            SolverType::Minres => {
+            SolverType::Minres | SolverType::Gmres => {
                 return refuse(
                     Part::Integrator,
                     kind.name(),
-                    "MINRES requires implicit, linearized or projected Euler with a cold start",
-                );
-            }
-            SolverType::Gmres => {
-                return refuse(
-                    Part::Integrator,
-                    kind.name(),
-                    "GMRES requires linearized or projected Euler with a cold start",
+                    format!(
+                        "{} requires implicit, linearized or projected Euler with a cold start",
+                        solver.kind.name()
+                    ),
                 );
             }
             _ => {
@@ -2123,10 +2120,15 @@ impl Model {
             // iteration order. Permute only the private descriptor, retaining
             // each public body index and the declared order of instances.
             let mut slots = Vec::new();
-            if self.compiled_quirks
+            let descriptor_frames = self.compiled_quirks
                 && (linearized_krylov(system)
-                    || solver.kind == SolverType::Gmres && speeds.iter().any(|d| d.linear))
-            {
+                    || solver.kind == SolverType::Gmres && speeds.iter().any(|d| d.linear));
+            // Implicit GMRES also needs the reference reduction order for
+            // Newton convergence without changing how joint frames are built.
+            let implicit_gmres = self.compiled_quirks
+                && solver.kind == SolverType::Gmres
+                && system.timestepper_type() == Type::EulerImplicit;
+            if descriptor_frames || implicit_gmres {
                 let order = crate::gnu_order::string_order(
                     self.description
                         .bodies
@@ -2151,6 +2153,7 @@ impl Model {
                 }
             }
             let drives = YamlDrives {
+                descriptor_frames: descriptor_frames && !slots.is_empty(),
                 slots,
                 krylov: rigid_krylov(system.timestepper_type(), solver.kind).map(|method| {
                     crate::linear::IterativeLsOptions {

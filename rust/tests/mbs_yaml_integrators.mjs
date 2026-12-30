@@ -118,9 +118,21 @@ await replay(await table("mbs-yaml-linearized-gmres.csv"), "linearizedGmres", aw
 await replay(await table("mbs-yaml-linearized-bicgstab.csv"), "linearizedBicgstab", await table("mbs-yaml-linearized-bicgstab-wrenches.csv"));
 await replay(await table("mbs-yaml-projected-bb.csv"), "projectedBb", await table("mbs-yaml-projected-bb-wrenches.csv"));
 await replay(await table("mbs-yaml-implicit-minres.csv"), "implicitMinres", await table("mbs-yaml-implicit-minres-wrenches.csv"));
+await replay(await table("mbs-yaml-implicit-gmres.csv"), "implicitGmres", await table("mbs-yaml-implicit-gmres-wrenches.csv"));
 await replay(await table("mbs-yaml-implicit-bb.csv"), "implicitBb", await table("mbs-yaml-implicit-bb-wrenches.csv"));
 await replay(await table("mbs-yaml-hht-bb.csv"), "hhtBb", await table("mbs-yaml-hht-bb-wrenches.csv"));
 await replay(await table("mbs-yaml-hht-apgd.csv"), "hhtApgd", await table("mbs-yaml-hht-apgd-wrenches.csv"));
+// Extra C++ Newton terminations under limited GMRES budgets, by setting, model and step size.
+function limitedGmresStop(s, c, r) {
+    return (s === 18 && ([25, 26, 27, 28, 29, 31, 32, 33, 35, 36, 37, 39, 50].includes(c)
+            || (r === 1 && [34, 38, 40].includes(c)))) ||
+        (s === 21 && ((c >= 24 && c <= 40) || c === 50 || (r === 0 && c === 8)
+            || (r === 1 && [0, 7, 43, 44].includes(c)))) ||
+        (s === 22 && ([26, 27, 28, 29, 31, 33, 35, 36, 37, 39, 50].includes(c)
+            || (r === 1 && c === 32))) ||
+        (s === 23 && c === 26 && r === 1);
+}
+
 async function replay(rows, history, wrenches) {
     const linearizedKrylov = ["linearizedBicgstab", "linearizedMinres", "linearizedGmres"].includes(history);
     const forceSeed = history === "forceSeed";
@@ -138,6 +150,7 @@ async function replay(rows, history, wrenches) {
         projectedGmres: [[17, 18, 19, 20, 21, 22, 23], 4284, 0],
         linearizedGmres: [[17, 18, 19, 20, 21, 22, 23], 4284, 0],
         linearizedBicgstab: [[24, 25, 26, 27], 1938, 0],
+        implicitGmres: [[17, 18, 19, 20, 21, 22, 23], 3685, 126],
         implicitMinres: [[13, 14, 15, 16], 2234, 45],
         implicitBb: [[9, 10, 11, 12], 2355, 21],
         hhtBb: [[9, 10, 11, 12], 4648, 52],
@@ -146,7 +159,7 @@ async function replay(rows, history, wrenches) {
     let index = 0, failures = 0, output = 0, pointLineSteps = 0;
     for (const s of solvers) for (const [m, method] of methods.entries())
         for (const [c, name] of (legacy ? cases.slice(0, 2) : cases).entries()) for (const r of [0, 1]) {
-            if (forceSeed || history === "apgd" || history === "implicitBb" || history === "implicitMinres") {
+            if (forceSeed || history === "apgd" || history === "implicitBb" || history === "implicitMinres" || history === "implicitGmres") {
                 if (m !== 1) continue;
             } else if (history === "projectedApgd" || history === "projectedBb" || history === "projectedMinres" || history === "projectedGmres") {
                 if (m !== 2) continue;
@@ -192,6 +205,7 @@ async function replay(rows, history, wrenches) {
                 if (row[4] < 0) {
                     assert.ok((s === 3 && (forceSeed || c === 50 || (c === 25 && m === 3))) ||
                         (history === "implicitBb" && s === 12 && c === 50) ||
+                        (history === "implicitGmres" && limitedGmresStop(s, c, r)) ||
                         (history === "implicitMinres" && s === 14 && ([25, 26, 27, 28, 29, 31, 33, 35, 36, 37, 39, 50].includes(c)
                             || (r === 1 && [24, 43].includes(c)))) ||
                         (s === 8 && (c === 50 || (c === 25 && m === 3))) || m === 5 || (legacy && s === 1 && (m === 3 || m === 4)) ||
@@ -201,7 +215,7 @@ async function replay(rows, history, wrenches) {
                     assert.equal(row[4], m === 4 ? -1 : -2);
                     const state = sim.state(), constraints = sim.constraintState();
                     assert.throws(() => sim.step(), new RegExp(method));
-                    if (c >= 26 || history === "implicitMinres") assert.throws(() => sim.step(), new RegExp(method));
+                    if (c >= 26 || history === "implicitMinres" || history === "implicitGmres") assert.throws(() => sim.step(), new RegExp(method));
                     assert.deepEqual(sim.state(), state);
                     assert.deepEqual(sim.constraintState(), constraints);
                     if (attached) {
@@ -447,7 +461,7 @@ for (const [a, b, speed] of [["ground", "tip", -1.5], ["tip", "ground", 1.5]]) {
             model += name === "ground" ? "      fixed: true\n" : "      mass: 2\n      inertia:\n        moments: [1, 1, 1]\n";
             if (name === "free") model += "      initial_linear_velocity: [0.25, 0, 0]\n";
         }
-        for (const m of [0, 2]) {
+        for (const m of [0, 1, 2]) {
             const sim = await parseMbsYaml(source, scene.replace("[0.5, -1, -9.81]", "[0, 0, 0]"),
                 { model: model + motor, solver: settings(20, m, 1) }, { compiledQuirks: true });
             const state = sim.step();
@@ -521,22 +535,21 @@ for (const [s, contact] of [[13, /MINRES.*contact/], [17, /GMRES.*contact/]]) {
     const cables = await read("mbs-yaml-node-pair.yaml");
     await assert.rejects(parseMbsYaml(source, scene, { model: cables, solver }), /finite elements/);
 }
-for (const [s, r, count] of [[13, 0, 5], [13, 1, 4], [14, 0, 10], [14, 1, 11]]) {
+for (const [s, r, count] of [[13, 0, 5], [13, 1, 4], [14, 0, 10], [14, 1, 11], [17, 0, 5], [17, 1, 4], [18, 0, 9], [18, 1, 9], [21, 0, 14]]) {
     const solver = settings(s, 1, r);
     const sim = await load(solver, cases[0]);
     sim.step();
     assert.deepEqual(sim.integrator().counts, { iterations: count, setups: count, solves: count });
     (await load(solver, cases[0], false)).step();
 }
-{
-    const solver = settings(13, 1, 0);
+for (const solver of [settings(13, 1, 0), settings(17, 1, 0)]) {
     await assert.rejects(load(solver, "bushing_lock"), /bushings/);
     for (const [file, reason] of [["mbs-build-compound-model.yaml", /collision/], ["mbs-yaml-node-pair.yaml", /finite elements/]])
         await assert.rejects(parseMbsYaml(source, scene, { model: await read(file), solver }), reason);
 }
-for (const [full, m, method] of [[13, 3, /MINRES/], [17, 1, /GMRES/], [17, 3, /GMRES/]])
+for (const [full, m, method] of [[13, 3, /MINRES/], [17, 3, /GMRES/]])
     await assert.rejects(load(settings(full, m, 0), cases[0], false), method);
-for (const [full, kind, method] of [[13, 0, /MINRES/], [13, 1, /MINRES/], [13, 2, /MINRES/], [17, 0, /GMRES/], [17, 2, /GMRES/]]) {
+for (const [full, kind, method] of [[13, 0, /MINRES/], [13, 1, /MINRES/], [13, 2, /MINRES/], [17, 0, /GMRES/], [17, 1, /GMRES/], [17, 2, /GMRES/]]) {
     const solver = settings(full, kind, 0);
     await assert.rejects(load(solver + "  warm_start: true\n", cases[0]), /cold start/);
     for (const invalid of [solver.replace("iterations: 100", "iterations: 0"),
