@@ -823,7 +823,6 @@ void ChLinkLock::IntStateScatterReactions(const unsigned int off_L, const ChVect
     //// The reaction torque is then rotated to the local frame of Marker2 (frame2, F2, master frame of link)
 
     // Cqw2.T is used directly to avoid computing the above complex Ts to improve performance.
-    ChMatrixDynamic<> Cqw2T = Cqw2.transpose();
 
     // Translational constraint reaction force = -lambda_translational
     // Translational constraint reaction torque = -d~''(t)*lambda_translational
@@ -850,24 +849,12 @@ void ChLinkLock::IntStateScatterReactions(const unsigned int off_L, const ChVect
         local_off++;
     }
 
-    ChVector3d m_torque_L;  // = Cqw2.T * lambda, reaction torque in local frame of m_body2
-    if (mask.Constr_E1().IsActive()) {
-        m_torque_L.x() += Cqw2T(3, local_off) * (react(local_off));
-        m_torque_L.y() += Cqw2T(4, local_off) * (react(local_off));
-        m_torque_L.z() += Cqw2T(5, local_off) * (react(local_off));
-        local_off++;
-    }
-    if (mask.Constr_E2().IsActive()) {
-        m_torque_L.x() += Cqw2T(3, local_off) * (react(local_off));
-        m_torque_L.y() += Cqw2T(4, local_off) * (react(local_off));
-        m_torque_L.z() += Cqw2T(5, local_off) * (react(local_off));
-        local_off++;
-    }
-    if (mask.Constr_E3().IsActive()) {
-        m_torque_L.x() += Cqw2T(3, local_off) * (react(local_off));
-        m_torque_L.y() += Cqw2T(4, local_off) * (react(local_off));
-        m_torque_L.z() += Cqw2T(5, local_off) * (react(local_off));
-        local_off++;
+    // All remaining packed mask rows are rotational, including E0 for a custom mask.
+    ChVector3d m_torque_L = VNULL;
+    for (int row = local_off; row < react.size(); ++row) {
+        m_torque_L.x() += Cqw2(row, 3) * react(row);
+        m_torque_L.y() += Cqw2(row, 4) * react(row);
+        m_torque_L.z() += Cqw2(row, 5) * react(row);
     }
     react_torque += marker2->GetRotMat().transpose() * m_torque_L;
 
@@ -875,7 +862,7 @@ void ChLinkLock::IntStateScatterReactions(const unsigned int off_L, const ChVect
     // non-default delta
     // if delta rotation?
 
-    // The limit rows follow the entire mask, even a custom E0 row with no force or moment of its own.
+    // Limit rows follow the entire mask, including any custom E0 row.
     unsigned int offset = off_L + react.size();
     auto scatter_limit = [&](ChLinkLimit* limit, double& reaction, double scale) {
         if (!limit || !limit->IsActive())
@@ -884,9 +871,14 @@ void ChLinkLock::IntStateScatterReactions(const unsigned int off_L, const ChVect
         limit->m_reaction_upper = limit->constr_upper.IsActive() ? L(offset++) : 0.;
         reaction += scale * (limit->m_reaction_upper - limit->m_reaction_lower);
     };
-    scatter_limit(limit_X.get(), react_force.x(), 1.);
-    scatter_limit(limit_Y.get(), react_force.y(), 1.);
-    scatter_limit(limit_Z.get(), react_force.z(), 1.);
+    // Stop forces act through marker 1, just like the translation rows of the mask.
+    // The mask already contributed its own moment about marker 2.
+    ChVector3d stop_force = VNULL;
+    scatter_limit(limit_X.get(), stop_force.x(), 1.);
+    scatter_limit(limit_Y.get(), stop_force.y(), 1.);
+    scatter_limit(limit_Z.get(), stop_force.z(), 1.);
+    react_force += stop_force;
+    react_torque += Vcross(relM.pos, stop_force);
     scatter_limit(limit_Rx.get(), react_torque.x(), 0.5);
     scatter_limit(limit_Ry.get(), react_torque.y(), 0.5);
     scatter_limit(limit_Rz.get(), react_torque.z(), 0.5);
@@ -1540,7 +1532,8 @@ void Transform_Cq_to_Cqw_row(const ChMatrixNM<double, 7, BODY_QDOF>& mCq, int qr
 }
 
 void ChLinkLock::LoadConstraintJacobians() {
-    if (m_num_constr == 0)
+    // An empty lock mask can still have active limit rows.
+    if (GetNumConstraints() == 0)
         return;
 
     int cnt = 0;
@@ -1683,27 +1676,13 @@ void ChLinkLock::ConstraintsFetch_react(double factor) {
     }
 
     // Cqw2.T*lambda is the reaction torque acting on m_body2, expressed in the local frame of m_body2
-    ChMatrixDynamic<> Cqw2T = Cqw2.transpose();
-    ChVector3d m_torque_L;  // = Cqw2.T * lambda
-    if (mask.Constr_E1().IsActive()) {
-        m_torque_L.x() += Cqw2T(3, n_constraint) * (react(n_constraint));
-        m_torque_L.y() += Cqw2T(4, n_constraint) * (react(n_constraint));
-        m_torque_L.z() += Cqw2T(5, n_constraint) * (react(n_constraint));
-        n_constraint++;
+    // All remaining packed mask rows are rotational, including E0 for a custom mask.
+    ChVector3d m_torque_L = VNULL;
+    for (int row = n_constraint; row < react.size(); ++row) {
+        m_torque_L.x() += Cqw2(row, 3) * react(row);
+        m_torque_L.y() += Cqw2(row, 4) * react(row);
+        m_torque_L.z() += Cqw2(row, 5) * react(row);
     }
-    if (mask.Constr_E2().IsActive()) {
-        m_torque_L.x() += Cqw2T(3, n_constraint) * (react(n_constraint));
-        m_torque_L.y() += Cqw2T(4, n_constraint) * (react(n_constraint));
-        m_torque_L.z() += Cqw2T(5, n_constraint) * (react(n_constraint));
-        n_constraint++;
-    }
-    if (mask.Constr_E3().IsActive()) {
-        m_torque_L.x() += Cqw2T(3, n_constraint) * (react(n_constraint));
-        m_torque_L.y() += Cqw2T(4, n_constraint) * (react(n_constraint));
-        m_torque_L.z() += Cqw2T(5, n_constraint) * (react(n_constraint));
-        n_constraint++;
-    }
-    // The reaction torque is rotated to the local frame of Marker2 (frame2, F2, master frame of link)
     react_torque += marker2->GetRotMat().transpose() * m_torque_L;
 
     // ***TO DO***?: TRANSFORMATION FROM delta COORDS TO LINK COORDS, if
@@ -1718,9 +1697,14 @@ void ChLinkLock::ConstraintsFetch_react(double factor) {
         limit->m_reaction_upper = limit->constr_upper.IsActive() ? factor * limit->constr_upper.GetLagrangeMultiplier() : 0.;
         reaction += scale * (limit->m_reaction_upper - limit->m_reaction_lower);
     };
-    fetch_limit(limit_X.get(), react_force.x(), 1.);
-    fetch_limit(limit_Y.get(), react_force.y(), 1.);
-    fetch_limit(limit_Z.get(), react_force.z(), 1.);
+    // Stop forces act through marker 1, just like the translation rows of the mask.
+    // The mask already contributed its own moment about marker 2.
+    ChVector3d stop_force = VNULL;
+    fetch_limit(limit_X.get(), stop_force.x(), 1.);
+    fetch_limit(limit_Y.get(), stop_force.y(), 1.);
+    fetch_limit(limit_Z.get(), stop_force.z(), 1.);
+    react_force += stop_force;
+    react_torque += Vcross(relM.pos, stop_force);
     fetch_limit(limit_Rx.get(), react_torque.x(), 0.5);
     fetch_limit(limit_Ry.get(), react_torque.y(), 0.5);
     fetch_limit(limit_Rz.get(), react_torque.z(), 0.5);

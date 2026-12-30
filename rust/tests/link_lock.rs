@@ -299,8 +299,10 @@ fn v3(v: Vec3) -> [f64; 3] {
 }
 
 /// The values of one generator row, in the order of the generator, without the kind and case columns.
-fn replay_rows(c: usize) -> Vec<(u32, Vec<f64>)> {
+fn replay_rows(c: usize, historical: bool) -> Vec<(u32, Vec<f64>)> {
     let (mut link, [b1, b2]) = case(c);
+    // The imposed angle derivatives in cases 30 to 33 still use the original finite differences.
+    link.set_compiled_quirks(historical || (30..=33).contains(&c));
     let mut rows = Vec::new();
     let s = link.lock_state().clone();
     let mut r0 = vec![
@@ -388,7 +390,7 @@ fn update_matches_the_compiled_lock_joints() {
     let mut worst = 0f64;
     let mut at = 0;
     for c in 0..=35 {
-        for (kind, values) in replay_rows(c) {
+        for (kind, values) in replay_rows(c, false) {
             let row = &table[at];
             assert_eq!((row[0] as u32, row[1] as usize), (kind, c), "row {at}");
             assert_eq!(row.len() - 2, values.len(), "row {at} kind {kind} case {c}");
@@ -406,6 +408,62 @@ fn update_matches_the_compiled_lock_joints() {
     assert!(table[at..].iter().all(|row| row[0] == 5.));
     if std::env::var_os("REPORT_ERRORS").is_some() {
         eprintln!("link-lock native worst error {worst:e} over {at} rows");
+    }
+}
+
+#[test]
+fn historical_lock_reactions_and_free_limit_rows() {
+    let mut cases = Vec::new();
+    for line in include_str!("link-lock-archive.csv").lines() {
+        let row: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
+        let c = row[1] as usize;
+        assert_eq!(row[0], 3.);
+        cases.push(c);
+        let (_, values) = replay_rows(c, true)
+            .into_iter()
+            .find(|(kind, _)| *kind == 3)
+            .unwrap();
+        assert_eq!(values.len(), row.len() - 2);
+        for (i, (a, e)) in values.iter().zip(&row[2..]).enumerate() {
+            assert!(
+                (a - e).abs() <= TOL,
+                "historical case {c} column {i}: {a} vs {e}"
+            );
+        }
+    }
+    assert_eq!(cases, [16, 17, 23, 24, 25, 26, 27, 28, 29]);
+}
+
+#[test]
+fn free_linear_stops_report_the_solver_moment() {
+    let [mut a, b] = [Frame::IDENTITY; 2].map(LockBodyState::at_rest);
+    for (axis, dof) in [LockLimitDof::X, LockLimitDof::Y, LockLimitDof::Z]
+        .into_iter()
+        .enumerate()
+    {
+        for upper in [false, true] {
+            a.position = Vec3::ZERO;
+            let mut link = LinkLock::with_type(LockType::Free);
+            assert!(link.initialize(&a, &b, Frame::IDENTITY));
+            let stop = link.limit_mut(dof);
+            stop.set_active(true);
+            assert!(stop.set_min(-0.125) && stop.set_max(0.125));
+            let mut p = [0.25, 0.375, 0.5];
+            p[axis] = if upper { 0.125 } else { -0.125 };
+            a.position = Vec3::new(p[0], p[1], p[2]);
+            link.update(0., &a, &b).unwrap();
+            let l = if upper { [0., 8.] } else { [8., 0.] };
+            assert!(link.int_state_scatter_reactions(&l));
+            let (force, torque) = link.reaction2();
+            let expected = [Vec3::X, Vec3::Y, Vec3::Z][axis] * if upper { 8. } else { -8. };
+            assert_eq!(force, expected);
+            assert_eq!(torque, a.position.cross(expected));
+            let residual = link.int_load_residual_cql(&l, 1., &a, &b).unwrap();
+            assert_eq!(residual[1][..3], v3(force));
+            assert_eq!(residual[1][3..], v3(torque));
+            assert_eq!(residual[0][3..], [0.; 3]);
+            assert_eq!(link.int_state_gather_reactions(), l);
+        }
     }
 }
 
@@ -493,8 +551,9 @@ fn compiled_quirks_misread_the_multipliers_after_a_locked_e0_row() {
         link.reaction2()
     };
     // Rows 7 and 8 are the lower and upper rows of the limit on X.
-    assert_eq!(one(&link, 7), (Vec3::new(-1., 0., 0.), Vec3::ZERO));
-    assert_eq!(one(&link, 8), (Vec3::new(1., 0., 0.), Vec3::ZERO));
+    let arm = link.lock_state().rel_m.pos;
+    assert_eq!(one(&link, 7), (-Vec3::X, arm.cross(-Vec3::X)));
+    assert_eq!(one(&link, 8), (Vec3::X, arm.cross(Vec3::X)));
     assert_eq!(one(&compiled, 7), (Vec3::new(1., 0., 0.), Vec3::ZERO));
     assert_eq!(one(&link, 18), (Vec3::ZERO, Vec3::new(0., 0., 0.5)));
     assert_eq!(one(&compiled, 18), (Vec3::ZERO, Vec3::ZERO));

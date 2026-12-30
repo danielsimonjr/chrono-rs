@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash system-output-connectors.sh BUILD OUT [--trajectory|--spherical]
+# Usage: bash system-output-connectors.sh BUILD OUT [--trajectory|--spherical|--revolute|--universal|--weld|--actuator|--spline]
 # cpp.csv: sample, six multipliers, then the revolute-translational and revolute-spherical
 # reactions (force 1, force 2, torque 1, torque 2, each xyz) and violations (4 then 2).
 # Sample 0 combines all rows. Samples 1-6 isolate each row after a 1/8 m slide.
@@ -8,6 +8,12 @@
 # The line parameter wraps after the second sample. The bodies turn after the fourth.
 # --spherical: the same 19 columns for a ChLinkLockSpherical. Turn both bodies
 # independently, repeat each basis load and finish with zero multipliers.
+# --revolute: five multipliers and five violations with a rotated hinge frame.
+# --weld: six multipliers and six violations for a ChLinkLockLock.
+# --universal: four rows for a ChLinkUniversal in a rotated frame.
+# --actuator: one row for an actuator with a ramp and distance offset.
+# --spline: two transverse rows for a follower on a straight line segment.
+# Exercise every row of these six cases before and after rotating both bodies.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -22,16 +28,24 @@ case ${3:-} in
     "") mode=() ;;
     --trajectory) mode=(trajectory) ;;
     --spherical) mode=(spherical) ;;
-    *) echo "Expected --trajectory, --spherical or no option" >&2; exit 1 ;;
+    --revolute) mode=(revolute) ;;
+    --universal) mode=(universal) ;;
+    --actuator) mode=(actuator) ;;
+    --spline) mode=(spline) ;;
+    --weld) mode=(weld) ;;
+    *) echo "Expected --trajectory, --spherical, --revolute, --universal, --weld, --actuator, --spline or no option" >&2; exit 1 ;;
 esac
 cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/functions/ChFunctionRamp.h"
 #include "chrono/geometry/ChLineSegment.h"
 #include "chrono/input_output/ChOutputASCII.h"
 #include "chrono/physics/ChLinkLock.h"
+#include "chrono/physics/ChLinkLockLinActuator.h"
+#include "chrono/physics/ChLinkLockPointSpline.h"
 #include "chrono/physics/ChLinkLockTrajectory.h"
 #include "chrono/physics/ChLinkRevoluteSpherical.h"
 #include "chrono/physics/ChLinkRevoluteTranslational.h"
+#include "chrono/physics/ChLinkUniversal.h"
 #include "chrono/physics/ChSystemNSC.h"
 #include <iomanip>
 #include <iostream>
@@ -41,8 +55,14 @@ using namespace chrono;
 
 int main(int argc, char** argv) {
     const bool spherical = argc == 2 && std::string(argv[1]) == "spherical";
-    const bool trajectory = argc == 2 && !spherical;
-    const bool single = spherical || trajectory;
+    const bool revolute = argc == 2 && std::string(argv[1]) == "revolute";
+    const bool weld = argc == 2 && std::string(argv[1]) == "weld";
+    const bool universal = argc == 2 && std::string(argv[1]) == "universal";
+    const bool actuator = argc == 2 && std::string(argv[1]) == "actuator";
+    const bool spline = argc == 2 && std::string(argv[1]) == "spline";
+    const bool repeat_rows = spherical || revolute || weld || universal || actuator || spline;
+    const bool single = argc == 2;
+    const bool trajectory = single && !repeat_rows;
     ChSystemNSC sys;
     auto a = chrono_types::make_shared<ChBody>();
     auto b = chrono_types::make_shared<ChBody>();
@@ -52,7 +72,36 @@ int main(int argc, char** argv) {
     b->SetRot({0.5, -0.5, -0.5, -0.5});
     sys.AddBody(a);
     sys.AddBody(b);
-    if (spherical) {
+    if (revolute) {
+        auto link = chrono_types::make_shared<ChLinkLockRevolute>();
+        link->Initialize(a, b, ChFramed({0.25, -0.5, 0.125}, ChQuaterniond(0.5, -0.5, 0.5, 0.5)));
+        link->SetName("hinge");
+        sys.AddLink(link);
+    } else if (actuator) {
+        auto link = chrono_types::make_shared<ChLinkLockLinActuator>();
+        link->Initialize(a, b, false, ChFramed({0.25, -0.5, 1.625}), ChFramed({0.25, -0.125, 1.625}));
+        link->SetActuatorFunction(chrono_types::make_shared<ChFunctionRamp>(0.25, 0.5));
+        link->SetDistanceOffset(0.125);
+        link->SetName("actuator");
+        sys.AddLink(link);
+    } else if (spline) {
+        auto link = chrono_types::make_shared<ChLinkLockPointSpline>();
+        auto line = chrono_types::make_shared<ChLineSegment>(ChVector3d(-2, 0.5, 0), ChVector3d(2, 0.5, 0));
+        link->Initialize(a, b, ChFramed({0.25, -0.5, 0.125}));
+        link->SetTrajectory(line);
+        link->SetName("spline");
+        sys.AddLink(link);
+    } else if (universal) {
+        auto link = chrono_types::make_shared<ChLinkUniversal>();
+        link->Initialize(a, b, ChFramed({0.25, -0.5, 0.125}, ChQuaterniond(0.5, -0.5, 0.5, 0.5)));
+        link->SetName("cardan");
+        sys.AddLink(link);
+    } else if (weld) {
+        auto link = chrono_types::make_shared<ChLinkLockLock>();
+        link->Initialize(a, b, ChFramed({0.25, -0.5, 0.125}, QUNIT));
+        link->SetName("weld");
+        sys.AddLink(link);
+    } else if (spherical) {
         auto link = chrono_types::make_shared<ChLinkLockSpherical>();
         link->Initialize(a, b, ChFramed({0.25, -0.5, 0.125}, QUNIT));
         link->SetName("pivot");
@@ -78,11 +127,12 @@ int main(int argc, char** argv) {
     }
     sys.Setup();
     std::cout << std::setprecision(17);
-    const int rows = single ? 3 : 6;
-    for (int sample = 0; sample < rows + (spherical ? 6 : single ? 3 : 2); ++sample) {
+    const int rows = !single || weld ? 6 : revolute ? 5 : universal ? 4 : spline ? 2 : actuator ? 1 : 3;
+    const int samples = repeat_rows ? 2 * rows + 3 : trajectory ? 6 : 8;
+    for (int sample = 0; sample < samples; ++sample) {
         if (single) {
             sys.SetChTime(sample * 0.125);
-            if (sample == 4) {
+            if (sample == rows + 1) {
                 a->SetRot({0.5, -0.5, -0.5, -0.5});
                 b->SetRot({0.5, 0.5, 0.5, 0.5});
             }
@@ -92,14 +142,23 @@ int main(int argc, char** argv) {
         sys.Update(UpdateFlags::UPDATE_ALL);
         ChVectorDynamic<> L(rows);
         L.setZero();
-        if (!sample || (single && sample == 4)) {
-            L.head(3) << 2, -3, 5;
-            if (!single)
+        if (!sample || (single && sample == rows + 1)) {
+            if (actuator)
+                L(0) = -4;
+            else if (spline)
+                L << -3, 5;
+            else
+                L.head(3) << 2, -3, 5;
+            if (revolute)
+                L.tail(2) << -7, -4;
+            if (universal)
+                L(3) = -7;
+            if (rows == 6)
                 L.tail(3) << -7, -4, 3;
         } else if (sample <= rows) {
             L(sample - 1) = 1;
-        } else if (spherical && sample < 8) {
-            L(sample - 5) = 1;
+        } else if (repeat_rows && sample < samples - 1) {
+            L(sample - rows - 2) = 1;
         }
         sys.StateScatterReactions(L);
         std::stringstream text;
@@ -110,8 +169,10 @@ int main(int argc, char** argv) {
         for (int i = 0; i < rows; ++i)
             std::cout << ',' << L(i);
         for (int j = 0; j < (single ? 1 : 2); ++j) {
-            const int count = single ? 3 : (j == 0 ? 4 : 2);
-            const char* name = spherical ? "'pivot'" : single ? "'path'" : (j == 0 ? "'slide'" : "'ball'");
+            const int count = single ? rows : (j == 0 ? 4 : 2);
+            const char* name = weld ? "'weld'" : revolute ? "'hinge'" : spherical ? "'pivot'" :
+                               universal ? "'cardan'" : actuator ? "'actuator'" : spline ? "'spline'" :
+                               single ? "'path'" : (j == 0 ? "'slide'" : "'ball'");
             std::string key;
             while (text >> key && key != "Joint") {}
             if (!(text >> key >> key) || key != name)
