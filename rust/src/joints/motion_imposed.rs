@@ -37,6 +37,46 @@ pub struct MotionImposedLink {
 }
 
 impl MotionImposedLink {
+    /// ChLinkMateGeneric::Initialize uses the transpose of the cached body matrix.
+    /// Roundoff in the projected drive gap is scaled by the inverse time step.
+    pub(crate) fn set_motor_frame(&mut self, bodies: &[crate::physics::Body], frame: Frame) {
+        use crate::{joints::lock::cross_q, mbd_matrix::Matrix, rotation::raw_quat_matrix};
+        let local = |index: usize| {
+            let b = &bodies[index];
+            let p =
+                Matrix(raw_quat_matrix(b.orientation)).transpose() * (frame.position - b.position);
+            let q = cross_q(b.orientation.conjugate(), frame.rotation);
+            (p, q)
+        };
+        (self.p1, self.q1) = local(self.a);
+        (self.p2, self.q2) = local(self.b);
+    }
+
+    /// ChLinkMotorLinearSpeed::Update subtracts the auxiliary state directly
+    /// from the third mate coordinate, including during stabilization.
+    pub(crate) fn linear_speed_gaps(
+        &self,
+        bodies: &[crate::physics::Body],
+        aux: f64,
+    ) -> impl Iterator<Item = f64> {
+        use crate::{joints::lock::cross_q, mbd_matrix::Matrix, rotation::raw_quat_matrix};
+        let world = |index: usize, point: Vec3, axis: Quat| {
+            let b = &bodies[index];
+            (
+                b.position + Matrix(raw_quat_matrix(b.orientation)) * point,
+                cross_q(b.orientation, axis),
+            )
+        };
+        let (p1, q1) = world(self.a, self.p1, self.q1);
+        let (p2, q2) = world(self.b, self.p2, self.q2);
+        let dp = Matrix(raw_quat_matrix(q2)).transpose() * (p1 - p2);
+        let dq = cross_q(q2.conjugate(), q1);
+        [dp.x, dp.y, dp.z - aux, dq.x, dq.y, dq.z]
+            .into_iter()
+            .zip(self.mask)
+            .filter_map(|(v, active)| active.then_some(v))
+    }
+
     /// Translation rows of a stationary lock or a linear position motor.
     /// Both use unshifted markers. For the motor, pass the trial time
     /// to evaluate its imposed Z coordinate.

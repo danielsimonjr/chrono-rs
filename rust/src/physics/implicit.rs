@@ -231,7 +231,7 @@ pub(crate) trait PositionDrive {
 
 #[derive(Default)]
 pub(crate) struct YamlDrives<'a> {
-    pub(crate) minres: Option<crate::linear::IterativeLsOptions>,
+    pub(crate) krylov: Option<crate::linear::IterativeLsOptions>,
     pub(crate) bb_diagonal: bool,
     pub(crate) linear_positions: Vec<usize>,
     pub(crate) legacy_euler_seed_scale: Option<f64>,
@@ -279,7 +279,7 @@ impl RigidWorld<'_> {
     /// Projected Euler solves twice, first for velocity, then for displacement.
     /// Include the auxiliary speed coordinates in both Krylov spaces, since
     /// even uncoupled unit masses affect a finite iteration budget.
-    fn projected_minres(
+    fn projected_krylov(
         &self,
         options: crate::linear::IterativeLsOptions,
         correction: Correction,
@@ -487,8 +487,8 @@ impl Integrable for RigidWorld<'_> {
             self.error.set(Some(Error::InvalidStep));
             return Err(LinearError::InvalidInput);
         }
-        if let Some(options) = self.drives.minres {
-            return self.projected_minres(options, system, dv, l);
+        if let Some(options) = self.drives.krylov {
+            return self.projected_krylov(options, system, dv, l);
         }
         let psor = self.system.joint_solver == Solver::ChronoPsor;
         let mut c_a = system.factors[0];
@@ -697,12 +697,24 @@ impl Integrable for RigidWorld<'_> {
                 Scope::Yaml { lock_masks, .. } if !self.mask.is_empty() => lock_masks.as_slice(),
                 _ => &[],
             };
-            if locks.is_empty() && self.drives.linear_positions.is_empty() {
+            let speeds: &[SpeedDrive] = if self.drives.krylov.is_some() {
+                self.drives.speeds
+            } else {
+                &[]
+            };
+            if speeds.is_empty() && locks.is_empty() && self.drives.linear_positions.is_empty() {
                 return;
             }
             for group in rows.chunk_by_mut(|a, b| a.joint == b.joint) {
                 let id = group[0].joint;
                 if let Joint::MotionImposed(link) = &self.system.joints[id] {
+                    if let Some(drive) = speeds.iter().find(|d| d.linear && d.joint == id) {
+                        let gaps = link.linear_speed_gaps(self.system.bodies(), drive.state[0]);
+                        for (row, gap) in group.iter_mut().zip(gaps) {
+                            row.gap = gap;
+                        }
+                        continue;
+                    }
                     let motor_time = if self.drives.linear_positions.contains(&id) {
                         Some(self.system.time())
                     } else if !locks.is_empty() && locks[id] {
