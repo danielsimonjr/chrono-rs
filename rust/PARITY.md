@@ -54,7 +54,15 @@ open counts above include the remaining work in each area.
 | [Warm MINRES](https://github.com/danielsimonjr/chrono-rs/pull/916) | `7375a7d46` | Both targets passed 12 suites. The linearized Euler comparison included 408 solver histories. |
 | [Distance link output](https://github.com/danielsimonjr/chrono-rs/pull/919) | `eb072cdc8` | Both targets passed seven suites, including 13 frames with two reads per frame, edits and a checkpoint. |
 | [Clutch and freewheel output](https://github.com/danielsimonjr/chrono-rs/pull/936) | `2a5f69d31` tests | All 18 native system output tests passed at `77ea39994`. The release WebAssembly suite at `c7777d24c` also matched the 18 new C++ frames. The clutch slips immediately on load reversal. The freewheel engages one frame later. |
+| [Auxiliary body output](https://github.com/danielsimonjr/chrono-rs/pull/937) | `d86118d54` tests | Both ports matched all 38 COM and reference fields on six frames. The original C++ reference acceleration lagged by one frame. After #913 the reference and COM both reported −2, 4, 0 m/s². The remounted frame reported an X velocity of −3 m/s while COM stayed at 1 m/s. |
 | [Tracked vehicle output](https://github.com/danielsimonjr/chrono-rs/pull/920) | `586b4a7a2` | Two WebAssembly suites matched the four post-step output records. The same test sources passed 27 native tests in the combined build at `c7777d24c`. |
+
+The combined output tests at `3fad803de` used the native library at
+`77ea39994` and release WebAssembly at `c7777d24c`. All 85 native tests
+and seven JavaScript suites passed. They cover system output, connector
+reactions, steering, motor setpoints, HDF5, output limits and ASCII
+checkpoints. The system output declaration remains open for integrated
+comparisons.
 
 ### Dry cable comparisons
 
@@ -72,9 +80,16 @@ independent runs reproduced the same bytes. The initial native build
 requested the cable mass matrix before evaluating the element forces.
 Revision `c32cddbd6` reverses that order. The first moving attachment
 then differed from C++ by 2.86 × 10⁻⁹ m, above the 10⁻¹² m limit.
-Matching the timing of the constraint Jacobian update is under test.
-The HHT generator also reproduced its 720 current and 180 historical
-records twice. Both numerical comparisons remain open.
+Reusing the attachment Jacobian from the last correction fixed that
+comparison in `2463f4b22`. At step four, the compiled parser mode used the
+preceding force command throughout the solve.
+
+[HHT](https://github.com/danielsimonjr/chrono-rs/pull/939) also reproduced
+720 current and 180 historical C++ records twice. Its first remaining
+difference occurred at the same command change. In C++, implicit Euler
+refreshes the force during the solve. HHT also uses the previous force
+in its history term. Revision `553510fa3` applies this distinction. Both
+methods still need verification in Rust and WebAssembly.
 
 ### Tracked vehicle checks
 
@@ -155,6 +170,7 @@ coverage of untested C++ behavior.
 | [#791](https://github.com/danielsimonjr/chrono-rs/actions/runs/52654727667) · `ed3a5a1a0b` | 1,223 | [1,223 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52654727667/job/162948304219) | [1,223 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52654727667/job/163046695969) | **1,223 (100.00%)** |
 | [#795](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656599676) · `7b5cb90664` | 1,221 | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656599676/job/162954442550) | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656599676/job/163050149781) | **1,221 (100.00%)** |
 | [#796](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656980835) · `0f1028a303` | 1,224 | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656980835/job/162955697078) | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656980835/job/163032631502) | **1,224 (100.00%)** |
+| [#797](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711074362) · `1882b688d7` | 1,233 | [1,233 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711074362/job/163133165143) | [1,233 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711074362/job/163282156499) | **1,233 (100.00%)** |
 | [#799](https://github.com/danielsimonjr/chrono-rs/actions/runs/52658461284) · `9ac1869f68` | 1,221 | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52658461284/job/162960548010) | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52658461284/job/163050121821) | **1,221 (100.00%)** |
 | [#801](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711201651) · `b4071baf4d` | 1,235 | [1,235 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711201651/job/163133729178) | [1,235 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711201651/job/163280574750) | **1,235 (100.00%)** |
 | [#802](https://github.com/danielsimonjr/chrono-rs/actions/runs/52660798692) · `a041cf412e` | 1,221 | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52660798692/job/162968363713) | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52660798692/job/163060844233) | **1,221 (100.00%)** |
@@ -179,7 +195,7 @@ coverage of untested C++ behavior.
 | [#854](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709103134) · `c43844f2c7` | 1,220 | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709103134/job/163126662909) | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709103134/job/163214268963) | **1,220 (100.00%)** |
 
 Each row uses the fixture inventory from the commit checked out by both
-jobs. The main row covers the push that merged #674. The 51 PR rows
+jobs. The main row covers the push that merged #674. The 52 PR rows
 below it identify temporary merge commits tested by Actions. Each pair
 verifies one revision. A combined build needs its own paired measurement. From #534 onward, the report
 pairs Cargo target names and test summaries in order within each output
