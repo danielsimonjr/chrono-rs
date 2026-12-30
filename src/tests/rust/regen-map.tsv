@@ -1,5 +1,6 @@
 # table	generator	options	output file
 # Run: bash src/tests/rust/<generator>.sh BUILD OUT <options>, then compare OUT/<output file> with rust/tests/<table>.
+# With SEA-Stack and #838, use parser-fsi-sea --anchored for parser-fsi-anchored.csv and --inertia for parser-fsi-inertia.csv.
 # archive-free, archive-hinge, archive-multi and archive-restart take the option before BUILD.
 # A line with ? and - has no fresh output: its generator needs a module, a Wasm runtime or a post-processing step that the build ship does not have.
 ancf-cable.csv	ancf-cable		ancf-cable.csv

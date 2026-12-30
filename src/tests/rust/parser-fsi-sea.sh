@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Usage: bash src/tests/rust/parser-fsi-sea.sh BUILD OUT [--legacy|--anchored]
-# --anchored runs only the anchored fixture. Fixed-body cases require the inactive-body
+# Usage: bash src/tests/rust/parser-fsi-sea.sh BUILD OUT [--legacy|--anchored|--inertia]
+# --anchored and --inertia each run only their respective fixture.
+# Both include fixed wet bodies and require the inactive-body
 # residual fix in #838 and the empty SparseLU solve from #523.
 # For --legacy use a build with the ChLoad.cpp behavior before 62ea45934.
 # Only the bushing rows depend on that historical damping probe.
@@ -137,9 +138,12 @@ if [[ "${3:-}" == --anchored ]]; then
     cp fixed.csv "$out/parser-fsi-anchored.csv"
     exit 0
 fi
-OMP_NUM_THREADS=1 ./reference 7 inertia.csv inertia
-awk -F, 'NF != 34 || /nan|inf/ { exit 1 } END { if (NR != 140) exit 1 }' inertia.csv
-cp inertia.csv "$out/parser-fsi-inertia.csv"
+if [[ "${3:-}" == --inertia ]]; then
+    OMP_NUM_THREADS=1 ./reference 7 inertia.csv inertia
+    awk -F, 'NF != 34 || /nan|inf/ { exit 1 } END { if (NR != 140) exit 1 }' inertia.csv
+    cp inertia.csv "$out/parser-fsi-inertia.csv"
+    exit 0
+fi
 OMP_NUM_THREADS=1 ./reference 4 wet.csv wet
 awk -F, 'NF != 21 || /nan|inf/ { exit 1 } END { if (NR != 80) exit 1 }' wet.csv
 cp wet.csv "$out/parser-fsi-wet-frames.csv"
@@ -184,5 +188,5 @@ PYTHON
 case "${3:-}" in
     "") cp replay.csv "$out/parser-fsi-sea.csv" ;;
     --legacy) tail -n 160 replay.csv > "$out/parser-fsi-sea-legacy.csv" ;;
-    *) echo "Expected --legacy, --anchored or no third argument" >&2; exit 1 ;;
+    *) echo "Expected --legacy, --anchored, --inertia or no third argument" >&2; exit 1 ;;
 esac
