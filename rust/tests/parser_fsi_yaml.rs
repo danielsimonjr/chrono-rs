@@ -1122,10 +1122,12 @@ fn links_of_a_floating_body_are_those_of_a_system_made_by_hand() {
             by_hand.rotation.rotate(by_hand.angular_velocity)
         );
     }
-    // A spring that pulls at the start is refused.
+    // End stops need an additional nonlinear law.
     let block = format!(
         "{}  bodies:\n",
-        spring(&format!("      free_length: 0.4\n{k}{c}"))
+        spring(&format!(
+            "{rest}{k}{c}      minimum_length: 0.1\n      maximum_length: 0.9\n"
+        ))
     );
     let mut p = changed(
         "fluid_only.yaml",
@@ -1133,7 +1135,81 @@ fn links_of_a_floating_body_are_those_of_a_system_made_by_hand() {
     )
     .unwrap();
     let e = p.create_fsi_system(&sphere).unwrap_err().to_string();
-    assert!(e.contains("free of force"), "{e}");
+    assert!(e.contains("end stops"), "{e}");
+}
+
+fn spring_wrapper(case: usize) -> FsiParser {
+    let (rest, preload, damping) = [
+        (0.4, 0, true),
+        (0.65, 0, false),
+        (0.4, 25, true),
+        (0.65, -15, false),
+    ][case];
+    let damper = if damping {
+        "      damping_coefficient: 40\n"
+    } else {
+        ""
+    };
+    let block = format!("  tsdas:\n    - name: s\n      type: TSDA\n      body1: ball\n      body2: floor\n      point1: [0.05, 0.1, 0.3]\n      point2: [0.3, 0.1, -0.2]\n      free_length: {rest}\n      spring_coefficient: 900\n      preload: {preload}\n{damper}  bodies:\n");
+    changed(
+        "fluid_only.yaml",
+        &[("mbs_model.yaml", "  bodies:\n", &block)],
+    )
+    .unwrap()
+}
+
+#[test]
+fn floating_spring_motion() {
+    let mut rows = include_str!("parser-fsi-springs.csv").lines();
+    let mut loads = include_str!("parser-fsi-spring-loads.txt").split_whitespace();
+    for case in 0..4 {
+        let CoupledSystem::Tdpf(mut s) = spring_wrapper(case).create_fsi_system(&sphere).unwrap()
+        else {
+            panic!("a TDPF system")
+        };
+        let mut first = None;
+        for step in 1..=5 {
+            let load = s.system.step(0.002).unwrap()[0];
+            let (f, t) = (load.force, load.torque);
+            for x in [f.x, f.y, f.z, t.x, t.y, t.z] {
+                let expected: f64 = loads.next().unwrap().parse().unwrap();
+                assert!((x - expected).abs() < 1e-9);
+            }
+            let b = &s.system.bodies()[0];
+            first.get_or_insert(*b);
+            let (p, v, q, w) = (b.position, b.velocity, b.rotation, b.angular_velocity);
+            let row = rows
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|x| x.parse::<f64>().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(row.len(), 15);
+            assert_eq!(row[..2], [case as f64, step as f64]);
+            for (i, x) in [
+                p.x, p.y, p.z, v.x, v.y, v.z, q.w, q.x, q.y, q.z, w.x, w.y, w.z,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let expected = row[i + 2];
+                let tol = if matches!(i, 3..=5 | 10..=12) {
+                    1e-9
+                } else {
+                    1e-12
+                };
+                assert!(
+                    (x - expected).abs() < tol,
+                    "case {case} step {step} column {i}: {x} vs {expected}"
+                );
+            }
+        }
+        s.system.reset();
+        s.system.step(0.002).unwrap();
+        assert_eq!(s.system.bodies()[0], first.unwrap());
+    }
+    assert_eq!(rows.next(), None);
+    assert_eq!(loads.next(), None);
 }
 
 fn blocks(text: &str) -> Vec<Vec<String>> {

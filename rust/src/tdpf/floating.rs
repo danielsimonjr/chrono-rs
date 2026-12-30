@@ -236,13 +236,43 @@ impl FloatingSystem {
     /// and the clamp `recovery` (m/s, positive) of `C / h`. `Err` (links kept) after the first
     /// step or for an invalid link.
     pub fn set_links(&mut self, links: &[FloatingLink], recovery: f64) -> Result<(), String> {
+        self.set_links_with_springs(links, recovery, None)
+    }
+
+    // ChParserMbsYAML applies each TSDA's free length and force functor after
+    // Initialize. Manually installed FloatingLink springs keep their automatic rest length.
+    pub(crate) fn set_links_with_springs(
+        &mut self,
+        links: &[FloatingLink],
+        recovery: f64,
+        springs: Option<&[(f64, f64)]>,
+    ) -> Result<(), String> {
         if self.time != 0. {
             return Err("links are set before the first step".into());
         }
         if !(recovery > 0. && recovery.is_finite()) {
             return Err("the recovery speed must be positive and finite".into());
         }
-        self.links = constraints::compile(links, &self.bodies)?;
+        let mut compiled = constraints::compile(links, &self.bodies)?;
+        if let Some(springs) = springs {
+            let mut settings = springs.iter();
+            for link in &mut compiled {
+                if let Compiled::Spring { rest, preload, .. } = link {
+                    let Some(&(length, load)) = settings.next() else {
+                        return Err("missing spring settings".into());
+                    };
+                    if !length.is_finite() || length < 0. || !load.is_finite() {
+                        return Err("invalid free length or preload".into());
+                    }
+                    *rest = length;
+                    *preload = load;
+                }
+            }
+            if settings.next().is_some() {
+                return Err("extra spring settings".into());
+            }
+        }
+        self.links = compiled;
         self.recovery = recovery;
         Ok(())
     }

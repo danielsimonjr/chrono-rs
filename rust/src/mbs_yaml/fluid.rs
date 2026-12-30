@@ -384,7 +384,7 @@ impl FsiParser {
     ///
     /// Refused for a potential-flow fluid: FSI meshes and a frame acceleration, as in C++; a free body that is no FSI body, a
     /// fixed FSI body, a body whose mass centre or principal axes are not its reference frame, and any part but the joints of
-    /// [`LockKind`] and linear springs that have no force at the start. The steps take the linearized implicit Euler
+    /// [`LockKind`] and linear springs and dampers without end stops. The steps take the linearized implicit Euler
     /// integrator and a direct solve, whatever the solver file of the multibody model names.
     pub fn create_fsi_system(&mut self, files: &Files) -> Result<CoupledSystem, BuildError> {
         let mut d = self.description.mbs.clone();
@@ -509,6 +509,7 @@ impl FsiParser {
                 frame2: j.frame,
             });
         }
+        let mut springs = Vec::new();
         for (name, s) in &m.tsdas {
             let (stiffness, damping, preload) = match s.force {
                 Some(TsdaForce::LinearSpring { k, preload }) => (k, 0., preload),
@@ -516,11 +517,10 @@ impl FsiParser {
                 Some(TsdaForce::LinearSpringDamper { k, c, preload }) => (k, c, preload),
                 _ => return refuse(Part::Tsda, name, "only a linear law is supported"),
             };
-            let rest = s.free_length == (s.point2 - s.point1).norm();
-            if preload != 0. || s.stops.is_some() || (stiffness != 0. && !rest) {
-                let reason = "the spring must be free of force at the start, without end stops";
-                return refuse(Part::Tsda, name, reason);
+            if s.stops.is_some() {
+                return refuse(Part::Tsda, name, "spring end stops are not supported");
             }
+            springs.push((s.free_length, preload));
             links.push(FloatingLink::Spring {
                 body1: end(Part::Tsda, name, &s.body1)?,
                 body2: end(Part::Tsda, name, &s.body2)?,
@@ -535,7 +535,7 @@ impl FsiParser {
             .or_else(|e| fluid_refusal(f, e))?;
         // ChSystem::SetMaxPenetrationRecoverySpeed of a new system (ChSystem.cpp:56), which the parser keeps.
         system
-            .set_links(&links, 0.6)
+            .set_links_with_springs(&links, 0.6, Some(&springs))
             .or_else(|e| fluid_refusal(f, e))?;
         Ok(TdpfFsi {
             system,

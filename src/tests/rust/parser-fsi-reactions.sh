@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Usage: bash src/tests/rust/parser-fsi-reactions.sh BUILD OUT (shared Chrono_core)
-# Independent multibody solve for the six TDPF wrapper cases in parser_fsi_yaml.rs.
+# Independent multibody solve for the TDPF joint and spring cases in parser_fsi_yaml.rs.
 # SEA-Stack is not required. parser-fsi-loads.txt freezes the sphere's unshifted
 # 6x6 added mass (row major), then 20 world force and torque samples per case
 # from FloatingSystem::step on the existing sphere.h5 regular-wave scene.
+# parser-fsi-spring-loads.txt holds five samples for each spring_wrapper case
+# (same added mass, world force and torque from FloatingSystem::step(0.002)).
+# Spring rows give case, step, position, velocity, rotation, local angular velocity.
 # The inputs contain no joint reactions, velocities or constraint multipliers.
 # Rows: case, step, F1, F2, T1, T2 in marker axes and up to six violations.
 set -euo pipefail
@@ -13,19 +16,22 @@ cat > reference.cpp <<'CPP'
 #include <iomanip>
 #include <iostream>
 #include "chrono/physics/ChBody.h"
+#include "chrono/physics/ChLinkTSDA.h"
+#include "chrono/utils/ChForceFunctors.h"
 #include "chrono/physics/ChLinkLock.h"
 #include "chrono/physics/ChLoadHydrodynamics.h"
 #include "chrono/physics/ChSystemNSC.h"
 #include "chrono/solver/ChDirectSolverLS.h"
 using namespace chrono;
 
-int main() {
+int main(int argc, char**) {
+    const bool springs = argc > 1;
     ChMatrixDynamic<> am(6, 6);
     for (int i = 0; i < 6; i++)
         for (int j = 0; j < 6; j++)
             std::cin >> am(i, j);
     std::cout << std::setprecision(17);
-    for (int test = 0; test < 6; test++) {
+    for (int test = 0; test < (springs ? 4 : 6); test++) {
         ChSystemNSC sys;
         sys.SetSolver(chrono_types::make_shared<ChSolverSparseLU>());
         sys.SetGravitationalAcceleration({0, 0, -9.8});
@@ -43,19 +49,30 @@ int main() {
         sys.AddBody(floor);
         auto index = ball->AddAccumulator();
         std::shared_ptr<ChLinkLock> joint;
-        switch (test % 3) {
-            case 0: joint = chrono_types::make_shared<ChLinkLockLock>(); break;
-            case 1: joint = chrono_types::make_shared<ChLinkLockRevolute>(); break;
-            case 2: joint = chrono_types::make_shared<ChLinkLockPrismatic>(); break;
+        if (springs) {
+            auto spring = chrono_types::make_shared<ChLinkTSDA>();
+            spring->Initialize(ball, floor, false, {0.05, 0.1, 0.3}, {0.3, 0.1, -0.2});
+            spring->SetRestLength(test % 2 ? 0.65 : 0.4);
+            if (test % 2)
+                spring->RegisterForceFunctor(chrono_types::make_shared<utils::LinearSpringForce>(900, test == 3 ? -15 : 0));
+            else
+                spring->RegisterForceFunctor(chrono_types::make_shared<utils::LinearSpringDamperForce>(900, 40, test == 2 ? 25 : 0));
+            sys.AddLink(spring);
+        } else {
+            switch (test % 3) {
+                case 0: joint = chrono_types::make_shared<ChLinkLockLock>(); break;
+                case 1: joint = chrono_types::make_shared<ChLinkLockRevolute>(); break;
+                case 2: joint = chrono_types::make_shared<ChLinkLockPrismatic>(); break;
+            }
+            joint->Initialize(test < 3 ? ball : floor, test < 3 ? floor : ball, ChFramed({0.1, 0, 0.3}, QUNIT));
+            sys.AddLink(joint);
         }
-        joint->Initialize(test < 3 ? ball : floor, test < 3 ? floor : ball, ChFramed({0.1, 0, 0.3}, QUNIT));
-        sys.AddLink(joint);
         using Load = ChLoadHydrodynamics;
         std::vector<ChMatrixDynamic<>> blocks{am};
         auto shift = Load::ComputeShiftTransformation(*ball, {0, 0, 0.25}, Load::AddedMassFrame::INERTIAL);
         Load::ShiftBlocks(blocks, {shift});
         sys.Add(chrono_types::make_shared<Load>(ChBodyAddedMassBlocks{{ball, blocks[0]}}));
-        for (int step = 1; step <= 20; step++) {
+        for (int step = 1; step <= (springs ? 5 : 20); step++) {
             ChVector3d f, t;
             if (!(std::cin >> f.x() >> f.y() >> f.z() >> t.x() >> t.y() >> t.z()))
                 return 1;
@@ -63,6 +80,14 @@ int main() {
             ball->AccumulateForce(index, f, ball->GetPos(), false);
             ball->AccumulateTorque(index, t, false);
             sys.DoStepDynamics(0.002);
+            if (springs) {
+                auto p = ball->GetPos(), v = ball->GetPosDt(), w = ball->GetAngVelLocal();
+                auto q = ball->GetRot();
+                std::cout << test << ',' << step << ',' << p.x() << ',' << p.y() << ',' << p.z() << ','
+                          << v.x() << ',' << v.y() << ',' << v.z() << ',' << q.e0() << ',' << q.e1() << ','
+                          << q.e2() << ',' << q.e3() << ',' << w.x() << ',' << w.y() << ',' << w.z() << '\n';
+                continue;
+            }
             auto a = joint->GetReaction1(), b = joint->GetReaction2();
             std::cout << test << ',' << step;
             for (auto v : {a.force, b.force, a.torque, b.torque})
@@ -81,3 +106,6 @@ eigen=$(sed -n 's/^EIGEN3_INCLUDE_DIR:[^=]*=//p' "$build/CMakeCache.txt")
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o reference
 ./reference < "$root/rust/tests/parser-fsi-loads.txt" > "$out/parser-fsi-reactions.csv"
 awk -F, 'NF != 20 || /nan|inf/ { exit 1 } END { if (NR != 120) exit 1 }' "$out/parser-fsi-reactions.csv"
+{ head -n 1 "$root/rust/tests/parser-fsi-loads.txt"; cat "$root/rust/tests/parser-fsi-spring-loads.txt"; } |
+    ./reference springs > "$out/parser-fsi-springs.csv"
+awk -F, 'NF != 15 || /nan|inf/ { exit 1 } END { if (NR != 20) exit 1 }' "$out/parser-fsi-springs.csv"

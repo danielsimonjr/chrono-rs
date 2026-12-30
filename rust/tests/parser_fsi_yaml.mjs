@@ -479,6 +479,42 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
         });
     }
 
+    // Off-axis ChLinkTSDA under compression or tension, including signed preload.
+    const springRows = (await text("parser-fsi-springs.csv")).trim().split("\n");
+    const springLoads = (await text("parser-fsi-spring-loads.txt")).trim().split("\n");
+    assert.equal(springRows.length, 20);
+    assert.equal(springLoads.length, 20);
+    const spring = (rest, preload, damping, stops = "") =>
+        changed("fluid_only.yaml", [["mbs_model.yaml", "  bodies:\n",
+            "  tsdas:\n    - name: s\n      type: TSDA\n      body1: ball\n      body2: floor\n" +
+            "      point1: [0.05, 0.1, 0.3]\n      point2: [0.3, 0.1, -0.2]\n" +
+            `      free_length: ${rest}\n      spring_coefficient: 900\n      preload: ${preload}\n` +
+            (damping ? "      damping_coefficient: 40\n" : "") + stops + "  bodies:\n"]]);
+    const stopped = await spring(0.4, 0, true, "      minimum_length: 0.1\n      maximum_length: 0.9\n");
+    assert.throws(() => stopped.createFsiSystem(), /end stops/);
+    for (const [test, args] of [[0.4, 0, true], [0.65, 0, false], [0.4, 25, true], [0.65, -15, false]].entries()) {
+        const system = (await spring(...args)).createFsiSystem();
+        let first;
+        for (let step = 1; step <= 5; ++step) {
+            const state = system.step(0.002);
+            first ??= state;
+            const { force, torque } = state.loads[0];
+            const index = 5 * test + step - 1;
+            const expected = springLoads[index].split(" ").map(Number);
+            [...force, ...torque].forEach((x, i) => assert.ok(Math.abs(x - expected[i]) < 1e-9));
+            const row = springRows[index].split(",").map(Number);
+            assert.equal(row.length, 15);
+            assert.deepEqual(row.slice(0, 2), [test, step]);
+            const b = state.bodies[0];
+            [...b.position, ...b.velocity, ...b.rotation, ...b.angularVelocity].forEach((x, i) => {
+                const tol = (i >= 3 && i <= 5) || i >= 10 ? 1e-9 : 1e-12;
+                assert.ok(Math.abs(x - row[i + 2]) < tol, `case ${test} step ${step} col ${i}: ${x} vs ${row[i+2]}`);
+            });
+        }
+        system.reset();
+        assert.deepEqual(system.step(0.002), first);
+    }
+
     // Six ChLinkMotor variants on the immersed sphere of parser-fsi-motors.sh.
     for (const controlled of [false, true]) {
         const file = controlled ? "parser-fsi-commands.csv" : "parser-fsi-motors.csv";

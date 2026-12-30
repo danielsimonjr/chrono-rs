@@ -9,13 +9,14 @@
 //!   the recovery speed of the system (`ChSystem::SetMaxPenetrationRecoverySpeed`, 0.6 m/s
 //!   by default);
 //! * the force of `ChLinkTSDA` with a linear spring and damper
-//!   (`F = −k (l − l0) − c l̇` along the line from point 2 to point 1, `ChLinkTSDA::ComputeQ`),
+//!   (`F = P − k (l − l0) − c l̇` along the line from point 2 to point 1, `ChLinkTSDA::ComputeQ`),
 //!   evaluated at the start of the step as the non-stiff link does.
 //!
 //! A body index of `None` is the fixed ground `ChBody` (origin, identity rotation). The
 //! markers and the rest length come from the poses of the bodies when the links are set
 //! (`ChLinkMarkers::Initialize` with absolute frames, `ChLinkTSDA::Initialize` with
-//! absolute points). Units: m, s, N, N/m, N·s/m.
+//! absolute points). YAML springs override this length with `free_length` and can set
+//! a signed preload `P` (zero by default). Units: m, s, N, N/m, N·s/m.
 use super::floating::FloatingBody;
 use crate::math::{Frame, Quat, Vec3};
 use crate::mbd_matrix::{gl, gl_times_q, star33, star44, Matrix, Matrix33};
@@ -82,6 +83,7 @@ pub(super) enum Compiled {
         bodies: [Option<usize>; 2],
         points: [Vec3; 2],
         rest: f64,
+        preload: f64,
         stiffness: f64,
         damping: f64,
     },
@@ -218,6 +220,7 @@ pub(super) fn compile(
                     bodies: bodies2,
                     points: [local(body1, point1), local(body2, point2)],
                     rest,
+                    preload: 0.,
                     stiffness,
                     damping,
                 })
@@ -297,6 +300,7 @@ pub(super) fn spring_forces(links: &[Compiled], bodies: &[FloatingBody], f: &mut
             bodies: [i1, i2],
             points: [l1, l2],
             rest,
+            preload,
             stiffness,
             damping,
         } = link
@@ -310,7 +314,7 @@ pub(super) fn spring_forces(links: &[Compiled], bodies: &[FloatingBody], f: &mut
         let d = a1 - a2;
         let l = length(d);
         let dir = d * (1. / l);
-        let force = -stiffness * (l - rest) - damping * dir.dot(s1 - s2);
+        let force = preload - stiffness * (l - rest) - damping * dir.dot(s1 - s2);
         let cf = dir * force;
         for (index, b, r, a, sign) in [(*i1, b1, r1, a1, 1.), (*i2, b2, r2, a2, -1.)] {
             if let Some(i) = index {
