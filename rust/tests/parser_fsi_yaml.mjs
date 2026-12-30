@@ -636,31 +636,50 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     const cableRows = (await text("parser-fsi-dry-cable.csv")).trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(attachments.length, 8);
     assert.equal(cableRows.length, 160);
+    const linkedRows = (await text("parser-fsi-cable-links.csv")).trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(linkedRows.length, 380);
+    assert.ok(attachments[2].startsWith("ball\n"));
+    const anchor = attachments[2].slice("ball\n".length);
+    const plain = attachments.map((entry, test) => ({ entry, test, linked: false }));
+    const mounted = seaCases.slice(1, 20).map((entry, test) => ({ entry, test, linked: true }));
+    const guideOutput = frame => frame.split("\n").slice(0, 3).flatMap(l => l.split(":")[1].trim().split(/\s+/))
+        .filter(x => x !== "|").map(Number);
+    const cableBounds = ["FREE", "FLOOR", "BALL", "JOINT", "MOTOR", "ROD"].map(name => list("CABLE_" + name));
+    const reactionLimit = constant("CABLE_REACTION");
     let cablePeak = 0;
     for (const compiledQuirks of [false, true]) {
-        for (const [test, entry] of attachments.entries()) {
-            if ((test === 6 && compiledQuirks) || (test === 7 && !compiledQuirks)) continue;
-            const extended = modelText + rope + entry.slice(entry.indexOf("\n") + 1);
-            const parser = await changed("fluid_only.yaml", [
+        for (const { test, entry, linked } of [...plain, ...mounted]) {
+            const command = !linked && test >= 6;
+            if (command && (test === 7) !== compiledQuirks) continue;
+            const guide = linked && test < 8;
+            const category = linked ? (guide ? 3 : test < 14 ? 4 : 5) : Math.min(test, 2);
+            const limits = cableBounds[category];
+            const extended = modelText + rope + (linked ? anchor : "") + entry.slice(entry.indexOf("\n") + 1);
+            const edits = [
                 ["mbs_model.yaml", modelText, extended],
                 ["solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"],
                 ["solver.yaml", "1e-3", "2e-3"],
-            ], compiledQuirks);
+            ];
+            if (guide) edits.push(["fluid_only.yaml", "mbs_quiet.yaml", "mbs.yaml"], ["mbs.yaml", "fps: 25", "fps: 500"]);
+            const parser = await changed("fluid_only.yaml", edits, compiledQuirks);
+            if (guide) parser.setOutputDir("run");
             const system = parser.createFsiSystem();
+            if (guide) assert.equal(parser.output(0).mbs, 0);
             assert.throws(() => parser.cableNode(1, 0));
             assert.throws(() => parser.cableNode(0, 3));
             assert.throws(() => parser.cableNode(0, -1));
             let first;
             for (let step = 1; step <= 20; ++step) {
-                const row = cableRows[20 * test + step - 1];
-                assert.equal(row.length, 39);
+                const row = (linked ? linkedRows : cableRows)[20 * test + step - 1];
+                assert.equal(row.length, guide ? 57 : 39);
                 assert.deepEqual(row.slice(0, 2), [test, step]);
-                if (test >= 6 && [1, 4, 9, 14].includes(step)) {
+                if (command && [1, 4, 9, 14].includes(step)) {
                     const scale = { 1: 0.5, 4: 1, 9: -0.75, 14: 0 }[step];
                     system.setLoad("push", [3 * scale, -4 * scale, 2 * scale]);
                     assert.throws(() => system.step(0));
                 }
                 const state = system.step(0.002);
+                if (guide) assert.equal(parser.output(step / 500).mbs, step);
                 const { bodies: [b], loads: [{ force, torque }] } = state;
                 const values = [...comState(b), ...force, ...torque];
                 for (let i = 0; i < 3; ++i) {
@@ -671,23 +690,37 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
                 assert.equal(values.length, 37);
                 values.forEach((x, j) => {
                     const y = row[j + 2], error = Math.abs(x - y);
-                    // The C++ LU vs QR controls affect only the nodes and the
-                    // rotation and spin of the ball carrying the cable.
-                    let tol = j < 3 || (j >= 6 && j < 10) ? 1e-12 : 1e-9;
-                    if (test >= 2 && j >= 6 && j < 13) tol = j < 10 ? 1e-11 : 5e-9;
-                    if (j >= 19) tol = (j - 19) % 6 < 3 ? [5e-12, 1e-12, 2e-11][Math.min(test, 2)] : [2e-9, 1e-9, 7e-9][Math.min(test, 2)];
+                    const field = j < 3 ? 0 : j < 6 ? 1 : j < 10 ? 2 : j < 13 ? 3 : j < 19 ? 4 :
+                        (j - 19) % 6 < 3 ? 5 : 6;
+                    const tol = limits[field];
                     assert.ok(error < tol, "cable " + [test, step, j, x, y]);
                     cablePeak = Math.max(cablePeak, error);
                 });
             }
             system.reset();
-            if (test >= 6) system.setLoad("push", [1.5, -2, 1]);
+            if (guide) {
+                assert.equal(parser.output(21 / 500).mbs, 21);
+                const file = new TextDecoder().decode(parser.outputFiles().mbs.bytes);
+                const frames = file.split("Joint 1 'guide'\n").slice(1);
+                assert.equal(frames.length, 22);
+                frames.forEach((frame, step) => {
+                    const actual = guideOutput(frame);
+                    assert.equal(actual.length, 12 + [6, 5, 5, 3, 4, 2, 1, 4][test]);
+                    if (!step || step === 21) return assert.ok(actual.slice(0, 12).every(x => x === 0));
+                    const row = linkedRows[20 * test + step - 1];
+                    actual.forEach((x, k) => {
+                        const y = row[39 + k], bound = (k < 12 ? reactionLimit : 1e-12) + 5e-6 * Math.abs(y);
+                        assert.ok(Math.abs(x - y) <= bound, "linked output " + [test, step, k, x, y]);
+                    });
+                });
+            }
+            if (command) system.setLoad("push", [1.5, -2, 1]);
             assert.deepEqual([system.step(0.002), parser.cableNode(0, 0)], first);
         }
         const bad = await changed("fluid_only.yaml", [["mbs_model.yaml", modelText, modelText + rope]], compiledQuirks);
         assert.throws(() => bad.createFsiSystem());
     }
-    console.log("160 dry cable records across both modes, peak error", cablePeak);
+    console.log("540 dry cable records across both modes, peak error", cablePeak);
 
     const wetFrames = (await text("parser-fsi-wet-frames.yaml")).split(/^# case /m).slice(1);
     const wetRows = (await text("parser-fsi-wet-frames.csv")).trim().split("\n").map(line => line.split(",").map(Number));
@@ -988,8 +1021,7 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
             const frames = file.split("Joint 1 'guide'\n").slice(1);
             assert.equal(frames.length, 22);
             frames.forEach((frame, step) => {
-                const actual = frame.split("\n").slice(0, 3).flatMap(l => l.split(":")[1].trim().split(/\s+/))
-                    .filter(x => x !== "|").map(Number);
+                const actual = guideOutput(frame);
                 assert.equal(actual.length, 12 + counts[test % kinds.length]);
                 if (!step || step === 21) return assert.ok(actual.slice(0, 12).every(x => x === 0));
                 const row = rows[20 * test + step - 1].split(",").map(Number);

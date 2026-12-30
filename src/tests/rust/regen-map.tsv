@@ -1,6 +1,6 @@
 # table	generator	options	output file
 # Run: bash src/tests/rust/<generator>.sh BUILD OUT <options>, then compare OUT/<output file> with rust/tests/<table>.
-# With SEA-Stack, use parser-fsi-sea --cable for parser-fsi-dry-cable.csv.
+# With SEA-Stack, use parser-fsi-sea --cable for parser-fsi-dry-cable.csv and parser-fsi-cable-links.csv.
 # With SEA-Stack and #838, use parser-fsi-sea --anchored for parser-fsi-anchored.csv and --inertia for parser-fsi-inertia.csv.
 # archive-free, archive-hinge, archive-multi and archive-restart take the option before BUILD.
 # A line with ? and - has no fresh output: its generator needs a module, a Wasm runtime or a post-processing step that the build ship does not have.
@@ -934,6 +934,7 @@ parser-fsi-anchored.csv	parser-fsi-sea	?	-
 parser-fsi-dry-frames.csv	parser-fsi-sea	?	-
 parser-fsi-dry.csv	parser-fsi-reactions		parser-fsi-dry.csv
 parser-fsi-dry-cable.csv	parser-fsi-sea	?	-
+parser-fsi-cable-links.csv	parser-fsi-sea	?	-
 parser-fsi-inertia.csv	parser-fsi-sea	?	-
 parser-fsi-joints.csv	parser-fsi-reactions		parser-fsi-joints.csv
 parser-fsi-reactions.csv	parser-fsi-reactions		parser-fsi-reactions.csv

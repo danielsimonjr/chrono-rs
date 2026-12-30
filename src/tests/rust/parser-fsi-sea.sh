@@ -14,6 +14,8 @@
 # angular velocity in body axes, absolute fluid force and moment at the COM.
 # Dry-frame and fixed cases with a payload append the 13 pose and velocity fields of the payload COM.
 # --cable appends the position and velocity in world axes for each of the three nodes.
+# The linked table mounts the cable to the sphere in 19 existing rigid scenes.
+# The first eight also report both guide wrenches and up to six constraint violations.
 set -euo pipefail
 build=$(realpath "${1:?Provide a shared Chrono build}")
 mkdir -p "${2:?Provide the output directory}"
@@ -44,6 +46,12 @@ bodies, *inertias = (folder / 'parser-fsi-inertia.yaml').read_text().split('# ca
 runs.extend(('inertia', i, entry) for i, entry in enumerate(inertias))
 rope, *attachments = (folder / 'parser-fsi-dry-cable.yaml').read_text().split('# case ')
 runs.extend(('cable', i, entry) for i, entry in enumerate(attachments))
+if sys.argv[3] in ('--cable', '--cable-qr'):
+    ball, anchor = attachments[2].split('\n', 1)
+    assert ball == 'ball' and cases[19].startswith('rod and torque\n')
+    for i, case in enumerate(cases[1:20]):
+        name, block = case.split('\n', 1)
+        runs.append(('linked', i, name + '\n' + anchor + block))
 for group, i, entry in runs:
     case, block = entry.split('\n', 1)
     d = Path(group + str(i))
@@ -58,7 +66,7 @@ for group, i, entry in runs:
         elif name == 'mbs_model.yaml' and group == 'inertia':
             model = bodies + block if case.endswith(' spin') else block + bodies
             text = text[:text.index('  bodies:')] + model + text[text.index('    - name: floor'):]
-        elif name == 'mbs_model.yaml' and group == 'cable':
+        elif name == 'mbs_model.yaml' and group in ('cable', 'linked'):
             text += rope + block
         elif name == 'mbs_model.yaml' and group == 'wet':
             text = text.replace('      initial_angular_velocity: [0, 0, 1]\n', block, 1)
@@ -67,7 +75,7 @@ for group, i, entry in runs:
             prefix = block if '  bodies:\n' in block else block + '  bodies:\n'
             text = text.replace('  bodies:\n', prefix, 1)
         if name == 'solver.yaml':
-            solver = 'SPARSE_QR' if group == 'cable' and sys.argv[3] == '--cable-qr' else 'SPARSE_LU'
+            solver = 'SPARSE_QR' if group in ('cable', 'linked') and sys.argv[3] == '--cable-qr' else 'SPARSE_LU'
             text = text.replace('BARZILAI_BORWEIN', solver).replace('1e-3', '2e-3')
         (d / name).write_text(text)
     (d / 'sphere.h5').symlink_to(root / 'data/fsi-tdpf/sphere_0.12/sphere.h5')
@@ -76,6 +84,7 @@ cat >reference.cpp <<'CPP'
 #include <fstream>
 #include <iomanip>
 #include <string>
+#include "chrono/physics/ChLink.h"
 #include "chrono/physics/ChSystem.h"
 #include "chrono/fea/ChNodeFEAxyz.h"
 #include "chrono_fsi/ChFsiSystem.h"
@@ -139,7 +148,7 @@ int main(int argc, char** argv) {
                     << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3()
                     << ',' << w.x() << ',' << w.y() << ',' << w.z();
             }
-            if (group == "cable") {
+            if (group == "cable" || group == "linked") {
                 for (int i = 0; i < 3; ++i) {
                     auto node = parser.GetMbsParser().FindNodeXYZ("cable", i);
                     if (!node)
@@ -149,6 +158,18 @@ int main(int argc, char** argv) {
                     csv << ',' << x.x() << ',' << x.y() << ',' << x.z()
                         << ',' << u.x() << ',' << u.y() << ',' << u.z();
                 }
+            }
+            if (group == "linked" && test < 8) {
+                auto link = std::dynamic_pointer_cast<chrono::ChLink>(parser.GetMultibodySystem()->SearchLink("guide"));
+                if (!link)
+                    return 6;
+                auto a = link->GetReaction1();
+                auto b = link->GetReaction2();
+                for (auto vector : {a.force, b.force, a.torque, b.torque})
+                    csv << ',' << vector.x() << ',' << vector.y() << ',' << vector.z();
+                auto c = link->GetConstraintViolation();
+                for (int i = 0; i < 6; ++i)
+                    csv << ',' << (i < c.size() ? c(i) : 0.);
             }
             csv << '\n';
         }
@@ -166,7 +187,10 @@ if [[ "${3:-}" == --cable || "${3:-}" == --cable-qr ]]; then
     if [[ "$3" == --cable-qr ]]; then table=parser-fsi-dry-cable-qr.csv; fi
     OMP_NUM_THREADS=1 ./reference 8 cable.csv cable
     awk -F, 'NF != 39 || /nan|inf/ { exit 1 } END { if (NR != 160) exit 1 }' cable.csv
+    OMP_NUM_THREADS=1 ./reference 19 linked.csv linked
+    awk -F, 'NF != ($1 < 8 ? 57 : 39) || /nan|inf/ { exit 1 } END { if (NR != 380) exit 1 }' linked.csv
     cp cable.csv "$out/$table"
+    cp linked.csv "$out/${table/dry-cable/cable-links}"
     exit
 fi
 if [[ "${3:-}" == --anchored ]]; then

@@ -1475,6 +1475,17 @@ fn fixed_wet_bodies() {
     eprintln!("100 fixed wet records in both modes, peak error {peak:e}");
 }
 
+// Position, velocity, quaternion, spin, fluid wrench, node position and
+// node velocity. The JS replay reads these same bounds. The last three
+// rows use the independent C++ sparse LU/QR measurements in rust/README.md.
+const CABLE_FREE: [f64; 7] = [1e-12, 1e-9, 1e-12, 1e-9, 1e-9, 5e-12, 2e-9];
+const CABLE_FLOOR: [f64; 7] = [1e-12, 1e-9, 1e-12, 1e-9, 1e-9, 1e-12, 1e-9];
+const CABLE_BALL: [f64; 7] = [1e-12, 1e-9, 1e-11, 5e-9, 1e-9, 2e-11, 7e-9];
+const CABLE_JOINT: [f64; 7] = [2.1e-12, 1.4e-9, 1.2e-11, 5e-9, 1.8e-9, 2.7e-11, 1.4e-8];
+const CABLE_MOTOR: [f64; 7] = [1.2e-12, 1e-9, 1.1e-11, 1.5e-9, 1e-9, 1.5e-10, 4.1e-8];
+const CABLE_ROD: [f64; 7] = [2.6e-12, 1.2e-9, 3.4e-11, 2.1e-8, 1.9e-9, 1.2e-10, 1.8e-8];
+const CABLE_REACTION: f64 = 5e-6;
+
 /// Dry cable nodes participate in the mechanical solve, never in the
 /// hydrodynamic file. An attachment to the ball must feed back into its motion.
 #[test]
@@ -1488,35 +1499,76 @@ fn floating_dry_cable() {
         .lines()
         .collect::<Vec<_>>();
     assert_eq!(rows.len(), 160);
+    let anchor = cases
+        .clone()
+        .nth(2)
+        .unwrap()
+        .strip_prefix("ball\n")
+        .unwrap();
+    let guides = include_str!("parser-fsi-sea.yaml")
+        .split("# case ")
+        .skip(2)
+        .take(19);
+    let linked = include_str!("parser-fsi-cable-links.csv")
+        .lines()
+        .collect::<Vec<_>>();
+    assert_eq!(guides.clone().count(), 19);
+    assert_eq!(linked.len(), 380);
     let mut peak = 0_f64;
     for options in [DOCUMENTED, COMPILED] {
-        for (case, entry) in cases.clone().enumerate() {
+        let plain = cases.clone().enumerate().map(|(i, e)| (i, e, false));
+        let mounted = guides.clone().enumerate().map(|(i, e)| (i, e, true));
+        for (case, entry, has_link) in plain.chain(mounted) {
             let (name, block) = entry.split_once('\n').unwrap();
             // The final two cases use the same command history with
             // immediate and delayed updates, respectively.
-            if (case == 6 && options.compiled_quirks) || (case == 7 && !options.compiled_quirks) {
+            let limits = match (has_link, case) {
+                (false, 0) => CABLE_FREE,
+                (false, 1) => CABLE_FLOOR,
+                (false, _) => CABLE_BALL,
+                (true, 0..=7) => CABLE_JOINT,
+                (true, 8..=13) => CABLE_MOTOR,
+                (true, _) => CABLE_ROD,
+            };
+            let command = !has_link && case >= 6;
+            if command && (case == 7) != options.compiled_quirks {
                 continue;
             }
-            let extended = format!("{model}{rope}{block}");
-            let mut parser = changed_with(
-                "fluid_only.yaml",
-                &[
-                    ("mbs_model.yaml", &model, &extended),
-                    ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
-                    ("solver.yaml", "1e-3", "2e-3"),
-                ],
-                options,
-            )
-            .unwrap();
+            let mount = if has_link { anchor } else { "" };
+            let extended = format!("{model}{rope}{mount}{block}");
+            let mut edits = vec![
+                ("mbs_model.yaml", model.as_str(), extended.as_str()),
+                ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
+                ("solver.yaml", "1e-3", "2e-3"),
+            ];
+            let guide = has_link && case < 8;
+            if guide {
+                edits.extend([
+                    ("fluid_only.yaml", "mbs_quiet.yaml", "mbs.yaml"),
+                    ("mbs.yaml", "fps: 25", "fps: 500"),
+                ]);
+            }
+            let mut parser = changed_with("fluid_only.yaml", &edits, options).unwrap();
+            if guide {
+                parser.set_output_dir("run", |_| true).unwrap();
+            }
             let CoupledSystem::Tdpf(mut t) = parser.create_fsi_system(&sphere).unwrap() else {
                 panic!("not TDPF")
             };
             assert_eq!(t.system.bodies().len(), 1);
+            let rows = if has_link { &linked } else { &rows };
+            let samples = &rows[20 * case..20 * (case + 1)];
+            if guide {
+                assert_eq!(
+                    parser.output(0., CoupledRef::Tdpf(&t.system)).unwrap()[0],
+                    Some(0)
+                );
+            }
             let mut first = None;
             let push = Vec3::new(3., -4., 2.);
-            for (index, line) in rows[20 * case..20 * (case + 1)].iter().enumerate() {
+            for (index, line) in samples.iter().enumerate() {
                 let step = index + 1;
-                if case >= 6 && matches!(step, 1 | 4 | 9 | 14) {
+                if command && matches!(step, 1 | 4 | 9 | 14) {
                     let scale = match step {
                         1 => 0.5,
                         4 => 1.,
@@ -1544,19 +1596,26 @@ fn floating_dry_cable() {
                     first = Some((t.system.bodies()[0], load, values[19..25].to_vec()));
                 }
                 let row: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
-                assert_eq!(row.len(), 39);
+                assert_eq!(row.len(), if guide { 57 } else { 39 });
+                if guide {
+                    assert_eq!(
+                        parser
+                            .output(step as f64 / 500., CoupledRef::Tdpf(&t.system))
+                            .unwrap()[0],
+                        Some(step as i32)
+                    );
+                }
                 assert_eq!(row[..2], [case as f64, step as f64]);
                 for (j, (x, &y)) in values.into_iter().zip(&row[2..]).enumerate() {
-                    // The freely falling and ball-mounted cable use
-                    // the C++ LU vs QR bounds documented in rust/README.md.
-                    let tol = match j {
-                        6..=9 if case >= 2 => 1e-11,
-                        10..=12 if case >= 2 => 5e-9,
-                        0..=2 | 6..=9 => 1e-12,
-                        19.. if (j - 19) % 6 < 3 => [5e-12, 1e-12, 2e-11][case.min(2)],
-                        19.. => [2e-9, 1e-9, 7e-9][case.min(2)],
-                        _ => 1e-9,
-                    };
+                    let tol = limits[match j {
+                        0..=2 => 0,
+                        3..=5 => 1,
+                        6..=9 => 2,
+                        10..=12 => 3,
+                        13..=18 => 4,
+                        _ if (j - 19) % 6 < 3 => 5,
+                        _ => 6,
+                    }];
                     let error = (x - y).abs();
                     assert!(error < tol, "{name} step {step} field {j}: {x} vs {y}");
                     peak = peak.max(error);
@@ -1564,7 +1623,39 @@ fn floating_dry_cable() {
             }
             assert!(t.system.step(f64::NAN).is_none());
             t.system.reset();
-            if case >= 6 {
+            if guide {
+                assert_eq!(
+                    parser
+                        .output(21. / 500., CoupledRef::Tdpf(&t.system))
+                        .unwrap()[0],
+                    Some(21)
+                );
+                let (_, data) = parser.mbs_parser().output_file().unwrap().unwrap();
+                let text = String::from_utf8(data).unwrap();
+                let frames: Vec<_> = text.split("Joint 1 'guide'\n").skip(1).collect();
+                assert_eq!(frames.len(), 22);
+                let counts = [6, 5, 5, 3, 4, 2, 1, 4];
+                for (step, frame) in frames.iter().enumerate() {
+                    let actual = guide_output(frame);
+                    assert_eq!(actual.len(), 12 + counts[case]);
+                    if step == 0 || step == 21 {
+                        assert_eq!(actual[..12], [0.; 12]);
+                        continue;
+                    }
+                    let expected = samples[step - 1]
+                        .split(',')
+                        .skip(39)
+                        .map(|v| v.parse::<f64>().unwrap());
+                    for (k, (x, y)) in actual.into_iter().zip(expected).enumerate() {
+                        let bound = if k < 12 { CABLE_REACTION } else { 1e-12 };
+                        assert!(
+                            (x - y).abs() <= bound + 5e-6 * y.abs(),
+                            "{name} step {step} output {k}: {x} vs {y}"
+                        );
+                    }
+                }
+            }
+            if command {
                 t.set_load("push", push * 0.5).unwrap();
             }
             let load = t.system.step(0.002).unwrap()[0];
@@ -1586,7 +1677,7 @@ fn floating_dry_cable() {
         .unwrap();
         assert!(parser.create_fsi_system(&sphere).is_err());
     }
-    eprintln!("160 dry cable records across both modes, peak error {peak:e}");
+    eprintln!("540 dry cable records across both modes, peak error {peak:e}");
 }
 
 /// The hydro load samples the COM, while added mass follows the reference
@@ -2568,6 +2659,16 @@ fn floating_joint_output() {
     );
 }
 
+fn guide_output(frame: &str) -> Vec<f64> {
+    frame
+        .lines()
+        .take(3)
+        .flat_map(|line| line.split_once(':').unwrap().1.split_whitespace())
+        .filter(|x| *x != "|")
+        .map(|x| x.parse().unwrap())
+        .collect()
+}
+
 fn compare_joint_output(
     records: &str,
     loads: &str,
@@ -2664,13 +2765,7 @@ fn compare_joint_output(
         let frames: Vec<_> = text.split("Joint 1 'guide'\n").skip(1).collect();
         assert_eq!(frames.len(), 22);
         for (step, frame) in frames.iter().enumerate() {
-            let actual: Vec<f64> = frame
-                .lines()
-                .take(3)
-                .flat_map(|line| line.split_once(':').unwrap().1.split_whitespace())
-                .filter(|x| *x != "|")
-                .map(|x| x.parse().unwrap())
-                .collect();
+            let actual = guide_output(frame);
             assert_eq!(actual.len(), 12 + count);
             if step == 0 || step == 21 {
                 assert_eq!(actual[..12], [0.; 12]);

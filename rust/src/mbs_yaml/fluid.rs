@@ -17,6 +17,7 @@ use super::tdpf::TdpfDescription;
 use super::utils::{OutputSettings, Res, VisualSettings};
 use super::ParserYaml;
 use crate::force_functors::ForceFunctor;
+use crate::joints::Joint;
 use crate::loads::{BodyLoad, HydrodynamicLoad, LoadFunction};
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::System;
@@ -264,6 +265,9 @@ impl FloatingAssembly {
         for (_, _, controller) in &commands.controlled {
             controller.drive(&mut self.system, self.compiled_quirks)?;
         }
+        for motor in &self.motors {
+            motor.drive(&mut self.system, self.compiled_quirks)?;
+        }
         Model::apply_rsda_curves(&mut self.system, &self.curves)?;
         let ids = &self.cable_bodies;
         let load = HydrodynamicLoad::new(added.clone());
@@ -283,6 +287,12 @@ impl FloatingAssembly {
                 }
             })
             .ok()?;
+        // The multibody step has advanced each speed motor. Only command
+        // history and the unwrapped rotation remain on the YAML side.
+        for motor in &mut self.motors {
+            motor.remember();
+            motor.track_angle(self.system.bodies());
+        }
         for (i, (&id, body)) in ids.iter().zip(bodies).enumerate() {
             let b = self.system.body(id)?;
             if !b.fixed {
@@ -730,8 +740,8 @@ impl FsiParser {
     /// Both wet and dry bodies may use an offset or rotated COM frame, with a positive-definite inertia tensor in its axes.
     /// Fixed wet bodies retain their state and receive fluid loads without a mechanical equation.
     /// Dry ANCF cables may connect to the bodies through FEA constraints with SPARSE_LU
-    /// and linearized Euler. They support body loads, load controllers and translational
-    /// or rotational springs, but no additional joints, distance constraints or motors.
+    /// and linearized Euler. Dry cables support rigid joints, distance constraints, motors,
+    /// translational and rotational springs and body loads. Bushings still require a rigid-only model.
     /// Refused for a potential-flow fluid: FSI meshes, frame acceleration,
     /// and any part but the eight rigid joint types, lock, spherical, revolute or universal bushings, distance constraints, validated TSDA and RSDA
     /// laws, body loads and linear or rotary motors. Loads and motors can be prescribed or controlled.
@@ -790,11 +800,12 @@ impl FsiParser {
         if cables
             && (m.sim.solver.kind != SolverType::SparseLu
                 || m.sim.integrator.kind != IntegratorType::EulerImplicitLinearized
-                || !m.joints.is_empty()
-                || !m.constraints.is_empty()
-                || !m.motors.is_empty())
+                || m.joints.iter().any(|(_, joint)| joint.bushing.is_some()))
         {
-            return fluid_refusal(f, "dry cables require linearized Euler and SPARSE_LU without joints, distance constraints or motors");
+            return fluid_refusal(
+                f,
+                "dry cables require linearized Euler and SPARSE_LU without bushings",
+            );
         }
         // The hydrodynamic bodies are those of `fsi_bodies`, in this order.
         let mut bodies = Vec::new();
@@ -969,6 +980,20 @@ impl FsiParser {
             let mut cable_bodies = Vec::new();
             if cables {
                 mechanical.gravity = d.gravity;
+                // A slide must expose the five rows of the YAML markers in
+                // their own axes, not an arbitrary basis across the guide.
+                for ((name, j), (_, id)) in m.joints.iter().zip(&model.joints) {
+                    if j.kind == JointType::Prismatic {
+                        let [a, b] = mechanical.joints[*id].bodies();
+                        let mask = [true, true, false, true, true, true];
+                        let Some(slide) =
+                            Joint::mate(a, b, j.frame, j.frame, mask, mechanical.bodies())
+                        else {
+                            return refuse(Part::Joint, name, "invalid slide markers");
+                        };
+                        mechanical.joints[*id] = slide;
+                    }
+                }
                 cable_bodies.extend(bodies.iter().map(|(_, id)| *id));
             }
             system.install_assembly(FloatingAssembly {
@@ -1055,14 +1080,21 @@ impl FsiParser {
     ) -> Result<[Option<i32>; 2], BuildError> {
         let frames = [self.mbs.output_due(time), self.fluid.base.output_due(time)];
         if let Some(frame) = frames[0] {
-            let rows = match coupled {
-                CoupledRef::Tdpf(s) => s.joint_multipliers(),
-                CoupledRef::Sph(_) => None,
+            let (rows, cable_links) = match coupled {
+                CoupledRef::Tdpf(s)
+                    if s.assembly
+                        .as_deref()
+                        .is_some_and(FloatingAssembly::has_cables) =>
+                {
+                    (None, true)
+                }
+                CoupledRef::Tdpf(s) => (s.joint_multipliers(), false),
+                CoupledRef::Sph(_) => (None, false),
             };
             let Some(model) = self.model_of(coupled) else {
                 return refuse(Part::Input, "output", "not a system of this parser");
             };
-            let Some(mut components) = model.output_with_multipliers(rows) else {
+            let Some(mut components) = model.output_with_multipliers(rows, cable_links) else {
                 return refuse(Part::Input, "output", "the state is not finite");
             };
             // ChBodyAuxRef reports the COM orientation in the axes of the
