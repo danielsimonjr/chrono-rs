@@ -19,6 +19,7 @@
 #include <cmath>
 
 #include "chrono/core/ChMatrix.h"
+#include "chrono/core/ChMatrix33.h"
 #include "chrono/core/ChQuadrature.h"
 #include "chrono/utils/ChConstants.h"
 
@@ -68,4 +69,41 @@ TEST(MathTest, quadrature) {
     cout << "Quadrature 2d matrix result: " << resultM << " (analytic solution: 2.25, 4.5) \n";
     ASSERT_NEAR(resultM(0, 0), 2.25, ABS_ERR);
     ASSERT_NEAR(resultM(0, 1), 4.5, ABS_ERR);
+}
+
+// An identity fallback can be orthonormal but lose the requested primary direction.
+template <class Real>
+static void CheckDirectionAxes(Real tol, Real perturbation) {
+    using V = ChVector3<Real>;
+    auto check = [tol](const V& d, const V& hint) {
+        const auto expected = d.GetNormalized();
+        for (int axis = 0; axis < 3; ++axis) {
+            SCOPED_TRACE(axis);
+            ChMatrix33<Real> m;
+            if (axis == 0)
+                m.SetFromAxisX(d, hint);
+            else if (axis == 1)
+                m.SetFromAxisY(d, hint);
+            else
+                m.SetFromAxisZ(d, hint);
+            const V axes[] = {m.GetAxisX(), m.GetAxisY(), m.GetAxisZ()};
+            EXPECT_NEAR((axes[axis] - expected).Length(), 0, tol);
+            EXPECT_NEAR((axes[0].Cross(axes[1]) - axes[2]).Length(), 0, tol);
+            for (int k = 0; k < 3; ++k) {
+                EXPECT_NEAR(axes[k].Length2(), 1, tol);
+                EXPECT_NEAR(axes[k].Dot(axes[(k + 1) % 3]), 0, tol);
+            }
+        }
+    };
+    const V diagonal(1, 1, 1);
+    check(diagonal, Real(1e30) * diagonal);
+    check(diagonal, Real(-1e30) * diagonal);
+    check(diagonal, diagonal);
+    check(diagonal, V(0, 0, 0));
+    check(V(1, 2, 3), V(1, 2 + perturbation, 3));
+}
+
+TEST(MathTest, DirectionAxesPreservePrimary) {
+    CheckDirectionAxes<double>(1e-12, 1e-14);
+    CheckDirectionAxes<float>(1e-5f, 1e-5f);
 }

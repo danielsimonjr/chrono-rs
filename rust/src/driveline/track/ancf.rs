@@ -335,6 +335,80 @@ fn unit(q: Quat) -> bool {
 }
 
 impl AncfBelt {
+    fn reference_mesh(&self) -> TireMesh {
+        let mut reference = self.mesh.clone();
+        if self.web.element == AncfElementType::Ancf4 {
+            let webs = reference.nodes.chunks_exact_mut(self.web.node_count());
+            for (web, turn) in webs.zip(&self.turns) {
+                for n in web {
+                    n.position = turn.rotate(n.position);
+                    n.slope = turn.rotate(n.slope);
+                }
+            }
+        }
+        reference
+    }
+
+    /// Add the connected nodes at their actual poses, preserving each element's
+    /// flat reference configuration. Both the slope and the position constraints
+    /// enter the same descriptor as the rigid joints and axle shafts.
+    pub(super) fn install_mesh(
+        &self,
+        world: &mut crate::physics::System,
+        treads: &[usize],
+        compiled_quirks: bool,
+    ) -> Option<usize> {
+        use crate::fea::step::{Element, Mesh};
+        let mut mesh = Mesh::new_mixed([0.; 3]).ok()?;
+        mesh.set_compiled_quirks(compiled_quirks);
+        for node in self.nodes() {
+            let p = node.position;
+            let d = node.slope;
+            mesh.add_node(&[p.x, p.y, p.z, d.x, d.y, d.z], &[0.; 6], false)
+                .ok()?;
+        }
+        let reference = self.reference_mesh();
+        for e in &reference.elements {
+            let ShellElement::Ancf4(shell) =
+                analysis::shell(&reference, e, &reference.materials).ok()?
+            else {
+                return None;
+            };
+            mesh.add_element(&e.nodes, Element::ShellAncf(shell)).ok()?;
+        }
+        let id = world.add_mesh(mesh)?;
+        for c in self.connections() {
+            let body = *treads.get(c.tread)?;
+            let point = world.node_frame_link(id, c.node, body, None)?;
+            let slope = world.node_slope_frame_link(id, c.node, body, None)?;
+            world.add_mesh_link(id, point)?;
+            world.add_mesh_link(id, slope)?;
+        }
+        Some(id)
+    }
+
+    /// Refresh the part frames and web positions from the installed system.
+    pub(super) fn live_inertias(
+        &self,
+        world: &crate::physics::System,
+        mesh_id: usize,
+        treads: &[usize],
+        compiled_quirks: bool,
+    ) -> Option<Vec<PartInertia>> {
+        let mesh = world.mesh(mesh_id)?;
+        let mut belt = self.clone();
+        for (frame, &id) in belt.treads.iter_mut().zip(treads) {
+            let b = world.body(id)?;
+            *frame = Frame::new(b.position, b.orientation);
+        }
+        for (i, node) in belt.mesh.nodes.iter_mut().enumerate() {
+            let (q, _) = mesh.node(i)?;
+            node.position = Vec3::new(q[0], q[1], q[2]);
+            node.slope = Vec3::new(q[3], q[4], q[5]);
+        }
+        belt.inertias(compiled_quirks)
+    }
+
     /// `ChTrackAssemblyBandANCF::Initialize` for an assembly at `location` in the chassis
     /// frame `chassis`: the belt around the sprocket, the idler and the road wheels. `None`
     /// for another kind of assembly, for wheels that the belt cannot wrap and for a mesh of
@@ -843,16 +917,7 @@ fn solver<E: Element>(
         let inertia = [[j.x, 0., 0.], [0., j.y, 0.], [0., 0., j.z]];
         mesh.set_node_mass(id, belt.shoe.tread_mass, inertia).ok()?;
     }
-    let mut reference = belt.mesh.clone();
-    if belt.web.element == AncfElementType::Ancf4 {
-        let webs = reference.nodes.chunks_exact_mut(belt.web.node_count());
-        for (web, turn) in webs.zip(&belt.turns) {
-            for n in web {
-                n.position = turn.rotate(n.position);
-                n.slope = turn.rotate(n.slope);
-            }
-        }
-    }
+    let reference = belt.reference_mesh();
     for e in &reference.elements {
         let shell = analysis::shell(&reference, e, &reference.materials).ok()?;
         mesh.add_element(&e.nodes, pick(shell)?).ok()?;

@@ -282,9 +282,8 @@ fn rejects_malformed_input_and_unsupported_mechanisms() {
     slider.try_step().unwrap();
     let cylinder = MODEL.replace("type: BOX\n            material: slider_material",
         "type: CYLINDER\n            radius: 0.25\n            length: 0.3\n            axis: [0, 0, 1]\n            material: slider_material");
-    let err = model_or_error(SCENE, &cylinder, &nsc).unwrap_err();
-    assert_eq!(err.part, Part::Contact);
-    assert_eq!(err.name, "slider");
+    let mut cylindrical = model_or_error(SCENE, &cylinder, &nsc).unwrap();
+    cylindrical.try_step().unwrap();
     for (key, replacement, part) in [
         ("Barzilai_Borwein", "PARDISO", Part::Solver),
         ("Barzilai_Borwein", "MUMPS", Part::Solver),

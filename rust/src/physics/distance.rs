@@ -91,17 +91,7 @@ impl System {
     }
 
     fn rows_at(&self, x: &[f64], time: f64) -> Result<Vec<ConstraintRow>, Error> {
-        let mut next = 0;
-        let offsets: Vec<Option<usize>> = self
-            .bodies
-            .iter()
-            .map(|b| {
-                b.is_active().then(|| {
-                    next += 6;
-                    next - 6
-                })
-            })
-            .collect();
+        let offsets = self.velocity_offsets();
         let row = |r: JointRow| {
             let [a, b] = r.bodies.map(|id| offsets[id]);
             if a.is_none() && b.is_none() {
