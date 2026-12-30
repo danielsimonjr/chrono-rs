@@ -24,6 +24,7 @@
 #include "chrono/physics/ChLinkLockLinActuator.h"
 #include "chrono/physics/ChLinkLockPulley.h"
 #include "chrono/physics/ChSystemNSC.h"
+#include "chrono/serialization/ChArchiveBinary.h"
 #include "chrono/serialization/ChArchiveJSON.h"
 
 using namespace chrono;
@@ -487,6 +488,97 @@ TEST(LinkLimits, UnilateralMaskAndLimitsShareDescriptorOrder) {
     item.IntLoadResidual_CqL(1, r, loads, 1.);
     EXPECT_NEAR(r(0), -2, 1e-12);
     EXPECT_NEAR(r(1), 7, 1e-12);
+}
+
+template <class Out, class In>
+void CheckGearArchive() {
+    std::stringstream stream;
+    {
+        auto a = chrono_types::make_shared<ChBody>();
+        auto b = chrono_types::make_shared<ChBody>();
+        b->SetFixed(true);
+        b->SetPos(0.6 * VECT_X);
+        auto soft = chrono_types::make_shared<ChLinkLockGear>();
+        auto rigid = chrono_types::make_shared<ChLinkLockGear>();
+        for (auto& gear : {soft, rigid}) {
+            gear->Initialize(a, b, ChFramed());
+            gear->SetPhase(-0.3);
+        }
+        soft->SetTeethCompliant(true, 43210., 12.5);
+        rigid->SetTeethCompliant(true, 5700., 8.);
+        rigid->SetTeethRigid();
+        rigid->SetEnforcePhase(false);
+        int tail = 2026;
+        Out out(stream);
+        out << CHNVP(a) << CHNVP(b) << CHNVP(soft) << CHNVP(rigid) << CHNVP(tail);
+    }
+
+    std::shared_ptr<ChBody> a, b;
+    std::shared_ptr<ChLinkLockGear> soft, rigid;
+    int tail = 0;
+    In in(stream);
+    in >> CHNVP(a) >> CHNVP(b) >> CHNVP(soft) >> CHNVP(rigid) >> CHNVP(tail);
+    ASSERT_TRUE(soft && rigid);
+    EXPECT_EQ(tail, 2026);
+    EXPECT_TRUE(soft->IsTeethCompliant());
+    EXPECT_DOUBLE_EQ(soft->GetTeethStiffness(), 43210.);
+    EXPECT_DOUBLE_EQ(soft->GetTeethDamping(), 12.5);
+    EXPECT_TRUE(soft->GetEnforcePhase());
+    soft->Update(0., UpdateFlags::UPDATE_ALL);
+    const double gap = 0.3 * std::sin(0.3);
+    EXPECT_NEAR(soft->GetConstraintViolation()(0), gap, 1e-12);
+    EXPECT_NEAR(soft->GetContactForce(), 43210. * gap, 1e-8);
+    EXPECT_FALSE(rigid->IsTeethCompliant());
+    EXPECT_DOUBLE_EQ(rigid->GetTeethStiffness(), 5700.);
+    EXPECT_DOUBLE_EQ(rigid->GetTeethDamping(), 8.);
+    EXPECT_FALSE(rigid->GetEnforcePhase());
+}
+
+TEST(LinkLimits, GearArchivePreservesToothLaw) {
+    CheckGearArchive<ChArchiveOutBinary, ChArchiveInBinary>();
+    CheckGearArchive<ChArchiveOutJSON, ChArchiveInJSON>();
+}
+
+// Write the old positional layout without relying on the current gear writer.
+struct VersionZeroGear : ChLinkLockGear {
+    void Write(ChArchiveOutBinary& out) {
+        out.VersionWrite(0);
+        ChLinkLock::ArchiveOut(out);
+        out << CHNVP(tau) << CHNVP(alpha) << CHNVP(beta) << CHNVP(phase) << CHNVP(checkphase) << CHNVP(epicyclic)
+            << CHNVP(phase_setup_needed) << CHNVP(a1) << CHNVP(a2) << CHNVP(r1) << CHNVP(r2) << CHNVP(local_shaft1)
+            << CHNVP(local_shaft2);
+    }
+};
+
+TEST(LinkLimits, GearVersionZeroRestoresRigidDefaults) {
+    std::stringstream stream;
+    {
+        auto a = chrono_types::make_shared<ChBody>();
+        auto b = chrono_types::make_shared<ChBody>();
+        b->SetPos(0.6 * VECT_X);
+        VersionZeroGear old;
+        old.Initialize(a, b, ChFramed());
+        old.SetPhase(0.125);
+        ChArchiveOutBinary out(stream);
+        out << CHNVP(a) << CHNVP(b);
+        old.Write(out);
+        int tail = 2026;
+        out << CHNVP(tail);
+    }
+    std::shared_ptr<ChBody> a, b;
+    ChLinkLockGear gear;
+    gear.SetTeethCompliant(true, 99., 7.);
+    ChArchiveInBinary in(stream);
+    in >> CHNVP(a) >> CHNVP(b);
+    gear.ArchiveIn(in);
+    int tail = 0;
+    in >> CHNVP(tail);
+    EXPECT_EQ(tail, 2026);
+    EXPECT_DOUBLE_EQ(gear.GetPhase(), 0.125);
+    EXPECT_FALSE(gear.GetEnforcePhase());
+    EXPECT_FALSE(gear.IsTeethCompliant());
+    EXPECT_DOUBLE_EQ(gear.GetTeethStiffness(), 1e4);
+    EXPECT_DOUBLE_EQ(gear.GetTeethDamping(), 1.);
 }
 
 TEST(LinkLimits, GearPhaseUsesTheShortestCorrectionBeforeClamping) {
