@@ -33,6 +33,7 @@ use super::constraints::{self, Compiled, FloatingLink};
 use super::hydro::{BodyForce, BodyState, HydroModel};
 use crate::dense::solve_general;
 use crate::math::{Frame, Quat, Vec3};
+use crate::mbs_yaml::fluid::FloatingMotors;
 
 /// One free `ChBody`, with its reference frame at the center of mass.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -79,6 +80,8 @@ pub struct FloatingSystem {
     time: f64,
     links: Vec<Compiled>,
     pub(crate) yaml_loads: crate::mbs_yaml::fluid::FloatingLoads,
+    pub(crate) motors: Option<Box<FloatingMotors>>,
+    initial_motors: Option<Box<FloatingMotors>>,
     // Active lock rows in link order. Springs do not contribute rows.
     multipliers: Vec<f64>,
     /// Clamp of `C / h` in the constraint rows (m/s), `ChSystem::SetMaxPenetrationRecoverySpeed`.
@@ -230,6 +233,8 @@ impl FloatingSystem {
             time: 0.,
             links: Vec::new(),
             yaml_loads: Default::default(),
+            motors: None,
+            initial_motors: None,
             multipliers: Vec::new(),
             recovery: 0.6,
         })
@@ -256,8 +261,11 @@ impl FloatingSystem {
     /// Joints and springs between the bodies ([FloatingLink], at most
     /// [constraints::MAX_LINKS]), with markers at the current poses, before the first step,
     /// and the clamp `recovery` (m/s, positive) of `C / h`. `Err` (links kept) after the first
-    /// step or for an invalid link.
+    /// step, for an invalid link or when YAML motors depend on the installed links.
     pub fn set_links(&mut self, links: &[FloatingLink], recovery: f64) -> Result<(), String> {
+        if self.motors.is_some() {
+            return Err("cannot replace links of a YAML motor assembly".into());
+        }
         self.set_links_with_springs(links, recovery, None)
     }
 
@@ -288,6 +296,16 @@ impl FloatingSystem {
         self.added.set_blocks(blocks)
     }
 
+    pub(crate) fn install_motors(&mut self, state: FloatingMotors) {
+        self.motors = Some(Box::new(state));
+        self.initial_motors.clone_from(&self.motors);
+    }
+
+    /// Set a YAML motor controller position, speed, force or torque.
+    pub fn set_actuation(&mut self, name: &str, value: f64) -> Option<()> {
+        self.motors.as_mut()?.set_actuation(name, value)
+    }
+
     /// Set a named YAML controller force or torque in the axes selected by `local_load`.
     /// Unknown names and nonfinite vectors leave the previous command unchanged.
     pub fn set_load(&mut self, controller: &str, value: Vec3) -> Option<()> {
@@ -299,6 +317,7 @@ impl FloatingSystem {
         self.bodies = self.initial.clone();
         self.model.reset();
         self.yaml_loads.reset();
+        self.motors.clone_from(&self.initial_motors);
         self.multipliers.clear();
         self.time = 0.;
     }
@@ -385,11 +404,16 @@ impl FloatingSystem {
         constraints::spring_forces(&self.links, &self.bodies, &mut applied);
         self.yaml_loads
             .add_to(&self.bodies, self.time, &mut applied)?;
+        let (mut cq, mut qc) = constraints::rows(&self.links, &self.bodies, h, self.recovery);
+        let lock_count = cq.len();
+        let mut motors = self.motors.clone();
+        if let Some(state) = motors.as_mut() {
+            state.prepare(h, self.recovery, &mut applied, &mut cq, &mut qc)?;
+        }
         for (r, rhs) in rhs.iter_mut().enumerate() {
             *rhs += h * applied[r];
             *rhs += (0..n6).fold(0., |s, c| s + m[r * n6 + c] * u[c]);
         }
-        let (cq, qc) = constraints::rows(&self.links, &self.bodies, h, self.recovery);
         let (next, mut multipliers) = solve_saddle(&m, &rhs, &cq, &qc)?;
         // Our Schur solve subtracts Cqᵀ λ. StateSolveCorrection returns the
         // opposite impulse, then EulerImplicitLinearized divides it by dt.
@@ -410,6 +434,11 @@ impl FloatingSystem {
                 return None;
             }
         }
+        if let Some(state) = motors.as_mut() {
+            state.advance(&bodies, h, &multipliers)?;
+            multipliers.truncate(lock_count);
+        }
+        self.motors = motors;
         self.bodies = bodies;
         self.multipliers = multipliers;
         self.model.commit(pending);

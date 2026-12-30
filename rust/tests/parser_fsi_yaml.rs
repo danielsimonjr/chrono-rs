@@ -1424,6 +1424,134 @@ fn floating_body_loads() {
 }
 
 #[test]
+fn floating_motors() {
+    use chrono_rs::mbs_yaml::fluid::CoupledRef;
+    let mut rows = include_str!("parser-fsi-tdpf-motors.csv").lines();
+    let mut peak = 0_f64;
+    for case in 0..18 {
+        let kind = case % 6;
+        let amp = [0.0001, 0.08, 30., 0.001, 1.5, 0.2][kind];
+        let controlled = (6..12).contains(&case);
+        let (body, point) = if case < 12 {
+            ("payload", "[0.3, 0, -0.2]")
+        } else {
+            ("ball", "[0.05, 0, 0.3]")
+        };
+        let action = ["POSITION", "SPEED", "FORCE"][kind % 3];
+        let mode = if kind < 3 { "LINEAR" } else { "ROTATION" };
+        let function = if controlled {
+            "type: CONTROLLER".to_owned()
+        } else {
+            let initial = if kind % 3 == 0 { 0. } else { amp };
+            format!(
+                "type: RAMP\n        intercept: {initial}\n        slope: {}",
+                amp * 10.
+            )
+        };
+        let spec = format!("  motors:\n    - name: drive\n      type: {mode}\n      body1: {body}\n      body2: floor\n      location: {point}\n      axis: [0, 0, 1]\n      actuation_type: {action}\n      actuation_function:\n        {function}\n  bodies:\n    - name: payload\n      location: [0.3, 0, -0.2]\n      mass: 1\n      inertia:\n        moments: [1, 1, 1]\n        products: [0, 0, 0]\n");
+        let mut parser = changed(
+            "fluid_only.yaml",
+            &[
+                ("mbs_model.yaml", "  bodies:\n", &spec),
+                ("fluid_only.yaml", "mbs_quiet.yaml", "mbs.yaml"),
+                ("mbs.yaml", "fps: 25", "fps: 500"),
+            ],
+        )
+        .unwrap();
+        let CoupledSystem::Tdpf(mut t) = parser.create_fsi_system(&sphere).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(t.set_actuation("drive", f64::INFINITY), None);
+        assert_eq!(t.set_actuation("missing", 2.), None);
+        if !controlled {
+            assert_eq!(t.set_actuation("drive", amp), None);
+        }
+        assert!(t.system.set_links(&[], 0.1).is_err());
+        parser.set_output_dir("out", |_| true).unwrap();
+        assert_eq!(
+            parser.output(0., CoupledRef::Tdpf(&t.system)).unwrap(),
+            [Some(0), Some(0)]
+        );
+        let initial = t.system.clone();
+        for step in 1..=if case < 12 { 20 } else { 1 } {
+            if controlled && matches!(step, 1 | 5 | 10 | 15) {
+                let k = match step {
+                    5 => 1.,
+                    10 => -0.5,
+                    _ => 0.,
+                };
+                t.set_actuation("drive", k * amp).unwrap();
+                assert_eq!(t.system.step(-0.002), None);
+            }
+            let loads = t
+                .system
+                .step(0.002)
+                .unwrap_or_else(|| panic!("case {case} step {step}"));
+            assert_eq!(loads[1], Default::default());
+            let row: Vec<f64> = rows
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|x| x.parse().unwrap())
+                .collect();
+            assert_eq!(row.len(), 31);
+            let output = parser
+                .output(step as f64 / 500., CoupledRef::Tdpf(&t.system))
+                .unwrap();
+            assert_eq!(output[0], Some(step));
+            let (_, data) = parser.mbs_parser().output_file().unwrap().unwrap();
+            let text = String::from_utf8(data).unwrap();
+            let (_, frame) = text.rsplit_once("motor 1 'drive'\n").unwrap();
+            let actual: Vec<f64> = frame
+                .lines()
+                .take(2)
+                .flat_map(|line| line.split_once(':').unwrap().1.split_whitespace())
+                .map(|v| v.parse().unwrap())
+                .collect();
+            assert_eq!(actual.len(), 3);
+            // Position, rate and force or torque are printed with six significant digits.
+            for (&x, &y) in actual.iter().zip(&row[28..]) {
+                assert!(
+                    (x - y).abs() <= 1e-9 + 5e-6 * y.abs(),
+                    "case {case}, step {step}, motor output: {x} vs {y}"
+                );
+            }
+            assert_eq!(row[..2], [case as f64, step as f64]);
+            for (id, b) in t.system.bodies().iter().enumerate() {
+                let (p, v, q, w) = (b.position, b.velocity, b.rotation, b.angular_velocity);
+                for (j, x) in [
+                    p.x, p.y, p.z, v.x, v.y, v.z, q.w, q.x, q.y, q.z, w.x, w.y, w.z,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let y = row[2 + 13 * id + j];
+                    let error = (x - y).abs();
+                    let bound = if matches!(j,3..=5|10..=12) {
+                        1e-9
+                    } else {
+                        1e-12
+                    };
+                    assert!(
+                        error < bound,
+                        "case {case}, step {step}, body {id}, col {j}: {x} vs {y}"
+                    );
+                    peak = peak.max(error);
+                }
+            }
+        }
+        t.system.reset();
+        let mut control = initial;
+        for _ in 0..2 {
+            assert_eq!(t.system.step(0.002), control.step(0.002));
+            assert_eq!(t.system.bodies(), control.bodies());
+        }
+    }
+    assert!(rows.next().is_none());
+    eprintln!("246 TDPF motor records, largest state difference {peak:e}");
+}
+
+#[test]
 fn floating_body_limit_includes_dry_payloads() {
     for count in [63, 64] {
         let mut block = String::from("  bodies:\n");

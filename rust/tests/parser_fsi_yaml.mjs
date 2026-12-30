@@ -546,6 +546,72 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     assert.equal(loadIndex, records.length);
     console.log("162 body load records, peak error", loadPeak);
 
+    const motorRows = (await text("parser-fsi-tdpf-motors.csv")).trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(motorRows.length, 246);
+    let motorIndex = 0, motorPeak = 0;
+    for (let test = 0; test < 18; ++test) {
+        const kind = test % 6, controlled = test >= 6 && test < 12;
+        const amp = [0.0001, 0.08, 30, 0.001, 1.5, 0.2][kind];
+        const body = test < 12 ? "payload" : "ball";
+        const point = test < 12 ? "[0.3, 0, -0.2]" : "[0.05, 0, 0.3]";
+        const action = ["POSITION", "SPEED", "FORCE"][kind % 3];
+        const fn = controlled ? "type: CONTROLLER" :
+            `type: RAMP\n        intercept: ${kind % 3 === 0 ? 0 : amp}\n        slope: ${10 * amp}`;
+        const header = `  motors:\n    - name: drive\n      type: ${kind < 3 ? "LINEAR" : "ROTATION"}\n` +
+            `      body1: ${body}\n      body2: floor\n      location: ${point}\n      axis: [0, 0, 1]\n` +
+            `      actuation_type: ${action}\n      actuation_function:\n        ${fn}\n` +
+            "  bodies:\n    - name: payload\n      location: [0.3, 0, -0.2]\n      mass: 1\n" +
+            "      inertia:\n        moments: [1, 1, 1]\n        products: [0, 0, 0]\n";
+        const wrapper = await changed("fluid_only.yaml", [
+            ["mbs_model.yaml", "  bodies:\n", header], ["fluid_only.yaml", "mbs_quiet.yaml", "mbs.yaml"],
+            ["mbs.yaml", "fps: 25", "fps: 500"],
+        ]);
+        wrapper.setOutputDir("out");
+        const system = wrapper.createFsiSystem();
+        assert.throws(() => system.setActuation("drive", Infinity));
+        assert.throws(() => system.setActuation("missing", amp));
+        if (!controlled) assert.throws(() => system.setActuation("drive", amp));
+        const first = system.step(0.002);
+        system.reset();
+        assert.deepEqual(wrapper.output(0), { mbs: 0, fluid: 0 });
+        for (let step = 1; step <= (test < 12 ? 20 : 1); ++step) {
+            if (controlled && [1, 5, 10, 15].includes(step)) {
+                const factor = step === 5 ? 1 : step === 10 ? -0.5 : 0;
+                system.setActuation("drive", factor * amp);
+                assert.throws(() => system.step(-0.002));
+            }
+            const { bodies, loads } = system.step(0.002);
+            assert.deepEqual(loads[1], { force: [0, 0, 0], torque: [0, 0, 0] });
+            const row = motorRows[motorIndex++];
+            assert.equal(row.length, 31);
+            assert.equal(wrapper.output(step / 500).mbs, step);
+            const output = new TextDecoder().decode(wrapper.outputFiles().mbs.bytes);
+            const frames = output.split("motor 1 'drive'\n").slice(1);
+            assert.equal(frames.length, step + 1);
+            const values = frames[step].split("\n").slice(0, 2)
+                .flatMap(line => line.split(":")[1].trim().split(/\s+/)).map(Number);
+            assert.equal(values.length, 3);
+            values.forEach((x, k) => {
+                const y = row[28 + k];
+                assert.ok(Math.abs(x - y) <= 1e-9 + 5e-6 * Math.abs(y),
+                    `motor ${test} step ${step} output ${k}: ${x} vs ${y}`);
+            });
+            assert.deepEqual(row.slice(0, 2), [test, step]);
+            for (const [id, b] of bodies.entries()) {
+                [...b.position, ...b.velocity, ...b.rotation, ...b.angularVelocity].forEach((x, j) => {
+                    const y = row[2 + 13 * id + j], error = Math.abs(x - y);
+                    const tolerance = (j >= 3 && j < 6) || j >= 10 ? 1e-9 : 1e-12;
+                    assert.ok(error < tolerance, `motor ${test} step ${step} body ${id} field ${j}: ${x} vs ${y}`);
+                    motorPeak = Math.max(motorPeak, error);
+                });
+            }
+        }
+        system.reset();
+        assert.deepEqual(system.step(0.002), first);
+    }
+    assert.equal(motorIndex, 246);
+    console.log("246 TDPF motor records, peak error", motorPeak);
+
     for (const count of [63, 64]) {
         let block = "  bodies:\n";
         for (let i = 0; i < count; ++i) {

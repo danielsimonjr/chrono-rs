@@ -13,6 +13,11 @@
 # payload is uncoupled, so applying commands to it leaves the first 20
 # free-flight sphere loads unchanged. The two loaded sphere cases use
 # only the initial fluid sample, before their different trajectories begin.
+# Motor rows use the same free-flight fluid input. Cases 0-5 drive a dry payload
+# with a ramp, cases 6-11 with a held setpoint. Cases 12-17 drive the wet
+# sphere on the first step. Each group contains linear position, speed, force
+# followed by rotation angle, speed, torque in that order.
+# Each motor row ends with motor position, rate and force or torque.
 # Spring rows give case, step, position, velocity, rotation, local angular velocity.
 # The inputs contain no joint reactions, velocities or constraint multipliers.
 # Rows: case, step, F1, F2, T1, T2 in marker axes and up to six violations.
@@ -25,6 +30,13 @@ cat > reference.cpp <<'CPP'
 #include <string>
 #include "chrono/physics/ChBody.h"
 #include "chrono/functions/ChFunctionRamp.h"
+#include "chrono/functions/ChFunctionSetpoint.h"
+#include "chrono/physics/ChLinkMotorLinearForce.h"
+#include "chrono/physics/ChLinkMotorLinearPosition.h"
+#include "chrono/physics/ChLinkMotorLinearSpeed.h"
+#include "chrono/physics/ChLinkMotorRotationAngle.h"
+#include "chrono/physics/ChLinkMotorRotationSpeed.h"
+#include "chrono/physics/ChLinkMotorRotationTorque.h"
 #include "chrono/physics/ChLoadContainer.h"
 #include "chrono/physics/ChLoadsBody.h"
 #include "chrono/physics/ChLinkTSDA.h"
@@ -37,14 +49,15 @@ using namespace chrono;
 
 int main(int argc, char** argv) {
     const bool applied = argc > 1 && std::string(argv[1]) == "applied";
-    const bool dry = applied || (argc > 1 && std::string(argv[1]) == "dry");
+    const bool driven = argc > 1 && std::string(argv[1]) == "motors";
+    const bool dry = driven || applied || (argc > 1 && std::string(argv[1]) == "dry");
     const bool springs = argc > 1 && !dry;
     ChMatrixDynamic<> am(6, 6);
     for (int i = 0; i < 6; i++)
         for (int j = 0; j < 6; j++)
             std::cin >> am(i, j);
     std::cout << std::setprecision(17);
-    for (int test = 0; test < (applied ? 10 : dry ? 5 : springs ? 17 : 6); test++) {
+    for (int test = 0; test < (driven ? 18 : applied ? 10 : dry ? 5 : springs ? 17 : 6); test++) {
         ChSystemNSC sys;
         sys.SetSolver(chrono_types::make_shared<ChSolverSparseLU>());
         sys.SetGravitationalAcceleration({0, 0, -9.8});
@@ -72,7 +85,44 @@ int main(int argc, char** argv) {
         const ChVector3d push(3, -4, 2), twist(-0.4, 0.25, 0.3);
         const bool controlled = applied && test >= 4;
         const bool local = test % 2 != 0;
-        if (applied) {
+        std::shared_ptr<ChLinkMotor> motor;
+        std::shared_ptr<ChFunctionSetpoint> command;
+        const int kind = test % 6;
+        const double amplitude[] = {0.0001, 0.08, 30, 0.001, 1.5, 0.2};
+        if (driven) {
+            auto support = chrono_types::make_shared<ChBody>();
+            support->SetFixed(true);
+            support->SetPos({0, 0, -5});
+            sys.AddBody(support);
+            auto driven_body = test < 12 ? floor : ball;
+
+            switch (kind) {
+                case 0: motor = chrono_types::make_shared<ChLinkMotorLinearPosition>(); break;
+                case 1: motor = chrono_types::make_shared<ChLinkMotorLinearSpeed>(); break;
+                case 2: motor = chrono_types::make_shared<ChLinkMotorLinearForce>(); break;
+                case 3: motor = chrono_types::make_shared<ChLinkMotorRotationAngle>(); break;
+                case 4: motor = chrono_types::make_shared<ChLinkMotorRotationSpeed>(); break;
+                case 5: motor = chrono_types::make_shared<ChLinkMotorRotationTorque>(); break;
+            }
+            if (kind < 3)
+                std::static_pointer_cast<ChLinkMotorLinear>(motor)->SetGuideConstraint(
+                    ChLinkMotorLinear::GuideConstraint::PRISMATIC);
+            else
+                std::static_pointer_cast<ChLinkMotorRotation>(motor)->SetSpindleConstraint(
+                    ChLinkMotorRotation::SpindleConstraint::REVOLUTE);
+            if (test >= 6 && test < 12) {
+                command = chrono_types::make_shared<ChFunctionSetpoint>();
+                motor->SetMotorFunction(command);
+            } else {
+                motor->SetMotorFunction(chrono_types::make_shared<ChFunctionRamp>(
+                    kind % 3 == 0 ? 0 : amplitude[kind], amplitude[kind] * 10));
+            }
+            ChMatrix33d rot;
+            rot.SetFromAxisX(VECT_Z);
+            motor->Initialize(driven_body, support,
+                              ChFramed(driven_body->GetPos(), rot.GetQuaternion() * QuatFromAngleY(CH_PI_2)));
+            sys.AddLink(motor);
+        } else if (applied) {
             auto container = chrono_types::make_shared<ChLoadContainer>();
             auto body = test < 8 ? floor : ball;
             auto ramp = chrono_types::make_shared<ChFunctionRamp>(0.75, -12.5);
@@ -204,8 +254,8 @@ int main(int argc, char** argv) {
         Load::ShiftBlocks(blocks, {shift});
         sys.Add(chrono_types::make_shared<Load>(ChBodyAddedMassBlocks{{ball, blocks[0]}}));
         // Compare the same two links at 1 ms and 0.5 ms through 5 ms.
-        double h = test == 12 ? 0.0005 : test == 11 ? 0.001 : 0.002;
-        int steps = applied && test >= 8 ? 1 : !springs ? 20 : test == 12 ? 10 : 5;
+        double h = springs && test == 12 ? 0.0005 : springs && test == 11 ? 0.001 : 0.002;
+        int steps = (driven && test >= 12) || (applied && test >= 8) ? 1 : !springs ? 20 : test == 12 ? 10 : 5;
         for (int step = 1; step <= steps; step++) {
             ChVector3d f, t;
             if (!(std::cin >> f.x() >> f.y() >> f.z() >> t.x() >> t.y() >> t.z()))
@@ -237,6 +287,11 @@ int main(int argc, char** argv) {
                 if (test != 6 && test != 7)
                     sys.Update(sys.GetChTime(), UpdateFlags::UPDATE_ALL);
             }
+            if (command && (step == 1 || step == 5 || step == 10 || step == 15)) {
+                double value = step == 5 ? 1.0 : step == 10 ? -0.5 : 0;
+                command->SetSetpoint(amplitude[kind] * value, sys.GetChTime());
+                sys.Update(sys.GetChTime(), UpdateFlags::UPDATE_ALL);
+            }
             sys.DoStepDynamics(h);
             if (springs || dry) {
                 std::cout << test << ',' << step;
@@ -250,6 +305,13 @@ int main(int argc, char** argv) {
                 write_body(*ball);
                 if (dry)
                     write_body(*floor);
+                if (driven && kind < 3) {
+                    const auto m = std::static_pointer_cast<ChLinkMotorLinear>(motor);
+                    std::cout << ',' << m->GetMotorPos() << ',' << m->GetMotorPosDt() << ',' << m->GetMotorForce();
+                } else if (driven) {
+                    const auto m = std::static_pointer_cast<ChLinkMotorRotation>(motor);
+                    std::cout << ',' << m->GetMotorAngle() << ',' << m->GetMotorAngleDt() << ',' << m->GetMotorTorque();
+                }
                 std::cout << '\n';
                 continue;
             }
@@ -284,3 +346,10 @@ awk -F, 'NF != 28 || /nan|inf/ { exit 1 } END { if (NR != 100) exit 1 }' "$out/p
     for i in {1..2}; do head -n 1 "$root/rust/tests/parser-fsi-dry-loads.txt"; done
 } | ./reference applied > "$out/parser-fsi-body-loads.csv"
 awk -F, 'NF != 28 || /nan|inf/ { exit 1 } END { if (NR != 162) exit 1 }' "$out/parser-fsi-body-loads.csv"
+
+{
+    head -n 1 "$root/rust/tests/parser-fsi-loads.txt"
+    for i in {1..12}; do head -n 20 "$root/rust/tests/parser-fsi-dry-loads.txt"; done
+    for i in {1..6}; do head -n 1 "$root/rust/tests/parser-fsi-dry-loads.txt"; done
+} | ./reference motors > "$out/parser-fsi-tdpf-motors.csv"
+awk -F, 'NF != 31 || /nan|inf/ { exit 1 } END { if (NR != 246) exit 1 }' "$out/parser-fsi-tdpf-motors.csv"

@@ -659,6 +659,20 @@ pub extern "C" fn tdpf_floating_added_mass() -> bool {
     })
 }
 
+/// Set a YAML motor command. INPUT contains the UTF-8 controller name.
+#[no_mangle]
+pub extern "C" fn tdpf_floating_set_actuation(value: f64) -> bool {
+    INPUT.with_borrow(|bytes| {
+        let Ok(name) = std::str::from_utf8(bytes) else {
+            return false;
+        };
+        FLOATING.with_borrow_mut(|slot| {
+            slot.as_mut()
+                .is_some_and(|s| s.set_actuation(name, value).is_some())
+        })
+    })
+}
+
 /// Set a YAML force or torque command. INPUT contains the UTF-8 controller name.
 #[no_mangle]
 pub extern "C" fn tdpf_floating_set_load(x: f64, y: f64, z: f64) -> bool {
