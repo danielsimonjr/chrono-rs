@@ -227,7 +227,8 @@ void ChParserFsiYAML::CreateFsiSystem() {
             // Cache the underlying FSI and CFD systems
             m_sysFSI = parserSPH->GetFsiSystem();
             m_sysCFD = parserSPH->GetFluidSystem();
-            m_sysCFD->SetGravitationalAcceleration(m_sim.gravity);
+            // Apply the wrapper gravity to the fluid and the FSI base used by ApplyFrameAcceleration.
+            problemSPH->SetGravitationalAcceleration(m_sim.gravity);
 
             // Create the FSI problem and attach the MBS system
             problemSPH->AttachMultibodySystem(m_sysMBS.get());

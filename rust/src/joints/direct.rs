@@ -127,6 +127,54 @@ pub(super) fn opposite(w: Wrench, from: Frame, to: Frame) -> Wrench {
     }
 }
 
+impl super::Joint {
+    /// Rebuild the two connector frames from the current pose. Unlike a lock joint,
+    /// neither end stores a fixed marker rotation in its body.
+    pub(crate) fn connector_reactions(
+        &self,
+        bodies: &[crate::physics::Body],
+        multipliers: &[f64],
+    ) -> Option<[Wrench; 2]> {
+        let (kind, points, axis, guides, distance) = match *self {
+            Self::RevoluteSpherical {
+                local_a,
+                local_b,
+                axis_a,
+                length,
+                ..
+            } => (
+                DirectType::RevoluteSpherical,
+                [local_a, local_b],
+                axis_a,
+                [Vec3::X, Vec3::Y],
+                length,
+            ),
+            Self::RevoluteTranslational {
+                p1,
+                p2,
+                z1,
+                x2,
+                y2,
+                distance,
+                ..
+            } => (
+                DirectType::RevoluteTranslational,
+                [p1, p2],
+                z1,
+                [x2, y2],
+                distance,
+            ),
+            _ => return None,
+        };
+        let [a, b] = self.bodies();
+        let poses = [bodies.get(a)?.frame(), bodies.get(b)?.frame()];
+        let frames = points.map(|point| Frame::new(point, Quat::IDENTITY));
+        let mut link = DirectLink::new(kind, poses, frames, axis, guides, distance)?;
+        link.int_state_scatter_reactions(multipliers)
+            .then(|| [link.reaction1(), link.reaction2()])
+    }
+}
+
 impl DirectLink {
     /// `Initialize(body1, body2, frame)` of a revolute or universal joint and `Initialize(body1, body2, csys, distance)`
     /// of the others, for a frame in world axes: the axis is Z (X and Y are the two axes of a universal joint), and the
@@ -260,7 +308,7 @@ impl DirectLink {
 
     /// Whether the joint does what the compiled classes do against their documentation: the second row of a
     /// revolute-spherical joint takes a wrong rotation of body 1 (ChLinkRevoluteSpherical.cpp, `Update`), the reactions of
-    /// a revolute-translational joint are zero (`IntStateScatterReactions`), `IntLoadResidual_CqL` of these two joints
+    /// a revolute-translational joint are zero (before #729), `IntLoadResidual_CqL` of these two joints
     /// gives their loads also when disabled, and a link frame made of axes that a violated joint does not hold
     /// perpendicular has no unit quaternion.
     pub fn compiled_quirks(&self) -> bool {

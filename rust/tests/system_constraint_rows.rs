@@ -328,7 +328,7 @@ fn rows_and_vectors_match_the_compiled_links() {
         );
         s.constraints_fetch_reactions(&d, 0.5).unwrap();
         let fetched = s.state_gather_reactions().unwrap();
-        // The universal, revolute-spherical and revolute-translational links leave the old multipliers in ChSystem.
+        // These historical rows predate the revolute-translational fetch correction in #729.
         let stale = |i: usize| matches!(r.scene, 16..=18) || r.scene == 23 && i >= 9;
         for (i, (value, compiled)) in fetched.iter().zip(&r.rest[6]).enumerate() {
             assert_eq!(*value, 0.5 * l[i]);

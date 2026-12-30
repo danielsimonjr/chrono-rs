@@ -212,7 +212,7 @@ enum Scope {
 }
 
 /// ChIntegrableIIorder of the rigid world: the bodies with quaternion positions, the rods as bilateral constraints
-/// and the forces of [System::load_residual_f]. The correction matrix `[c_a M, Cqᵀ; Cq, 0]` is factored when the
+/// and the forces of [System::load_residual_f]. The correction matrix including any bushing blocks is factored when the
 /// stepper asks for a set-up and reused otherwise, as a direct solver of ChSystem keeps its factors.
 pub(super) struct RigidWorld<'a> {
     system: &'a mut System,
@@ -391,10 +391,15 @@ impl Integrable for RigidWorld<'_> {
                 }
                 return Ok(());
             }
-            self.factors = Some(System::factor_correction(diagonal, &rows).map_err(|e| {
-                self.error.set(Some(e));
-                LinearError::RankDeficient
-            })?);
+            let [_, c_v, c_x] = system.factors;
+            self.factors = Some(
+                self.system
+                    .factor_correction(diagonal, &rows, [c_v, c_x])
+                    .map_err(|e| {
+                        self.error.set(Some(e));
+                        LinearError::RankDeficient
+                    })?,
+            );
         }
         let lu = self.factors.as_ref().ok_or(LinearError::RankDeficient)?;
         let (step, lambda) = System::solve_correction(lu, system.residual, system.constraints)
@@ -613,8 +618,13 @@ impl System {
         } else {
             self.check_rigid_items()?;
         }
-        // Stiff loads need stiffness and damping Jacobians, which this view does not assemble.
-        if !self.bushings.is_empty()
+        // Only the YAML direct HHT solve assembles elastic bushing blocks.
+        // Plastic history needs a separate commit on acceptance.
+        if (!self.bushings.is_empty()
+            && (scope == Scope::Rods
+                || !matches!(stepper.kind, TimestepperKind::Hht { .. })
+                || self.joint_solver == Solver::ChronoPsor
+                || self.bushings.iter().any(|b| b.yield_force.is_some())))
             || self.link_loads.iter().any(|load| {
                 scope == Scope::Rods
                     || !matches!(

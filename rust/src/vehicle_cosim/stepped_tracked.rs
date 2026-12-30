@@ -44,6 +44,19 @@ struct TrackedSystems {
     drive: TrackedDrive,
 }
 
+/// Driveline and powertrain readings from the current co-simulation state.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackedDriveState {
+    /// Time in seconds.
+    pub time: f64,
+    /// Left and right sprocket torque in N m, positive forward.
+    pub sprocket_torques: [f64; 2],
+    /// Output driveshaft speed in rad/s.
+    pub driveshaft_speed: f64,
+    /// Current engine and transmission outputs.
+    pub powertrain: crate::powertrain::PowertrainQueries,
+}
+
 /// The motion of a [SteppedTrackedVehicle].
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrackedState {
@@ -123,6 +136,17 @@ impl SteppedTrackedVehicle {
                 .iter()
                 .map(|&id| s.train.shafts[id].speed)
                 .collect(),
+        })
+    }
+
+    /// Read both sides of the driveline without synchronizing the powertrain again.
+    pub fn drive_state(&self) -> Option<TrackedDriveState> {
+        let s = self.systems.as_ref()?;
+        Some(TrackedDriveState {
+            time: self.time,
+            sprocket_torques: s.drive.sprocket_torques(&s.train)?,
+            driveshaft_speed: s.drive.driveshaft_speed(&s.train)?,
+            powertrain: s.drive.powertrain_queries(&s.train, &s.links)?,
         })
     }
 

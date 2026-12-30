@@ -416,3 +416,184 @@ granular:
         assert!(p.rig().unwrap().granular_patch().unwrap().patch_moved());
     }
 }
+
+// Maximum component changes in the C++ host run for ±1 and ±2 ulps of the
+// wheel offset, rounded up at each sampled step (N, N m). Reproduce with
+// wheel-rig-crm.sh BUILD OUT --sensitivity. The Wasm test reads this table.
+const CRM_LOAD_BOUNDS: [[f64; 2]; 3] = [
+    [2.5e-5, 8e-6],   // 56
+    [1.2e-4, 3.2e-5], // 57
+    [1.1e-3, 1.3e-4], // 60
+];
+
+#[test]
+fn crm_steps_a_rigid_mesh_spindle() {
+    let mut scenes = sections(SCENES);
+    for name in [
+        "terrain_crm.yaml",
+        "terrain_crm_model.yaml",
+        "terrain_crm_solver.yaml",
+    ] {
+        let file = data(&format!("yaml/vehicle/wheel_rig/{name}"))
+            .unwrap()
+            .replace("[10, 1, 0.2]", "[1.6, 0.4, 0.2]")
+            .replace("initial_spacing: 0.02", "initial_spacing: 0.1");
+        scenes.insert(name, file);
+    }
+    let wrapper = scenes["7.yaml"]
+        .replace("terrain_granular.yaml", "terrain_crm.yaml")
+        .replace(
+            "mode: SUSPEND",
+            "mode: TEST\n  settling_time: 0\n  drop_speed: 2.0",
+        );
+    assert!(load(&wrapper, &scenes).create_rig(&data).is_err());
+    let wrapper = wrapper.replace("rig_wheel.yaml", "rig_mesh.yaml");
+    // An explicit box takes full side lengths. AUTO follows the physical
+    // radius and width. The spindle stays coupled to the shaft speed drive.
+    for (domain, expected) in [
+        ("AUTO", [2.5 * 0.4699, 1.25 * 0.254, 2.5 * 0.4699]),
+        ("BOX\n      size: [1.6, 0.5, 1]", [0.8, 0.25, 0.5]),
+    ] {
+        let trial = wrapper.replace(
+            "settling_time: 0",
+            "settling_time: 0.01\n  angular_speed:\n    type: CONSTANT\n    value: 4",
+        );
+        let trial =
+            format!("{trial}\ncoupling:\n  crm:\n    active_domain:\n      type: {domain}\n");
+        let mut p = load(&trial, &scenes);
+        let rig = p.create_rig(&data).unwrap();
+        let patch = rig.crm_patch().unwrap();
+        assert_eq!(patch.fluid().free_flow_duration(), 0.01);
+        let limits = patch.fluid().active_boxes()[0].bounds;
+        assert_eq!(limits.min, -limits.max);
+        assert_eq!([limits.max.x, limits.max.y, limits.max.z], expected);
+        let m = p.rig_mut().unwrap();
+        m.advance(0.0015).unwrap();
+        assert!((m.system().time() - 0.0015).abs() < 1e-14);
+        assert!((m.crm_patch().unwrap().fluid().time() - 0.0015).abs() < 1e-14);
+    }
+    let mut parser = load(&wrapper, &scenes);
+    // The direct constructor uses the multibody step when the CRM step is
+    // zero and computes initial pressure from the installed patch surface.
+    {
+        use chrono_rs::{
+            physics::System,
+            wheel::{TerrainPatchSize, WheelRigMode, WheelRigModel, WheelRigTerrain, WheelTestRig},
+        };
+        let assembly = WheelAssembly::from_json(
+            &data("vehicle/hmmwv/wheel/HMMWV_Wheel.json").unwrap(),
+            &data("vehicle/hmmwv/tire/HMMWV_RigidMeshTire_Coarse.json").unwrap(),
+            None,
+            data,
+            true,
+        )
+        .unwrap();
+        let mut rig = WheelTestRig::new(true);
+        rig.normal_load = 3500.;
+        rig.step_size = 1e-3;
+        assert!(rig.set_terrain(
+            WheelRigTerrain::Crm,
+            TerrainPatchSize {
+                length: 1.6,
+                width: 0.4,
+                depth: 0.2
+            }
+        ));
+        let mut patch = parser.description.crm.clone().unwrap();
+        patch.depth_based_pressure = true;
+        patch.step = 0.;
+        let model = WheelRigModel::new_crm(
+            System::default(),
+            rig,
+            &assembly,
+            &patch,
+            WheelRigMode::Suspend,
+            0.,
+        )
+        .unwrap();
+        let fsi = model.crm_patch().unwrap();
+        assert_eq!(fsi.step_sizes(), (1e-3, 1e-3));
+        let state = fsi.fluid().state();
+        let height = model.rig().terrain_location().0;
+        for i in 0..fsi.fluid().num_fluid() {
+            let pressure = patch.soil.density * 9.8 * (height - state.position[i].z);
+            assert!((state.rho_pres_mu[i][1] - pressure).abs() < 1e-9);
+        }
+    }
+    let rig = parser.create_rig(&data).unwrap();
+    let patch = rig.crm_patch().unwrap();
+    assert_eq!(patch.step_sizes(), (2e-4, 1e-3));
+    assert_eq!(patch.fluid().num_fluid(), 17 * 5 * 3);
+    assert!(patch.fluid().num_body_markers(0).unwrap() > 0);
+    let rig = parser.rig_mut().unwrap();
+    let mut reference = include_str!("wheel-rig-crm.csv").lines();
+    for step in 0..=60 {
+        if step != 0 {
+            rig.advance(1e-3).unwrap();
+        }
+        let hub = rig.hub().unwrap();
+        let (height, offset) = rig.rig().terrain_location();
+        let patch = rig.crm_patch().unwrap();
+        let fluid = patch.fluid();
+        let bounds = rig.terrain_sph_bounds().unwrap();
+        assert!((patch.time() - rig.system().time()).abs() < 1e-14);
+        assert!((fluid.time() - patch.time()).abs() < 1e-14);
+        let force = rig.tire_force();
+        let wheel = rig.report_wheel_force();
+        let mut values = vec![
+            step as f64,
+            rig.system().time(),
+            height,
+            offset,
+            bounds.min.x,
+            bounds.min.y,
+            bounds.min.z,
+            bounds.max.x,
+            bounds.max.y,
+            bounds.max.z,
+            fluid.num_fluid() as f64,
+            fluid.num_wall() as f64,
+            fluid.num_body_markers(0).unwrap() as f64,
+            hub.pos.z,
+            hub.lin_vel.z,
+        ];
+        for v in [force.force, force.moment, wheel.force, wheel.moment] {
+            values.extend([v.x, v.y, v.z]);
+        }
+        if step < 56 {
+            assert_eq!(&values[15..21], &[0.; 6]);
+        } else {
+            assert!(force.force.x < 0. && force.force.z > 0.);
+        }
+        assert_eq!(&values[21..], &[0.; 6]);
+        if matches!(step, 0 | 1 | 2 | 5 | 10 | 55 | 56 | 57 | 60) {
+            let expected: Vec<f64> = reference
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|v| v.parse().unwrap())
+                .collect();
+            assert_eq!(expected.len(), 27);
+            for (j, (v, want)) in values.into_iter().zip(expected).enumerate() {
+                let bound = match j {
+                    0 | 10..=12 | 21..=26 => 0.,
+                    15..=20 if step < 56 => 0.,
+                    15..=20 => {
+                        let k = [56, 57, 60].iter().position(|&i| i == step).unwrap();
+                        CRM_LOAD_BOUNDS[k][usize::from(j >= 18)]
+                    }
+                    _ => 1e-11,
+                };
+                assert!(
+                    (v - want).abs() <= bound,
+                    "step {step} field {j}: {v} vs {want}"
+                );
+            }
+        }
+    }
+    assert!(reference.next().is_none());
+    let time = rig.system().time();
+    assert!(rig.advance(5.).is_none());
+    assert_eq!(rig.system().time(), time);
+    assert_eq!(rig.crm_patch().unwrap().time(), time);
+}

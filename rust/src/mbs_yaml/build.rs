@@ -555,20 +555,21 @@ impl Builder<'_> {
         Ok(())
     }
 
-    /// Limit the rigid implicit view to bilateral, non-stiff models. Other cases retain the linearized path.
+    /// The implicit view supports bilateral models and, with direct HHT, elastic bushings.
     fn check_implicit_model(&self) -> Result<(), BuildError> {
         let kind = self.system.timestepper_type();
         if kind == Type::EulerImplicitLinearized {
             return Ok(());
         }
-        if self.d.joints.iter().any(|(_, j)| j.bushing.is_some())
+        let stiff = kind == Type::Hht && self.d.sim.solver.kind == SolverType::SparseLu;
+        if (!stiff && self.d.joints.iter().any(|(_, j)| j.bushing.is_some()))
             || !self.d.fea_beams.is_empty()
             || !self.d.fea_constraints.is_empty()
         {
             return refuse(
                 Part::Integrator,
                 kind.name(),
-                "requires rigid joints without bushings or finite elements",
+                "requires rigid bodies, with bushings only under HHT and SPARSE_LU",
             );
         }
         if self
@@ -721,19 +722,15 @@ impl Builder<'_> {
         let method = match self.d.sim.contact_method {
             "SMC" => ContactMethod::Smc,
             "NSC" => {
-                if !g.coll_cylinders.is_empty() {
-                    return refuse(
-                        Part::Contact,
-                        name,
-                        "NSC contact does not support cylinders",
-                    );
-                }
                 let solver = self.d.sim.solver.kind;
-                if !matches!(solver, SolverType::Psor | SolverType::BarzilaiBorwein) {
+                if !matches!(
+                    solver,
+                    SolverType::Psor | SolverType::BarzilaiBorwein | SolverType::Apgd
+                ) {
                     return refuse(
                         Part::Solver,
                         solver.name(),
-                        "NSC contact requires PSOR or BARZILAI_BORWEIN",
+                        "NSC contact requires PSOR, BARZILAI_BORWEIN or APGD",
                     );
                 }
                 ContactMethod::Nsc
@@ -851,6 +848,28 @@ impl Builder<'_> {
             }
             self.ids.insert(name.clone(), self.system.add_body(body));
             names.push(full);
+        }
+        // Populate visits the original, unprefixed keys of the C++ map.
+        // Keep all keys (even bodies without shapes) until after rehashing.
+        // Only the collision proxies take that order. Body IDs remain stable.
+        let start = self.system.bodies().len() - names.len();
+        if self.system.nsc().is_some()
+            && self.system.bodies()[start..]
+                .iter()
+                .filter(|b| b.collision_shape_count() > 0)
+                .nth(1)
+                .is_some()
+        {
+            let keys = self.d.bodies.iter().map(|(name, _)| name.as_str());
+            let registered = crate::gnu_order::string_order(keys)
+                .and_then(|order| self.system.bind_collision_models(&order));
+            if registered.is_none() {
+                return refuse(
+                    Part::Contact,
+                    self.prefix,
+                    "failed to bind NSC collision models",
+                );
+            }
         }
         Ok(names)
     }
