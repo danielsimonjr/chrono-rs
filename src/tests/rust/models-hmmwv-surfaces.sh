@@ -17,6 +17,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/models-hmmwv-surfaces.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cat > "$tmp/main.cpp" <<'CPP'
 #include <cstdio>
+#include <cstdlib>
 #include "chrono/fea/ChContactSurfaceMesh.h"
 #include "chrono/fea/ChContactSurfaceNodeCloud.h"
 #include "chrono_vehicle/wheeled_vehicle/tire/ChFEATire.h"
@@ -55,6 +56,8 @@ void run(int kind, int surface, bool reduced) {
         std::fprintf(stderr, "kind %d surface %d wheel %d requested %d actual %d collidesWithRequested %d\n",
                      kind, surface, i, tire->m_collision_family, collision->GetFamily(),
                      collision->CollidesWith(tire->m_collision_family));
+        if (collision->GetFamily() != tire->m_collision_family || !collision->CollidesWith(tire->m_collision_family))
+            std::exit(EXIT_FAILURE);
     }
 }
 int main(int, char** argv) {

@@ -1275,6 +1275,9 @@ fn fluid_files_write_no_data() {
 /// The description of a scene with replaced texts: (file, from, to).
 fn changed(name: &str, edits: &[(&str, &str, &str)]) -> Result<FsiParser, String> {
     let read = |file: &str| {
+        if file == "scenes/./cube.obj" {
+            return Some(include_str!("parser-fsi-hull.obj").to_owned());
+        }
         let mut text = scene(file)?;
         for (_, from, to) in edits.iter().filter(|e| e.0 == file) {
             assert!(text.contains(from), "{file} has no '{from}'");
@@ -1324,6 +1327,19 @@ fn refusals_keep_the_state() {
         let e = p.create_fsi_system(&sphere).unwrap_err().to_string();
         assert!(e.contains(reason), "{e}, expected {reason}");
     };
+    // #742. A hull cannot disappear just because a second shape supplies valid markers.
+    let hull = "        - type: HULL\n          filename: cube.obj\n";
+    let sphere_shape =
+        "        - type: SPHERE\n          location: [0, 0, 0.01]\n          radius: 0.1\n";
+    for pair in [
+        format!("{hull}{sphere_shape}"),
+        format!("{sphere_shape}{hull}"),
+    ] {
+        let parser = changed("both.yaml", &[("both.yaml", sphere_shape, &pair)]).unwrap();
+        let error = parser.description().sph_system().err().unwrap();
+        assert!(error.to_string().contains("hull"), "{error}");
+        refused("both.yaml", &[("both.yaml", sphere_shape, &pair)], "hull");
+    }
     // As the compiled parser: calls.error of these scenes.
     refused("meshes.yaml", &[], "FSI FEA meshes need an SPH fluid");
     refused(

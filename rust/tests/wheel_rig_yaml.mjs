@@ -188,3 +188,63 @@ granular:
 }
 assert.ok(memory < 96 * 2 ** 20, `${memory} bytes`);
 console.log(`wheel_rig_yaml.mjs: ${worst.map(w => w.map(e => e.toExponential(1)).join(" ")).join(" | ")}; ${(memory / 2 ** 20).toFixed(1)} MiB`);
+
+// The same bounded continuum patch and rigid mesh tire as the native CRM replay.
+{
+    const extra = {};
+    for (const name of ["terrain_crm.yaml", "terrain_crm_model.yaml", "terrain_crm_solver.yaml"]) {
+        extra[name] = (await data(`yaml/vehicle/wheel_rig/${name}`))
+            .replace("[10, 1, 0.2]", "[1.6, 0.4, 0.2]")
+            .replace("initial_spacing: 0.02", "initial_spacing: 0.1");
+    }
+    const wrapper = scenes["7.yaml"].replace("terrain_granular.yaml", "terrain_crm.yaml")
+        .replace("mode: SUSPEND", "mode: TEST\n  settling_time: 0\n  drop_speed: 2.0");
+    const load = rig => createWheelRigYamlParser(source, wrapper.replace("rig_wheel.yaml", rig),
+        { ...files, ...extra }, "", QUIRKS);
+    const handling = await load("rig_wheel.yaml");
+    assert.throws(() => handling.createRig());
+    for (const domain of ["AUTO", "BOX\n      size: [1.6, 0.5, 1]"]) {
+        const trial = wrapper.replace("rig_wheel.yaml", "rig_mesh.yaml")
+            .replace("settling_time: 0", "settling_time: 0.01\n  angular_speed:\n    type: CONSTANT\n    value: 4")
+            + `\ncoupling:\n  crm:\n    active_domain:\n      type: ${domain}\n`;
+        const m = await createWheelRigYamlParser(source, trial, { ...files, ...extra }, "", QUIRKS);
+        m.createRig();
+        m.advance(0.0015);
+        assert.ok(Math.abs(m.state().time - 0.0015) < 1e-14);
+        assert.ok(Math.abs(m.crmPatch().time - 0.0015) < 1e-14);
+    }
+    const p = await load("rig_mesh.yaml");
+    p.createRig();
+    const bounds = /const CRM_LOAD_BOUNDS[^=]*= \[\n([^]*?)\n\];/.exec(native)[1].replace(/\/\/.*$/gm, "");
+    const loads = JSON.parse(`[${bounds.trim().replace(/,\s*$/, "")}]`);
+    assert.ok(loads.length === 3 && loads.every(row => row.length === 2));
+    const reference = (await text("wheel-rig-crm.csv")).trim().split("\n").map(row => row.split(",").map(Number));
+    for (let step = 0; step <= 60; ++step) {
+        if (step) p.advance(1e-3);
+        const s = p.state(), patch = p.crmPatch();
+        assert.equal(patch.particles, 17 * 5 * 3);
+        assert.ok(patch.tireMarkers > 0);
+        assert.ok(Math.abs(s.time - patch.time) < 1e-14);
+        const values = [step, s.time, s.terrainHeight, s.terrainOffset, ...patch.min, ...patch.max,
+            patch.particles, patch.boundaryMarkers, patch.tireMarkers, s.wheelPos[2], s.hub.linVel[2],
+            ...s.tireForce, ...s.tireMoment, ...s.wheelForce, ...s.wheelMoment];
+        if (step < 56) assert.ok(values.slice(15, 21).every(x => x === 0));
+        else assert.ok(s.tireForce[0] < 0 && s.tireForce[2] > 0);
+        assert.ok(values.slice(21).every(x => x === 0));
+        if ([0, 1, 2, 5, 10, 55, 56, 57, 60].includes(step)) {
+            const expected = reference.shift();
+            assert.equal(expected.length, 27);
+            assert.equal(values.length, 27);
+            values.forEach((v, j) => {
+                const bound = j === 0 || (j >= 10 && j <= 12) || j >= 21 ? 0
+                    : j < 15 ? 1e-11 : step < 56 ? 0 : loads[[56, 57, 60].indexOf(step)][j < 18 ? 0 : 1];
+                assert.ok(Math.abs(v - expected[j]) <= bound, `step ${step} field ${j}: ${v} vs ${expected[j]}`);
+            });
+        }
+    }
+    assert.equal(reference.length, 0);
+    const before = p.state(), patch = p.crmPatch();
+    assert.throws(() => p.advance(5));
+    assert.deepEqual(p.state(), before);
+    assert.deepEqual(p.crmPatch(), patch);
+}

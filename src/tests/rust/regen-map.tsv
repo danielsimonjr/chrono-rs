@@ -134,6 +134,12 @@ pitman-solvers.csv	pitman-solvers		pitman-solvers.csv
 system-mesh-beam.csv	system-mesh-beam		system-mesh-beam.csv
 system-constraint-rows.csv	system-constraint-rows		system-constraint-rows.csv
 system-copy.csv	system-copy		system-copy.csv
+system-output-connectors.csv	system-output-connectors		cpp.csv
+system-output-trajectory.csv	system-output-connectors	--trajectory	cpp.csv
+system-output-spherical.csv	system-output-connectors	--spherical	cpp.csv
+system-output-revolute.csv	system-output-connectors	--revolute	cpp.csv
+system-output-universal.csv	system-output-connectors	--universal	cpp.csv
+system-output-weld.csv	system-output-connectors	--weld	cpp.csv
 system-output-motor.csv	system-output-motor		cpp.csv
 system-output-setpoint.csv	motor-setpoint-substeps	--output	cpp.csv
 system-items.csv	system-items		system-items.csv
@@ -910,7 +916,12 @@ parser-urdf-step.csv	parser-urdf-step		parser-urdf-step.csv
 parser-yaml.csv	parser-yaml	?	-
 parser-output.csv	parser-output		parser-output.csv
 mbs-yaml-build.csv	mbs-yaml-build	?	mbs-yaml-build.csv
+mbs-yaml-binding.csv	mbs-yaml-compound		mbs-yaml-binding.csv
+mbs-yaml-compound.csv	mbs-yaml-compound		mbs-yaml-compound.csv
+mbs-yaml-obj.csv	mbs-yaml-compound		mbs-yaml-obj.csv
+mbs-yaml-proxies.csv	mbs-yaml-compound		mbs-yaml-proxies.csv
 mbs-yaml-instances.csv	mbs-yaml-instances		mbs-yaml-instances.csv
+wheel-rig-crm.csv	wheel-rig-crm		wheel-rig-crm.csv
 wheel-rig-yaml.csv	wheel-rig-yaml		wheel-rig-yaml.csv
 vehicle-yaml-band.csv	vehicle-yaml		vehicle-yaml-band.csv
 vehicle-yaml.csv	vehicle-yaml		vehicle-yaml.csv

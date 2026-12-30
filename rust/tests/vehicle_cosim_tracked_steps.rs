@@ -498,21 +498,79 @@ fn the_three_json_files_install_and_drive_the_compiled_vehicle() {
             .is_err()
     );
 
-    let mut node = TrackedVehicleNode::new(make(&engine, &transmission).unwrap());
-    node.init_loc = Vec3::new(5., 0., 0.59);
-    assert_eq!(node.initialize_mbs([20., 5.], 0.05, &[]).unwrap(), SHOES);
-    assert_eq!(node.shoe_mass(), 18.02);
-    assert_eq!(node.sprocket_addendum_radius(), 0.2605);
-    let all = parse_rows(include_str!("vehicle-cosim-tracked-json.csv"));
-    let start = differences(&node.vehicle.state().unwrap(), &state(&all, 0));
-    assert!(start.iter().all(|&e| e <= 1e-15), "{start:?}");
-    for step in 0..4 {
-        let hits = of(&all, 'C', step).map(|r| hit(r)).collect::<Vec<_>>();
-        assert!(node.vehicle.set_state(&state(&all, step)));
-        replay_step(&mut node, &all, step, &hits, true);
-        let e = differences(&node.vehicle.state().unwrap(), &state(&all, step + 1));
-        println!("JSON step {step}: {e:?}");
-        assert!(e.iter().zip(STATE).all(|(e, limit)| *e <= limit));
+    for (engine_type, gearbox_type, csv, shafts) in [
+        (
+            "Shafts",
+            "Shafts",
+            include_str!("vehicle-cosim-tracked-json.csv"),
+            8,
+        ),
+        (
+            "Shafts",
+            "SimpleMap",
+            include_str!("vehicle-cosim-tracked-shaft-engine.csv"),
+            4,
+        ),
+        (
+            "SimpleMap",
+            "Shafts",
+            include_str!("vehicle-cosim-tracked-map-engine.csv"),
+            6,
+        ),
+        (
+            "Simple",
+            "Shafts",
+            include_str!("vehicle-cosim-tracked-simple-engine.csv"),
+            6,
+        ),
+    ] {
+        let engine = read(&format!("M113/powertrain/M113_Engine{engine_type}.json")).unwrap();
+        let transmission = read(&format!(
+            "M113/powertrain/M113_AutomaticTransmission{gearbox_type}.json"
+        ))
+        .unwrap();
+        let mut node = TrackedVehicleNode::new(make(&engine, &transmission).unwrap());
+        node.init_loc = Vec3::new(5., 0., 0.59);
+        assert_eq!(node.initialize_mbs([20., 5.], 0.05, &[]).unwrap(), SHOES);
+        assert_eq!(node.shoe_mass(), 18.02);
+        assert_eq!(node.sprocket_addendum_radius(), 0.2605);
+        let all = parse_rows(csv);
+        assert_eq!(all.len(), if shafts == 8 { 1014 } else { 1012 });
+        assert_eq!(state(&all, 0).shaft_speeds.len(), shafts);
+        let start = differences(&node.vehicle.state().unwrap(), &state(&all, 0));
+        assert!(start.iter().all(|&e| e <= 1e-15), "{start:?}");
+        let check_drive = |vehicle: &SteppedTrackedVehicle, step| {
+            let d = vehicle.drive_state().unwrap();
+            let row = of(&all, 'D', step).next().unwrap();
+            let [left, right] = d.sprocket_torques;
+            let actual = [
+                d.time,
+                left,
+                right,
+                d.driveshaft_speed,
+                d.powertrain.driveshaft_torque,
+                d.powertrain.motor_speed,
+                f64::from(d.powertrain.gear),
+            ];
+            let limits = [1e-14, 1e-5, 1e-5, STATE[4], 1e-5, STATE[4], 0.];
+            for (i, (value, limit)) in actual.into_iter().zip(limits).enumerate() {
+                assert!(
+                    (value - row[i + 1]).abs() <= limit,
+                    "{engine_type}/{gearbox_type} step {step} field {i}: {value} vs {}",
+                    row[i + 1]
+                );
+            }
+        };
+        check_drive(&node.vehicle, 0);
+        for step in 0..4 {
+            let hits = of(&all, 'C', step).map(|r| hit(r)).collect::<Vec<_>>();
+            assert!(node.vehicle.set_state(&state(&all, step)));
+            replay_step(&mut node, &all, step, &hits, true);
+            check_drive(&node.vehicle, step + 1);
+            let e = differences(&node.vehicle.state().unwrap(), &state(&all, step + 1));
+            println!("{engine_type}/{gearbox_type} step {step}: {e:?}");
+            assert!(e.iter().zip(STATE).all(|(e, limit)| *e <= limit));
+        }
     }
 
     // Selecting simple maps removes the six shafts of the shafts powertrain.
