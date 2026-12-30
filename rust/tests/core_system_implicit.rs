@@ -426,6 +426,44 @@ fn verbose_stepper_writes_the_newton_report() {
 }
 
 #[test]
+fn hht_limits_each_trial_to_the_requested_interval() {
+    // Same unit-speed body as CheckEndpoint in core-system-implicit.sh. The
+    // following advance detects a controller that retained a short remainder.
+    for step_control in [false, true] {
+        for (warmup, dt, solves, following) in [
+            (1, 0.025, 3, 0.01),
+            (1, 0.020, 2, 0.01),
+            (5, 0.002, 1, 0.002),
+            (5, 0.025, 2, 0.02),
+            (5, 0.020, 1, 0.02),
+        ] {
+            let mut sys = System::new(Vec3::ZERO);
+            sys.add_body(Body::new(1., Vec3::ZERO).unwrap());
+            sys.body_mut(0).unwrap().velocity = Vec3::new(1., 0., 0.);
+            sys.set_timestepper_type(Type::Hht).unwrap();
+            let mut hht = *sys.implicit_stepper().unwrap();
+            hht.controls.step_control = step_control;
+            sys.set_implicit_stepper(hht.kind, hht.controls).unwrap();
+            for _ in 0..warmup {
+                sys.step(0.01).unwrap();
+            }
+            let mut target = f64::from(warmup) * 0.01;
+            for (interval, expected) in [(dt, solves), (following, 1)] {
+                target += interval;
+                sys.step(interval).unwrap();
+                assert!((sys.time() - target).abs() < 1e-12);
+                assert!((sys.bodies()[0].position.x - target).abs() < 1e-12);
+                assert!((sys.bodies()[0].velocity.x - 1.).abs() < 1e-12);
+                assert_eq!(
+                    sys.implicit_stepper().unwrap().step_counts()[2],
+                    if step_control { expected } else { 1 }
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn one_step_has_bounded_work_after_a_tiny_step() {
     // HHT keeps its internal step size between steps (ChTimestepperImplicit.cpp:145-158): a step of 1e-10 s leaves it
     // at 1e-10 s. It grows only when twice the size exceeds the size plus the smallest step (1e-10 s by default), so

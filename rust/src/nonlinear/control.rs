@@ -96,9 +96,8 @@ impl Network {
         self.controlled(dt, load, control, None)
     }
 
-    /// Apply Chrono step control. A final substep may overshoot dt when
-    /// the adjusted internal step does not divide the interval. The load
-    /// stays at the requested value beyond dt.
+    /// Apply Chrono step control, shortening the final trial to reach the
+    /// requested load at the end of the interval.
     pub fn step_with_policy(
         &mut self,
         dt: f64,
@@ -154,15 +153,7 @@ impl Network {
                 Ok(Some((current.iterations, terminated)))
             },
         )?;
-        current.time = if policy.is_none() || (current.time - dt).abs() < control.min_step.min(1e-6)
-        {
-            end
-        } else {
-            self.state.time + current.time
-        };
-        if !current.time.is_finite() {
-            return Err(LinearError::NumericalBreakdown);
-        }
+        current.time = end;
         *control = next_control;
         self.state = current;
         Ok(report)
@@ -170,6 +161,17 @@ impl Network {
 }
 
 impl StepControl {
+    /// Limit the solve itself, retaining the proposal for the next call.
+    /// Absorb roundoff at an exact division without skipping a short step.
+    pub(crate) fn trial_step(step: f64, remaining: f64, min_step: f64) -> (f64, bool) {
+        let margin = min_step.min(1e-6).min(step * 1e-6);
+        if step >= remaining || remaining - step < margin {
+            (remaining, true)
+        } else {
+            (step, false)
+        }
+    }
+
     /// The complete ChTimestepperImplicit::SaveInternalState block.
     /// Chrono uses an initial internal step of 1e6 before the first Advance.
     /// Solver tolerances, policy and cumulative counts are stored separately.
@@ -223,7 +225,6 @@ impl StepControl {
         policy: Option<StepPolicy>,
         mut trial: impl FnMut(f64, f64, bool) -> Result<Option<(usize, bool)>, LinearError>,
     ) -> Result<StepReport, LinearError> {
-        let clip = policy.is_none();
         let policy = policy.unwrap_or_default();
         let StepControl {
             step_size,
@@ -242,10 +243,8 @@ impl StepControl {
 
         let mut step = if step_size == 0. || !policy.enabled {
             dt
-        } else if clip {
-            step_size.min(dt)
         } else {
-            step_size
+            step_size.min(dt)
         };
         if !policy.enabled {
             successful_steps = 0;
@@ -255,20 +254,12 @@ impl StepControl {
                 step = larger;
                 successful_steps = 0;
             }
-        } else {
-            step = step.min(dt);
         }
         let mut report = StepReport::default();
         let mut elapsed = 0.;
         for _ in 0..max_attempts {
             let remaining = dt - elapsed;
-            let margin = if clip {
-                min_step.min(1e-6).min(step * 1e-6)
-            } else {
-                min_step.min(1e-6)
-            };
-            let last = step >= remaining || remaining - step < margin;
-            let h = if last && clip { remaining } else { step };
+            let (h, last) = Self::trial_step(step, remaining, min_step);
             let target = elapsed + h;
             if !target.is_finite() || target <= elapsed {
                 return Err(LinearError::NumericalBreakdown);

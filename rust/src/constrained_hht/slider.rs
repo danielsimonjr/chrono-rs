@@ -204,8 +204,8 @@ impl SliderAssembly {
         self.controlled(dt, stiffness, settings, control, None)
     }
 
-    /// Apply Chrono's step size and termination policy. Non-dividing
-    /// substeps may pass the requested endpoint.
+    /// Apply Chrono's step size and termination policy. A shorter final
+    /// trial ends at the requested time without reducing the next proposal.
     pub fn step_with_policy(
         &mut self,
         dt: f64,

@@ -56,7 +56,7 @@ for (const [id, mode] of modes.entries()) {
     }
 }
 assert.equal(records.length, 0);
-assert.deepEqual(totals, [176, 542, 26, 44, 14]);
+assert.deepEqual(totals, [176, 561, 28, 44, 0]);
 const model = await setup("mate", "AUTOMATIC");
 const control = { maxAttempts: 1, stepSize: 1 / 64 };
 const snapshot = () => [model.state(), model.counts(), model.stepSize, model.numSteps, model.numTerminated];
@@ -69,4 +69,4 @@ for (const bad of [{ maxAttempts: 0 }, { maxIterations: 257 }, { minStep: 0 }, {
     assert.throws(() => model.doFrameDynamics(-1, 1 / 64, "HHT", bad), RangeError);
 assert.deepEqual(snapshot(), before);
 assert.equal(model.doStepDynamics(1 / 64, "HHT", control).setupCalls, 1);
-console.log("HHT dynamics matched 104 C++ requests spanning 542 internal steps and 26 retries");
+console.log("HHT dynamics matched 104 C++ requests spanning 561 internal steps and 28 retries");

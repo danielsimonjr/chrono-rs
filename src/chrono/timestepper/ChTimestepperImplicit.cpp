@@ -154,12 +154,18 @@ void ChTimestepperImplicit::OnAdvance(double dt) {
             if (verbose)
                 cout << "  Increase stepsize to " << h << endl;
         }
-    } else {
-        h = std::min(h, dt);
     }
+    // A shorter caller interval also bounds the proposal after a success streak.
+    h = std::min(h, dt);
 
-    // Loop until reaching final time
+    // Track elapsed duration separately to avoid subtracting two large absolute times.
+    double elapsed = 0;
     while (true) {
+        const double proposal = h;
+        const double remaining = dt - elapsed;
+        const bool last = remaining <= h || remaining - h < std::min({h_min, 1e-6, h * 1e-6});
+        if (last)
+            h = remaining;
         PrepareStep();
 
         // Perform Newton iterations to solve for state at T+h
@@ -222,14 +228,11 @@ void ChTimestepperImplicit::OnAdvance(double dt) {
                 cout << "   T = " << T + h << "  h = " << h << endl;
             }
 
-            // advance time (clamp to tfinal if close enough)
-            T += h;
-            if (std::abs(T - tfinal) < std::min(h_min, 1e-6)) {
-                T = tfinal;
-            }
-
-            // accept step
+            elapsed += h;
+            T = last ? tfinal : T + h;
             AcceptStep();
+            // A final remainder is not a controller-requested reduction.
+            h = proposal;
 
         } else if (!jacobian_is_current && jacobian_update_method != JacobianUpdate::NEVER) {
             // ------ Newton did not converge,
@@ -242,7 +245,8 @@ void ChTimestepperImplicit::OnAdvance(double dt) {
             if (verbose)
                 cout << "  Re-attempt step with updated matrix." << endl;
 
-            // force a Jacobian update (for JacobianUpdate::AUTOMATIC)
+            // Retry the same interval with an updated Jacobian.
+            h = proposal;
             call_setup = true;
 
         } else if (step_control) {
@@ -294,13 +298,8 @@ void ChTimestepperImplicit::OnAdvance(double dt) {
 
             num_terminated++;
 
-            // advance time (clamp to tfinal if close enough)
-            T += h;
-            if (std::abs(T - tfinal) < std::min(h_min, 1e-6)) {
-                T = tfinal;
-            }
-
-            // accept step
+            // With step control disabled the trial spans the entire interval.
+            T = tfinal;
             AcceptStep();
         }
 

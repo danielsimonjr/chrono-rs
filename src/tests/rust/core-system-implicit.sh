@@ -29,6 +29,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/physics/ChLinkTSDA.h"
 #include "chrono/solver/ChDirectSolverLS.h"
 #include "chrono/timestepper/ChTimestepperHHT.h"
+#include <cmath>
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
@@ -36,7 +37,40 @@ cat > "$tmp/reference.cpp" <<'CPP'
 using namespace chrono;
 using T = ChTimestepper::Type;
 
+// At constant unit speed the displacement also checks the duration used by the predictor.
+// A clock correction after an overlong trial cannot satisfy this check.
+static void CheckEndpoint(bool controlled, int warmup, double dt, int solves, double following) {
+    ChSystemNSC sys;
+    sys.SetGravitationalAcceleration({0, 0, 0});
+    auto body = chrono_types::make_shared<ChBody>();
+    body->SetMass(1);
+    body->SetPosDt({1, 0, 0});
+    sys.AddBody(body);
+    sys.SetTimestepperType(T::HHT);
+    auto hht = std::dynamic_pointer_cast<ChTimestepperHHT>(sys.GetTimestepper());
+    hht->SetStepControl(controlled);
+    for (int i = 0; i < warmup; ++i)
+        sys.DoStepDynamics(0.01);
+    double target = warmup * 0.01;
+    auto check = [&](double interval, int expected) {
+        target += interval;
+        sys.DoStepDynamics(interval);
+        if (!(std::abs(sys.GetChTime() - target) < 1e-12 && std::abs(body->GetPos().x() - target) < 1e-12 &&
+              std::abs(body->GetPosDt().x() - 1) < 1e-12 && hht->GetNumStepSolveCalls() == expected))
+            throw std::runtime_error("HHT missed the requested endpoint or changed its next proposal");
+    };
+    check(dt, controlled ? solves : 1);
+    check(following, 1);
+}
+
 int main() {
+    for (bool controlled : {false, true}) {
+        CheckEndpoint(controlled, 1, 0.025, 3, 0.01);
+        CheckEndpoint(controlled, 1, 0.020, 2, 0.01);
+        CheckEndpoint(controlled, 5, 0.002, 1, 0.002);
+        CheckEndpoint(controlled, 5, 0.025, 2, 0.02);
+        CheckEndpoint(controlled, 5, 0.020, 1, 0.02);
+    }
     std::cout << std::setprecision(17);
     for (int scene : {0, 1, 2, 3}) {
         const double dt = scene == 3 ? 0.02 : 0.01;

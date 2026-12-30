@@ -92,6 +92,30 @@ for (const row of rows) {
 assert.equal(failures, 3);
 
 // The same type keeps its stepper; another type makes a new one with the C++ defaults.
+// Unit-speed endpoint and controller continuation checks from core-system-implicit.sh.
+for (const stepControl of [false, true]) {
+    for (const [warmup, dt, solves, following] of [
+        [1, 0.025, 3, 0.01], [1, 0.020, 2, 0.01], [5, 0.002, 1, 0.002],
+        [5, 0.025, 2, 0.02], [5, 0.020, 1, 0.02],
+    ]) {
+        sys.reset([0, 0, 0]);
+        sys.addBody({ mass: 1 });
+        sys.setVelocity(0, [1, 0, 0]);
+        sys.setTimestepperType("HHT");
+        sys.setImplicitStepper({ stepControl });
+        for (let i = 0; i < warmup; ++i) sys.step(0.01);
+        let target = warmup * 0.01;
+        for (const [interval, expected] of [[dt, solves], [following, 1]]) {
+            target += interval;
+            sys.step(interval);
+            assert.ok(Math.abs(sys.time - target) < 1e-12);
+            assert.ok(Math.abs(sys.state(0).position[0] - target) < 1e-12);
+            assert.ok(Math.abs(sys.state(0).velocity[0] - 1) < 1e-12);
+            assert.equal(sys.implicitStepper().stepSolves, stepControl ? expected : 1);
+        }
+    }
+}
+
 scene(1, "HHT");
 sys.step(0.01);
 const counted = sys.implicitStepper();
