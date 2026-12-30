@@ -325,10 +325,18 @@ impl MeshTree {
         self.reinsert(i, budget)
     }
 
-    fn add_leaf(&mut self, id: usize, bounds: Aabb, budget: &mut usize) -> Option<()> {
+    fn add_leaf(
+        &mut self,
+        id: usize,
+        ordinal: usize,
+        bounds: Aabb,
+        budget: &mut usize,
+    ) -> Option<()> {
         self.nodes[id].bounds = bounds;
-        if id > 0 {
-            self.insert(id, self.leaf_count() + id - 1, budget)?;
+        if ordinal == 0 {
+            self.root = id;
+        } else {
+            self.insert(id, self.leaf_count() + ordinal - 1, budget)?;
         }
         Some(())
     }
@@ -429,6 +437,7 @@ impl MeshTree {
         order: &mut Vec<(usize, usize)>,
         removed: &mut Vec<(usize, usize)>,
         nsc: bool,
+        registration: Option<&[usize]>,
     ) -> Option<Self> {
         let n = Self::colliders(bodies).count();
         if n < 2 {
@@ -455,7 +464,13 @@ impl MeshTree {
         // Replay setters with the filter values in effect at each call.
         // Direct field edits have no recorded order, so reconcile remaining
         // differences by ID before appending leaves and updating poses.
-        let mut edits = std::mem::take(&mut tree.filter_edits);
+        // Binding newly appended bodies must leave pending filter edits
+        // and pose updates on existing leaves for the next actual step.
+        let (sync, mut edits) = if registration.is_some() {
+            (0, Vec::new())
+        } else {
+            (existing, std::mem::take(&mut tree.filter_edits))
+        };
         for (id, _, _) in &mut edits {
             *id = tree.leaf_index(*id).filter(|&leaf| leaf < existing)?;
         }
@@ -469,13 +484,35 @@ impl MeshTree {
         enum Update {
             Set(u8, u16),
             Reconcile,
-            Pose,
+            Pose(usize),
         }
         let setters = edits.into_iter().map(|(id, f, m)| (id, Update::Set(f, m)));
-        let reconcile = (0..existing).map(|id| (id, Update::Reconcile));
+        let reconcile = (0..sync).map(|id| (id, Update::Reconcile));
+        // Leaf slots stay in body ID order for binary search and checkpoints.
+        // Only the sequence of insertions and relative proxy ranks change.
+        let mut pending = Vec::new();
+        if let Some(order) = registration {
+            let start = bodies.len().checked_sub(order.len())?;
+            let split = tree.body_ids.partition_point(|&id| id < start);
+            if split < existing {
+                return None;
+            }
+            pending.extend(existing..split);
+            for &offset in order {
+                if let Some(leaf) = tree.leaf_index(start.checked_add(offset)?) {
+                    pending.push(leaf);
+                }
+            }
+            if pending.len() != n - existing {
+                return None;
+            }
+        }
         let poses = (existing..n)
-            .chain(0..existing)
-            .map(|id| (id, Update::Pose));
+            .map(|ordinal| {
+                let id = pending.get(ordinal - existing).copied().unwrap_or(ordinal);
+                (id, Update::Pose(ordinal))
+            })
+            .chain((0..sync).map(|id| (id, Update::Pose(id))));
         for (id, update) in setters.chain(reconcile).chain(poses) {
             let body_id = tree.body_ids[id];
             let b = &bodies[body_id];
@@ -485,8 +522,8 @@ impl MeshTree {
                     Some((b.family, b.partners()))
                 }
                 Update::Reconcile => continue,
-                Update::Pose if id < existing && rebound[id] != 0 => continue,
-                Update::Pose => None,
+                Update::Pose(_) if id < existing && rebound[id] != 0 => continue,
+                Update::Pose(_) => None,
             };
             let rebind = filter.is_some();
             if let Some(filter) = filter {
@@ -519,7 +556,10 @@ impl MeshTree {
                 tree.nodes[id].bounds = new;
                 tree.reinsert(id, &mut budget)?;
             } else if added {
-                tree.add_leaf(id, new, &mut budget)?;
+                let Update::Pose(ordinal) = update else {
+                    return None;
+                };
+                tree.add_leaf(id, ordinal, new, &mut budget)?;
             }
             let moved = !added && tree.move_leaf(id, new, &mut budget)?;
             changed |= moved;
@@ -567,7 +607,16 @@ impl MeshTree {
             !fixed
         });
         tree.update_ranks(existing, &rebound, changes);
-        tree.optimize(&mut budget)?;
+        if registration.is_none() {
+            tree.optimize(&mut budget)?;
+        } else if !pending.iter().copied().eq(existing..n) {
+            if tree.binding_ranks.is_empty() {
+                tree.binding_ranks.extend(0..n);
+            }
+            for (rank, id) in pending.into_iter().enumerate() {
+                tree.binding_ranks[id] = existing + rank;
+            }
+        }
         Some(tree)
     }
 }
@@ -750,7 +799,7 @@ impl TriangleProxies {
                 tree.nodes[id].bounds = bounds[id];
                 tree.reinsert(id, &mut budget)?;
             } else if id >= old {
-                tree.add_leaf(id, bounds[id], &mut budget)?;
+                tree.add_leaf(id, id, bounds[id], &mut budget)?;
             } else if rebound[id] == 0 && tree.move_leaf(id, bounds[id], &mut budget)? {
                 moved = true;
             } else {
@@ -1090,7 +1139,7 @@ mod tests {
         order: &mut Vec<(usize, usize)>,
         removed: &mut Vec<(usize, usize)>,
     ) -> Option<MeshTree> {
-        MeshTree::advance(prior, bodies, previous, order, removed, true)
+        MeshTree::advance(prior, bodies, previous, order, removed, true, None)
     }
 
     fn triangles(heights: [f64; 3]) -> [Body; 3] {

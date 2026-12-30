@@ -22,6 +22,7 @@ CH_FACTORY_REGISTER(ChLinkDistance)
 
 ChLinkDistance::ChLinkDistance() : m_pos1(VNULL), m_pos2(VNULL), distance(0), curr_dist(0) {
     SetMode(Mode::BILATERAL);
+    C[0] = 0;
 }
 
 ChLinkDistance::ChLinkDistance(const ChLinkDistance& other) : ChLink(other) {
@@ -35,6 +36,7 @@ ChLinkDistance::ChLinkDistance(const ChLinkDistance& other) : ChLink(other) {
     m_pos2 = other.m_pos2;
     distance = other.distance;
     curr_dist = other.curr_dist;
+    C = other.C;
 }
 
 int ChLinkDistance::Initialize(std::shared_ptr<ChBodyFrame> body1,

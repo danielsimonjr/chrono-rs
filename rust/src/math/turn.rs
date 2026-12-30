@@ -241,16 +241,19 @@ pub(crate) fn rolling_tanh(omega: f64) -> f64 {
     let t = r.0;
     let h = t * 0.5;
     let q = t * h;
-    // Approximate B = 3 (h coth(h) - 1)/h². The five coefficients are
-    // Chebyshev interpolation of (B - 1)/q on 0..ln(2)²/8, q = 2h².
+    // B = 3 (h coth(h) - 1)/h², q = 2h². Fit B(q) with a degree-five
+    // minimax polynomial with constant term 1 on [0, 0.347²/2], covering
+    // |t| <= ln(2)/2. Use Estrin's scheme to round the three pairs
+    // independently and combine them in increasing powers of q.
+    let lo = q.mul_add(-0.03333333333333313, 1.);
+    let mid = q.mul_add(-7.936507578694872e-5, 0.0015873015872548183);
+    let high = q.mul_add(-2.0109924575833114e-7, 4.008217831357606e-6);
+    let sq = q * q;
+    let b = (sq * sq).mul_add(high, sq.mul_add(mid, lo));
     // exp(t)-1 = 2/(coth(h)-1). Separate its leading t before rounding.
-    let b = 1.
-        + q * (-0.03333333333333332
-            + q * (0.0015873015872886283
-                + q * (-7.936507763829467e-05
-                    + q * (4.008256777497093e-06 - q * 2.0137737595038224e-07))));
-    let den = 3. - h * b;
-    let err = q * ((b - den) / (6. - t * den));
+    // Round each denominator once, including the subtraction.
+    let den = (-h).mul_add(b, 3.);
+    let err = q * ((b - den) / (-t).mul_add(den, 6.));
     let extra = if k == 0. {
         (-t).mul_add(err, q)
     } else {
@@ -261,7 +264,11 @@ pub(crate) fn rolling_tanh(omega: f64) -> f64 {
     let scale = f64::from_bits(((1023 + k as i32) as u64) << 52);
     let z = if k == 0. {
         t + extra
-    } else if k <= -1. {
+    } else if k < -1. {
+        // At scale <= 1/4 the exponential is far from one. Reconstruct it
+        // before subtracting one, as in the native rolling resistance term.
+        scale * (1. + (t + extra)) - 1.
+    } else if k == -1. {
         scale * (t + extra) + (scale - 1.)
     } else if k >= 20. {
         scale * (1. + (t + (extra - 1. / scale)))
@@ -321,6 +328,37 @@ mod tests {
         }
         for x in [-0., 0., -1e-15, 1e-15, -20., 20.] {
             assert_eq!(rolling_tanh(x).to_bits(), x.tanh().to_bits());
+        }
+    }
+
+    #[test]
+    fn rolling_resistance_during_reverse_acceleration() {
+        // Two wheel speeds before the shift to forward drive.
+        for (speed, factor) in [
+            (-0.10425290691995112, -0.10387684498704122),
+            (-0.13008039905354216, -0.12935163825697057),
+        ] {
+            assert_eq!(super::rolling_tanh(speed), factor);
+        }
+    }
+
+    #[test]
+    fn rolling_resistance_at_parking_replay_speeds() {
+        // TMeasy wheel speeds from the first two seconds of the parking brake
+        // replay. Keep the Linux rounding on both sides of the scale change.
+        for (omega, expected) in [
+            (0.055503952988463605, 0.05544702633469648),
+            (0.12422353218605353, 0.12358846733213237),
+            (0.22981072683414938, 0.22584874117295445),
+            (0.20834319444426605, 0.20538012113558227),
+            (0.5276096434579063, 0.4835517706873971),
+            (0.5247583323549228, 0.48136414947851214),
+            (0.5393965788610996, 0.49253106341756037),
+            (0.9454981529667523, 0.7377381739915904),
+        ] {
+            for sign in [-1., 1.] {
+                assert_eq!(super::rolling_tanh(sign * omega), sign * expected);
+            }
         }
     }
 
