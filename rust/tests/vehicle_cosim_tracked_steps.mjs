@@ -73,7 +73,18 @@ for (const chassisFixed of [false, true]) {
 await assert.rejects(createSteppedTrackedVehicle(wasm, { chassisFixed: 1 }));
 
 const place = { location: [5, 0, 0.59], terrainHeight: 0.05 };
-for (const [supplied, continuous] of [[false, false], [true, false], [false, true]]) {
+// A report contains a projected axis. Substituting it for the solver normal
+// changes the trajectory even when all the supplied points are correct.
+{
+    const probe = await createSteppedTrackedVehicle(wasm, place);
+    for (let step = 0; step < 3; ++step) replayStep(probe, of("C", step).map(contact), of, step, true);
+    assert(differences(probe.state(), state(3))[0] > STATE[0]);
+}
+
+const normals = readTable("vehicle-cosim-tracked-wheel-inputs.csv");
+const rawRows = indexRows(normals);
+for (const [supplied, continuous] of [[false, false], [true, false], [false, true], [true, true]]) {
+    let restored = 0;
     const vehicle = await createSteppedTrackedVehicle(wasm, place);
     assert(differences(vehicle.state(), state(0)).every(e => e <= 1e-15));
     const worst = [0, 0, 0, 0, 0];
@@ -94,7 +105,23 @@ for (const [supplied, continuous] of [[false, false], [true, false], [false, tru
             vehicle.setState(live);
         }
         const contacts = of("C", step).map(contact);
-        replayStep(vehicle, contacts, of, step, supplied);
+        if (supplied && continuous) {
+            // N rows replace only the input normals, leaving C rows for comparison.
+            const inputs = contacts.map(c => ({ ...c }));
+            const wheels = inputs.filter(c => !onGear(c));
+            for (const row of rawRows("N", step)) {
+                assert.equal(row.length, 6);
+                const raw = row.slice(3), scale = 1 / norm(raw);
+                const wheel = wheels[row[2]];
+                assert.notDeepEqual(raw, wheel.normal);
+                assert.deepEqual(raw.map(x => x * scale), wheel.normal);
+                wheel.normal = raw;
+                restored++;
+            }
+            replayStep(vehicle, inputs, of, step, true);
+        } else {
+            replayStep(vehicle, contacts, of, step, supplied);
+        }
         differences(vehicle.state(), state(step + 1)).forEach((e, k) => { worst[k] = Math.max(worst[k], e); });
         const reports = vehicle.contacts();
         assert.equal(reports.length, contacts.length);
@@ -122,6 +149,7 @@ for (const [supplied, continuous] of [[false, false], [true, false], [false, tru
     console.log(`state ${worst.map(e => e.toExponential(1))} force ${force.toExponential(1)} sprocket contacts ${onGears}, ${point.toExponential(1)}`);
     assert(worst.every((e, k) => e <= STATE[k]));
     assert(force <= FORCE && point <= POINT);
+    if (supplied && continuous) assert.equal(restored, normals.length);
     assert.equal(count, 3731);
     assert(onGears > 10);
     assert.equal(guides, 13);

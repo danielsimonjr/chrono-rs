@@ -183,6 +183,25 @@ fn continuous_with_terrain_messages_and_automatic_contacts() {
     replay(false, true);
 }
 
+#[test]
+fn continuous_with_supplied_solver_contacts() {
+    replay(true, true);
+}
+
+#[test]
+fn projected_axes_change_the_supplied_trajectory() {
+    // Negative control. The C rows contain the first axis of the contact plane.
+    // Supplying that axis as the solver input loses bits before the first solve.
+    let all = rows();
+    let mut node = node();
+    for step in 0..3 {
+        let hits: Vec<_> = of(&all, 'C', step).map(|r| hit(r)).collect();
+        replay_step(&mut node, &all, step, &hits, true);
+    }
+    let e = differences(&node.vehicle.state().unwrap(), &state(&all, 3));
+    assert!(e[0] > STATE[0], "projected control: {e:?}");
+}
+
 fn replay(supplied: bool, continuous: bool) {
     let all = rows();
     let mut node = node();
@@ -191,6 +210,8 @@ fn replay(supplied: bool, continuous: bool) {
     let (mut worst, mut force, mut point) = ([0_f64; 5], 0_f64, 0_f64);
     let (mut on_gears, mut guides) = (0, 0);
     let mut count = 0;
+    let normals = parse_rows(include_str!("vehicle-cosim-tracked-wheel-inputs.csv"));
+    let mut restored = 0;
     for step in (0..STEPS).chain([GUIDE]) {
         if !continuous {
             assert!(node.vehicle.set_state(&state(&all, step)));
@@ -206,7 +227,24 @@ fn replay(supplied: bool, continuous: bool) {
             assert!(node.vehicle.set_state(&live));
         }
         let hits: Vec<Hit> = of(&all, 'C', step).map(|r| hit(r)).collect();
-        replay_step(&mut node, &all, step, &hits, supplied);
+        if continuous && supplied {
+            // N rows store only wheel normals changed by the projection to the
+            // report plane. Compare against the original C rows, never the inputs.
+            let mut inputs = hits.clone();
+            let mut wheels: Vec<_> = inputs.iter_mut().filter(|h| !on_gear(h)).collect();
+            for r in of(&normals, 'N', step) {
+                assert_eq!(r.len(), 5);
+                let n = &mut wheels[r[1] as usize].contact.normal;
+                let raw = v3(&r[2..]);
+                assert_ne!(raw, *n);
+                assert_eq!(raw * raw.norm_squared().sqrt().recip(), *n);
+                *n = raw;
+                restored += 1;
+            }
+            replay_step(&mut node, &all, step, &inputs, true);
+        } else {
+            replay_step(&mut node, &all, step, &hits, supplied);
+        }
         let e = differences(&node.vehicle.state().unwrap(), &state(&all, step + 1));
         for (w, e) in worst.iter_mut().zip(e) {
             *w = w.max(e);
@@ -258,6 +296,9 @@ fn replay(supplied: bool, continuous: bool) {
     assert!(worst.iter().zip(STATE).all(|(e, bound)| *e <= bound));
     assert!(force <= FORCE);
     assert!(point <= POINT);
+    if continuous && supplied {
+        assert_eq!(restored, normals.len());
+    }
     assert_eq!(count, 3731);
     assert!(on_gears > 10);
     assert_eq!(guides, 13);

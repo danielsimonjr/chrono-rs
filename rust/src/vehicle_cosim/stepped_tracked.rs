@@ -180,7 +180,8 @@ impl SteppedTrackedVehicle {
     /// Override shoe contacts with road wheels, idlers and rollers for the next accepted step, with the bodies in the
     /// order of [TrackedState::bodies]. False, with no change, before the node places the vehicle, for more than
     /// [MAX_WHEEL_CONTACTS] contacts, and for one that [System::set_custom_contacts] refuses, that names a sprocket or whose
-    /// effective radius is not positive.
+    /// effective radius is not positive. To replay a solver input, use the original collision normal.
+    /// The normal in [Self::contacts] is the first axis of the contact plane, normalized again for reporting.
     pub fn set_wheel_contacts(&mut self, contacts: &[Hit]) -> bool {
         let Some(s) = &self.systems else {
             return false;

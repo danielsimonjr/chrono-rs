@@ -40879,6 +40879,8 @@ export async function createCosimTrackedRank(source, trace, rank, vehicleJSON, f
 // wheelContacts([{ a, b, point, pointB, normal, distance,
 // effectiveRadius }]) with the bodies as in state() (the points on a and on b, unit normal from a to b, m; pointB is by
 // default at `distance` along the normal), at most 4096 and none that names a sprocket. Use [] to suppress wheel contacts.
+// Use the original collision normals for continuous overrides. The normals in contacts() are the first
+// axes of the contact planes, normalized again for reporting, so they can differ in the last bits.
 // state() gives { bodies: [{ position, rotation, velocity, angularVelocity }], shaftSpeeds } (world axes, m, rad/s),
 // setState() takes the same, and contacts() the contacts of the last step with their forces.
 // shaftSpeeds follows ChSystem::GetShafts, each sprocket then its optional brake, left side first.

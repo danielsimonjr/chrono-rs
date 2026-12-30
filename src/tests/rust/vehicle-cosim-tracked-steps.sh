@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-# Usage: bash vehicle-cosim-tracked-steps.sh BUILD OUT [--json|--mixed|--rollers|--double-pin|--double-pin-legacy|--two-connectors]
+# Usage: bash vehicle-cosim-tracked-steps.sh BUILD OUT [--wheel-inputs|--json|--mixed|--rollers|--double-pin|--double-pin-legacy|--two-connectors]
+# --wheel-inputs reuses only the archived F rows as incoming terrain messages. It runs the compiled
+# vehicle without resets and checks its full CSV before exporting pre-projection wheel normals.
+# Each N row records the step, zero-based wheel-contact index in that step, and solver normal xyz.
+# Omitted normals equal their C rows. The ordinary generator and contact report stay unchanged.
 # --rollers runs one Marder JSON step with six support rollers and simple-map powertrain at Z=1 m,
 # above the terrain. The S rows in vehicle-cosim-tracked-rollers.csv carry this vehicle's shafts.
 # --double-pin places the JSON M113 and offsets each gear 8 mm forward and 30 mm outwards before one step.
@@ -50,6 +54,9 @@ cat >"$tmp/tracked.cpp" <<'CPP'
 #ifdef CH_BOX_CYLINDER_TEST
 void EnableBoxCylinderFace(bool);
 #endif
+#include <algorithm>
+#include <array>
+#include <vector>
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -67,6 +74,38 @@ using namespace chrono::vehicle;
 
 static FILE* csv = nullptr;
 
+#ifdef CH_WHEEL_INPUTS
+using Wrench = std::array<double, 6>;
+static std::map<std::array<int, 3>, Wrench> loads;
+
+static void ReadLoads(const char* path) {
+    FILE* f = std::fopen(path, "r");
+    if (!f)
+        throw std::runtime_error("Missing terrain trace");
+    char line[1024];
+    while (std::fgets(line, sizeof(line), f)) {
+        if (line[0] != 'F')
+            continue;
+        int n, side, shoe;
+        Wrench v;
+        if (std::sscanf(line, "F,%d,%d,%d,%lf,%lf,%lf,%lf,%lf,%lf", &n, &side, &shoe,
+                        &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) != 9)
+            throw std::runtime_error("Invalid terrain trace");
+        loads[{n, side, shoe}] = v;
+    }
+    std::fclose(f);
+}
+
+// ChContact::Reset_cinfo retains vN for the force law, then normalizes it again
+// for the contact plane. Preserve the actual inputs through the public callback.
+struct WheelInputs : ChContactContainer::AddContactCallback {
+    std::vector<ChCollisionInfo> contacts;
+    void OnAddContact(const ChCollisionInfo& info, ChContactMaterialComposite*) override {
+        contacts.push_back(info);
+    }
+};
+#endif
+
 static void put(const ChVector3d& v) {
     std::fprintf(csv, ",%.17g,%.17g,%.17g", v.x(), v.y(), v.z());
 }
@@ -77,6 +116,15 @@ static size_t shoes[2] = {0, 0};
 extern "C" int MPI_Recv(void* data, int count, MPI_Datatype type, int source, int tag, MPI_Comm comm, MPI_Status* status) {
     int code = PMPI_Recv(data, count, type, source, tag, comm, status);
     if (receiving >= 0 && count == (int)(6 * (shoes[0] + shoes[1]))) {
+#ifdef CH_WHEEL_INPUTS
+        auto dst = static_cast<double*>(data);
+        for (int side = 0; side < 2; ++side) {
+            for (int i = 0; i < static_cast<int>(shoes[side]); ++i) {
+                const auto& wrench = loads[{receiving, side, i}];
+                dst = std::copy(wrench.begin(), wrench.end(), dst);
+            }
+        }
+#endif
         auto f = static_cast<const double*>(data);
         for (size_t i = 0; i < shoes[0] + shoes[1]; i++, f += 6) {
             ChVector3d force(f[0], f[1], f[2]), moment(f[3], f[4], f[5]);
@@ -93,9 +141,25 @@ extern "C" int MPI_Recv(void* data, int count, MPI_Datatype type, int source, in
 
 struct Contacts : ChContactContainer::ReportContactCallback {
     std::map<ChContactable*, int> ids;
+#ifdef CH_WHEEL_INPUTS
+    std::shared_ptr<WheelInputs> inputs = std::make_shared<WheelInputs>();
+    FILE* normals = nullptr;
+    size_t index = 0;
+#endif
     int step = 0;
     virtual bool OnReportContact(const ChVector3d& pA, const ChVector3d& pB, const ChMatrix33<>& plane, double distance, double,
                                  const ChVector3d& force, const ChVector3d&, ChContactable* a, ChContactable* b, int) override {
+#ifdef CH_WHEEL_INPUTS
+        if (ids.at(a) != 1 && ids.at(a) != 77 && ids.at(b) != 1 && ids.at(b) != 77) {
+            const auto& info = inputs->contacts.at(index);
+            if (info.vpA != pA || info.vpB != pB || info.distance != distance)
+                throw std::runtime_error("Unexpected wheel contact order");
+            auto n = info.vN;
+            if (n != plane.GetAxisX())
+                std::fprintf(normals, "N,%d,%zu,%.17g,%.17g,%.17g\n", step, index, n.x(), n.y(), n.z());
+            ++index;
+        }
+#endif
         std::fprintf(csv, "C,%d,%d,%d", step, ids.at(a), ids.at(b));
         put(pA), put(pB), put(plane.GetAxisX());
         std::fprintf(csv, ",%.17g", distance);
@@ -184,6 +248,13 @@ int main(int argc, char** argv) {
             contacts->ids.insert({b.get(), (int)contacts->ids.size()});
         shoes[0] = car->GetVehicle()->GetNumTrackShoes(LEFT);
         shoes[1] = car->GetVehicle()->GetNumTrackShoes(RIGHT);
+#ifdef CH_WHEEL_INPUTS
+        ReadLoads(argv[8]);
+        contacts->normals = std::fopen((out + "-normals.csv").c_str(), "w");
+        if (!contacts->normals || sys->GetContactContainer()->GetAddContactCallback())
+            throw std::runtime_error("Cannot record solver inputs");
+        sys->GetContactContainer()->RegisterAddContactCallback(contacts->inputs);
+#endif
         state(*car->GetVehicle(), 0);
     }
 #ifdef CH_TRACKED_JSON
@@ -237,6 +308,10 @@ int main(int argc, char** argv) {
         }
 #endif
         node->Synchronize(is, is * step);
+#ifdef CH_WHEEL_INPUTS
+        contacts->inputs->contacts.clear();
+        contacts->index = 0;
+#endif
         node->Advance(step);
         if (car) {
             contacts->step = n;
@@ -244,6 +319,10 @@ int main(int argc, char** argv) {
             state(*car->GetVehicle(), n + 1);
         }
     }
+#ifdef CH_WHEEL_INPUTS
+    if (car && std::fclose(contacts->normals))
+        throw std::runtime_error("Cannot write solver inputs");
+#endif
     if (csv)
         std::fclose(csv);
     delete node;
@@ -322,6 +401,16 @@ obj=${OBJ:-$tmp/obj}
 if [ ! -d "$obj" ]; then
     mkdir "$obj"
     xargs -a "$tmp/list" -P 4 -I{} sh -c 'o=$1; f=$2; shift 2; exec mpicxx "$@" -c "$f" -o "$o/$(basename "$f").o"' _ "$obj" {} "${flags[@]}"
+fi
+if [[ ${3:-} == --wheel-inputs ]]; then
+    table="$root/rust/tests/vehicle-cosim-tracked-steps.csv"
+    mpicxx "${flags[@]}" -DCH_WHEEL_INPUTS "$tmp/tracked.cpp" "$obj"/*.o \
+        -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_core -o "$tmp/tracked"
+    (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" 36 "$tmp/inputs" \
+        "$root/data" "$tmp/vdata" 0 0.59 0 "$table" > "$tmp/inputs.log")
+    cmp "$table" "$tmp/inputs.csv"
+    cp "$tmp/inputs-normals.csv" "$out/vehicle-cosim-tracked-wheel-inputs.csv"
+    exit 0
 fi
 if [[ ${3:-} == --box-cylinder ]]; then
     here=$(dirname "$(realpath "$0")")

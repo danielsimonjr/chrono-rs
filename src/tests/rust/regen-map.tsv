@@ -1345,6 +1345,7 @@ vehicle-cosim-tracked-double-pin.csv	vehicle-cosim-tracked-steps	--double-pin	ve
 vehicle-cosim-tracked-double-pin-legacy.csv	vehicle-cosim-tracked-steps	--double-pin-legacy	vehicle-cosim-tracked-double-pin-legacy.csv
 vehicle-cosim-tracked-two-connectors.csv	vehicle-cosim-tracked-steps	--two-connectors	vehicle-cosim-tracked-two-connectors.csv
 vehicle-cosim-tracked-steps.csv	vehicle-cosim-tracked-steps		vehicle-cosim-tracked-steps.csv
+vehicle-cosim-tracked-wheel-inputs.csv	vehicle-cosim-tracked-steps	--wheel-inputs	vehicle-cosim-tracked-wheel-inputs.csv
 vehicle-driver.csv	vehicle-steering	--driver	driver.csv
 vehicle-feedback.csv	vehicle-feedback		cpp.csv
 vehicle-free.csv	vehicle-steering	--free	free.csv
