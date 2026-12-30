@@ -282,7 +282,7 @@ impl Integrable for RigidWorld<'_> {
         }
         // ChLinkRSDA::Update samples at every scattered trial state. The
         // link commits its turn count only after a successful outer step.
-        let result = self.system.state_scatter(x, v, time).and_then(|()| {
+        let result = self.system.scatter_motion(x, v, time).and_then(|()| {
             self.system
                 .sample_torsion_curves(self.curves)
                 .ok_or(Error::InvalidSpring)
