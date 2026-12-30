@@ -502,3 +502,60 @@ fn unnamed_output_identities_survive_hierarchy_and_rename() {
     let next = s.output_components().unwrap();
     assert!(!first.unwrap().contains(&next.tsdas[0].id));
 }
+
+#[test]
+fn bushing_output_between_steps() {
+    use chrono_rs::{loads::Bushing, math::Frame, physics::CompiledQuirks};
+
+    let zero = [[0.; 6]; 6];
+    let preload = [1., -2., 3., -4., 5., -6.];
+    for cached_loads in [false, true] {
+        let mut system = System::new(Vec3::ZERO);
+        system.set_compiled_quirks(CompiledQuirks {
+            cached_loads,
+            ..Default::default()
+        });
+        let mut base = Body::new(1., Vec3::ZERO).unwrap();
+        base.fixed = true;
+        let a = system.add_body(base);
+        let b = system.add_body(Body::new(1., Vec3::ZERO).unwrap());
+        let mount = Bushing::new(a, b, Frame::IDENTITY, zero, zero, system.bodies()).unwrap();
+        let id = system.add_bushing(mount).unwrap();
+        let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
+        let mut live = [0.; 6];
+        for (i, line) in include_str!("system-output-bushing.csv")
+            .lines()
+            .enumerate()
+        {
+            let row: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
+            assert_eq!(row[0], i as f64);
+            if let Some(scale) = match i {
+                0 => Some(1.),
+                1 => Some(-2.),
+                4 => Some(0.),
+                _ => None,
+            } {
+                live = preload.map(|x| x * scale);
+                system
+                    .set_bushing_law(id, zero, zero, Frame::IDENTITY, live, None)
+                    .unwrap();
+            }
+            if matches!(i, 0 | 3 | 5) {
+                system.step(0.01).unwrap();
+            }
+            assert!((system.time() - row[1]).abs() < 1e-14);
+            let frame = system.output_components().unwrap();
+            let f = frame.bushings[0].force;
+            let t = frame.bushings[0].torque;
+            let expected = if cached_loads {
+                row[2..].try_into().unwrap()
+            } else {
+                live.map(|x| -x)
+            };
+            assert_eq!([f.x, f.y, f.z, t.x, t.y, t.z], expected);
+            system.write_output(i as i32, &mut db).unwrap();
+        }
+        let text = String::from_utf8(db.finish().unwrap()).unwrap();
+        assert_eq!(text.matches("Body-body load ").count(), 6);
+    }
+}

@@ -277,8 +277,16 @@ impl System {
                 _ => {}
             }
         }
-        for (i, bushing) in self.bushings.iter().enumerate() {
-            let w = bushing.response(bodies)?.wrench;
+        // ChOutput reads the wrench stored by the last update. In cached
+        // mode use the same law and attachment poses as the next solve,
+        // even if the caller changed the preload between frames.
+        let (mounts, at) = self
+            .current_held_loads()
+            .map_or((self.bushings.as_slice(), bodies), |h| {
+                (h.bushings(), h.bodies())
+            });
+        for (i, bushing) in mounts.iter().enumerate() {
+            let w = bushing.response(at)?.wrench;
             let (id, name) = self.items.output_identity(Identity::Bushing(i));
             out.bushings.push(BushingState {
                 id,

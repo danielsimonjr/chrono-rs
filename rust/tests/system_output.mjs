@@ -219,3 +219,36 @@ for (const [moving, legacy] of [[false, false], [true, false], [true, true]]) {
     }
     assert.equal(rows.join("\n") + "\n", await readFile(new URL("system-output-identities.csv", import.meta.url), "utf8"));
 }
+
+// ChOutput reads the last update when cached loads are enabled. Repeated
+// output after changing the law must leave that update untouched.
+{
+    const rows = (await readFile(new URL("system-output-bushing.csv", import.meta.url), "utf8"))
+        .trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(rows.length, 6);
+    for (const cachedLoads of [false, true]) {
+        const world = await createSystem(await readFile(process.argv[2]), [0, 0, 0]);
+        world.setCompiledQuirks({ cachedLoads });
+        const a = world.addBody({ fixed: true }), b = world.addBody({ mass: 1 });
+        const zero = Array(6).fill(0);
+        const id = world.addBushing(a, b, { stiffness: zero, damping: zero });
+        let preload;
+        for (const [frame, time, ...reference] of rows) {
+            const scale = [1, -2, null, null, 0, null][frame];
+            if (scale !== null) {
+                preload = [1, -2, 3, -4, 5, -6].map(x => scale * x);
+                world.setBushingLaw(id, { preload });
+            }
+            if ([0, 3, 5].includes(frame)) world.step(0.01);
+            assert.ok(Math.abs(world.time - time) < 1e-14);
+            world.openOutput({ format: "ascii" });
+            assert.equal(world.writeOutput(frame), true);
+            const values = /Body-body load .*\s+FORCE:\s+(.+)\s+TORQUE:\s+(.+)/.exec(world.finishOutput());
+            assert.ok(values);
+            const actual = values.slice(1).flatMap(row => row.trim().split(/\s+/).map(Number));
+            const expected = cachedLoads ? reference : preload.map(x => -x);
+            assert.equal(actual.length, 6);
+            actual.forEach((v, i) => assert.ok(v === expected[i], `frame ${frame} field ${i}`));
+        }
+    }
+}

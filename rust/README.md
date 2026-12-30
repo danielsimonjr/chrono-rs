@@ -2011,6 +2011,12 @@ read the text or bytes. A fresh `openOutput` replaces the previous database.
 A refused frame returns `false` and leaves prior frames intact. The snapshot
 excludes removed items and mesh nodes, as in `ChSystem::WriteOutput`.
 
+With `CompiledQuirks::cached_loads` (JavaScript `cachedLoads`), a bushing
+in [system output](tests/system-output-bushing.csv) uses the same stored
+law and attachment poses as the next solve. Changing the preload between
+steps leaves the reported force and torque unchanged until the next update.
+Without a current cache, output evaluates the live law and poses.
+
 For `Joint::rotation_speed` and `addRotationSpeedMotor`, output tracks the
 measured frame rotation across turns. The commanded offset affects the
 constraint target. An aligned rotor still reads zero at initialization.
