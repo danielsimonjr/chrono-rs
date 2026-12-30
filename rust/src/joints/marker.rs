@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     line_spline::Line,
-    math::{Frame, Quat, Vec3},
+    math::{Frame, Quat, Vec3, Wrench},
     physics::Body,
     shaft::MotorFunction,
     solver::Constraint,
@@ -124,6 +124,36 @@ pub struct MarkerLink {
 }
 
 impl MarkerLink {
+    /// ChLinkLockTrajectory has three translation rows in body B's axes.
+    /// Both markers have identity local rotations. The line prescribes the
+    /// separation, but the moment arm uses the actual marker positions.
+    pub(crate) fn trajectory_reactions(
+        &self,
+        bodies: &[Body],
+        multipliers: &[f64],
+    ) -> Option<[Wrench; 2]> {
+        if !matches!(self.rule, MarkerRule::Trajectory { .. }) {
+            return None;
+        }
+        let &[x, y, z] = multipliers else { return None };
+        let (a, b) = pair(self.a, self.b, bodies)?;
+        let arm = b
+            .orientation
+            .conjugate()
+            .rotate(a.point_to_world(self.p1) - b.position);
+        let f = Vec3::new(x, y, z);
+        Some([
+            Wrench {
+                force: a.orientation.conjugate().rotate(b.orientation.rotate(f)),
+                torque: Vec3::ZERO,
+            },
+            Wrench {
+                force: -f,
+                torque: arm.cross(-f),
+            },
+        ])
+    }
+
     pub(super) fn valid(&self) -> bool {
         let rule_ok = match self.rule {
             MarkerRule::Actuator { law, offset } => {
