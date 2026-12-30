@@ -31,7 +31,13 @@ const cases = ["joint_lock", "motor_rotation_force_constant", "motor_rotation_fo
     "motor_linear_position_prismatic", "motor_rotation_position_revolute",
     "motor_linear_position_controller", "motor_rotation_position_controller"];
 const methods = ["EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED", "HHT", "HHT", "EULER_IMPLICIT"];
-const settings = (s, m, r) => `chrono-version: 11.0
+const settings = (s, m, r) => {
+    const [solver, sweeps, warm] = [
+        ["SPARSE_LU", 100, false], ["PSOR", 100, false], ["PSOR", 15, true], ["PSOR", 5, true],
+        ["SPARSE_QR", 100, false], ["APGD", 100, false], ["APGD", 100, true],
+        ["APGD", 15, false], ["APGD", 15, true],
+    ][s];
+    return `chrono-version: 11.0
 contact_method: NSC
 integrator:
   type: ${methods[m]}
@@ -43,9 +49,10 @@ integrator:
   use_stepsize_control: ${m === 4}
   use_modified_newton: ${m === 4}
 solver:
-  type: ${["SPARSE_LU", "PSOR", "PSOR", "PSOR", "SPARSE_QR"][s]}
-  max_iterations: ${[100, 100, 15, 5, 100][s]}${s === 2 || s === 3 ? "\n  warm_start: true" : ""}
+  type: ${solver}
+  max_iterations: ${sweeps}${warm ? "\n  warm_start: true" : ""}
 `;
+};
 const section = name => name.endsWith("_ramp")
     ? section(name.replace(/_ramp$/, "_repeat")).split("        repeat:")[0]
     : parts.find(p => p.startsWith(`${name}\n`)).slice(name.length + 1);
@@ -93,14 +100,21 @@ await replay(await table("mbs-yaml-integrators-archive.csv"), "archive", []);
 await replay(await table("mbs-yaml-hht-warm.csv"), "warmHht", await table("mbs-yaml-hht-warm-wrenches.csv"));
 await replay(await table("mbs-yaml-euler-force-archive.csv"), "forceSeed",
     await table("mbs-yaml-euler-force-wrenches-archive.csv"));
+await replay(await table("mbs-yaml-implicit-apgd.csv"), "apgd", await table("mbs-yaml-implicit-apgd-wrenches.csv"));
 async function replay(rows, history, wrenches) {
     const forceSeed = history === "forceSeed";
     const legacy = history === "archive", warmHht = history === "warmHht";
-    const solvers = legacy ? [0, 1] : warmHht || forceSeed ? [2, 3] : [0, 1, 2, 3, 4];
+    const [solvers, records, stops] = {
+        current: [[0, 1, 2, 3, 4], 11006, 375],
+        archive: [[0, 1], 208, 16],
+        forceSeed: [[2, 3], 721, 101],
+        warmHht: [[2, 3], 2286, 33],
+        apgd: [[5, 6, 7, 8], 2355, 21],
+    }[history];
     let index = 0, failures = 0, output = 0;
     for (const s of solvers) for (const [m, method] of methods.entries())
         for (const [c, name] of (legacy ? cases.slice(0, 2) : cases).entries()) for (const r of [0, 1]) {
-            if (forceSeed ? m !== 1 : warmHht ? m !== 3 && m !== 4 : (s === 2 && m !== 1 && m !== 2) || (s === 3 && m !== 1)) continue;
+            if (forceSeed || history === "apgd" ? m !== 1 : warmHht ? m !== 3 && m !== 4 : (s === 2 && m !== 1 && m !== 2) || (s === 3 && m !== 1)) continue;
             if ((s === 0 || s === 4) && m === 4 && name === "motor_rotation_position_controller") {
                 const solver = settings(s, m, r);
                 await load(solver, name, false);
@@ -136,7 +150,8 @@ async function replay(rows, history, wrenches) {
                     else sim.setActuation("m", x);
                 }
                 if (row[4] < 0) {
-                    assert.ok((s === 3 && (forceSeed || c === 50 || (c === 25 && m === 3))) || m === 5 || (legacy && s === 1 && (m === 3 || m === 4)) ||
+                    assert.ok((s === 3 && (forceSeed || c === 50 || (c === 25 && m === 3))) ||
+                        (s === 8 && c === 50) || m === 5 || (legacy && s === 1 && (m === 3 || m === 4)) ||
                         (c === 23 && [1, 3, 4].includes(m)) || (c === 24 && [3, 4].includes(m)) ||
                         (c === 25 && m === 4) || (c === 49 && [1, 3, 4].includes(m)) ||
                         (c === 50 && r === 1 && [1, 3].includes(m)));
@@ -203,7 +218,7 @@ async function replay(rows, history, wrenches) {
                 }
             }
         }
-    assert.deepEqual([index, failures], forceSeed ? [721, 101] : legacy ? [208, 16] : warmHht ? [2286, 33] : [11006, 375]);
+    assert.deepEqual([index, failures], [records, stops]);
     assert.equal(rows.length, index);
     assert.equal(output, wrenches.length);
 }
@@ -280,7 +295,7 @@ for (const [c, name] of cases.entries()) {
 for (const m of [1, 3]) for (const [from, to] of [
     ["1e-3", "0"], ["states: 1e-9", "states: 0"], ["multipliers: 1e-7", "multipliers: -1"],
     ["rel_tolerance: 1e-6", "rel_tolerance: -1"], ["iterations: 16", "iterations: 0"],
-    ["iterations: 16", "iterations: 100001"], ["PSOR", "APGD"], ["PSOR", "APGD\n  warm_start: true"],
+    ["iterations: 16", "iterations: 100001"], ["PSOR", "BARZILAI_BORWEIN"],
 ]) await assert.rejects(load(settings(1, m, 0).replace(from, to), cases[0], false), new RegExp(methods[m]));
 {
     const solver = settings(3, 1, 0);
@@ -295,6 +310,20 @@ for (const m of [1, 3]) for (const [from, to] of [
     cold.step();
     assert.deepEqual(cold.integrator().counts, { iterations: 5, setups: 5, solves: 5 });
 }
+// Constant torque at 1 ms distinguishes APGD from direct and PSOR.
+for (const [s, count] of [[0, 3], [2, 3], [5, 3], [6, 3], [7, 4], [8, 5]]) {
+    const solver = settings(s, 1, 0);
+    const sim = await load(solver, cases[1]);
+    sim.step();
+    assert.deepEqual(sim.integrator().counts, { iterations: count, setups: count, solves: count });
+    if (s >= 5) {
+        const ordinary = await load(solver, cases[1], false);
+        checkMethod(ordinary, 1);
+        ordinary.step();
+    }
+}
+for (const m of [2, 3, 4]) for (const s of [5, 6])
+    await assert.rejects(load(settings(s, m, 0), cases[0], false), new RegExp(methods[m] + ".*APGD"));
 for (const [warm, count] of [[false, 9], [true, 13]]) {
     const solver = settings(3, 3, 0).replace("warm_start: true", `warm_start: ${warm}`);
     const ordinary = await load(solver, cases[0], false);

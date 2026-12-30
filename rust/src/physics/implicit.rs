@@ -444,7 +444,8 @@ impl Integrable for RigidWorld<'_> {
         }
         let system = Correction { residual, ..system };
         // ChIterativeSolverVI::SolveRequiresMatrix is true, even for modified Newton.
-        let sweep = psor && self.scope != Scope::Rods;
+        let apgd = self.system.joint_solver == Solver::Apgd;
+        let sweep = (psor || apgd) && self.scope != Scope::Rods;
         if system.setup || self.factors.is_none() || sweep {
             let prepare = || -> Result<_, Error> {
                 let diagonal = self.system.mass_diagonal(system.residual, c_a)?;
@@ -469,36 +470,64 @@ impl Integrable for RigidWorld<'_> {
                     .zip(&inv)
                     .map(|(f, m)| f * m)
                     .collect();
-                let mut constraints: Vec<_> = rows
-                    .into_iter()
-                    .zip(system.constraints)
-                    .map(|(row, &bias)| Constraint::bilateral(row.jacobian, bias))
-                    .collect();
-                let mut solver = self.system.chrono_psor_settings();
-                if matches!(
+                let warm_start = matches!(
                     self.scope,
                     Scope::Yaml {
                         warm_start: true,
                         ..
                     }
-                ) {
-                    // ChSystem::StateSolveCorrection loads the stepper's Dl into the descriptor.
-                    solver.warm_start = true;
-                    for (row, &guess) in constraints.iter_mut().zip(l.iter()) {
-                        // Before the Euler fix, the stepper scaled Dl in place by
-                        // 1/dt. Only archived PSOR trajectories use this seed.
-                        row.lambda = self
-                            .drives
-                            .legacy_euler_seed_scale
-                            .map_or(guess, |scale| guess * scale);
+                );
+                let mut constraints = Vec::with_capacity(rows.len());
+                let mut flipped = Vec::new();
+                let mut rows = rows;
+                for group in rows.chunk_by_mut(|a, b| a.joint == b.joint) {
+                    for (index, row) in group.iter_mut().enumerate() {
+                        let k = constraints.len();
+                        let mut bias = system.constraints[k];
+                        let mut guess = l[k];
+                        // APGD estimates its initial step using the all-ones vector.
+                        // Use ChLinkUniversal's B-A point rows for this solve, then
+                        // return the multipliers to the system's internal A-B convention.
+                        if apgd && self.system.joints[row.joint].output_row_sign(index) < 0. {
+                            for (_, coefficient) in &mut row.jacobian {
+                                *coefficient = -*coefficient;
+                            }
+                            bias = -bias;
+                            guess = -guess;
+                            flipped.push(k);
+                        }
+                        let mut constraint =
+                            Constraint::bilateral(std::mem::take(&mut row.jacobian), bias);
+                        if warm_start {
+                            // Only the archived Euler PSOR histories scale Dl in place by 1/dt.
+                            constraint.lambda = self
+                                .drives
+                                .legacy_euler_seed_scale
+                                .map_or(guess, |scale| guess * scale);
+                        }
+                        constraints.push(constraint);
                     }
                 }
-                let result = solver
-                    .solve(&inv, &free, &mut constraints)
-                    .map_err(|_| LinearError::NumericalBreakdown)?;
-                dv.copy_from_slice(&result.velocity);
+                let velocity = if apgd {
+                    let mut solver = self.system.apgd_settings();
+                    solver.warm_start = warm_start;
+                    solver
+                        .solve_rigid::<false>(&inv, &free, &mut constraints, l.len(), &[])
+                        .map(|result| result.velocity)
+                } else {
+                    let mut solver = self.system.chrono_psor_settings();
+                    solver.warm_start = warm_start;
+                    solver
+                        .solve(&inv, &free, &mut constraints)
+                        .map(|result| result.velocity)
+                }
+                .map_err(|_| LinearError::NumericalBreakdown)?;
+                dv.copy_from_slice(&velocity);
                 for (value, row) in l.iter_mut().zip(constraints) {
                     *value = row.lambda;
+                }
+                for k in flipped {
+                    l[k] = -l[k];
                 }
                 return Ok(());
             }

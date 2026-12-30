@@ -602,16 +602,20 @@ impl Builder<'_> {
             .set_implicit_stepper(stepper.kind, controls)
             .map_err(invalid)?;
         let solver = &self.d.sim.solver;
-        if !matches!(
-            solver.kind,
-            SolverType::SparseLu | SolverType::SparseQr | SolverType::Psor
-        ) || (solver.warm_start && solver.kind != SolverType::Psor)
-        {
-            return refuse(
+        match solver.kind {
+            SolverType::Psor => {}
+            SolverType::SparseLu | SolverType::SparseQr if !solver.warm_start => {}
+            SolverType::Apgd if kind == Type::EulerImplicit => {}
+            SolverType::Apgd => return refuse(
                 Part::Integrator,
                 kind.name(),
-                "implicit corrections require SPARSE_LU, SPARSE_QR or PSOR (warm starts only for PSOR)",
-            );
+                "implicit APGD corrections require EULER_IMPLICIT",
+            ),
+            _ => return refuse(
+                Part::Integrator,
+                kind.name(),
+                "implicit corrections require SPARSE_LU, SPARSE_QR or PSOR, or APGD with EULER_IMPLICIT",
+            ),
         }
         Ok(())
     }
@@ -713,7 +717,8 @@ impl Builder<'_> {
             }
             SolverType::Apgd => {
                 self.system.joint_solver = Solver::Apgd;
-                if self.quirks {
+                // The linearized fixtures predate the APGD line search fix.
+                if self.quirks && i.kind == IntegratorType::EulerImplicitLinearized {
                     self.system
                         .set_compiled_quirks(crate::physics::CompiledQuirks {
                             apgd_search: true,

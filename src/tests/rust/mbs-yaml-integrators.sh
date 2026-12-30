@@ -42,6 +42,7 @@ struct Drive : ChMotorController, ChLoadController {
 
 int main(int argc, char** argv) {
     const bool warm_hht = argc == 5 && std::string(argv[4]) == "--warm-hht";
+    const bool apgd = argc == 5 && std::string(argv[4]) == "--apgd";
     std::ofstream out(argv[1]);
     out << std::setprecision(17);
     std::ofstream wrenches(argv[3]);
@@ -61,7 +62,14 @@ int main(int argc, char** argv) {
         const auto& repeated = texts.at(prefix + "repeat");
         texts[prefix + "ramp"] = repeated.substr(0, repeated.find("        repeat:"));
     }
-    const std::vector<std::string> solvers = {"SPARSE_LU", "PSOR", "PSOR", "PSOR", "SPARSE_QR"};
+    struct Solver {
+        std::string name;
+        int iterations;
+        bool warm;
+    };
+    const std::vector<Solver> solvers = {{"SPARSE_LU", 100, false}, {"PSOR", 100, false}, {"PSOR", 15, true},
+                                         {"PSOR", 5, true}, {"SPARSE_QR", 100, false}, {"APGD", 100, false},
+                                         {"APGD", 100, true}, {"APGD", 15, false}, {"APGD", 15, true}};
     const std::vector<std::string> methods = {"EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT",
                                                "EULER_IMPLICIT_PROJECTED", "HHT", "HHT", "EULER_IMPLICIT"};
     const std::vector<std::string> cases = {"joint_lock", "motor_rotation_force_constant", "motor_rotation_force_sine", "motor_linear_force_sine",
@@ -96,7 +104,13 @@ int main(int argc, char** argv) {
     for (int r = 0; r < 2; ++r) {
         // #582: 15 warm PSOR sweeps converge for both Euler variants.
         // At five warm sweeps the Newton outcome depends on the joint.
-        if (warm_hht) {
+        const auto& solver = solvers[s];
+        if (apgd != (solver.name == "APGD"))
+            continue;
+        if (apgd) {
+            if (m != 1)
+                continue;
+        } else if (warm_hht) {
             // Keep the existing solver IDs for the 15- and 5-sweep runs.
             if ((s != 2 && s != 3) || (m != 3 && m != 4))
                 continue;
@@ -111,8 +125,8 @@ int main(int argc, char** argv) {
             "\n  time_step: " + (r ? "5e-4" : "1e-3") + "\n  max_iterations: " + (m == 5 ? "1" : "16") +
             "\n  rel_tolerance: 1e-6\n  abs_tolerance_states: 1e-9\n  abs_tolerance_multipliers: 1e-7\n"
             "  use_stepsize_control: " + toggle + "\n  use_modified_newton: " + toggle +
-            "\nsolver:\n  type: " + solvers[s] + "\n  max_iterations: " +
-            (s == 3 ? "5" : s == 2 ? "15" : "100") + (s == 2 || s == 3 ? "\n  warm_start: true\n" : "\n")));
+            "\nsolver:\n  type: " + solver.name + "\n  max_iterations: " +
+            std::to_string(solver.iterations) + (solver.warm ? "\n  warm_start: true\n" : "\n")));
         // Body controller cases include a lock so a change of frame or timing
         // also changes the constraints and reactions.
         const bool body_controller = cases[c].rfind("controller_", 0) == 0;
@@ -221,3 +235,6 @@ awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 432) exit 1 }' "$out/m
 ./reference "$out/mbs-yaml-hht-warm.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-hht-warm-wrenches.csv" --warm-hht
 awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 2286) exit 1 }' "$out/mbs-yaml-hht-warm.csv"
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 96) exit 1 }' "$out/mbs-yaml-hht-warm-wrenches.csv"
+./reference "$out/mbs-yaml-implicit-apgd.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-implicit-apgd-wrenches.csv" --apgd
+awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 2355) exit 1 }' "$out/mbs-yaml-implicit-apgd.csv"
+awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 96) exit 1 }' "$out/mbs-yaml-implicit-apgd-wrenches.csv"
