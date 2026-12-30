@@ -132,9 +132,29 @@ tests and fixture there match the merged files.
 On Debian 13, CUDA 12.9 headers conflicted with the glibc 2.41 math
 declarations. CUDA 13.1.115 compiled and linked both precisions for
 `sm_75` without source changes. NVIDIA's tools disassembled both
-kernels. The executable reported no CUDA device and returned 77.
-**Hardware verification is still open.** The host comparison and
-compilation do not measure device execution.
+kernels. Separate builds also compiled and disassembled both precisions
+for `sm_80`, `sm_89`, `sm_90` and `sm_100`. No build reported a register
+spill. The executable reported no CUDA device and returned 77.
+
+### DEM maximum speed
+
+The [513-grain replay](https://github.com/danielsimonjr/chrono-rs/pull/882)
+at `4acc39d34` used the [corrected C++ query](https://github.com/danielsimonjr/chrono-rs/pull/536)
+from `c03413452`. The stationary sample returned zero. Only the last
+grain moved in the second case. All 1,001 queries returned 5 m/s.
+The host allocator simulated 4,096 scratch bytes per call. It released
+all 6,164,304 allocated bytes in the repeated run and all 12,304 bytes
+in the warmed control. Six native Rust tests and the WebAssembly DEM
+suite passed at `c7777d24c`, including the unchanged state checks.
+CUDA 13.1.115 compiled and linked the device test with CUB for `sm_75`.
+It also returned 77 before any kernel ran.
+
+**Hardware verification is still open.** The host allocator cannot
+measure device memory use in [#410](https://github.com/danielsimonjr/chrono-rs/issues/410).
+The ray comparisons still need device results for
+[#452](https://github.com/danielsimonjr/chrono-rs/issues/452),
+[#453](https://github.com/danielsimonjr/chrono-rs/issues/453) and
+[#454](https://github.com/danielsimonjr/chrono-rs/issues/454).
 
 ### Tracked vehicle checks
 
