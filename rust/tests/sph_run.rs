@@ -1612,6 +1612,12 @@ fn the_coupling_moves_the_fea_meshes_of_the_fluid() {
     let mut fsi = FsiSystem::new(fluid.clone(), &mut mbs, &[0], dt).unwrap();
     fsi.use_node_directions(&mbs, NodeDirections::Average)
         .unwrap();
+    // ChFsiSystem rejects EXACT before registration without changing either side.
+    assert_eq!(
+        fsi.use_node_directions(&mbs, NodeDirections::Exact),
+        Err(chrono_rs::fsi::Error::InvalidInput)
+    );
+    assert_eq!(fsi.interface().node_directions(), NodeDirections::Average);
     assert_eq!(fsi.fluid().node_directions(), NodeDirections::Average);
     assert_eq!(fsi.add_fea_mesh_1d(&mbs, &one), Ok(Some(0)));
     assert_eq!(fsi.add_fea_mesh_2d(&mbs, &two), Ok(Some(0)));
