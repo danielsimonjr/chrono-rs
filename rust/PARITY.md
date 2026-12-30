@@ -192,8 +192,11 @@ C++ reference tests. The generated inventory is the current count.
   and force to within 1e-5 N and 26 third-step contacts for both poses,
   compared with 34 and 33 in the original. The changed contact set affects
   the subsequent trajectory.
-  Use `--box-cylinder-sweep` instead for the four original cases and seven
-  more signed rotations (Python 3.8+). It matches both witnesses to Bullet
+  Use `--box-cylinder-sweep` for the same four cases and seven more signed
+  rotations (Python 3.8+). This executable uses the vehicle’s own Bullet
+  dispatcher without symbol interposition. In the corrected runs, it sets
+  `CD_BOX_CYLINDER_FACE` after the first step to retain the same initial
+  manifold as the stock runs. It matches both witnesses to Bullet
   children (1, 1), then checks the point and total contact force and moment
   on the idler about its center of mass. In the stock pair the net force
   changes by 238.84 N and the net moment by 11.70 N·m. The face experiment

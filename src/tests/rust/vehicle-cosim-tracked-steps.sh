@@ -15,11 +15,11 @@
 # must match the archive. The alternate CSV and pre-projection normals are separate outputs.
 # --box-cylinder runs four isolated #621 replays with identical step 0, changing
 # only body 89 orientation (rotate2) and enabling the test query from step 1 (face).
-# --box-cylinder-sweep additionally checks child identities and idler wrenches in
+# --box-cylinder-sweep uses the actual dispatcher flag from step 1. It checks child identities and idler wrenches in
 # those four cases and seven signed perturbations. I rows carry the manifold
 # child indices and the witness pair on bodies 89 and 123 at label 1.
 # Q gives body 89 orientation immediately before synchronizing label 1.
-# Both options need a shared build with ELF symbol interposition. The sweep needs Python 3.8+.
+# Only --box-cylinder needs ELF symbol interposition. The sweep needs Python 3.8+.
 # --mixed runs the same four steps with each mixed pair of stock M113 powertrain components.
 # --json runs four steps of the three-file constructor, without the guide-pin displacement,
 # in OUT/vehicle-cosim-tracked-json.csv. The companion vehicle-cosim-tracked-output.csv records the
@@ -60,18 +60,13 @@ trap 'rm -rf -- "$tmp"' EXIT
 
 cat >"$tmp/tracked.cpp" <<'CPP'
 #include <mpi.h>
-#ifdef CH_BOX_CYLINDER_REFERENCE
+#if defined(CH_BOX_CYLINDER_REFERENCE) || defined(CH_BOX_CYLINDER_SWEEP)
 #include "chrono/collision/bullet/ChCollisionSystemBullet.h"
 #include "BulletCollision/CollisionDispatch/cbtCollisionDispatcher.h"
 #include "BulletCollision/CollisionDispatch/cbtCollisionWorld.h"
 #endif
 #ifdef CH_BOX_CYLINDER_SWEEP
-#include "chrono/collision/bullet/ChCollisionSystemBullet.h"
 #include "chrono/collision/bullet/ChCollisionModelBullet.h"
-#include "chrono/collision/bullet/BulletCollision/CollisionDispatch/cbtCollisionWorld.h"
-#endif
-#ifdef CH_BOX_CYLINDER_TEST
-void EnableBoxCylinderFace(bool);
 #endif
 #include <algorithm>
 #include <array>
@@ -90,6 +85,21 @@ void EnableBoxCylinderFace(bool);
 #include "chrono_models/vehicle/m113/powertrain/M113_EngineShafts.h"
 using namespace chrono;
 using namespace chrono::vehicle;
+
+#if defined(CH_BOX_CYLINDER_REFERENCE) || defined(CH_BOX_CYLINDER_SWEEP)
+static void ConfigureFaceQuery(ChVehicleCosimTrackedVehicleNode& car, bool enabled) {
+    auto system = car.GetVehicle()->GetSystem()->GetCollisionSystem();
+    auto world = dynamic_cast<ChCollisionSystemBullet&>(*system).GetBulletCollisionWorld();
+    auto& dispatcher = dynamic_cast<cbtCollisionDispatcher&>(*world->getDispatcher());
+    int flags = dispatcher.getDispatcherFlags();
+    if (flags & cbtCollisionDispatcher::CD_BOX_CYLINDER_FACE)
+        throw std::runtime_error("Unexpected face query in default dispatcher");
+    if (enabled)
+        dispatcher.setDispatcherFlags(flags | cbtCollisionDispatcher::CD_BOX_CYLINDER_FACE);
+}
+#elif defined(CH_BOX_CYLINDER_TEST)
+void EnableBoxCylinderFace(bool);
+#endif
 
 static FILE* csv = nullptr;
 
@@ -282,16 +292,8 @@ int main(int argc, char** argv) {
         selected = sys->GetSolver();
     }
 #ifdef CH_BOX_CYLINDER_REFERENCE
-    if (car) {
-        auto system = car->GetVehicle()->GetSystem()->GetCollisionSystem();
-        auto world = dynamic_cast<ChCollisionSystemBullet&>(*system).GetBulletCollisionWorld();
-        auto& dispatcher = dynamic_cast<cbtCollisionDispatcher&>(*world->getDispatcher());
-        int flags = dispatcher.getDispatcherFlags();
-        if (flags & cbtCollisionDispatcher::CD_BOX_CYLINDER_FACE)
-            throw std::runtime_error("Unexpected face query in default dispatcher");
-        if (argc == 10 && std::string(argv[9]) == "face")
-            dispatcher.setDispatcherFlags(flags | cbtCollisionDispatcher::CD_BOX_CYLINDER_FACE);
-    }
+    if (car)
+        ConfigureFaceQuery(*car, argc == 10 && std::string(argv[9]) == "face");
 #endif
     node->SetVerbose(false);
     node->SetStepSize(step);
@@ -351,7 +353,11 @@ int main(int argc, char** argv) {
 #ifdef CH_BOX_CYLINDER_TEST
         if (car && is == 1) {
             // Keep the archived step-1 pose and manifold before changing either setting.
+#ifdef CH_BOX_CYLINDER_SWEEP
+            ConfigureFaceQuery(*car, move_at != 0);
+#else
             EnableBoxCylinderFace(move_at != 0);
+#endif
             if (move == 2) {
                 auto wheel = car->GetVehicle()->GetSystem()->GetBodies().at(89);
                 auto q = wheel->GetRot();
@@ -528,9 +534,13 @@ if [[ ${3:-} == --wheel-inputs || ${3:-} == --box-cylinder-reference ]]; then
     exit 0
 fi
 if [[ ${3:-} == --box-cylinder || ${3:-} == --box-cylinder-sweep ]]; then
-    if [[ $3 == --box-cylinder-sweep ]]; then flags+=(-DCH_BOX_CYLINDER_SWEEP); fi
     here=$(dirname "$(realpath "$0")")
-    mpicxx "${flags[@]}" -DCH_BOX_CYLINDER_TEST -rdynamic "$tmp/tracked.cpp" "$here/box-cylinder-query.cpp" \
+    if [[ $3 == --box-cylinder-sweep ]]; then
+        query_args=(-DCH_BOX_CYLINDER_SWEEP)
+    else
+        query_args=(-rdynamic "$here/box-cylinder-query.cpp")
+    fi
+    mpicxx "${flags[@]}" -DCH_BOX_CYLINDER_TEST "$tmp/tracked.cpp" "${query_args[@]}" \
         "$obj"/*.o -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_core -o "$tmp/probe"
     for query in legacy face; do
         on=0
@@ -542,7 +552,7 @@ if [[ ${3:-} == --box-cylinder || ${3:-} == --box-cylinder-sweep ]]; then
             cp "$tmp/$name.csv" "$out/$name.csv"
         done
     done
-    # Detect an unavailable interposition path. On the original #621 build the
+    # Detect an inactive face query. On the original #621 build the
     # two legacy depths differed by 0.412 mm and the force vectors by 238.88 N.
     # The face diagnostic gave identical depths and 26 contacts at label 2.
     awk -F, '
@@ -559,7 +569,7 @@ if [[ ${3:-} == --box-cylinder || ${3:-} == --box-cylinder-sweep ]]; then
             if (FILENAME ~ /face-rotate2.csv$/) {
                 error=sqrt(($15-fx)^2+($16-fy)^2+($17-fz)^2)
                 if (($14-d)^2 > 1e-14 || error > 1e-5) {
-                    print "Face replay diverged. Check shared-library symbol interposition."
+                    print "Face replay diverged. Check that the selected face query is active."
                     exit 1
                 }
             }
