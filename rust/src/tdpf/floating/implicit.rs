@@ -22,6 +22,8 @@ struct RigidStep<'a> {
     loads: &'a [BodyForce],
     h: f64,
     constraints: usize,
+    locks: usize,
+    lock_mask: Vec<Vec<f64>>,
     trial: Option<Trial>,
 }
 
@@ -44,6 +46,8 @@ impl FloatingSystem {
             loads,
             h,
             constraints: rows.len(),
+            locks,
+            lock_mask: Vec::new(),
             trial: None,
         };
         let mut method = Timestepper::new(TimestepperKind::EulerImplicit, step).ok()?;
@@ -95,10 +99,12 @@ impl RigidStep<'_> {
         let (mut rows, mut negative_gaps) =
             constraints::rows(&s.links, &bodies, 1., f64::INFINITY)?;
         let mut assembly = s.assembly.clone();
+        let mut speeds = Vec::new();
+        let n = 6 * bodies.len();
         if let Some(state) = &mut assembly {
-            state.scatter_trial(&bodies, self.h)?;
+            speeds = state.scatter_implicit(&bodies, time - s.time, &v[n..])?;
             state.apply_forces(&mut applied)?;
-            state.append_rows(v.len(), None, &mut rows, &mut negative_gaps)?;
+            state.append_rows(n, None, &mut rows, &mut negative_gaps)?;
         }
         if rows.len() != self.constraints {
             return None;
@@ -107,6 +113,7 @@ impl RigidStep<'_> {
             *f += extra;
         }
         s.hold_fixed(&mut mass, &mut force, &mut rows);
+        force.extend(speeds);
         if !force
             .iter()
             .chain(&mass)
@@ -132,6 +139,11 @@ impl Integrable for RigidStep<'_> {
     }
     fn num_velocities(&self) -> usize {
         6 * self.source.bodies.len()
+            + self
+                .source
+                .assembly
+                .as_deref()
+                .map_or(0, FloatingAssembly::speed_count)
     }
     fn num_constraints(&self) -> usize {
         self.constraints
@@ -170,14 +182,21 @@ impl Integrable for RigidStep<'_> {
     }
     fn load_residual_mv(&self, r: &mut [f64], w: &[f64], c: f64) {
         if let Some(t) = &self.trial {
-            for (out, row) in r.iter_mut().zip(t.mass.chunks_exact(w.len())) {
+            let n = 6 * t.bodies.len();
+            for (out, row) in r[..n].iter_mut().zip(t.mass.chunks_exact(n)) {
                 *out += c * row.iter().zip(w).map(|(m, x)| m * x).sum::<f64>();
+            }
+            for (out, x) in r[n..].iter_mut().zip(&w[n..]) {
+                *out += c * x;
             }
         }
     }
     fn load_residual_cql(&self, r: &mut [f64], l: &[f64], c: f64) {
         if let Some(t) = &self.trial {
-            for (row, l) in t.rows.iter().zip(l) {
+            // ChLinkLock::IntLoadResidual_CqL reads the mask from the last
+            // correction. Rods and motors update their rows on every scatter.
+            let rows = self.lock_mask.iter().chain(&t.rows[self.lock_mask.len()..]);
+            for (row, l) in rows.zip(l) {
                 for (out, k) in r.iter_mut().zip(row) {
                     *out += c * k * l;
                 }
@@ -199,16 +218,20 @@ impl Integrable for RigidStep<'_> {
     ) -> Result<(), LinearError> {
         let err = LinearError::NumericalBreakdown;
         let t = self.trial.as_mut().ok_or(err)?;
+        self.lock_mask = t.rows[..self.locks].to_vec();
         // Only the correction matrix contains h R + h² K. The residual uses
         // physical and added mass alone. Each correction follows a fresh scatter.
         if let Some(state) = &t.assembly {
             state
-                .add_bushing_blocks(self.h, dv.len(), &mut t.mass)
+                .add_bushing_blocks(self.h, 6 * t.bodies.len(), &mut t.mass)
                 .ok_or(err)?;
         }
         let target = system.constraints.iter().map(|x| -x).collect::<Vec<_>>();
-        let (du, impulse) = solve_saddle(&t.mass, system.residual, &t.rows, &target).ok_or(err)?;
-        dv.copy_from_slice(&du);
+        let n = 6 * t.bodies.len();
+        let (du, impulse) =
+            solve_saddle(&t.mass, &system.residual[..n], &t.rows, &target).ok_or(err)?;
+        dv[..n].copy_from_slice(&du);
+        dv[n..].copy_from_slice(&system.residual[n..]);
         for (out, x) in l.iter_mut().zip(impulse) {
             *out = -x;
         }

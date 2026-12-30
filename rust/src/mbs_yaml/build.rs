@@ -252,12 +252,23 @@ impl BuiltMotor {
     }
 
     /// The value and the derivative that the motor takes in the step that starts at `t`.
-    fn sample(&self, t: f64) -> Option<[f64; 2]> {
+    pub(super) fn sample(&self, t: f64) -> Option<[f64; 2]> {
         if self.function != FunctionSpec::Controller {
             return sample_function(&self.function, t);
         }
         let [value, rate, _] = self.history.held();
         Some([value, rate])
+    }
+
+    pub(super) fn set_trial_speed(&self, system: &mut System, speed: f64) -> Option<()> {
+        let start = system.time();
+        let joint = system.joints.get_mut(self.joint?)?;
+        if self.linear {
+            joint.set_z_speed(speed, start)
+        } else {
+            joint.set_rotation_speed(speed)
+        }
+        .then_some(())
     }
 
     /// Apply this command at the start of one multibody step, including an FSI substep.

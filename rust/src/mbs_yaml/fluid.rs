@@ -17,7 +17,7 @@ use super::tdpf::TdpfDescription;
 use super::utils::{OutputSettings, Res, VisualSettings};
 use super::ParserYaml;
 use crate::force_functors::ForceFunctor;
-use crate::joints::Joint;
+use crate::joints::{Joint, MotorKind};
 use crate::loads::{BodyLoad, HydrodynamicLoad, LoadFunction};
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::System;
@@ -451,6 +451,38 @@ impl FloatingAssembly {
     ) -> Option<()> {
         self.scatter_trial(bodies, h)?;
         self.finish_trial(lambda)
+    }
+
+    pub(crate) fn speed_count(&self) -> usize {
+        self.motors
+            .iter()
+            .filter(|m| matches!(m.kind, MotorKind::LinearSpeed | MotorKind::RotationSpeed))
+            .count()
+    }
+
+    // ChLinkMotor{Linear,Rotation}Speed contributes an auxiliary unit mass.
+    // Its velocity holds the integrated command. Set the trial target using
+    // its increment since the last exchange and return the prescribed rates.
+    pub(crate) fn scatter_implicit(
+        &mut self,
+        bodies: &[FloatingBody],
+        elapsed: f64,
+        increments: &[f64],
+    ) -> Option<Vec<f64>> {
+        let mut commands = Vec::with_capacity(increments.len());
+        for m in &self.motors {
+            if matches!(m.kind, MotorKind::LinearSpeed | MotorKind::RotationSpeed) {
+                let delta = *increments.get(commands.len())?;
+                if elapsed > 0. {
+                    m.set_trial_speed(&mut self.system, delta / elapsed)?;
+                }
+                commands.push(m.sample(self.system.time() + elapsed)?[0]);
+            }
+        }
+        if elapsed > 0. {
+            self.scatter_trial(bodies, elapsed)?;
+        }
+        Some(commands)
     }
 
     pub(crate) fn scatter_trial(&mut self, bodies: &[FloatingBody], h: f64) -> Option<()> {
