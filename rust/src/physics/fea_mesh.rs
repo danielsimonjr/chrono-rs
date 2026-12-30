@@ -572,6 +572,7 @@ impl System {
         let mass = self.projection_added_mass(load)?;
         let delta = block.position_delta(&mass, inverse)?;
         let (rigid, nodes) = delta.split_at(6 * self.bodies.len());
+        let initial: Vec<_> = self.bodies.iter().map(|b| b.frame().rotation).collect();
         for (b, d) in self.bodies.iter_mut().zip(rigid.as_chunks::<6>().0) {
             if !b.is_active() {
                 continue;
@@ -589,6 +590,9 @@ impl System {
             {
                 return None;
             }
+        }
+        for (id, [first, second]) in &mut self.link_reactions {
+            first.project_pair(second, self.joints[*id], &self.bodies, &initial)?;
         }
         for (id, start, _) in step.parts {
             let mesh = &mut step.items.meshes[id].as_mut()?.mesh;
