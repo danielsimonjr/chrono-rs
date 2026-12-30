@@ -78,19 +78,29 @@ for (const compact of [false, true]) {
     }
 }
 
-// A System records acceleration for its shafts and their gear or spring without
-// requiring separate motion controls. Read the restored frame before stepping.
-for (const spring of [false, true]) {
-    const world = await createSystem(await readFile(process.argv[2]));
+// A System tracks acceleration automatically. The coupled train uses
+// explicit motion tracking. Read the restored frame before stepping again.
+for (const kind of ["gear", "spring", "motor"]) {
+    const spring = kind === "spring", motor = kind === "motor";
+    const bytes = await readFile(process.argv[2]);
+    const sim = motor ? await createShaftCoupledSystem(bytes) : null;
+    const world = sim ? sim.world : await createSystem(bytes);
+    const stepper = sim ?? world;
     const input = world.addShaft({ torque: 5 }), output = world.addShaft();
-    if (spring) {
+    if (sim) {
+        sim.train.setShaftMotion(input);
+        sim.train.setShaftMotion(output);
+        const ramp = { kind: "ramp", intercept: 2, slope: -4 };
+        assert.equal(sim.train.addDrivenMotor(input, output, "torque", ramp), 0);
+    } else if (spring) {
         for (const args of [[input, input, 12, 1], [input, 9, 12, 1], [input, output, -1, 0], [input, output, 2, NaN]])
             assert.throws(() => world.addShaftTorsionLoad(...args), RangeError);
         assert.equal(world.addShaftTorsionLoad(input, output, 12, 1), 0);
     } else {
         world.addShaftGear(input, output, 2);
     }
-    const file = spring ? "system-output-shaft-spring.csv" : "system-output-shafts.csv";
+    const file = motor ? "system-output-shaft-motor.csv"
+        : spring ? "system-output-shaft-spring.csv" : "system-output-shafts.csv";
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     const rows = csv.trimEnd().split("\n");
     assert.equal(rows.length, spring ? 14 : 9);
@@ -102,14 +112,15 @@ for (const spring of [false, true]) {
         }
         if (i === 10) assert.throws(() => world.step(0));
         if (i === 12) world.forceToRestAll();
-        if ((i > 0 && i <= 8) || i === 11 || i === 13) world.step(0.125);
+        if ((i > 0 && i <= 8) || i === 11 || i === 13) stepper.step(0.125);
         if (i === 3) {
-            world.restore(world.checkpoint());
+            stepper.restore(stepper.checkpoint());
             if (spring) world.setCompiledQuirks({ cachedLoads: true });
         }
         world.openOutput({ format: "ascii" });
         assert.equal(world.writeOutput(i), true);
         const text = world.finishOutput();
+        if (motor && i > 0) assert.equal(world.shaftReaction(0), 2 - 0.5 * (i - 1));
         const shafts = [...text.matchAll(/  POS\/VEL\/ACC: (\S+) (\S+) (\S+)\s+LOAD: +(\S+)/g)];
         const couple = /REL POS\/VEL\/ACC: (\S+) (\S+) (\S+)\s+REACTION 1\/2: +(\S+) (\S+)/.exec(text);
         assert.equal(shafts.length, 2);
@@ -118,8 +129,8 @@ for (const spring of [false, true]) {
         const expected = row.split(",").map(Number);
         assert.equal(expected.length, values.length);
         for (const [k, value] of values.entries()) {
-            // The spring trace has 17 significant digits, while ASCII prints six.
-            const rounding = spring && expected[k] !== 0
+            // The C++ trace has 17 significant digits, while ASCII prints six.
+            const rounding = (spring || motor) && expected[k] !== 0
                 ? 0.5 * 10 ** (Math.floor(Math.log10(Math.abs(expected[k]))) - 5) : 0;
             assert.ok(Math.abs(value - expected[k]) < 1e-12 + rounding,
                 `step ${i} field ${k}: ${value} vs ${expected[k]}`);

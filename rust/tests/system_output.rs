@@ -195,15 +195,29 @@ fn compare_motor_output(compact: bool) {
 
 #[test]
 fn shaft_output_tracks_acceleration_across_restart_and_load_reversal() {
-    replay_shafts(false);
+    replay_shafts(ShaftCase::Gear);
 }
 
 #[test]
 fn shaft_spring_output_follows_the_last_update() {
-    replay_shafts(true);
+    replay_shafts(ShaftCase::Spring);
 }
 
-fn replay_shafts(spring: bool) {
+#[test]
+fn shaft_motor_output_samples_the_current_load_across_restart() {
+    replay_shafts(ShaftCase::Motor);
+}
+
+enum ShaftCase {
+    Gear,
+    Spring,
+    Motor,
+}
+
+fn replay_shafts(case: ShaftCase) {
+    use chrono_rs::shaft::{MotorFunction, MotorMode};
+    let spring = matches!(case, ShaftCase::Spring);
+    let motor = matches!(case, ShaftCase::Motor);
     let mut s = System::default();
     let a = s
         .add_shaft(Shaft {
@@ -212,7 +226,18 @@ fn replay_shafts(spring: bool) {
         })
         .unwrap();
     let b = s.add_shaft(Shaft::default()).unwrap();
-    let trace = if spring {
+    let trace = if motor {
+        let mut train = s.shaft_train().unwrap().clone();
+        let ramp = MotorFunction::Ramp {
+            intercept: 2.,
+            slope: -4.,
+        };
+        let i = train
+            .add_driven_motor(a, b, MotorMode::Torque, ramp)
+            .unwrap();
+        assert_eq!(s.add_shaft_link(train.links[i]), Some(0));
+        include_str!("system-output-shaft-motor.csv")
+    } else if spring {
         let link = Link::torsion_load(a, b, 12., 1., &s.shaft_train().unwrap().shafts).unwrap();
         assert_eq!(s.add_shaft_link(link), Some(0));
         include_str!("system-output-shaft-spring.csv")
@@ -290,6 +315,13 @@ fn replay_shafts(spring: bool) {
             }
         }
         let frame = s.output_components().unwrap();
+        if motor && i > 0 {
+            // The solve uses the ramp at the beginning of the interval.
+            assert_eq!(
+                s.shaft_train().unwrap().reactions[0],
+                2. - 0.5 * (i - 1) as f64
+            );
+        }
         if spring && i == 1 {
             // The integrator used the old torque. Output reports the new one.
             assert_eq!(s.shaft_train().unwrap().reactions[0], 0.);
@@ -327,7 +359,9 @@ fn replay_shafts(spring: bool) {
     }
     let ascii = String::from_utf8(db.finish().unwrap()).unwrap();
     assert_eq!(ascii.matches("  REL POS/VEL/ACC: ").count(), frames);
-    if spring {
+    if motor {
+        assert!(ascii.contains("  REACTION 1/2:    1.5 -1.5\n"));
+    } else if spring {
         assert!(ascii.contains("  REACTION 1/2:    -1.5625 1.5625\n"));
     } else {
         assert!(ascii.contains("  REL POS/VEL/ACC: -0.109375 -0.125 2\n"));

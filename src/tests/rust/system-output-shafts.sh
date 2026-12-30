@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Usage: bash system-output-shafts.sh BUILD OUT [--torsion]
+# Usage: bash system-output-shafts.sh BUILD OUT [--torsion|--motor]
 # C++ ChSystem::WriteOutput, ASCII frames. Columns are step, position,
 # speed, acceleration and torque for each shaft, relative position, speed
-# and acceleration, then both reactions of a gear or an explicit spring.
+# and acceleration, then both reactions of a gear, an explicit spring or a load motor.
+# The motor ramps through zero. The command at output time differs from
+# the preceding sample used for the shaft accelerations.
 # In the spring case, frames 9 and 10 sample a shaft edit before the
 # next update. Frame 11 reads the next accepted step. Frames 12 and 13
 # cover both shafts forced to rest and the subsequent solve.
 set -euo pipefail
 case "${3:-}" in
     "") mode=gear ;;
+    --motor) mode=motor ;;
     --torsion) mode=torsion ;;
     *) echo "Unknown output case $3" >&2; exit 2 ;;
 esac
@@ -22,7 +25,9 @@ eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/system-output-shafts.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cat > "$tmp/reference.cpp" <<'CPP'
+#include "chrono/functions/ChFunctionRamp.h"
 #include "chrono/physics/ChShaftsGear.h"
+#include "chrono/physics/ChShaftsMotorLoad.h"
 #include "chrono/physics/ChShaftsTorsionSpring.h"
 #include "chrono/physics/ChSystemNSC.h"
 #include "chrono/input_output/ChOutputASCII.h"
@@ -54,6 +59,11 @@ int main(int argc, char* argv[]) {
         spring->SetTorsionalStiffness(12);
         spring->SetTorsionalDamping(1);
         sys.Add(spring);
+    } else if (argc == 2 && std::string(argv[1]) == "motor") {
+        auto motor = chrono_types::make_shared<ChShaftsMotorLoad>();
+        motor->Initialize(input, output);
+        motor->SetLoadFunction(chrono_types::make_shared<ChFunctionRamp>(2., -4.));
+        sys.Add(motor);
     } else {
         auto gear = chrono_types::make_shared<ChShaftsGear>();
         gear->Initialize(input, output);

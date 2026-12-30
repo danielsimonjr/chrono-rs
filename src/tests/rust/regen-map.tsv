@@ -150,6 +150,7 @@ system-output-prismatic.csv	system-output-connectors	--prismatic	cpp.csv
 system-output-weld.csv	system-output-connectors	--weld	cpp.csv
 system-output-motor.csv	system-output-motor		cpp.csv
 system-output-shaft-loads.csv	system-output-shaft-loads		cpp.csv
+system-output-shaft-motor.csv	system-output-shafts	--motor	cpp.csv
 system-output-shaft-spring.csv	system-output-shafts	--torsion	cpp.csv
 system-output-setpoint.csv	motor-setpoint-substeps	--output	cpp.csv
 system-items.csv	system-items		system-items.csv

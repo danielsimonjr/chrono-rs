@@ -2073,6 +2073,16 @@ The default evaluates the law on the edited state. The test restarts
 before enabling cached loads. As with other compiled quirks, checkpoints
 are unavailable while the option is active.
 
+The [shaft load motor reference](tests/system-output-shaft-motor.csv) compares
+a ramp command before the first step, after a restart and through a load
+reversal. `ChShaftsMotorLoad` reports the command at the current time. The
+solver retains the command from the start of the previous step. In Rust,
+`Train::driven_motor_state` exposes the first value and `Train::reactions`
+keeps the second. For a JavaScript coupled system, call
+`train.setShaftMotion(id)` on both shafts before stepping to record their
+accelerations. Read the applied motor torque with `world.shaftReaction(id)`
+after each step and the current reactions through `world.writeOutput`.
+
 The [mixed shaft reference](tests/system-output-shaft-loads.csv) checks
 which train entries appear in the output. The gear and explicit shaft
 spring are couples. The implicit torsion damper and elastic gear are

@@ -56,7 +56,12 @@ impl System {
                         let g = train.phased_gear_state(i)?;
                         (g.shafts, g.reactions)
                     }
-                    Link::DrivenMotor(_) => (train.driven_motor_state(i)?.shafts, [r, -r]),
+                    Link::DrivenMotor(_) => {
+                        // ChShaftsMotorLoad samples the command at output time.
+                        // The train retains the torque applied at step start.
+                        let motor = train.driven_motor_state(i)?;
+                        (motor.shafts, motor.reactions)
+                    }
                     Link::Gear { a, b, ratio } => ([a, b], [ratio * r, -r]),
                     Link::TorsionLoad { a, b, .. } => {
                         let torque = self.shaft_spring_output(i)?;
