@@ -48,9 +48,12 @@ coverage of untested C++ behavior.
 | [#796](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656980835) · `0f1028a303` | 1,224 | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656980835/job/162955697078) | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656980835/job/163032631502) | **1,224 (100.00%)** |
 | [#810](https://github.com/danielsimonjr/chrono-rs/actions/runs/52665712553) · `425b037a7e` | 1,224 | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52665712553/job/162984675223) | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52665712553/job/163097880677) | **1,224 (100.00%)** |
 | [#820](https://github.com/danielsimonjr/chrono-rs/actions/runs/52673737808) · `ee3f9e1f11` | 1,228 | [1,228 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52673737808/job/163010919795) | [1,228 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52673737808/job/163100490891) | **1,228 (100.00%)** |
+| [#816](https://github.com/danielsimonjr/chrono-rs/actions/runs/52669863899) · `1327525319` | 1,227 | [1,227 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52669863899/job/162998252267) | [1,227 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52669863899/job/163093475764) | **1,227 (100.00%)** |
+| [#824](https://github.com/danielsimonjr/chrono-rs/actions/runs/52676669581) · `7407c2e417` | 1,228 | [1,228 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52676669581/job/163020544654) | [1,228 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52676669581/job/163135886616) | **1,228 (100.00%)** |
+| [#838](https://github.com/danielsimonjr/chrono-rs/actions/runs/52688535398) · `0f387153aa` | 1,225 | [1,225 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52688535398/job/163059446743) | [1,225 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52688535398/job/163151693226) | **1,225 (100.00%)** |
 
 Each row uses the fixture inventory from the commit checked out by both
-jobs. The last eight PR rows identify temporary merge commits tested by
+jobs. The last eleven PR rows identify temporary merge commits tested by
 Actions. The main row covers the push that merged #674. Later changes to
 main require another paired measurement. From #534 onward, the report
 pairs Cargo target names and test summaries in order within each output
@@ -69,7 +72,8 @@ native test files and 936 Wasm test files. The full Wasm job ran 1,124
 suites. On #796 the 1,224 tables have 971,810 rows and map to 936 native
 test files and 936 Wasm test files. The #820 inventory has 961,368 rows
 in 1,228 tables, linked to 936 native and 936 Wasm test files.
-Each branch has its own fixtures.
+On #838 the 1,225 tables contain 971,828 rows across 936 native and
+936 Wasm test files. Each branch has its own fixtures.
 These results cover the native and Wasm jobs. The separate browser checks
 are outside this measurement.
 
