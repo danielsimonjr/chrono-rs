@@ -2344,6 +2344,18 @@ impl System {
         damping: f64,
         preload: f64,
     ) -> Option<usize> {
+        self.add_model_rsda(a, b, axis, Quat::IDENTITY, [stiffness, damping, preload])
+    }
+
+    /// The ChLinkRSDA reference frame follows a model-space axis.
+    pub(crate) fn add_model_rsda(
+        &mut self,
+        a: usize,
+        b: usize,
+        axis: Vec3,
+        rotation: Quat,
+        [stiffness, damping, preload]: [f64; 3],
+    ) -> Option<usize> {
         let link = crate::links::Link::with_convention(
             a,
             b,
@@ -2351,7 +2363,7 @@ impl System {
             stiffness,
             damping,
             &self.bodies,
-            crate::links::AngleConvention::Suspension,
+            (crate::links::AngleConvention::Suspension, rotation),
         )?
         .with_preload(preload)?;
         let id = self.torsion.len();

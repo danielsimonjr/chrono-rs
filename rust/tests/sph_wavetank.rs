@@ -824,3 +824,78 @@ fn predefined_beaches_match_their_classes() {
     }
     assert_eq!(samples, 108);
 }
+
+#[test]
+fn grid_bce_is_selected_by_registration_order() {
+    let mut p = Problem::new(Grid::Cartesian, 0.25, 2).unwrap();
+    p.construct_box(Vec3::new(1., 1., 1.), Vec3::ZERO, 0)
+        .unwrap();
+    let center = Vec3::new(0.5, 0.125, -0.25);
+    let rot = Quat::from_axis_angle(Vec3::Y, 0.37);
+    let reference = Frame::new(
+        Vec3::new(0.1, -0.2, 0.3),
+        Quat::from_axis_angle(Vec3::X, 0.19),
+    )
+    .inverse();
+    let mut sys = System::new(GRAVITY);
+    // Body IDs deliberately differ from the order of FSI registration.
+    sys.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    let mut bodies = Vec::new();
+    for i in 0..4 {
+        let mut b = Body::new(1., Vec3::new(4. * i as f64, 0., 3.)).unwrap();
+        b.orientation = Quat::from_axis_angle(Vec3::Z, -0.41);
+        b.reference_to_com = reference;
+        let shape = if i < 2 {
+            Shape::Sphere {
+                center,
+                radius: 0.75,
+            }
+        } else {
+            Shape::Cylinder {
+                center,
+                rot,
+                radius: 0.75,
+                length: 1.5,
+            }
+        };
+        bodies.push(RigidBody {
+            id: sys.add_body(b),
+            shapes: vec![shape],
+            check_embedded: i % 2 == 0,
+        });
+    }
+    p.set_body_grid_bce(1, true);
+    p.set_body_grid_bce(2, true);
+    p.set_body_grid_bce(3, true);
+    p.set_body_grid_bce(3, false);
+    let placed = p.place_bodies(&sys, &bodies).unwrap();
+    p.set_body_grid_bce(4, true);
+    let before = p.clone();
+    assert_eq!(p.prepare(&placed).err(), Some(Error::InvalidInput));
+    assert_eq!(p, before);
+    p.set_body_grid_bce(4, false);
+    // C++ marker counts from the sphere and cylinder in sph-grid-bce.hpp.
+    let counts = [122, 150, 200, 234];
+    let prepared = p.clone().prepare(&placed).unwrap();
+    for (i, points) in prepared.bodies.iter().enumerate() {
+        let polar = i == 0 || i == 3;
+        let expected = if i < 2 {
+            chrono_rs::bce::sphere(0.75, 0.25, 2, false, polar, false)
+        } else {
+            chrono_rs::bce::cylinder(0.75, 1.5, 0.25, 2, false, polar)
+        }
+        .unwrap();
+        assert_eq!(points.len(), counts[i]);
+        assert_eq!(points.len(), expected.len());
+        for (&point, local) in points.iter().zip(expected) {
+            let x = center + if i < 2 { local } else { rot.rotate(local) };
+            assert!((point - reference.transform_point(x)).norm() < 1e-12);
+        }
+    }
+    let setup = p
+        .build_fsi(&mut sys, &bodies, &properties(), config(0.25), 1e-4)
+        .unwrap();
+    for (i, count) in counts.into_iter().enumerate() {
+        assert_eq!(setup.fsi.fluid().num_body_markers(i), Some(count));
+    }
+}

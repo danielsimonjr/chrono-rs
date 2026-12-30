@@ -307,6 +307,7 @@ impl Joint {
         }
         let (p1, p2) = state.update(a, b, bodies, false)?;
         let link = MarkerLink {
+            output_a: Quat::IDENTITY,
             a,
             b,
             p1,

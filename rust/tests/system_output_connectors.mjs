@@ -1,4 +1,4 @@
-// The exact dyadic values in both fixtures fit ASCII's six significant digits.
+// The target values fit ASCII's six significant digits. The two moving bases have roundoff in C++.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
@@ -57,8 +57,9 @@ function checkJoint(text, sample, name, expected) {
         actual.push(...values.trim().split(/\s+/).filter(v => v !== "|").map(Number));
     }
     assert.equal(actual.length, expected.length);
+    const tolerance = ["spline", "actuator"].includes(name) ? 1e-13 : 0;
     for (const [i, value] of actual.entries())
-        assert.ok(value === expected[i], `sample ${sample} ${name} field ${i}: ${value} vs ${expected[i]}`);
+        assert.ok(Math.abs(value - expected[i]) <= tolerance, `sample ${sample} ${name} field ${i}: ${value} vs ${expected[i]}`);
 }
 
 const path = await createSystem(wasm, [0, 0, 0]);
@@ -86,4 +87,62 @@ for (const [sample, line] of samples.entries()) {
     path.openOutput({ format: "ascii" });
     assert.equal(path.writeOutput(sample), true);
     checkJoint(path.finishOutput(), sample, "path", row.slice(4));
+}
+
+// Exercise each independent row on both sides of a change of orientation.
+await checkMarkers("system-output-spherical.csv", "pivot", 3, world => world.addLockSpherical(0, 1, pivot));
+await checkMarkers("system-output-revolute.csv", "hinge", 5,
+    world => world.addLockRevolute(0, 1, pivot, [0.5, -0.5, 0.5, 0.5]));
+await checkMarkers("system-output-weld.csv", "weld", 6, world => world.addWeld(0, 1, pivot));
+
+await checkMarkers("system-output-universal.csv", "cardan", 4, world => {
+    assert.throws(() => world.addUniversalFrame(0, 1, pivot, [0, 0, 0, 0]), RangeError);
+    assert.throws(() => world.addUniversalFrame(0, 0, pivot, [1, 0, 0, 0]), RangeError);
+    return world.addUniversalFrame(0, 1, pivot, [1, -1, 1, 1]);
+});
+
+await checkMarkers("system-output-actuator.csv", "actuator", 1,
+    world => world.addLinActuator(0, 1, [0.25, -0.5, 1.625], [0.25, -0.125, 1.625],
+        { kind: "ramp", intercept: 0.25, slope: 0.5 }, 0.125));
+await checkMarkers("system-output-spline.csv", "spline", 2,
+    world => world.addPointSpline(0, 1, pivot, [[-2, 0.5, 0], [2, 0.5, 0]]));
+
+async function checkMarkers(file, name, rows, install) {
+    const world = await createSystem(wasm, [0, 0, 0]);
+    world.addBody({});
+    world.addBody({});
+    const coords = initial.slice();
+    world.stateScatter(coords, v, 0);
+    const item = { kind: "joint", index: install(world) };
+    world.setItemName(item, name);
+    const csv = await readFile(new URL(file, import.meta.url), "utf8");
+    const trace = csv.trimEnd().split("\n");
+    assert.equal(trace.length, 2 * rows + 3);
+    for (const [sample, line] of trace.entries()) {
+        const row = line.split(",").map(Number);
+        assert.equal(row.length, 13 + 2 * rows);
+        assert.equal(row[0], sample);
+        if (sample === 1) coords[8] += 0.125;
+        if (sample === rows + 1) {
+            coords.splice(3, 4, 0.5, -0.5, -0.5, -0.5);
+            coords.splice(10, 4, 0.5, 0.5, 0.5, 0.5);
+        }
+        world.stateScatter(coords, v, sample * 0.125);
+        if (sample === rows + 2) {
+            const checkpoint = world.checkpoint();
+            world.restore(checkpoint);
+            assert.deepEqual(world.checkpoint(), checkpoint);
+            // Restore the output label separately from the numerical state.
+            world.setItemName(item, name);
+        }
+        const lambda = row.slice(1, rows + 1);
+        // Only the three point rows of ChLinkUniversal change sign in the solver.
+        if (name === "cardan") {
+            for (let i = 0; i < 3; ++i) lambda[i] = -lambda[i];
+        }
+        world.stateScatterReactions(lambda);
+        world.openOutput({ format: "ascii" });
+        assert.equal(world.writeOutput(sample), true);
+        checkJoint(world.finishOutput(), sample, name, row.slice(rows + 1));
+    }
 }

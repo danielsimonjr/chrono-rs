@@ -53,6 +53,10 @@ class CH_FSI_API ChFsiSystemSPH : public ChFsiSystem {
     // Allow using the AddRigidBody method from parent class
     using ChFsiSystem::AddRigidBody;
 
+    /// Add a rigid body and optionally sample its spheres and cylinders on a Cartesian grid.
+    /// The three-argument overload retains polar sampling.
+    std::shared_ptr<FsiBody> AddRigidBody(std::shared_ptr<ChBody> body, std::shared_ptr<ChBodyGeometry> geometry, bool check_embedded, bool use_grid_bce);
+
     /// Add a rigid body to the FSI system with given set of BCE markers.
     /// BCE marker points are assumed to be specified in the given frame (itself relative to the given body).
     std::shared_ptr<FsiBody> AddRigidBody(std::shared_ptr<ChBody> body, const std::vector<ChVector3d>& bce, const ChFrame<>& rel_frame, bool check_embedded);
