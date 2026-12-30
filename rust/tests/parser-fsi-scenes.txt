@@ -782,3 +782,28 @@ model:
         index: 2
       body: ground
       body_direction: [0, 0, -1]
+=== compound.yaml
+chrono-version: 11.0
+type: FSI
+mbs: "mbs.yaml"
+fluid: "sph.yaml"
+fsi:
+  name: Compound rigid body
+  angle_degrees: true
+  data_path:
+    type: RELATIVE
+    root: "."
+  fsi_bodies:
+    - name: ball
+      shapes:
+        - type: MESH
+          filename: cuboid.obj
+          location: [-0.10, 0, -0.10]
+          orientation: [23, 0, 0]
+          scale: 0.1
+        - type: SPHERE
+          location: [0.10, 0, -0.04]
+          radius: 0.05
+simulation:
+  time_step: 1e-4
+  gravity: [0, 0, -9]

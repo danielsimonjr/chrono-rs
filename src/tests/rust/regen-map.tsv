@@ -920,6 +920,7 @@ mbs-yaml-solvers.csv	mbs-yaml-solvers		mbs-yaml-solvers.csv
 parser-fluid-yaml.csv	parser-fluid-yaml		parser-fluid-yaml.csv
 parser-fsi-commands.csv	parser-fsi-motors		parser-fsi-commands.csv
 parser-fsi-cable.csv	parser-fsi-motors		parser-fsi-cable.csv
+parser-fsi-compound.csv	parser-fsi-motors		parser-fsi-compound.csv
 parser-fsi-mesh.csv	parser-fsi-motors		parser-fsi-mesh.csv
 parser-fsi-motors.csv	parser-fsi-motors		parser-fsi-motors.csv
 parser-fsi-yaml.csv	parser-fsi-yaml		parser-fsi-yaml.csv

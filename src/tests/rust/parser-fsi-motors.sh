@@ -8,6 +8,8 @@
 # ball Z and Z speed, quaternion Z, angular speed Z and
 # vertical SPH force on the ball. All quantities are in SI units.
 # Cable fields: group (0 unchecked, 1 checked, 2 pair, 3 trio), step, node index in FSI registration order, solid and fluid counts, position, velocity, fluid force (XYZ in SI).
+# Compound fields: step, solid/particle counts, time, rotation (wxyz), position, linear
+# velocity, angular velocity, force and torque (vectors in absolute axes, SI).
 # Mesh fixture fields are group (0 fluid, 1 solid), X, Y and Z after pruning.
 set -euo pipefail
 build=$(realpath "${1:?Provide the shared Chrono build directory}")
@@ -30,6 +32,26 @@ cat > "$tmp/main.cpp" <<'CPP'
 
 int main(int argc, char** argv) {
     std::cout.setstate(std::ios_base::failbit);
+    if (std::string(argv[1]) == "compound") {
+        using namespace chrono::fsi::sph;
+        chrono::parsers::ChParserFsiYAML parser("./compound.yaml");
+        parser.CreateFsiSystem();
+        auto sph = std::dynamic_pointer_cast<ChFsiFluidSystemSPH>(parser.GetFluidSystem());
+        auto fsi = parser.GetFsiSystem();
+        auto body = parser.GetMbsParser().FindBodiesByName("ball").at(0);
+        for (int step = 1; step <= 5; ++step) {
+            fsi->DoStepDynamics(parser.GetTimestep());
+            auto q = body->GetRot();
+            std::printf("%d,%zu,%zu,%.17g,%.17g,%.17g,%.17g,%.17g", step,
+                        sph->GetPositions(MarkerGroup::SOLID).size(), sph->GetPositions(MarkerGroup::FLUID).size(),
+                        parser.GetMultibodySystem()->GetChTime(), q.e0(), q.e1(), q.e2(), q.e3());
+            for (const auto& v : {body->GetPos(), body->GetPosDt(), body->GetAngVelParent(),
+                                  fsi->GetFsiBodyForce(0), fsi->GetFsiBodyTorque(0)})
+                std::printf(",%.17g,%.17g,%.17g", v.x(), v.y(), v.z());
+            std::printf("\n");
+        }
+        return 0;
+    }
     bool multi = std::string(argv[1]) == "multi";
     if (multi || std::string(argv[1]) == "cable" || std::string(argv[1]) == "checked") {
         using namespace chrono::fsi::sph;
@@ -141,6 +163,8 @@ for k in {0..7}; do
 done | grep -E '^[0-7],' > "$out/parser-fsi-commands.csv"
 awk -F, 'NF != 8 || /nan|inf/ {exit 1} END {if (NR != 40) exit 1}' "$out/parser-fsi-commands.csv"
 
+OMP_NUM_THREADS=1 ./actual compound > "$out/parser-fsi-compound.csv"
+awk -F, 'NF != 23 || /nan|inf/ {exit 1} END {if (NR != 5) exit 1}' "$out/parser-fsi-compound.csv"
 OMP_NUM_THREADS=1 ./actual mesh > "$out/parser-fsi-mesh.csv"
 awk -F, 'NF != 4 || /nan|inf/ {exit 1} END {if (NR != 725) exit 1}' "$out/parser-fsi-mesh.csv"
 # Cable rows are grouped by pattern (STAR then FULL), center removal, then embedded check.

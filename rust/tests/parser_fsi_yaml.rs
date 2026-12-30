@@ -1708,6 +1708,59 @@ fn rigid_mesh_markers_and_pruning() {
     }
 }
 
+// Host ChParserFsiYAML and SPH, using a sphere and transformed closed OBJ on one body.
+#[test]
+fn compound_mesh_exchange() {
+    let mut parser = FsiParser::load(
+        &scene("compound.yaml").unwrap(),
+        &|name| scene(name.strip_prefix("scenes/./").unwrap_or(name)),
+        "scenes",
+        &|_| true,
+        DOCUMENTED,
+    )
+    .unwrap();
+    let CoupledSystem::Sph(mut s) = parser.create_fsi_system(&|_| None).unwrap() else {
+        panic!("expected SPH")
+    };
+    let rows = include_str!("parser-fsi-compound.csv").lines();
+    assert_eq!(rows.clone().count(), 5);
+    for (i, row) in rows.enumerate() {
+        s.fsi.step(&mut s.system, s.step).unwrap();
+        let expected: Vec<f64> = row.split(',').map(|v| v.parse().unwrap()).collect();
+        let fluid = s.fsi.fluid();
+        let n = fluid.num_body_markers(0).unwrap();
+        assert_eq!(expected.len(), 23);
+        assert_eq!(
+            &expected[..3],
+            &[(i + 1) as f64, n as f64, fluid.num_fluid() as f64]
+        );
+        assert!((s.system.time() - expected[3]).abs() < 1e-15);
+        let body = s.system.body(s.bodies[0].1).unwrap();
+        let q = body.orientation;
+        let (force, torque) = s.fsi.body_load(0).unwrap();
+        for (actual, want) in [q.w, q.x, q.y, q.z].into_iter().zip(&expected[4..8]) {
+            assert!((actual - want).abs() < 1e-10);
+        }
+        for ((v, limit), want) in [
+            (body.position, 1e-10),
+            (body.velocity, 1e-8),
+            (body.angular_velocity, 1e-8),
+            (force, 1e-6),
+            (torque, 1e-6),
+        ]
+        .into_iter()
+        .zip(expected[8..].as_chunks::<3>().0)
+        {
+            for (actual, target) in [v.x, v.y, v.z].into_iter().zip(want) {
+                assert!(
+                    (actual - target).abs() < limit,
+                    "row {i}: {actual} vs {target}"
+                );
+            }
+        }
+    }
+}
+
 /// Host SPH + ChParserFsiYAML, including the load on the anchored node. Compare
 /// absolute errors in SI, allowing for MINRES vs direct solve and differentiation
 /// over 1e-4 s in the fluid update.
