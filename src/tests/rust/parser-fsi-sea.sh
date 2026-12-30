@@ -31,14 +31,21 @@ documents = (folder / 'parser-fsi-scenes.txt').read_text().split('=== ')[1:]
 scenes = dict(entry.split('\n', 1) for entry in documents)
 cases = (folder / 'parser-fsi-sea.yaml').read_text().split('# case ')[1:]
 frames = (folder / 'parser-fsi-dry-frames.yaml').read_text().split('# case ')[1:]
-for i, entry in enumerate(cases + frames):
-    _, block = entry.split('\n', 1)
-    d = Path(str(i)) if i < len(cases) else Path('dry' + str(i - len(cases)))
+wet = (folder / 'parser-fsi-wet-frames.yaml').read_text().split('# case ')[1:]
+runs = [(prefix, i, entry) for prefix, group in [('', cases), ('dry', frames), ('wet', wet)]
+        for i, entry in enumerate(group)]
+for group, i, entry in runs:
+    case, block = entry.split('\n', 1)
+    d = Path(group + str(i))
     d.mkdir()
     for name in ['fluid_only.yaml', 'mbs_quiet.yaml', 'mbs_model.yaml', 'tdpf.yaml',
                  'tdpf_model.yaml', 'tdpf_solver.yaml', 'solver.yaml']:
         text = scenes[name]
-        if name == 'mbs_model.yaml':
+        if name == 'tdpf_model.yaml' and case == 'no_h5_point':
+            text = text.replace('  h5_reference_points:\n    - [0, 0, 0.25]\n', '')
+        if name == 'mbs_model.yaml' and group == 'wet':
+            text = text.replace('      initial_angular_velocity: [0, 0, 1]\n', block, 1)
+        elif name == 'mbs_model.yaml':
             # Some cases prepend a dry payload to the body's YAML list.
             prefix = block if '  bodies:\n' in block else block + '  bodies:\n'
             text = text.replace('  bodies:\n', prefix, 1)
@@ -59,11 +66,12 @@ cat >reference.cpp <<'CPP'
 int main(int argc, char** argv) {
     if (argc != 3 && argc != 4)
         return 1;
-    bool dry = argc == 4;
+    std::string group = argc == 4 ? argv[3] : "";
+    bool dry = group == "dry";
     std::ofstream csv(argv[2]);
     csv << std::setprecision(17);
     for (int test = 0; test < std::stoi(argv[1]); ++test) {
-        chrono::parsers::ChParserFsiYAML parser((dry ? "dry" : "") + std::to_string(test) + "/fluid_only.yaml");
+        chrono::parsers::ChParserFsiYAML parser(group + std::to_string(test) + "/fluid_only.yaml");
         parser.CreateFsiSystem();
         auto fsi = parser.GetFsiSystem();
         auto bodies = parser.GetMbsParser().FindBodiesByName("ball");
@@ -109,6 +117,9 @@ CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$build" -I"$root/src" \
     -I"$root/src/chrono_thirdparty/yaml-cpp/include" -isystem "$eigen" reference.cpp \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_parsers -lChrono_fsitdpf -lChrono_fsi -lChrono_core -lyaml-cpp -o reference
+OMP_NUM_THREADS=1 ./reference 4 wet.csv wet
+awk -F, 'NF != 21 || /nan|inf/ { exit 1 } END { if (NR != 80) exit 1 }' wet.csv
+cp wet.csv "$out/parser-fsi-wet-frames.csv"
 OMP_NUM_THREADS=1 ./reference 2 dry.csv dry
 awk -F, 'NF != 34 || /nan|inf/ { exit 1 } END { if (NR != 40) exit 1 }' dry.csv
 cp dry.csv "$out/parser-fsi-dry-frames.csv"

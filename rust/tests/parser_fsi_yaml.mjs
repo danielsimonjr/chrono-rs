@@ -586,6 +586,48 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     }
     console.log("40 dry frame records in both modes, peak error", framePeak);
 
+    const wetFrames = (await text("parser-fsi-wet-frames.yaml")).split(/^# case /m).slice(1);
+    const wetRows = (await text("parser-fsi-wet-frames.csv")).trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(wetFrames.length, 4);
+    assert.equal(wetRows.length, 80);
+    let wetPeak = 0;
+    for (const compiledQuirks of [false, true]) {
+        for (const [test, entry] of wetFrames.entries()) {
+            const name = entry.slice(0, entry.indexOf("\n"));
+            const edits = [
+                ["mbs_model.yaml", "      initial_angular_velocity: [0, 0, 1]\n", entry.slice(entry.indexOf("\n") + 1)],
+                ["solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"],
+                ["solver.yaml", "1e-3", "2e-3"],
+            ];
+            if (name === "no_h5_point") edits.push(["tdpf_model.yaml", "  h5_reference_points:\n    - [0, 0, 0.25]\n", ""]);
+            // The documented velocity is at REF. The spin contributes -0.025 m/s along X at the COM.
+            if (name === "spin" && !compiledQuirks) edits.push(["mbs_model.yaml", "[0.1, 0, -0.2]", "[0.125, 0, -0.2]"]);
+            const system = (await changed("fluid_only.yaml", edits, compiledQuirks)).createFsiSystem();
+            const mass = system.massMatrix();
+            let first;
+            for (let step = 1; step <= 20; ++step) {
+                const row = wetRows[test * 20 + step - 1];
+                assert.equal(row.length, 21);
+                assert.deepEqual(row.slice(0, 2), [test, step]);
+                const state = system.step(0.002);
+                if (step === 1) first = state;
+                const { bodies: [b], loads: [{ force, torque }] } = state;
+                const values = [...comState(b), ...force, ...torque];
+                assert.equal(values.length, 19);
+                values.forEach((x, j) => {
+                    const y = row[j + 2], error = Math.abs(x - y);
+                    const tol = j < 3 || (j >= 6 && j < 10) ? 1e-12 : 1e-9;
+                    assert.ok(error < tol, name + " step/field " + [step, j, x, y]);
+                    wetPeak = Math.max(wetPeak, error);
+                });
+            }
+            system.reset();
+            assert.deepEqual(system.massMatrix(), mass);
+            assert.deepEqual(system.step(0.002), first);
+        }
+    }
+    console.log("80 wet frame records in both modes, peak error", wetPeak);
+
     // The last two cases act on the wet sphere. The first eight act only on the dry payload.
     const loadCases = (await text("parser-fsi-body-loads.yaml")).split("---\n");
     const records = (await text("parser-fsi-body-loads.csv")).trim().split("\n").map(r => r.split(",").map(Number));
@@ -937,7 +979,6 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
         ["shaken.yaml", [], /a frame acceleration needs an SPH fluid/],
         ["unset.yaml", [], /Unsupported/],
         ["fluid_only.yaml", [["mbs_model.yaml", mass, `${mass}      fixed: true\n`]], /must be free/],
-        ["fluid_only.yaml", [["mbs_model.yaml", mass, `${mass}      com:\n        location: [0.1, 0, 0]\n`]], /mass centre/],
         ["fluid_only.yaml", [["mbs_model.yaml", "      fixed: true\n      inertia:\n        moments: [1, 1, 1]\n        products: [0, 0, 0]",
             "      inertia:\n        moments: [1, 1, 1]\n        products: [0.01, 0, 0]"]], /diagonal inertia/],
         ["fluid_only.yaml", [["fluid_only.yaml", "time_step: 2e-3", "time_step: 0"]], /step must be positive/],

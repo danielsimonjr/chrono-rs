@@ -5,9 +5,9 @@
 //!
 //! Form of the coupled added mass: each body `i` has the generalized velocity
 //! `u_i = (v_i, w_i)`, the absolute velocity of its center of mass and the angular velocity
-//! in body axes, as `ChBody` has. With `T_i = diag(I, R_i)` (center of mass at the body
-//! reference) and the 6 × 6N added-mass rows `A_i` of the file, shifted to the hydrodynamic
-//! reference points at initialization (`ShiftBlocks`), the system mass matrix is
+//! in body axes, as `ChBody` has. With `T_i` mapping this velocity to world
+//! velocity and spin at the reference origin and the 6 × 6N added-mass rows `A_i` shifted
+//! to that origin at initialization (`ShiftBlocks`), the system mass matrix is
 //! `M = diag(m_i I, J_i) + [T_i^T A_ij T_j]`, a full 6N × 6N matrix evaluated at the
 //! rotation of the start of each step. One step of length `h` from `t`:
 //!
@@ -15,8 +15,8 @@
 //! 2. `M u⁺ = M u + h (m_i g + F_i, R_iᵀ τ_i - w_i × J_i w_i)` is solved for `u⁺`;
 //! 3. `x_i⁺ = x_i + h v_i⁺` and `q_i⁺ = q_i ⊗ q(h w_i⁺)` (`ChBody::IntStateIncrement`).
 //!
-//! The centripetal term of `ChLoadHydrodynamics` vanishes because the bodies have their
-//! reference at the center of mass. Units: kg, kg·m², m, s, N, N·m.
+//! For an offset reference, step 2 also adds `h` times the centripetal term
+//! of [AddedMass::force] to the mechanical RHS. Units: kg, kg·m², m, s, N, N·m.
 //!
 //! With links ([FloatingSystem::set_links], module `constraints`), step 2 becomes the
 //! saddle-point system of the Euler implicit linearized step with a direct solver:
@@ -35,7 +35,7 @@ use crate::dense::solve_general;
 use crate::math::{Frame, Quat, Vec3};
 use crate::mbs_yaml::fluid::FloatingAssembly;
 
-/// One free `ChBody`, with its reference frame at the center of mass.
+/// State of one free `ChBody` at its center of mass.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FloatingBody {
     /// Mass (kg) and inertia about the center of mass in body axes, row-major (kg·m²).
@@ -49,11 +49,11 @@ pub struct FloatingBody {
 }
 
 impl FloatingBody {
-    fn pose(&self) -> Pose {
+    fn pose(&self, reference_to_com: Frame) -> Pose {
         let frame = Frame::new(self.position, self.rotation);
         Pose {
             com: frame,
-            reference: frame,
+            reference: frame * reference_to_com,
             angular_velocity: self.rotation.rotate(self.angular_velocity),
         }
     }
@@ -77,6 +77,8 @@ pub struct FloatingSystem {
     gravity: Vec3,
     /// Added mass in the inertial frame about the body references.
     added: AddedMass,
+    // Body reference frames relative to the COM, in hydrodynamic order.
+    reference_to_com: Vec<Frame>,
     time: f64,
     links: Vec<Compiled>,
     pub(crate) yaml_loads: crate::mbs_yaml::fluid::FloatingLoads,
@@ -148,7 +150,13 @@ impl FloatingSystem {
         if bodies.len() != n {
             return Err(format!("{} bodies for a model of {n} bodies", bodies.len()));
         }
-        Self::with_dry_bodies(model, bodies, gravity, reference_points)
+        Self::with_dry_bodies(
+            model,
+            bodies,
+            gravity,
+            reference_points,
+            vec![Frame::IDENTITY; n],
+        )
     }
 
     /// FSI wrappers can attach moving bodies to a floating structure without
@@ -158,8 +166,12 @@ impl FloatingSystem {
         bodies: Vec<FloatingBody>,
         gravity: Vec3,
         reference_points: &[Vec3],
+        reference_to_com: Vec<Frame>,
     ) -> Result<Self, String> {
         let n = model.bodies();
+        if reference_to_com.len() != n {
+            return Err(format!("expected {n} wet reference frames"));
+        }
         if !(n..=super::added_mass::MAX_BODIES).contains(&bodies.len()) {
             return Err(format!(
                 "expected {n} to {} moving bodies, got {}",
@@ -220,7 +232,15 @@ impl FloatingSystem {
             let shifts: Vec<_> = bodies
                 .iter()
                 .zip(reference_points)
-                .map(|(b, &p)| shift_transformation(b.rotation, p, AddedMassFrame::Inertial))
+                .zip(&reference_to_com)
+                .map(|((b, &p), &reference)| {
+                    let rotation = if reference.rotation == Quat::IDENTITY {
+                        b.rotation
+                    } else {
+                        b.pose(reference).reference.rotation
+                    };
+                    shift_transformation(rotation, p, AddedMassFrame::Inertial)
+                })
                 .collect();
             added.shift(&shifts)?;
         }
@@ -230,6 +250,7 @@ impl FloatingSystem {
             bodies,
             gravity,
             added,
+            reference_to_com,
             time: 0.,
             links: Vec::new(),
             yaml_loads: Default::default(),
@@ -325,17 +346,28 @@ impl FloatingSystem {
         self.time = 0.;
     }
 
+    fn wet_poses(&self) -> Vec<Pose> {
+        self.bodies
+            .iter()
+            .zip(&self.reference_to_com)
+            .map(|(b, &r)| b.pose(r))
+            .collect()
+    }
+
     /// The system mass matrix `M` of the module documentation (6N × 6N, row-major).
     pub fn mass_matrix(&self) -> Vec<f64> {
+        self.mass_matrix_at(&self.wet_poses())
+    }
+
+    fn mass_matrix_at(&self, poses: &[Pose]) -> Vec<f64> {
         let n6 = 6 * self.bodies.len();
         let wet = self.model.bodies();
-        let poses: Vec<Pose> = self.bodies[..wet].iter().map(FloatingBody::pose).collect();
         // Added mass couples only the hydrodynamic bodies. Preserve the full
         // leading block, including off-diagonal interactions, at the new stride.
         let width = 6 * wet;
         let mut m = self
             .added
-            .matrix(&poses)
+            .matrix(poses)
             .unwrap_or_else(|| vec![0.; width * width]);
         if width < n6 {
             m.resize(n6 * n6, 0.);
@@ -373,7 +405,8 @@ impl FloatingSystem {
         let (mut loads, pending) = self.model.prepare(&states, self.time, Some(h))?;
         loads.resize(self.bodies.len(), BodyForce::default());
         let n6 = 6 * self.bodies.len();
-        let mut m = self.mass_matrix();
+        let poses = self.wet_poses();
+        let mut m = self.mass_matrix_at(&poses);
         let u: Vec<f64> = self
             .bodies
             .iter()
@@ -403,6 +436,16 @@ impl FloatingSystem {
             rhs[6 * i..6 * i + 6].copy_from_slice(
                 &[force.x, force.y, force.z, moment.x, moment.y, moment.z].map(|v| h * v),
             );
+        }
+        // ChLoadHydrodynamics::IntLoadResidual_F acts on all wet slots,
+        // including cross-body blocks. It is separate from the SEA wrench.
+        if self
+            .reference_to_com
+            .iter()
+            .any(|f| f.position != Vec3::ZERO)
+        {
+            let residual = self.added.force(&poses)?;
+            applied[..residual.len()].copy_from_slice(&residual);
         }
         constraints::spring_forces(&self.links, &self.bodies, &mut applied);
         self.yaml_loads

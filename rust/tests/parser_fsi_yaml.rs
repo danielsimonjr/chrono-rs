@@ -1398,6 +1398,83 @@ fn floating_dry_frames() {
     eprintln!("40 dry frame records in both modes, peak error {peak:e}");
 }
 
+/// The hydro load samples the COM, while added mass follows the reference
+/// frame. A reset must restore the transformed mass and the first step.
+#[test]
+fn floating_wet_frames() {
+    let cases = include_str!("parser-fsi-wet-frames.yaml")
+        .split("# case ")
+        .skip(1);
+    assert_eq!(cases.clone().count(), 4);
+    let mut peak = 0_f64;
+    for options in [DOCUMENTED, COMPILED] {
+        let mut rows = include_str!("parser-fsi-wet-frames.csv").lines();
+        for (case, entry) in cases.clone().enumerate() {
+            let (name, block) = entry.split_once('\n').unwrap();
+            let mut edits = vec![
+                (
+                    "mbs_model.yaml",
+                    "      initial_angular_velocity: [0, 0, 1]\n",
+                    block,
+                ),
+                ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
+                ("solver.yaml", "1e-3", "2e-3"),
+            ];
+            if name == "no_h5_point" {
+                edits.push((
+                    "tdpf_model.yaml",
+                    "  h5_reference_points:\n    - [0, 0, 0.25]\n",
+                    "",
+                ));
+            }
+            if name == "spin" && !options.compiled_quirks {
+                // Documented input gives the velocity at REF. For spin +Z
+                // and COM 25 mm along local Y, v_COM = v_REF - 0.025 X.
+                edits.push(("mbs_model.yaml", "[0.1, 0, -0.2]", "[0.125, 0, -0.2]"));
+            }
+            let mut parser = changed_with("fluid_only.yaml", &edits, options).unwrap();
+            let CoupledSystem::Tdpf(mut t) = parser.create_fsi_system(&sphere).unwrap() else {
+                panic!("expected TDPF for {name}")
+            };
+            let mass = t.system.mass_matrix();
+            let mut first = None;
+            for step in 1..=20 {
+                let load = t.system.step(0.002).unwrap()[0];
+                let b = t.system.bodies()[0];
+                if step == 1 {
+                    first = Some((b, load));
+                }
+                let (p, v, q, w) = (b.position, b.velocity, b.rotation, b.angular_velocity);
+                let (f, m) = (load.force, load.torque);
+                let row: Vec<f64> = rows
+                    .next()
+                    .unwrap()
+                    .split(',')
+                    .map(|x| x.parse().unwrap())
+                    .collect();
+                assert_eq!(row.len(), 21);
+                assert_eq!(row[..2], [case as f64, f64::from(step)]);
+                let state = [
+                    p.x, p.y, p.z, v.x, v.y, v.z, q.w, q.x, q.y, q.z, w.x, w.y, w.z, f.x, f.y, f.z,
+                    m.x, m.y, m.z,
+                ];
+                for (j, (x, &y)) in state.into_iter().zip(&row[2..]).enumerate() {
+                    let tol = if matches!(j,0..=2|6..=9) { 1e-12 } else { 1e-9 };
+                    let error = (x - y).abs();
+                    assert!(error < tol, "{name} step {step} field {j}: {x} vs {y}");
+                    peak = peak.max(error);
+                }
+            }
+            t.system.reset();
+            assert_eq!(t.system.mass_matrix(), mass);
+            let load = t.system.step(0.002).unwrap()[0];
+            assert_eq!(Some((t.system.bodies()[0], load)), first);
+        }
+        assert!(rows.next().is_none());
+    }
+    eprintln!("80 wet frame records in both modes, peak error {peak:e}");
+}
+
 #[test]
 fn floating_body_loads() {
     let mut rows = include_str!("parser-fsi-body-loads.csv").lines();
@@ -1937,12 +2014,6 @@ fn refusals_keep_the_state() {
         "fluid_only.yaml",
         &[("mbs_model.yaml", ball, fixed)],
         "must be free",
-    );
-    let shifted = "      mass: 3.5\n      com:\n        location: [0.1, 0, 0]\n";
-    refused(
-        "fluid_only.yaml",
-        &[("mbs_model.yaml", ball, shifted)],
-        "mass centre",
     );
     refused(
         "fluid_only.yaml",

@@ -16,7 +16,7 @@ use super::utils::{OutputSettings, Res, VisualSettings};
 use super::ParserYaml;
 use crate::force_functors::ForceFunctor;
 use crate::loads::{BodyLoad, LoadFunction};
-use crate::math::{Frame, Quat, Vec3};
+use crate::math::{Frame, Vec3};
 use crate::physics::System;
 use crate::sph::problem::Problem;
 use crate::sph::run;
@@ -616,9 +616,9 @@ impl FsiParser {
     /// hydrodynamic model of `files` ([`FloatingSystem`]), under the gravity of the wrapper.
     ///
     /// Dry moving bodies participate in the multibody solve without direct fluid loading.
-    /// They may use an offset or rotated COM frame, with diagonal inertia in its axes.
+    /// Both wet and dry bodies may use an offset or rotated COM frame, with diagonal inertia in its axes.
     /// Refused for a potential-flow fluid: FSI meshes and a frame acceleration, as in C++, a
-    /// fixed FSI body, an FSI body with a distinct COM frame, nonzero inertia products on moving bodies,
+    /// fixed FSI body, nonzero inertia products on moving bodies,
     /// and any part but the eight rigid joint types, lock, spherical, revolute or universal bushings, distance constraints, validated TSDA and RSDA
     /// laws, body loads and linear or rotary motors. Loads and motors can be prescribed or controlled.
     /// The floating step uses linearized implicit Euler and a direct solve. A model with bushings must
@@ -701,6 +701,7 @@ impl FsiParser {
         }
         let place = |id: usize| bodies.iter().position(|b| b.1 == id);
         let mut free = Vec::new();
+        let mut reference_to_com = Vec::with_capacity(wet);
         for (slot, (name, id)) in bodies.iter().enumerate() {
             let refuse = |reason: &str| refuse(Part::Body, name, reason);
             let Some(b) = model.system.body(*id) else {
@@ -709,11 +710,8 @@ impl FsiParser {
             if b.fixed || bodies.iter().filter(|other| other.1 == *id).count() > 1 {
                 return refuse("an FSI body must be free and named once");
             }
-            let com = b.reference_to_com;
-            // The MBS builder already expresses the state in COM axes. Only wet
-            // slots need the reference frame to coincide with the hydro frame.
-            if slot < wet && (com.position != Vec3::ZERO || com.rotation != Quat::IDENTITY) {
-                return refuse("the reference frame must be that of the mass centre");
+            if slot < wet {
+                reference_to_com.push(b.reference_to_com);
             }
             // Nonzero products would also rotate the MBS body's internal
             // principal axes relative to ChBody::GetRot() and GetAngVelLocal().
@@ -796,9 +794,14 @@ impl FsiParser {
             });
         }
         let fluid = t.fluid_system(wet, d.gravity, files, self.options)?;
-        let mut system =
-            FloatingSystem::with_dry_bodies(fluid, free, d.gravity, &t.h5_reference_points)
-                .or_else(|e| fluid_refusal(f, e))?;
+        let mut system = FloatingSystem::with_dry_bodies(
+            fluid,
+            free,
+            d.gravity,
+            &t.h5_reference_points,
+            reference_to_com,
+        )
+        .or_else(|e| fluid_refusal(f, e))?;
         // ChSystem::SetMaxPenetrationRecoverySpeed of a new system (ChSystem.cpp:56), which the parser keeps.
         system
             .set_links_with_springs(&links, 0.6, Some(&springs))
