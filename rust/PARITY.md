@@ -46,9 +46,11 @@ coverage of untested C++ behavior.
 | [#782](https://github.com/danielsimonjr/chrono-rs/actions/runs/52648983014) · `94acff75e0` | 1,223 | [1,223 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52648983014/job/162929270283) | [1,223 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52648983014/job/163029784516) | **1,223 (100.00%)** |
 | [#784](https://github.com/danielsimonjr/chrono-rs/actions/runs/52649981089) · `454d2b3faf` | 1,222 | [1,222 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52649981089/job/162932605242) | [1,222 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52649981089/job/163029270894) | **1,222 (100.00%)** |
 | [#796](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656980835) · `0f1028a303` | 1,224 | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656980835/job/162955697078) | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656980835/job/163032631502) | **1,224 (100.00%)** |
+| [#810](https://github.com/danielsimonjr/chrono-rs/actions/runs/52665712553) · `425b037a7e` | 1,224 | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52665712553/job/162984675223) | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52665712553/job/163097880677) | **1,224 (100.00%)** |
+| [#820](https://github.com/danielsimonjr/chrono-rs/actions/runs/52673737808) · `ee3f9e1f11` | 1,228 | [1,228 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52673737808/job/163010919795) | [1,228 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52673737808/job/163100490891) | **1,228 (100.00%)** |
 
 Each row uses the fixture inventory from the commit checked out by both
-jobs. The last six PR rows identify temporary merge commits tested by
+jobs. The last eight PR rows identify temporary merge commits tested by
 Actions. The main row covers the push that merged #674. Later changes to
 main require another paired measurement. From #534 onward, the report
 pairs Cargo target names and test summaries in order within each output
@@ -65,7 +67,9 @@ suites overall.
 The #774 inventory lists 961,237 rows in 1,221 tables. They map to 936
 native test files and 936 Wasm test files. The full Wasm job ran 1,124
 suites. On #796 the 1,224 tables have 971,810 rows and map to 936 native
-test files and 936 Wasm test files. Each branch has its own fixtures.
+test files and 936 Wasm test files. The #820 inventory has 961,368 rows
+in 1,228 tables, linked to 936 native and 936 Wasm test files.
+Each branch has its own fixtures.
 These results cover the native and Wasm jobs. The separate browser checks
 are outside this measurement.
 
@@ -178,9 +182,10 @@ The [review of 28 historical findings](reviews/371.md) traces 108 claims
 to tests, source revisions and follow-up issues. Its 441 historical audit
 records overlap this inventory and do not change its percentages.
 
-After combining the changes below with the source audit, 24 declarations
-remain open across 13 files. This includes implemented calls still awaiting
-C++ reference tests. The generated inventory is the current count.
+The earlier review below recorded 24 open declarations across 13 files.
+The [current declaration count](#measured-parity) includes implemented
+calls that still need C++ reference tests. Run `node rust/check-parity.mjs --open`
+to list them by source file.
 
 | Change | Verified scope | Outstanding comparison |
 | --- | --- | --- |
