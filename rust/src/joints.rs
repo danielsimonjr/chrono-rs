@@ -507,10 +507,10 @@ pub(crate) struct SolverSettings {
     pub time: f64,
     /// Solve [Solver::ChronoBb] without the diagonal preconditioner of ChSolverBB.
     pub bb_unscaled: bool,
-    /// Assemble the marker Jacobians with the Cq-to-Cqw mapping of ChLinkLock.
-    pub full_marker_rows: bool,
     /// Gather the last accepted step's joint multipliers for the YAML solver.
     pub warm_start_joints: bool,
+    /// Assemble the marker Jacobians with the Cq-to-Cqw mapping of ChLinkLock.
+    pub full_marker_rows: bool,
     pub bb_contact: crate::physics::BbContactSettings,
     pub jacobi: crate::solver::PJacobi,
     pub chrono_psor: crate::solver::ChronoPsor,
@@ -1560,19 +1560,24 @@ pub(crate) async fn project_phases(
     } else {
         // ChSolverBB solves every step of a Chrono vehicle, with or without contacts.
         let solution = if solver == Solver::ChronoBb {
-            chrono_bb(
-                (
-                    settings.bb_contact.max_iterations,
-                    !settings.bb_unscaled,
-                    history.is_some(),
-                ),
-                &inv,
-                &free,
-                rows,
-                first_contact,
-                &friction,
-                settings.full_marker_rows.then_some(previous.len() * 6),
-            )
+            let options = (
+                settings.bb_contact.max_iterations,
+                !settings.bb_unscaled,
+                history.is_some(),
+            );
+            if settings.full_marker_rows {
+                chrono_bb_ordered(
+                    options,
+                    &inv,
+                    &free,
+                    rows,
+                    first_contact,
+                    &friction,
+                    Some(previous.len() * 6),
+                )
+            } else {
+                chrono_bb(options, &inv, &free, rows, first_contact, &friction)
+            }
         } else if coupled {
             if settings.bb_contact.record_violation {
                 result.bb_trace = Some(Default::default());
@@ -1898,7 +1903,27 @@ pub use AnchorReaction as UniversalReaction;
 
 // ChSolverBB as Chrono Vehicle uses it. Rolling and spinning resistance are refused:
 // ChSolverBB projects sliding friction cones only.
-fn chrono_bb(
+pub(crate) fn chrono_bb(
+    (max_iterations, precondition, warm_start): (usize, bool, bool),
+    inv: &[f64],
+    free: &[f64],
+    rows: &mut [crate::solver::Constraint],
+    first_contact: usize,
+    friction: &[[f64; 3]],
+) -> Result<crate::solver::Solution, crate::solver::SolveError> {
+    chrono_bb_ordered(
+        (max_iterations, precondition, warm_start),
+        inv,
+        free,
+        rows,
+        first_contact,
+        friction,
+        None,
+    )
+}
+
+// Only the rigid tracked node knows the split between body and shaft columns.
+fn chrono_bb_ordered(
     (max_iterations, precondition, warm_start): (usize, bool, bool),
     inv: &[f64],
     free: &[f64],
