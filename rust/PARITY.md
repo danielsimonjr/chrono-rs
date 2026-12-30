@@ -2146,6 +2146,12 @@ correction. Bounding each trial removes all 14 previous frame overruns
 ([#887](https://github.com/danielsimonjr/chrono-rs/issues/887)).
 The implicit system tests also check time, displacement, velocity and
 solve counts for a free body after step growth or a shorter request.
+At the minimum step, five easy 1 ms advances followed by four 24 ms
+requests take 12, 6, 3 and 3 solves with doubling, or 16, 11, 8 and 5
+with a factor of 1.5. Both match their lower-minimum controls
+([#892](https://github.com/danielsimonjr/chrono-rs/issues/892)).
+Growth is considered once per request. The per-request work limits and
+the minimum step for retrying a failed solve still apply.
 Generate the adaptive frames with
 `slider-assembly.sh BUILD OUT --hht-frames`.
 

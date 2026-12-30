@@ -148,7 +148,8 @@ void ChTimestepperImplicit::OnAdvance(double dt) {
         num_successful_steps = 0;
     } else if (num_successful_steps >= req_successful_steps) {
         double new_h = std::min(h * step_increase_factor, dt);
-        if (new_h > h + h_min) {
+        // The minimum limits failed-step reductions. Even a step at that floor can grow.
+        if (new_h > h) {
             h = new_h;
             num_successful_steps = 0;
             if (verbose)

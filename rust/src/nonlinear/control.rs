@@ -252,7 +252,7 @@ impl StepControl {
             successful_steps = 0;
         } else if successful_steps >= policy.required_successful_steps {
             let larger = (step * policy.increase_factor).min(dt);
-            if larger > step + min_step {
+            if larger > step {
                 step = larger;
                 successful_steps = 0;
             }
