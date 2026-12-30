@@ -659,6 +659,20 @@ pub extern "C" fn tdpf_floating_added_mass() -> bool {
     })
 }
 
+/// Set a YAML force or torque command. INPUT contains the UTF-8 controller name.
+#[no_mangle]
+pub extern "C" fn tdpf_floating_set_load(x: f64, y: f64, z: f64) -> bool {
+    INPUT.with_borrow(|bytes| {
+        let Ok(name) = std::str::from_utf8(bytes) else {
+            return false;
+        };
+        FLOATING.with_borrow_mut(|slot| {
+            slot.as_mut()
+                .is_some_and(|s| s.set_load(name, Vec3::new(x, y, z)).is_some())
+        })
+    })
+}
+
 /// Floating system of `tdpf_floating_init`. Action 0: state (time, then 13 values per
 /// body: position, quaternion, velocity, angular velocity in body axes). 1: reset, then
 /// the state. 2: one step of length `argument`: the state after it and 6 load values per

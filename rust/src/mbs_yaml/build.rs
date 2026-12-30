@@ -374,15 +374,23 @@ pub struct BuiltController {
 impl BuiltController {
     /// Install the command at the start of one multibody step, including an FSI substep.
     pub(crate) fn drive(&self, system: &mut System, compiled_quirks: bool) -> Option<()> {
+        self.drive_load(system.loads.get_mut(self.load)?, compiled_quirks);
+        Some(())
+    }
+
+    pub(crate) fn drive_load(&self, load: &mut crate::loads::BodyLoad, compiled_quirks: bool) {
         let value = match self.previous {
             Some(previous) if compiled_quirks => previous,
             _ => self.value,
         };
-        let load = system.loads.get_mut(self.load)?;
         // `SetForce(load, local_load)`: global axes are not those of the model frame.
         load.vector = value;
         load.modulation = Modulation::Constant(1.);
-        Some(())
+    }
+
+    pub(crate) fn reset_command(&mut self) {
+        self.value = Vec3::ZERO;
+        self.previous = None;
     }
 
     pub(crate) fn remember(&mut self) {

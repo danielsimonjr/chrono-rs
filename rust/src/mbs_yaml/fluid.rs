@@ -14,6 +14,7 @@ use super::sph::{ReadOptions, SphDescription};
 use super::tdpf::TdpfDescription;
 use super::utils::{OutputSettings, Res, VisualSettings};
 use super::ParserYaml;
+use crate::loads::{BodyLoad, LoadFunction};
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::System;
 use crate::sph::problem::Problem;
@@ -186,6 +187,97 @@ pub struct TdpfFsi {
     pub bodies: Vec<(String, usize)>,
     /// The co-simulation step (s).
     pub step: f64,
+}
+
+impl TdpfFsi {
+    /// Set the force or torque of a named load controller, in the axes selected by `local_load`.
+    pub fn set_load(&mut self, controller: &str, value: Vec3) -> Option<()> {
+        self.system.set_load(controller, value)
+    }
+}
+
+// Retain only the installed load laws and the mapping from model order to
+// moving-body order. A load on a fixed support has no equation to update.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FloatingLoads {
+    prescribed: Vec<(usize, BodyLoad, Option<LoadFunction>)>,
+    controlled: Vec<(Option<usize>, BodyLoad, super::BuiltController)>,
+    compiled_quirks: bool,
+}
+
+impl FloatingLoads {
+    fn new(model: &Model, place: impl Fn(usize) -> Option<usize>) -> Self {
+        let mut out = Self {
+            compiled_quirks: model.compiled_quirks,
+            ..Default::default()
+        };
+        for &id in &model.loads {
+            let load = model.system.loads[id];
+            if let Some(index) = place(load.body) {
+                out.prescribed
+                    .push((index, load, model.system.body_load_function(id).cloned()));
+            }
+        }
+        for c in &model.controllers {
+            let load = model.system.loads[c.load];
+            out.controlled.push((place(load.body), load, c.clone()));
+        }
+        out
+    }
+
+    pub(crate) fn set_load(&mut self, name: &str, value: Vec3) -> Option<()> {
+        value.is_finite().then_some(())?;
+        let (_, _, c) = self
+            .controlled
+            .iter_mut()
+            .find(|(_, _, c)| c.name == name)?;
+        c.value = value;
+        Some(())
+    }
+
+    pub(crate) fn reset(&mut self) {
+        for (_, _, c) in &mut self.controlled {
+            c.reset_command();
+        }
+    }
+
+    pub(crate) fn commit(&mut self) {
+        for (_, _, c) in &mut self.controlled {
+            c.remember();
+        }
+    }
+
+    // Add the world force and body-local moment to the mechanical RHS.
+    // Leave the hydrodynamic output untouched, including on dry payloads.
+    pub(crate) fn add_to(&self, bodies: &[FloatingBody], time: f64, rhs: &mut [f64]) -> Option<()> {
+        let mut add = |i: usize, load: BodyLoad, scale: f64| {
+            let b = &bodies[i];
+            let (f, torque) = load.wrench_at(b.position, b.rotation, scale)?;
+            let t = b.rotation.conjugate().rotate(torque);
+            for (r, v) in rhs[6 * i..6 * i + 6]
+                .iter_mut()
+                .zip([f.x, f.y, f.z, t.x, t.y, t.z])
+            {
+                *r += v;
+            }
+            Some(())
+        };
+        for (i, load, law) in &self.prescribed {
+            let scale = match law {
+                Some(function) => function.value(time)?,
+                None => load.modulation.value(time)?,
+            };
+            add(*i, *load, scale)?;
+        }
+        for (i, load, c) in &self.controlled {
+            if let Some(i) = i {
+                let mut command = *load;
+                c.drive_load(&mut command, self.compiled_quirks);
+                add(*i, command, 1.)?;
+            }
+        }
+        Some(())
+    }
 }
 
 /// The system of `CreateFsiSystem`: `GetFsiSystem`.
@@ -386,7 +478,7 @@ impl FsiParser {
     /// Dry moving bodies participate in the multibody solve without direct fluid loading.
     /// Refused for a potential-flow fluid: FSI meshes and a frame acceleration, as in C++, a
     /// fixed FSI body, a body whose mass centre or principal axes are not its reference frame, and any part but the joints of
-    /// [`LockKind`] and validated TSDA laws. The steps take the linearized implicit Euler
+    /// [`LockKind`], validated TSDA laws, prescribed body loads and load controllers. The steps take the linearized implicit Euler
     /// integrator and a direct solve, whatever the solver file of the multibody model names.
     pub fn create_fsi_system(&mut self, files: &Files) -> Result<CoupledSystem, BuildError> {
         let mut d = self.description.mbs.clone();
@@ -436,12 +528,13 @@ impl FsiParser {
         let m = &d.mbs;
         if !(m.constraints.is_empty()
             && m.rsdas.is_empty()
-            && m.body_loads.is_empty()
-            && m.load_controllers.is_empty()
             && m.motors.is_empty()
             && m.fea_beams.is_empty())
         {
-            return fluid_refusal(f, "a floating system has only bodies, joints and springs");
+            return fluid_refusal(
+                f,
+                "a floating system has only bodies, joints, springs and body loads",
+            );
         }
         // The hydrodynamic bodies are those of `fsi_bodies`, in this order.
         let mut bodies = Vec::new();
@@ -549,6 +642,7 @@ impl FsiParser {
         system
             .set_links_with_springs(&links, 0.6, Some(&springs))
             .or_else(|e| fluid_refusal(f, e))?;
+        system.yaml_loads = FloatingLoads::new(model, place);
         Ok(TdpfFsi {
             system,
             bodies,

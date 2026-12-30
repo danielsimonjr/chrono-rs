@@ -78,6 +78,7 @@ pub struct FloatingSystem {
     added: AddedMass,
     time: f64,
     links: Vec<Compiled>,
+    pub(crate) yaml_loads: crate::mbs_yaml::fluid::FloatingLoads,
     // Active lock rows in link order. Springs do not contribute rows.
     multipliers: Vec<f64>,
     /// Clamp of `C / h` in the constraint rows (m/s), `ChSystem::SetMaxPenetrationRecoverySpeed`.
@@ -228,6 +229,7 @@ impl FloatingSystem {
             added,
             time: 0.,
             links: Vec::new(),
+            yaml_loads: Default::default(),
             multipliers: Vec::new(),
             recovery: 0.6,
         })
@@ -286,10 +288,17 @@ impl FloatingSystem {
         self.added.set_blocks(blocks)
     }
 
-    /// Back to the initial bodies, time 0 and an empty radiation history.
+    /// Set a named YAML controller force or torque in the axes selected by `local_load`.
+    /// Unknown names and nonfinite vectors leave the previous command unchanged.
+    pub fn set_load(&mut self, controller: &str, value: Vec3) -> Option<()> {
+        self.yaml_loads.set_load(controller, value)
+    }
+
+    /// Restore the initial bodies, zero time, empty radiation history and zero controller commands.
     pub fn reset(&mut self) {
         self.bodies = self.initial.clone();
         self.model.reset();
+        self.yaml_loads.reset();
         self.multipliers.clear();
         self.time = 0.;
     }
@@ -358,7 +367,7 @@ impl FloatingSystem {
             })
             .collect();
         let mut rhs = vec![0.; n6];
-        let mut spring = vec![0.; n6];
+        let mut applied = vec![0.; n6];
         for (i, (b, f)) in self.bodies.iter().zip(&loads).enumerate() {
             let force = self.gravity * b.mass + f.force;
             let torque = b.rotation.conjugate().rotate(f.torque);
@@ -373,9 +382,11 @@ impl FloatingSystem {
                 &[force.x, force.y, force.z, moment.x, moment.y, moment.z].map(|v| h * v),
             );
         }
-        constraints::spring_forces(&self.links, &self.bodies, &mut spring);
+        constraints::spring_forces(&self.links, &self.bodies, &mut applied);
+        self.yaml_loads
+            .add_to(&self.bodies, self.time, &mut applied)?;
         for (r, rhs) in rhs.iter_mut().enumerate() {
-            *rhs += h * spring[r];
+            *rhs += h * applied[r];
             *rhs += (0..n6).fold(0., |s, c| s + m[r * n6 + c] * u[c]);
         }
         let (cq, qc) = constraints::rows(&self.links, &self.bodies, h, self.recovery);
@@ -402,6 +413,7 @@ impl FloatingSystem {
         self.bodies = bodies;
         self.multipliers = multipliers;
         self.model.commit(pending);
+        self.yaml_loads.commit();
         self.time += h;
         Some(loads)
     }

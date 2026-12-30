@@ -1312,6 +1312,118 @@ fn floating_dry_payload() {
 }
 
 #[test]
+fn floating_body_loads() {
+    let mut rows = include_str!("parser-fsi-body-loads.csv").lines();
+    let mut peak = 0_f64;
+    let mut records = 0;
+    for (case, header) in include_str!("parser-fsi-body-loads.yaml")
+        .split("---\n")
+        .enumerate()
+    {
+        // The compiled load controller uses the previously assembled command.
+        // This option also affects wave gravity and the radiation timestep,
+        // so compare only the independently moving payload in those two cases.
+        let legacy = matches!(case, 6 | 7);
+        let input = format!("{header}  bodies:\n    - name: payload\n      location: [0.3, 0, -0.2]\n      mass: 1\n      inertia:\n        moments: [1, 1, 1]\n        products: [0, 0, 0]\n");
+        let mut parser = changed_with(
+            "fluid_only.yaml",
+            &[("mbs_model.yaml", "  bodies:\n", &input)],
+            if legacy { COMPILED } else { DOCUMENTED },
+        )
+        .unwrap();
+        let CoupledSystem::Tdpf(mut t) = parser.create_fsi_system(&sphere).unwrap() else {
+            unreachable!()
+        };
+        let pristine = t.system.clone();
+        let (name, command) = if case % 2 == 0 {
+            ("push", Vec3::new(3., -4., 2.))
+        } else {
+            ("twist", Vec3::new(-0.4, 0.25, 0.3))
+        };
+        if case < 4 {
+            assert_eq!(t.set_load(name, command), None);
+        }
+        if case == 4 {
+            t.set_load("support", Vec3::Z).unwrap();
+        }
+        for step in 1..=if case < 8 { 20 } else { 1 } {
+            if case >= 4 {
+                let factor = match step {
+                    1 => Some(0.5),
+                    4 => Some(1.),
+                    9 => Some(-0.75),
+                    14 => Some(0.),
+                    _ => None,
+                };
+                if let Some(k) = factor {
+                    t.set_load(name, command * k).unwrap();
+                    assert_eq!(t.set_load(name, Vec3::new(0., 0., f64::NAN)), None);
+                    assert_eq!(t.set_load("missing", command), None);
+                    // Rejected steps must not consume a staged command.
+                    let before = (t.system.time(), t.system.bodies().to_vec());
+                    assert!(t.system.step(0.).is_none());
+                    assert_eq!(before, (t.system.time(), t.system.bodies().to_vec()));
+                }
+            }
+            let loads = t.system.step(0.002).unwrap();
+            assert_eq!(loads[1], Default::default());
+            if step == 1 {
+                assert_eq!(loads, pristine.clone().step(0.002).unwrap());
+            }
+            let row: Vec<f64> = rows
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|s| s.parse().unwrap())
+                .collect();
+            assert_eq!(row.len(), 28);
+            assert_eq!(row[..2], [case as f64, step as f64]);
+            for (id, b) in t
+                .system
+                .bodies()
+                .iter()
+                .enumerate()
+                .skip(usize::from(legacy))
+            {
+                let (p, v, q, w) = (b.position, b.velocity, b.rotation, b.angular_velocity);
+                for (j, x) in [
+                    p.x, p.y, p.z, v.x, v.y, v.z, q.w, q.x, q.y, q.z, w.x, w.y, w.z,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let y = row[2 + 13 * id + j];
+                    let err = (x - y).abs();
+                    let bound = if matches!(j,3..=5|10..=12) {
+                        1e-9
+                    } else {
+                        1e-12
+                    };
+                    assert!(
+                        err < bound,
+                        "case {case} step {step} body {id} field {j}: {x} vs {y}"
+                    );
+                    peak = peak.max(err);
+                }
+            }
+            records += 1;
+        }
+        if case >= 4 {
+            t.set_load(name, command).unwrap();
+            t.system.reset();
+            let mut control = pristine;
+            for _ in 0..2 {
+                assert_eq!(t.system.step(0.002), control.step(0.002));
+                assert_eq!(t.system.bodies(), control.bodies());
+            }
+        }
+    }
+    assert_eq!(records, 162);
+    assert!(rows.next().is_none());
+    eprintln!("{records} body load records, peak state error {peak:e}");
+}
+
+#[test]
 fn floating_body_limit_includes_dry_payloads() {
     for count in [63, 64] {
         let mut block = String::from("  bodies:\n");
@@ -1534,6 +1646,14 @@ fn fluid_files_write_no_data() {
 
 /// The description of a scene with replaced texts: (file, from, to).
 fn changed(name: &str, edits: &[(&str, &str, &str)]) -> Result<FsiParser, String> {
+    changed_with(name, edits, DOCUMENTED)
+}
+
+fn changed_with(
+    name: &str,
+    edits: &[(&str, &str, &str)],
+    options: ReadOptions,
+) -> Result<FsiParser, String> {
     let read = |file: &str| {
         let mut text = scene(file)?;
         for (_, from, to) in edits.iter().filter(|e| e.0 == file) {
@@ -1543,7 +1663,7 @@ fn changed(name: &str, edits: &[(&str, &str, &str)]) -> Result<FsiParser, String
         Some(text)
     };
     let text = read(name).unwrap();
-    FsiParser::load(&text, &read, "scenes", &|_| true, DOCUMENTED).map_err(|e| e.to_string())
+    FsiParser::load(&text, &read, "scenes", &|_| true, options).map_err(|e| e.to_string())
 }
 
 // The recorded gravity in scene 6 is from ChFsiSystem with a prescribed

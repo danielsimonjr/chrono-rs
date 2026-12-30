@@ -9,6 +9,10 @@
 # parser-fsi-dry-loads.txt records 20 fluid force and moment samples per case
 # on the ball alone. Dry rows give case, step, then both moving bodies in order
 # (ball first), with position, velocity, quaternion and body angular velocity.
+# The body-load replay uses the same column order as the dry rows. The
+# payload is uncoupled, so applying commands to it leaves the first 20
+# free-flight sphere loads unchanged. The two loaded sphere cases use
+# only the initial fluid sample, before their different trajectories begin.
 # Spring rows give case, step, position, velocity, rotation, local angular velocity.
 # The inputs contain no joint reactions, velocities or constraint multipliers.
 # Rows: case, step, F1, F2, T1, T2 in marker axes and up to six violations.
@@ -20,6 +24,9 @@ cat > reference.cpp <<'CPP'
 #include <iostream>
 #include <string>
 #include "chrono/physics/ChBody.h"
+#include "chrono/functions/ChFunctionRamp.h"
+#include "chrono/physics/ChLoadContainer.h"
+#include "chrono/physics/ChLoadsBody.h"
 #include "chrono/physics/ChLinkTSDA.h"
 #include "chrono/utils/ChForceFunctors.h"
 #include "chrono/physics/ChLinkLock.h"
@@ -29,14 +36,15 @@ cat > reference.cpp <<'CPP'
 using namespace chrono;
 
 int main(int argc, char** argv) {
-    const bool dry = argc > 1 && std::string(argv[1]) == "dry";
+    const bool applied = argc > 1 && std::string(argv[1]) == "applied";
+    const bool dry = applied || (argc > 1 && std::string(argv[1]) == "dry");
     const bool springs = argc > 1 && !dry;
     ChMatrixDynamic<> am(6, 6);
     for (int i = 0; i < 6; i++)
         for (int j = 0; j < 6; j++)
             std::cin >> am(i, j);
     std::cout << std::setprecision(17);
-    for (int test = 0; test < (dry ? 5 : springs ? 17 : 6); test++) {
+    for (int test = 0; test < (applied ? 10 : dry ? 5 : springs ? 17 : 6); test++) {
         ChSystemNSC sys;
         sys.SetSolver(chrono_types::make_shared<ChSolverSparseLU>());
         sys.SetGravitationalAcceleration({0, 0, -9.8});
@@ -59,7 +67,30 @@ int main(int argc, char** argv) {
         auto index = ball->AddAccumulator();
         std::shared_ptr<ChLinkLock> joint;
         std::shared_ptr<ChLinkTSDA> spring;
-        if (dry) {
+        std::shared_ptr<ChLoadBodyForce> force;
+        std::shared_ptr<ChLoadBodyTorque> torque;
+        const ChVector3d push(3, -4, 2), twist(-0.4, 0.25, 0.3);
+        const bool controlled = applied && test >= 4;
+        const bool local = test % 2 != 0;
+        if (applied) {
+            auto container = chrono_types::make_shared<ChLoadContainer>();
+            auto body = test < 8 ? floor : ball;
+            auto ramp = chrono_types::make_shared<ChFunctionRamp>(0.75, -12.5);
+            if (test < 2 || test == 3 || (controlled && test % 2 == 0)) {
+                force = chrono_types::make_shared<ChLoadBodyForce>(
+                    body, controlled ? VNULL : push, local, ChVector3d(0.2, 0.05, 0.1), !local);
+                if (!controlled)
+                    force->SetModulationFunction(ramp);
+                container->Add(force);
+            }
+            if (test == 2 || test == 3 || (controlled && test % 2 == 1)) {
+                torque = chrono_types::make_shared<ChLoadBodyTorque>(body, controlled ? VNULL : twist, local);
+                if (!controlled)
+                    torque->SetModulationFunction(ramp);
+                container->Add(torque);
+            }
+            sys.Add(container);
+        } else if (dry) {
             // The payload has mass and inertia but no hydrodynamic block or force.
             if (test == 1)
                 joint = chrono_types::make_shared<ChLinkLockLock>();
@@ -174,7 +205,7 @@ int main(int argc, char** argv) {
         sys.Add(chrono_types::make_shared<Load>(ChBodyAddedMassBlocks{{ball, blocks[0]}}));
         // Compare the same two links at 1 ms and 0.5 ms through 5 ms.
         double h = test == 12 ? 0.0005 : test == 11 ? 0.001 : 0.002;
-        int steps = !springs ? 20 : test == 12 ? 10 : 5;
+        int steps = applied && test >= 8 ? 1 : !springs ? 20 : test == 12 ? 10 : 5;
         for (int step = 1; step <= steps; step++) {
             ChVector3d f, t;
             if (!(std::cin >> f.x() >> f.y() >> f.z() >> t.x() >> t.y() >> t.z()))
@@ -191,6 +222,20 @@ int main(int argc, char** argv) {
                     (test == 6 && (length < 0.1 || length > 0.9)) ||
                     (test == 7 && step <= 3 && (length < 0.5585) != (step == 3)))
                     return 2;
+            }
+            if (controlled) {
+                // Keep the command through step 8, reverse it, then release it.
+                if (step == 1 || step == 4 || step == 9 || step == 14) {
+                    const double scale = step == 1 ? 0.5 : step == 4 ? 1 : step == 9 ? -0.75 : 0;
+                    if (force)
+                        force->SetForce(push * scale, local);
+                    if (torque)
+                        torque->SetTorque(twist * scale, local);
+                }
+                // Cases 6 and 7 keep the previously assembled load until
+                // the integrator's next update, as in the compiled parser.
+                if (test != 6 && test != 7)
+                    sys.Update(sys.GetChTime(), UpdateFlags::UPDATE_ALL);
             }
             sys.DoStepDynamics(h);
             if (springs || dry) {
@@ -232,3 +277,10 @@ awk -F, 'NF != 15 || /nan|inf/ { exit 1 } END { if (NR != 90) exit 1 }' "$out/pa
 { head -n 1 "$root/rust/tests/parser-fsi-loads.txt"; cat "$root/rust/tests/parser-fsi-dry-loads.txt"; } |
     ./reference dry > "$out/parser-fsi-dry.csv"
 awk -F, 'NF != 28 || /nan|inf/ { exit 1 } END { if (NR != 100) exit 1 }' "$out/parser-fsi-dry.csv"
+
+{
+    head -n 1 "$root/rust/tests/parser-fsi-loads.txt"
+    for i in {1..8}; do head -n 20 "$root/rust/tests/parser-fsi-dry-loads.txt"; done
+    for i in {1..2}; do head -n 1 "$root/rust/tests/parser-fsi-dry-loads.txt"; done
+} | ./reference applied > "$out/parser-fsi-body-loads.csv"
+awk -F, 'NF != 28 || /nan|inf/ { exit 1 } END { if (NR != 162) exit 1 }' "$out/parser-fsi-body-loads.csv"

@@ -10142,7 +10142,8 @@ export async function createFluidYamlParser(source, text, files = {}, reference 
 
 // ChParserFsiYAML: the parser of an FSI wrapper. `wrapper` is the text of that file and `files` maps the names of the multibody and
 // fluid files, their dependencies and rigid SPH OBJ files (resolved names) to their texts. `reference` and `options` as for createFluidYamlParser. A wrapper
-// with a potential-flow fluid takes free FSI bodies, LOCK, REVOLUTE and PRISMATIC joints, and springs without force at the start.
+// with a potential-flow fluid takes moving wet and dry bodies, LOCK, REVOLUTE and PRISMATIC joints, TSDA springs,
+// prescribed loads and force or torque controllers. Use setLoad(name, vector) on the returned floating system.
 export async function createFsiYamlParser(source, wrapper, files = {}, reference = ".", options = {}) {
     const { wasm, field, put, answer, numbers, info } = await fluidYamlParser(source, 1, wrapper, files, reference, options);
     const file = phase => {
@@ -42339,6 +42340,12 @@ function tdpfFloatingHandle(wasm, bodies) {
     return {
         state: () => state(run(0)),
         reset: () => state(run(1)),
+        // Controller loads act on the bodies. The loads returned by step are fluid loads only.
+        setLoad(controller, load) {
+            const [x, y, z] = vector(load);
+            writeText(wasm, controller);
+            check(wasm.tdpf_floating_set_load(x, y, z));
+        },
         step(h) {
             const data = run(2, h);
             return { ...state(data), loads: groups(data.subarray(1 + 13 * bodies), 6).map(load) };

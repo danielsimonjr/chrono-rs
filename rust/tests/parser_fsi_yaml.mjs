@@ -426,13 +426,13 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
 
 // Wrapper overrides and rejections, as in the native test.
 {
-    const changed = (name, edits) => {
+    const changed = (name, edits, compiledQuirks = false) => {
         const all = { ...scenes };
         for (const [file, from, to] of edits) {
             assert.ok(all[file].includes(from));
             all[file] = all[file].replace(from, to);
         }
-        return createFsiYamlParser(source, all[name], all, "scenes", { data });
+        return createFsiYamlParser(source, all[name], all, "scenes", { data, compiledQuirks });
     };
     // One hydrodynamic sphere and a dry payload. Multibody declaration
     // order is the reverse of the order in the floating system.
@@ -492,6 +492,59 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
         assert.equal(system.massMatrix()[0][0], 3.5);
     }
     console.log("100 dry payload records, peak state error", dryPeak);
+
+    // The last two cases act on the wet sphere. The first eight act only on the dry payload.
+    const loadCases = (await text("parser-fsi-body-loads.yaml")).split("---\n");
+    const records = (await text("parser-fsi-body-loads.csv")).trim().split("\n").map(r => r.split(",").map(Number));
+    assert.equal(loadCases.length, 10);
+    assert.equal(records.length, 162);
+    let loadIndex = 0, loadPeak = 0;
+    for (const [test, spec] of loadCases.entries()) {
+        const legacy = test === 6 || test === 7;
+        const header = spec + "  bodies:\n    - name: payload\n      location: [0.3, 0, -0.2]\n      mass: 1\n" +
+            "      inertia:\n        moments: [1, 1, 1]\n        products: [0, 0, 0]\n";
+        const wrapper = await changed("fluid_only.yaml", [["mbs_model.yaml", "  bodies:\n", header]], legacy);
+        const system = wrapper.createFsiSystem();
+        const name = test % 2 ? "twist" : "push", command = test % 2 ? [-0.4, 0.25, 0.3] : [3, -4, 2];
+        if (test < 4) assert.throws(() => system.setLoad(name, command));
+        if (test === 4) system.setLoad("support", [0, 0, 1]);
+        const control = system.step(0.002);
+        system.reset();
+        for (let step = 1; step <= (test < 8 ? 20 : 1); ++step) {
+            const scale = ({ 1: 0.5, 4: 1, 9: -0.75, 14: 0 })[step];
+            if (test >= 4 && scale !== undefined) {
+                system.setLoad(name, command.map(x => scale * x));
+                assert.throws(() => system.setLoad(name, [0, 0, NaN]));
+                assert.throws(() => system.setLoad("missing", command));
+                const prev = system.state();
+                assert.throws(() => system.step(0));
+                assert.deepEqual(system.state(), prev);
+            }
+            const { bodies, loads } = system.step(0.002);
+            assert.deepEqual(loads[1], { force: [0, 0, 0], torque: [0, 0, 0] });
+            if (step === 1) assert.deepEqual(loads, control.loads);
+            const row = records[loadIndex++];
+            assert.equal(row.length, 28);
+            assert.deepEqual(row.slice(0, 2), [test, step]);
+            for (const [id, b] of bodies.entries()) {
+                // Compatibility mode also changes the radiation timestep and wave gravity.
+                if (legacy && id === 0) continue;
+                [...b.position, ...b.velocity, ...b.rotation, ...b.angularVelocity].forEach((x, j) => {
+                    const y = row[2 + 13 * id + j], error = Math.abs(x - y);
+                    const tol = (j >= 3 && j < 6) || j >= 10 ? 1e-9 : 1e-12;
+                    assert.ok(error < tol, `load ${test} step ${step} body ${id} field ${j}: ${x} vs ${y}`);
+                    loadPeak = Math.max(loadPeak, error);
+                });
+            }
+        }
+        if (test >= 4) {
+            system.setLoad(name, command);
+            system.reset();
+            assert.deepEqual(system.step(0.002), control);
+        }
+    }
+    assert.equal(loadIndex, records.length);
+    console.log("162 body load records, peak error", loadPeak);
 
     for (const count of [63, 64]) {
         let block = "  bodies:\n";
