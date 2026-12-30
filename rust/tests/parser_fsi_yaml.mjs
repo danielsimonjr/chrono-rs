@@ -790,6 +790,12 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
         assert.deepEqual(system.nodes(), before);
     }
     const base = scenes["cable.yaml"];
+    // Both cold Krylov requests use the coupled ANCF solve. Replay the
+    // first STAR case without advancing the offset in the C++ table.
+    await replay(base, false, {
+        ...scenes,
+        "cable_mbs_solver.yaml": scenes["cable_mbs_solver.yaml"].replace("MINRES", "GMRES"),
+    });
     await assert.rejects(createFsiYamlParser(source, base.replace("STAR", "UNKNOWN"), scenes, "scenes"));
     for (const pattern of ["STAR", "FULL"]) {
         const files = { ...scenes };

@@ -482,8 +482,25 @@ impl FsiDescription {
     // ChParserFsiYAML applies only the outer frame to the coupled phases.
     // Keep the nested setting for inspection and standalone participant use.
     pub(super) fn coupled_mbs(&self) -> MbsDescription {
+        use super::description::{IntegratorType, SolverType};
+
         let mut mbs = self.mbs.clone();
         mbs.sim.frame_acceleration = None;
+        // The SPH step assembles the bodies, ANCF nodes and their links into
+        // a single direct mesh solve. The rigid Krylov descriptor has no
+        // nodal rows. Select the mesh path on the working copy only.
+        if matches!(self.fluid_model, FluidModel::Sph(_))
+            && !mbs.fea_beams.is_empty()
+            && mbs.sim.integrator.kind == IntegratorType::EulerImplicitLinearized
+            && matches!(mbs.sim.solver.kind, SolverType::Minres | SolverType::Gmres)
+            && !mbs.sim.solver.warm_start
+            && (1..=crate::linear::ITERATIVE_LS_MAX_ITERATIONS as i32)
+                .contains(&mbs.sim.solver.max_iterations)
+            && mbs.sim.solver.tolerance.is_finite()
+            && mbs.sim.solver.tolerance >= 0.
+        {
+            mbs.sim.solver.kind = SolverType::SparseLu;
+        }
         mbs
     }
 

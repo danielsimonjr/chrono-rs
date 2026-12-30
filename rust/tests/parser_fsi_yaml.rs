@@ -2096,6 +2096,32 @@ fn unmatched_cable_names() {
     }
 }
 
+#[test]
+fn cable_solver_scope() {
+    use chrono_rs::mbs_yaml::description::SolverType;
+
+    for kind in [SolverType::Minres, SolverType::Gmres] {
+        let read = |name: &str| {
+            let text = scene(name)?;
+            Some(if name == "cable_mbs_solver.yaml" {
+                text.replace("MINRES", kind.name())
+            } else {
+                text
+            })
+        };
+        let yaml = scene("cable.yaml").unwrap();
+        let mut parser = FsiParser::load(&yaml, &read, "scenes", &|_| true, DOCUMENTED).unwrap();
+        let original = parser.description().mbs.sim.solver.clone();
+        assert_eq!(original.kind, kind);
+        assert_eq!(original.max_iterations, 2000);
+        let mut direct = parser.description().sph_system().unwrap();
+        direct.fsi.step(&mut direct.system, direct.step).unwrap();
+        let mut rows = include_str!("parser-fsi-cable.csv").lines();
+        replay_cable(&mut parser, false, &mut rows);
+        assert_eq!(parser.description().mbs.sim.solver, original);
+    }
+}
+
 fn replay_cable(parser: &mut FsiParser, checked: bool, rows: &mut std::str::Lines<'_>) {
     let CoupledSystem::Sph(mut s) = parser.create_fsi_system(&|_| None).unwrap() else {
         panic!("expected SPH")

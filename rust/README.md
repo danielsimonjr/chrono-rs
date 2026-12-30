@@ -11561,7 +11561,10 @@ surface. This happens after rigid solids have removed their embedded particles. 
 `check_embedded: false` to skip cable pruning.
 
 The multibody step advances the nodes under
-fluid forces held in separate accumulators. Read position, velocity, acceleration and fluid force
+fluid forces held in separate accumulators. With linearized Euler and an ANCF beam,
+the SPH wrapper uses the joined direct body and mesh solve for cold MINRES and GMRES
+requests. The nested YAML description retains its original solver settings.
+The rigid Krylov iteration budget and preconditioner do not apply to this mesh solve. Read position, velocity, acceleration and fluid force
 at the last exchange with `nodes()` on the JS handle or `fsi.nodes()` and `fsi.node_forces()` in Rust
 (world axes, SI, in `fsi_meshes` order and then from each beam start to its end). This binding owns the node table, so `set_nodes`
 and `attach_multibody_system` return false. Existing manually registered surfaces keep their API.
