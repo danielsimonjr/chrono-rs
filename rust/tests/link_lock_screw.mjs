@@ -1,0 +1,77 @@
+// ChLinkLockScrew through Wasm. Use the same compiled rows and absolute tolerance as link_lock_screw.rs.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createLinkLockScrew } from "../web/chrono.mjs";
+
+const source = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const table = (await readFile(new URL("link-lock-screw.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+const fixed = { position: [0, 0, 0], rotation: [1, 0, 0, 0] };
+const link = await createLinkLockScrew(source);
+assert.equal(link.getTransmissionRatio(), 0.05 / (2 * Math.PI));
+assert.equal(link.getThread(), (0.05 / (2 * Math.PI)) * (2 * Math.PI));
+link.setBodies(fixed, fixed);
+link.initialize(fixed);
+assert.equal(table.length, 108);
+let peak = 0;
+for (const [sample, v] of table.entries()) {
+    assert.equal(v.length, 163);
+    assert.equal(v[0], sample);
+    const [, lead, angle, omega, alpha, z, speed, acc] = v;
+    const tau = lead / (2 * Math.PI);
+    link.setThread(lead);
+    link.setBodies({
+        position: [0, 0, tau * angle + z], rotation: [Math.cos(angle / 2), 0, 0, Math.sin(angle / 2)],
+        velocity: [0, 0, tau * omega + speed], angularVelocity: [0, 0, omega],
+        acceleration: [0, 0, tau * alpha + acc], angularAcceleration: [0, 0, alpha],
+    }, fixed);
+    link.update(0);
+    const rows = link.rows();
+    assert.equal(rows.length, 5);
+    assert.ok(Math.abs(rows[2].cDt2 - acc) <= 1e-11);
+    for (const [i, r] of rows.entries()) {
+        const actual = [r.c, r.cDt, r.cDt2, r.ct, r.qc, ...r.cq1, ...r.cq2, ...r.cqw1, ...r.cqw2];
+        assert.equal(actual.length, 31);
+        actual.forEach((x, j) => {
+            const y = v[8 + i * 31 + j];
+            const error = Math.abs(x - y);
+            assert.ok(error <= 1e-11, `${sample} row ${i} field ${j}: ${x} vs ${y}`);
+            peak = Math.max(peak, error);
+        });
+    }
+}
+console.log("108 screw samples, peak error", peak);
+
+const copy = await createLinkLockScrew(source, { thread: 0.25 });
+assert.equal(copy.getThread(), 0.25);
+copy.setTransmissionRatio(-0.125 / (2 * Math.PI));
+for (const bad of [0, NaN, Infinity, Number.MIN_VALUE]) {
+    assert.throws(() => copy.setThread(bad));
+    assert.throws(() => copy.setTransmissionRatio(bad));
+}
+assert.throws(() => copy.setTransmissionRatio(Number.MAX_VALUE));
+assert.equal(copy.getTransmissionRatio(), -0.125 / (2 * Math.PI));
+link.restore(copy.checkpoint());
+link.setBodies(fixed, fixed);
+link.initialize(fixed);
+assert.equal(link.getThread(), -0.125);
+link.setBodies({ ...fixed, position: [0, 0, 0.3125] }, fixed);
+link.update(0);
+assert.equal(link.rows()[2].c, -0.0625);
+assert.throws(() => link.update(NaN));
+assert.equal(link.rows()[2].c, -0.0625);
+link.setDisabled(true);
+link.update(1);
+assert.deepEqual(link.rows(), []);
+
+// With just the axial row active, marker Z along X and arm Y, the lever arm contributes -Z.
+copy.setTransmissionRatio(0.125);
+copy.setBodies(fixed, fixed);
+copy.initialize({ position: [0, 1, 0], rotation: [0.5, 0.5, 0.5, 0.5] });
+copy.buildLinkMask([false, false, true, false, false, false, false]);
+copy.update(0);
+const axial = copy.rows();
+assert.equal(axial.length, 1);
+assert.deepEqual(axial[0].cqw1.map(x => x + 0), [1, 0, 0, -0.125, 0, -1]);
+assert.deepEqual(axial[0].cqw2.map(x => x + 0), [-1, 0, 0, 0.125, 0, 1]);

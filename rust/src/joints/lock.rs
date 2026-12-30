@@ -28,10 +28,12 @@ mod brake;
 mod clearance;
 mod gear;
 mod pulley;
+mod screw;
 pub use brake::{BrakeMode, LinkLockBrake};
 pub use clearance::LinkLockClearance;
 pub use gear::LinkLockGear;
 pub use pulley::LinkLockPulley;
+pub use screw::LinkLockScrew;
 
 /// `ChLinkLock::Type`, in the order of the C++ enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

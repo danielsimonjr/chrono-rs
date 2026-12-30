@@ -36460,6 +36460,16 @@ export async function createLinkLockClearance(source, options = {}) {
         diameter: "setDiameter" });
 }
 
+// ChLinkLockScrew: signed thread in metres per turn (default 0.05), transmission ratio in metres per radian.
+export async function createLinkLockScrew(source, options = {}) {
+    return lawObject(source, 4, ({ read, number }) => ({
+        setThread(thread) { number(0, thread); },
+        getThread: () => read()[0],
+        setTransmissionRatio(ratio) { number(1, ratio); },
+        getTransmissionRatio: () => read()[1],
+    }), options, { thread: "setThread" });
+}
+
 // ChLinkLockBrake: a dry friction torque about Z of marker 2 (mode "rotation") or force along X ("translateX"). With a
 // sticking coefficient above one the brake holds at zero speed until the reaction exceeds the coefficient times the
 // torque; with setCompiledQuirks(true) it never holds and pushes along its axis at rest, as compiled. Options: torque, stickingCoeff, mode.
