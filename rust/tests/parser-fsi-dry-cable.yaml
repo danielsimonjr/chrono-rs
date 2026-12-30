@@ -1,0 +1,34 @@
+  FEA:
+    beam_sections:
+    - name: rope
+      type: ANCF_CABLE
+      diameter: 0.02
+      Young_modulus: 6e8
+      density: 8000
+      Rayleigh_damping: 0.02
+    beams:
+    - name: cable
+      type: ANCF_CABLE
+      num_elements: 2
+      start_point: [0.8, 0, 0.34]
+      end_point: [0.8, 0, 0.06]
+      section: rope
+      output_nodes: [1, 3]
+# case free
+# No attachments.
+# case floor
+    constraints:
+    - name: anchor
+      type: NODE_FRAME
+      node:
+        mesh: cable
+        index: 1
+      body: floor
+# case ball
+    constraints:
+    - name: anchor
+      type: NODE_FRAME
+      node:
+        mesh: cable
+        index: 1
+      body: ball

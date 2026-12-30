@@ -207,6 +207,25 @@ pub extern "C" fn fluid_parser_multibody() -> isize {
     })
 }
 
+/// World position and velocity of a mechanical cable node, in m and m/s.
+/// Both indices start at zero, independently of the registered fluid meshes.
+#[no_mangle]
+pub extern "C" fn fluid_parser_cable_node(mesh: usize, node: usize) -> isize {
+    call(|l| {
+        on_system(fsi(l)?, |p, coupled| {
+            let system = p.multibody_system(coupled).ok_or("not this system")?;
+            let (x, v) = system
+                .mesh(mesh)
+                .and_then(|m| m.node(node))
+                .ok_or("no such cable node")?;
+            let mut out = x.get(..3).ok_or("invalid node position")?.to_vec();
+            out.extend_from_slice(v.get(..3).ok_or("invalid node velocity")?);
+            DATA.set(out);
+            Ok(6)
+        })
+    })
+}
+
 /// `SetVerbose` of the three parsers of a wrapper.
 #[no_mangle]
 pub extern "C" fn fluid_parser_set_verbose(verbose: bool) -> isize {

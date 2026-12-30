@@ -290,11 +290,11 @@ impl FloatingSystem {
     /// Joints and springs between the bodies ([FloatingLink], at most
     /// [constraints::MAX_LINKS]), with markers at the current poses, before the first step,
     /// and the clamp `recovery` (m/s, positive) of `C / h`. `Err` (links kept) after the first
-    /// step, for an invalid link or when YAML rods, bushings, rotational springs or motors depend on the installed links.
+    /// step, for an invalid link or when YAML rods, cables, bushings, rotational springs or motors depend on the installed links.
     pub fn set_links(&mut self, links: &[FloatingLink], recovery: f64) -> Result<(), String> {
         if self.assembly.is_some() {
             return Err(
-                "cannot replace links of a YAML assembly with rods, bushings, rotational springs or motors"
+                "cannot replace links of a YAML assembly with rods, cables, bushings, rotational springs or motors"
                     .into(),
             );
         }
@@ -413,6 +413,16 @@ impl FloatingSystem {
             .collect();
         let (mut loads, pending) = self.model.prepare(&states, self.time, Some(h))?;
         loads.resize(self.bodies.len(), BodyForce::default());
+        if let Some(coupled) = self.assembly.as_ref().filter(|a| a.has_cables()) {
+            let mut trial = coupled.clone();
+            let mut bodies = self.bodies.clone();
+            trial.step_cables(h, &self.added, &loads, &mut bodies)?;
+            self.assembly = Some(trial);
+            self.bodies = bodies;
+            self.model.commit(pending);
+            self.time += h;
+            return Some(loads);
+        }
         let n6 = 6 * self.bodies.len();
         let mut poses = self.wet_poses();
         let mut m = self.mass_matrix_at(&poses);

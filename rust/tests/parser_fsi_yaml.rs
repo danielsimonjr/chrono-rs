@@ -1475,6 +1475,103 @@ fn fixed_wet_bodies() {
     eprintln!("100 fixed wet records in both modes, peak error {peak:e}");
 }
 
+/// Dry cable nodes participate in the mechanical solve, never in the
+/// hydrodynamic file. An attachment to the ball must feed back into its motion.
+#[test]
+fn floating_dry_cable() {
+    use chrono_rs::mbs_yaml::fluid::CoupledRef;
+    let model = scene("mbs_model.yaml").unwrap();
+    let mut cases = include_str!("parser-fsi-dry-cable.yaml").split("# case ");
+    let rope = cases.next().unwrap();
+    assert_eq!(cases.clone().count(), 3);
+    let mut peak = 0_f64;
+    for options in [DOCUMENTED, COMPILED] {
+        let mut rows = include_str!("parser-fsi-dry-cable.csv").lines();
+        for (case, entry) in cases.clone().enumerate() {
+            let (name, block) = entry.split_once('\n').unwrap();
+            let extended = format!("{model}{rope}{block}");
+            let mut parser = changed_with(
+                "fluid_only.yaml",
+                &[
+                    ("mbs_model.yaml", &model, &extended),
+                    ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
+                    ("solver.yaml", "1e-3", "2e-3"),
+                ],
+                options,
+            )
+            .unwrap();
+            let CoupledSystem::Tdpf(mut t) = parser.create_fsi_system(&sphere).unwrap() else {
+                panic!("not TDPF")
+            };
+            assert_eq!(t.system.bodies().len(), 1);
+            let mut first = None;
+            for step in 1..=20 {
+                let load = t.system.step(0.002).unwrap()[0];
+                let state = parser
+                    .multibody_system(CoupledRef::Tdpf(&t.system))
+                    .unwrap();
+                assert_eq!(t.system.time(), state.time());
+                let (f, m) = (load.force, load.torque);
+                let mut values = com_state(&t.system.bodies()[0]).to_vec();
+                values.extend([f.x, f.y, f.z, m.x, m.y, m.z]);
+                let mesh = state.mesh(0).unwrap();
+                for node in 0..3 {
+                    let (q, v) = mesh.node(node).unwrap();
+                    values.extend_from_slice(&q[..3]);
+                    values.extend_from_slice(&v[..3]);
+                }
+                if step == 1 {
+                    first = Some((t.system.bodies()[0], load, values[19..25].to_vec()));
+                }
+                let row: Vec<f64> = rows
+                    .next()
+                    .unwrap()
+                    .split(',')
+                    .map(|x| x.parse().unwrap())
+                    .collect();
+                assert_eq!(row.len(), 39);
+                assert_eq!(row[..2], [case as f64, f64::from(step)]);
+                for (j, (x, &y)) in values.into_iter().zip(&row[2..]).enumerate() {
+                    // Only the freely falling and ball-mounted cable need
+                    // the C++ LU vs QR bounds documented in rust/README.md.
+                    let tol = match j {
+                        6..=9 if case == 2 => 1e-11,
+                        10..=12 if case == 2 => 5e-9,
+                        0..=2 | 6..=9 => 1e-12,
+                        19.. if (j - 19) % 6 < 3 => [5e-12, 1e-12, 2e-11][case],
+                        19.. => [2e-9, 1e-9, 7e-9][case],
+                        _ => 1e-9,
+                    };
+                    let error = (x - y).abs();
+                    assert!(error < tol, "{name} step {step} field {j}: {x} vs {y}");
+                    peak = peak.max(error);
+                }
+            }
+            assert!(t.system.step(f64::NAN).is_none());
+            t.system.reset();
+            let load = t.system.step(0.002).unwrap()[0];
+            let state = parser
+                .multibody_system(CoupledRef::Tdpf(&t.system))
+                .unwrap();
+            let (q, v) = state.mesh(0).unwrap().node(0).unwrap();
+            assert_eq!(
+                Some((t.system.bodies()[0], load, [&q[..3], &v[..3]].concat())),
+                first
+            );
+        }
+        assert!(rows.next().is_none());
+        let extended = format!("{model}{rope}");
+        let mut parser = changed_with(
+            "fluid_only.yaml",
+            &[("mbs_model.yaml", &model, &extended)],
+            options,
+        )
+        .unwrap();
+        assert!(parser.create_fsi_system(&sphere).is_err());
+    }
+    eprintln!("60 dry cable records in both modes, peak error {peak:e}");
+}
+
 /// The hydro load samples the COM, while added mass follows the reference
 /// frame. A reset must restore the transformed mass and the first step.
 #[test]

@@ -10185,6 +10185,12 @@ export async function createFsiYamlParser(source, wrapper, files = {}, reference
                 return { position: b.slice(0, 3), rotation: b.slice(3, 7), velocity: b.slice(7, 10), angularVelocity: b.slice(10) };
             }) };
         },
+        // Zero-based mechanical mesh and node indices. Includes cables outside fsi_meshes.
+        cableNode(mesh, node) {
+            check([mesh, node].every(i => Number.isInteger(i) && i >= 0 && i < 2 ** 32));
+            const v = numbers(answer(wasm.fluid_parser_cable_node(mesh, node)));
+            return { position: v.slice(0, 3), velocity: v.slice(3) };
+        },
         // Output(time): writes the frame of each phase that is due, at most one of each. Returns { mbs, fluid }: the frames, or null.
         output(time) {
             check(Number.isFinite(time));

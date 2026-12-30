@@ -8,14 +8,16 @@
 //!
 //! Units: m, s, kg, N.
 use super::build::{refuse, BuildError, Model, Part};
-use super::description::{IntegratorSettings, JointType, SolverSettings};
+use super::description::{
+    IntegratorSettings, IntegratorType, JointType, SolverSettings, SolverType,
+};
 use super::fsi::{fluid_refusal, FluidModel, FluidType, FsiDescription, SphFsi};
 use super::sph::{ReadOptions, SphDescription};
 use super::tdpf::TdpfDescription;
 use super::utils::{OutputSettings, Res, VisualSettings};
 use super::ParserYaml;
 use crate::force_functors::ForceFunctor;
-use crate::loads::{BodyLoad, LoadFunction};
+use crate::loads::{BodyLoad, HydrodynamicLoad, LoadFunction};
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::System;
 use crate::sph::problem::Problem;
@@ -210,6 +212,10 @@ pub(crate) struct FloatingAssembly {
     system: System,
     motors: Vec<super::BuiltMotor>,
     curves: Vec<(usize, f64, ForceFunctor)>,
+    // Floating slots -> mechanical bodies and the current added-mass load
+    // for the coupled ANCF solve. Empty for the rigid-only path.
+    cable_bodies: Vec<usize>,
+    added_load: Option<usize>,
     // Active MBS column block -> floating body index.
     order: Vec<usize>,
     // Rotation from MBS principal axes to the declared COM axes, by floating slot.
@@ -237,6 +243,50 @@ fn rotate_triplet(q: Quat, values: &mut [f64]) {
 }
 
 impl FloatingAssembly {
+    pub(crate) fn has_cables(&self) -> bool {
+        !self.cable_bodies.is_empty()
+    }
+
+    // Use the existing joined rigid/FEA solve, including the off-diagonal
+    // added mass and the cable's reactions on the moving bodies. The caller
+    // stages both the fluid history and this mechanical state until success.
+    pub(crate) fn step_cables(
+        &mut self,
+        h: f64,
+        added: &crate::tdpf::added_mass::AddedMass,
+        loads: &[crate::tdpf::hydro::BodyForce],
+        bodies: &mut [FloatingBody],
+    ) -> Option<()> {
+        let ids = &self.cable_bodies;
+        let load = HydrodynamicLoad::new(added.clone());
+        if let Some(id) = self.added_load {
+            self.system.set_hydrodynamic_load(id, load)?;
+        } else {
+            self.added_load = Some(
+                self.system
+                    .add_hydrodynamic_load(ids.get(..added.bodies())?, load)?,
+            );
+        }
+        self.system
+            .step_with_loads(h, |trial| {
+                for (&id, wrench) in ids.iter().zip(loads) {
+                    trial[id].apply_force(wrench.force);
+                    trial[id].apply_torque(wrench.torque);
+                }
+            })
+            .ok()?;
+        for (i, (&id, body)) in ids.iter().zip(bodies).enumerate() {
+            let b = self.system.body(id)?;
+            if !b.fixed {
+                body.position = b.position;
+                body.rotation = b.orientation * self.principal_to_com[i].conjugate();
+                body.velocity = b.velocity;
+                body.angular_velocity = body.rotation.conjugate().rotate(b.angular_velocity);
+            }
+        }
+        Some(())
+    }
+
     pub(crate) fn set_actuation(&mut self, name: &str, value: f64) -> Option<()> {
         let motor = self.motors.iter_mut().find(|m| m.name == name)?;
         motor.set_actuation(value, self.system.time())
@@ -671,6 +721,8 @@ impl FsiParser {
     /// Dry moving bodies participate in the multibody solve without direct fluid loading.
     /// Both wet and dry bodies may use an offset or rotated COM frame, with a positive-definite inertia tensor in its axes.
     /// Fixed wet bodies retain their state and receive fluid loads without a mechanical equation.
+    /// Dry ANCF cables may connect to the bodies through FEA constraints with SPARSE_LU
+    /// and linearized Euler. That path requires a model without additional links, motors or prescribed loads.
     /// Refused for a potential-flow fluid: FSI meshes, frame acceleration,
     /// and any part but the eight rigid joint types, lock, spherical, revolute or universal bushings, distance constraints, validated TSDA and RSDA
     /// laws, body loads and linear or rotary motors. Loads and motors can be prescribed or controlled.
@@ -690,8 +742,8 @@ impl FsiParser {
                     time_step: d.sim.integrator.time_step,
                     ..Default::default()
                 };
-                // Bushings require a solver that accepts stiffness blocks.
-                if !d.joints.iter().any(|(_, j)| j.bushing.is_some()) {
+                // Bushings and ANCF cables require stiffness blocks.
+                if d.fea_beams.is_empty() && !d.joints.iter().any(|(_, j)| j.bushing.is_some()) {
                     d.sim.solver = SolverSettings::default();
                 }
                 let mut model = Model::build_with(d, Frame::IDENTITY, "", quirks)?;
@@ -725,11 +777,19 @@ impl FsiParser {
             return fluid_refusal(f, "the co-simulation step must be positive");
         }
         let m = &d.mbs;
-        if !m.fea_beams.is_empty() {
-            return fluid_refusal(
-                f,
-                "a floating system has only bodies, joints, bushings, rods, springs, body loads and motors",
-            );
+        let cables = !m.fea_beams.is_empty();
+        if cables
+            && (m.sim.solver.kind != SolverType::SparseLu
+                || m.sim.integrator.kind != IntegratorType::EulerImplicitLinearized
+                || !m.joints.is_empty()
+                || !m.constraints.is_empty()
+                || !m.tsdas.is_empty()
+                || !m.rsdas.is_empty()
+                || !m.body_loads.is_empty()
+                || !m.load_controllers.is_empty()
+                || !m.motors.is_empty())
+        {
+            return fluid_refusal(f, "dry cables require linearized Euler and SPARSE_LU with only bodies, beams and FEA attachments");
         }
         // The hydrodynamic bodies are those of `fsi_bodies`, in this order.
         let mut bodies = Vec::new();
@@ -886,7 +946,8 @@ impl FsiParser {
             .set_links_with_springs(&links, 0.6, Some(&springs))
             .or_else(|e| fluid_refusal(f, e))?;
         system.yaml_loads = FloatingLoads::new(model, place);
-        if !model.constraints.is_empty()
+        if cables
+            || !model.constraints.is_empty()
             || !model.motors.is_empty()
             || !model.rsdas.is_empty()
             || !model.bushings.is_empty()
@@ -899,8 +960,16 @@ impl FsiParser {
             if count > crate::tdpf::constraints::MAX_LINKS {
                 return fluid_refusal(f, "too many joints, bushings, rods, springs and motors");
             }
+            let mut mechanical = model.system.clone();
+            let mut cable_bodies = Vec::new();
+            if cables {
+                mechanical.gravity = d.gravity;
+                cable_bodies.extend(bodies.iter().map(|(_, id)| *id));
+            }
             system.install_assembly(FloatingAssembly {
-                system: model.system.clone(),
+                system: mechanical,
+                cable_bodies,
+                added_load: None,
                 motors: model.motors.clone(),
                 curves: model.curves.clone(),
                 order: (0..model.body_names.len()).filter_map(place).collect(),

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash src/tests/rust/parser-fsi-sea.sh BUILD OUT [--legacy|--anchored|--inertia]
+# Usage: bash src/tests/rust/parser-fsi-sea.sh BUILD OUT [--legacy|--anchored|--inertia|--cable|--cable-qr]
 # --anchored and --inertia each run only their respective fixture.
 # Both include fixed wet bodies and require the inactive-body
 # residual fix in #838 and the empty SparseLU solve from #523.
@@ -13,6 +13,7 @@
 # Row order: scene, step, position, velocity, quaternion (w first),
 # angular velocity in body axes, absolute fluid force and moment at the COM.
 # Dry-frame and fixed cases with a payload append the 13 pose and velocity fields of the payload COM.
+# --cable appends the position and velocity in world axes for each of the three nodes.
 set -euo pipefail
 build=$(realpath "${1:?Provide a shared Chrono build}")
 mkdir -p "${2:?Provide the output directory}"
@@ -25,11 +26,11 @@ tests=$(realpath "$(dirname "${BASH_SOURCE[0]}")/../../../rust/tests")
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/parser-fsi-sea.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cd "$tmp"
-python3 - "$tests" "$root" <<'PYTHON'
+python3 - "$tests" "$root" "${3:-}" <<'PYTHON'
 from pathlib import Path
 import sys
 
-folder, root = map(Path, sys.argv[1:])
+folder, root = map(Path, sys.argv[1:3])
 documents = (folder / 'parser-fsi-scenes.txt').read_text().split('=== ')[1:]
 scenes = dict(entry.split('\n', 1) for entry in documents)
 cases = (folder / 'parser-fsi-sea.yaml').read_text().split('# case ')[1:]
@@ -41,6 +42,8 @@ fixed = (folder / 'parser-fsi-anchored.yaml').read_text().split('# case ')[1:]
 runs.extend(('fixed', i, entry) for i, entry in enumerate(fixed))
 bodies, *inertias = (folder / 'parser-fsi-inertia.yaml').read_text().split('# case ')
 runs.extend(('inertia', i, entry) for i, entry in enumerate(inertias))
+rope, *attachments = (folder / 'parser-fsi-dry-cable.yaml').read_text().split('# case ')
+runs.extend(('cable', i, entry) for i, entry in enumerate(attachments))
 for group, i, entry in runs:
     case, block = entry.split('\n', 1)
     d = Path(group + str(i))
@@ -55,6 +58,8 @@ for group, i, entry in runs:
         elif name == 'mbs_model.yaml' and group == 'inertia':
             model = bodies + block if case.endswith(' spin') else block + bodies
             text = text[:text.index('  bodies:')] + model + text[text.index('    - name: floor'):]
+        elif name == 'mbs_model.yaml' and group == 'cable':
+            text += rope + block
         elif name == 'mbs_model.yaml' and group == 'wet':
             text = text.replace('      initial_angular_velocity: [0, 0, 1]\n', block, 1)
         elif name == 'mbs_model.yaml':
@@ -62,7 +67,8 @@ for group, i, entry in runs:
             prefix = block if '  bodies:\n' in block else block + '  bodies:\n'
             text = text.replace('  bodies:\n', prefix, 1)
         if name == 'solver.yaml':
-            text = text.replace('BARZILAI_BORWEIN', 'SPARSE_LU').replace('1e-3', '2e-3')
+            solver = 'SPARSE_QR' if group == 'cable' and sys.argv[3] == '--cable-qr' else 'SPARSE_LU'
+            text = text.replace('BARZILAI_BORWEIN', solver).replace('1e-3', '2e-3')
         (d / name).write_text(text)
     (d / 'sphere.h5').symlink_to(root / 'data/fsi-tdpf/sphere_0.12/sphere.h5')
 PYTHON
@@ -71,6 +77,7 @@ cat >reference.cpp <<'CPP'
 #include <iomanip>
 #include <string>
 #include "chrono/physics/ChSystem.h"
+#include "chrono/fea/ChNodeFEAxyz.h"
 #include "chrono_fsi/ChFsiSystem.h"
 #include "chrono_parsers/yaml/ChParserFsiYAML.h"
 #include "chrono_parsers/yaml/ChParserMbsYAML.h"
@@ -121,6 +128,17 @@ int main(int argc, char** argv) {
                     << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3()
                     << ',' << w.x() << ',' << w.y() << ',' << w.z();
             }
+            if (group == "cable") {
+                for (int i = 0; i < 3; ++i) {
+                    auto node = parser.GetMbsParser().FindNodeXYZ("cable", i);
+                    if (!node)
+                        return 5;
+                    auto x = node->GetPos();
+                    auto u = node->GetPosDt();
+                    csv << ',' << x.x() << ',' << x.y() << ',' << x.z()
+                        << ',' << u.x() << ',' << u.y() << ',' << u.z();
+                }
+            }
             csv << '\n';
         }
         csv.flush();
@@ -132,6 +150,14 @@ CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$build" -I"$root/src" \
     -I"$root/src/chrono_thirdparty/yaml-cpp/include" -isystem "$eigen" reference.cpp \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_parsers -lChrono_fsitdpf -lChrono_fsi -lChrono_core -lyaml-cpp -o reference
+if [[ "${3:-}" == --cable || "${3:-}" == --cable-qr ]]; then
+    table=parser-fsi-dry-cable.csv
+    if [[ "$3" == --cable-qr ]]; then table=parser-fsi-dry-cable-qr.csv; fi
+    OMP_NUM_THREADS=1 ./reference 3 cable.csv cable
+    awk -F, 'NF != 39 || /nan|inf/ { exit 1 } END { if (NR != 60) exit 1 }' cable.csv
+    cp cable.csv "$out/$table"
+    exit
+fi
 if [[ "${3:-}" == --anchored ]]; then
     OMP_NUM_THREADS=1 ./reference 5 fixed.csv fixed
     awk -F, 'NF != ($1 < 2 ? 21 : 34) || /nan|inf/ { exit 1 } END { if (NR != 100) exit 1 }' fixed.csv
@@ -188,5 +214,5 @@ PYTHON
 case "${3:-}" in
     "") cp replay.csv "$out/parser-fsi-sea.csv" ;;
     --legacy) tail -n 160 replay.csv > "$out/parser-fsi-sea-legacy.csv" ;;
-    *) echo "Expected --legacy, --anchored, --inertia or no third argument" >&2; exit 1 ;;
+    *) echo "Expected --legacy, --anchored, --inertia, --cable, --cable-qr or no third argument" >&2; exit 1 ;;
 esac
