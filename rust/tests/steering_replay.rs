@@ -7,6 +7,10 @@
 mod assembly;
 use assembly::{joints, pose, rotation_error, rows, Worst};
 use chrono_rs::{
+    chrono_io::{
+        output::{OutputFormat, OutputMode},
+        output_database::OutputDatabase,
+    },
     coupled::Couplings,
     hmmwv::pitman_arm_shafts,
     joints::{Joint, Solver},
@@ -351,6 +355,18 @@ fn compare_rack(row: &[f64], sample: &[f64], stand: &Stand, worst: &mut Worst) {
     assert_eq!(row.len(), 15);
     assert_eq!(row[..2], [sample[0], sample[2]]);
     let frame = stand.world.output_components().unwrap();
+    // The snapshot below is compared at full precision with C++.
+    // Check that the public writer forwards it at this frame and system time.
+    let mut actual = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
+    let mut expected = actual.clone();
+    stand
+        .world
+        .write_output(row[1] as i32, &mut actual)
+        .unwrap();
+    expected
+        .write(row[1] as i32, stand.world.time(), &[&frame], &[])
+        .unwrap();
+    assert_eq!(actual.finish().unwrap(), expected.finish().unwrap());
     assert!(frame.lin_motors.is_empty() && frame.rot_motors.is_empty());
     assert_eq!(frame.joints.len(), 2);
     let rack = &frame.joints[1];
