@@ -426,6 +426,7 @@ pub enum ModelError {
 pub struct VehicleModel {
     classes: &'static ModelClasses,
     tire_surface: crate::tire_fea::links::ContactSettings,
+    tire_ground_mask: i16,
     options: ModelOptions,
     /// The initial wheel speeds of the third and the fourth axle.
     further_omegas: [f64; 4],
@@ -452,6 +453,7 @@ impl VehicleModel {
             classes,
             options: classes.defaults,
             tire_surface: Default::default(),
+            tire_ground_mask: crate::collision::CollisionModel::default().family_mask(),
             further_omegas: [0.; 4],
             omegas_set: 0,
             compiled_quirks: false,

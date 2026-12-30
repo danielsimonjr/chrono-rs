@@ -36,6 +36,20 @@ impl VehicleModel {
         true
     }
 
+    /// Exclude one collision family on the fixed box in coupled HMMWV tire runs
+    /// (`ChCollisionModel::DisallowCollisionsWith`). None restores the default
+    /// unfiltered box. A refused setting leaves the previous filter intact.
+    pub fn set_tire_ground_exclusion(&mut self, family: Option<u8>) -> bool {
+        let mut ground = crate::collision::CollisionModel::default();
+        if !matches!(self.name(), "HMMWV_Full" | "HMMWV_Reduced")
+            || family.is_some_and(|f| !ground.disallow_collisions_with(f.into()))
+        {
+            return false;
+        }
+        self.tire_ground_mask = ground.family_mask();
+        true
+    }
+
     pub(super) fn deformable_spec(&self) -> Option<TireSpec> {
         if !matches!(self.name(), "HMMWV_Full" | "HMMWV_Reduced") {
             return None;
@@ -135,8 +149,8 @@ impl VehicleModel {
     ///
     /// Ground is one stationary, axis-aligned box (centre and side lengths
     /// in m) with default SMC material. Each mesh evaluates only its own
-    /// contacts against this box. The requested collision family does not
-    /// filter these pairs. Sum the four ground reactions for the
+    /// contacts against this box. [Self::set_tire_ground_exclusion] filters
+    /// these pairs at installation. Sum the four ground reactions for the
     /// total. The tire handles are in FL, FR, RL, RR order.
     pub fn initialize_ancf4_tires(
         &self,
@@ -214,6 +228,11 @@ impl VehicleModel {
             });
         }
         let tires = self.mount_deformable_tires(&world, &vehicle, &spec)?;
+        let mut ground = crate::collision::CollisionModel::default();
+        ground.set_family_mask(self.tire_ground_mask);
+        let enabled = ground
+            .collides_with(self.tire_surface.family.into())
+            .ok_or(ModelError::Invalid)?;
         let mut installed = Vec::new();
         let hubs = vehicle.axles().flat_map(|a| a.spindles());
         for (hub, tire) in hubs.zip(tires) {
@@ -271,12 +290,8 @@ impl VehicleModel {
                 .map_err(refused)?;
             mesh.set_node_mass(ground_node, 1., [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]])
                 .map_err(refused)?;
-            mesh.add_contact_box(
-                ground_node,
-                [lengths.x, lengths.y, lengths.z],
-                Default::default(),
-            )
-            .map_err(refused)?;
+            mesh.add_tire_ground(ground_node, [lengths.x, lengths.y, lengths.z], enabled)
+                .map_err(refused)?;
             let mesh = world.add_mesh(mesh).ok_or(ModelError::Invalid)?;
             for c in tire.assembly.rim {
                 if c.fixed {

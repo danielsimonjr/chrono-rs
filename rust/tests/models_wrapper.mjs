@@ -309,23 +309,35 @@ await replayColumns(true, "models-wrapper-column-legacy.csv");
         { resolution: [2 ** 32 + 5, 1, 1, 2] }, { contactMethod: "nsc" }, { tireContactSurface: { type: "triangleMesh", size: 0 } },
         { tireContactSurface: { type: "unsupported" } }])
         assert.throws(() => run("HMMWV_Reduced", [5, 1, 1, 2], 0, changes), RangeError);
+    const thin = { center: [-1, 0, 0.45], lengths: [1, 1, 1e-100], excludeFamily: 7 };
+    assert.throws(() => run("HMMWV_Reduced", [5, 1, 1, 2], 0, { ground: thin }), RangeError);
+    for (const excludeFamily of [-1, 15, 2 ** 32, 1.5, NaN]) {
+        const ground = { center: [-1, 0, 0.45], lengths: [10, 10, 0.2], excludeFamily };
+        assert.throws(() => run("HMMWV_Reduced", [5, 1, 1, 2], 0, { ground }), RangeError);
+    }
     const calls = { ancf: layered, ancfLumped: run, reissner };
     for (const [grid, [tire, resolution]] of cases.entries()) {
         for (const [surface, type] of ["nodeCloud", "triangleMesh"].entries()) {
             for (const [model, name] of ["HMMWV_Reduced", "HMMWV_Full"].entries()) {
                 const base = grid * 64 + surface * 32 + model * 16;
-                checkShellModel(name, resolution, type, rows.slice(base, base + 16), calls[tire]);
+                const block = rows.slice(base, base + 16);
+                checkShellModel(name, resolution, type, block, calls[tire]);
+                if (resolution[0] === 5 && ((type === "nodeCloud" && tire === "ancfLumped" && !model)
+                    || (type === "triangleMesh" && tire !== "ancfLumped" && model)))
+                    checkShellModel(name, resolution, type, block, calls[tire], true);
             }
         }
     }
 }
 
-function checkShellModel(name, resolution, type, rows, run) {
+function checkShellModel(name, resolution, type, rows, run, filtered = false) {
     const [circ, bead, side, tread] = resolution;
     const nodeCount = circ * (2 * (bead + side + tread) + 1);
     const free = [];
     for (const [hit, z] of [-0.1, 0.45].entries()) {
-        const steps = run(name, resolution, z, { tireContactSurface: { type, size: 0.01, family: 7 } });
+        const settings = { tireContactSurface: { type, size: 0.01, family: 7 } };
+        if (filtered) settings.ground = { center: [-1, 0, 0.45], lengths: [10, 10, 0.2], excludeFamily: hit ? 0 : 7 };
+        const steps = run(name, resolution, z, settings);
         assert.equal(steps.length, 2);
         for (const [step, tires] of steps.entries()) {
             assert.equal(tires.length, 4);

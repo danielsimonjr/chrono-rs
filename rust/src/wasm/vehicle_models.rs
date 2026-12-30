@@ -1563,6 +1563,7 @@ pub extern "C" fn vehicle_model_ancf4_steps(
         [circ, bead, side, tread],
         (size, family, surface),
         ([cx, cy, cz], [lx, ly, lz]),
+        None,
         dt,
         steps,
     )
@@ -1592,6 +1593,49 @@ pub extern "C" fn vehicle_model_reissner_steps(
         [circ, bead, side, tread],
         (size, family, surface),
         ([cx, cy, cz], [lx, ly, lz]),
+        None,
+        dt,
+        steps,
+    )
+}
+
+/// A coupled run with one family excluded on the fixed box. Keep the
+/// original exports for callers without a ground filter.
+#[no_mangle]
+pub extern "C" fn vehicle_model_filtered_tire_steps(
+    circ: usize,
+    bead: usize,
+    side: usize,
+    tread: usize,
+    size: f64,
+    family: u32,
+    cx: f64,
+    cy: f64,
+    cz: f64,
+    lx: f64,
+    ly: f64,
+    lz: f64,
+    dt: f64,
+    steps: usize,
+    surface: u32,
+    class: u32,
+    excluded: u32,
+) -> usize {
+    let class = match class {
+        0 => TireClass::Lumped,
+        1 => TireClass::Ancf4,
+        2 => TireClass::Reissner,
+        _ => return 0,
+    };
+    let Ok(family_on_box) = u8::try_from(excluded) else {
+        return 0;
+    };
+    coupled_tire_steps(
+        class,
+        [circ, bead, side, tread],
+        (size, family, surface),
+        ([cx, cy, cz], [lx, ly, lz]),
+        Some(family_on_box),
         dt,
         steps,
     )
@@ -1608,6 +1652,7 @@ fn coupled_tire_steps(
     resolution: [usize; 4],
     (size, family, surface): (f64, u32, u32),
     ([cx, cy, cz], [lx, ly, lz]): ([f64; 3], [f64; 3]),
+    excluded: Option<u8>,
     dt: f64,
     steps: usize,
 ) -> usize {
@@ -1634,6 +1679,7 @@ fn coupled_tire_steps(
             })
             .then_some(())?;
         let load = |file: &str| files.get(file).map(|t| (*t).to_owned());
+        model.set_tire_ground_exclusion(excluded).then_some(())?;
         let ground = (Vec3::new(cx, cy, cz), Vec3::new(lx, ly, lz));
         match class {
             TireClass::Lumped => model.initialize_lumped_tires(&load, resolution, ground),

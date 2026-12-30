@@ -46136,7 +46136,7 @@ export async function createVehicleModels(source) {
     }
     // SetMeshResolution and a coupled, zero-input HMMWV run on a fixed SMC box.
     // Ground force is the tire's contribution in world axes. Distances in m, times in s.
-    const tireSteps = run => (name, { resolution, ground, dt, steps = 1, tireContactSurface = {}, ...options }) => {
+    const tireSteps = (run, tireClass) => (name, { resolution, ground, dt, steps = 1, tireContactSurface = {}, ...options }) => {
         const { type = "nodeCloud", size = 0.01, family = 13 } = tireContactSurface;
         check((type === "nodeCloud" || type === "triangleMesh") && Number.isFinite(size) && size > 0
             && Number.isInteger(family) && family >= 0 && family < 15);
@@ -46147,8 +46147,12 @@ export async function createVehicleModels(source) {
         check(ground.lengths.every(x => x > 0));
         check(Number.isFinite(dt) && dt > 0 && Number.isInteger(steps) && steps >= 1 && steps <= 64);
         writeText(wasm, wrapperText(name, options));
-        const n = run(...resolution, size, family, ...ground.center,
-            ...ground.lengths, dt, steps, Number(type === "triangleMesh"));
+        const args = [...resolution, size, family, ...ground.center,
+            ...ground.lengths, dt, steps, Number(type === "triangleMesh")];
+        const excluded = ground.excludeFamily;
+        check(excluded === undefined || (Number.isInteger(excluded) && excluded >= 0 && excluded < 15));
+        const n = excluded === undefined ? run(...args)
+            : wasm.vehicle_model_filtered_tire_steps(...args, tireClass, excluded);
         check(n > 0);
         const data = geometryResult(wasm, n);
         let at = 0;
@@ -46399,9 +46403,9 @@ export async function createVehicleModels(source) {
             return JSON.parse(pathString(wasm, n));
         },
         tir(file) { return get(2, file); },
-        lumpedTireSteps: tireSteps(wasm.vehicle_model_lumped_surface_steps),
-        reissnerTireSteps: tireSteps(wasm.vehicle_model_reissner_steps),
-        ancf4TireSteps: tireSteps((...args) => wasm.vehicle_model_ancf4_steps(...args, false)),
+        lumpedTireSteps: tireSteps(wasm.vehicle_model_lumped_surface_steps, 0),
+        reissnerTireSteps: tireSteps(wasm.vehicle_model_reissner_steps, 2),
+        ancf4TireSteps: tireSteps((...args) => wasm.vehicle_model_ancf4_steps(...args, false), 1),
         // HMMWV::Initialize through the creation of four deformable tires on the initial spindle frames.
         // Returns initial mesh snapshots. Use ancf4TireSteps or reissnerTireSteps for coupled steps at explicit resolution.
         initializeDeformableTires(name, { tireContactSurface, ...options } = {}) {

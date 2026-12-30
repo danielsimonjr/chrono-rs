@@ -759,6 +759,19 @@ fn hmmwv_lumped_tires_validate_configuration() {
             .initialize_lumped_tires(&|_| None, resolution, invalid)
             .is_err());
     }
+    // Excluding the default family must not bypass validation of a box
+    // whose thickness underflows in the collision representation.
+    let original = model;
+    assert!(model.set_tire_ground_exclusion(Some(13)));
+    assert!(model
+        .initialize_lumped_tires(
+            &|_| None,
+            resolution,
+            (Vec3::ZERO, Vec3::new(1., 1., f64::MIN_POSITIVE))
+        )
+        .is_err());
+    assert!(model.set_tire_ground_exclusion(None));
+    assert_eq!(model, original);
     for divisions in [[40, 1, 2, 2], [usize::MAX, 1, 1, 2], [5, 0, 1, 2]] {
         assert!(model
             .initialize_lumped_tires(&|_| None, divisions, ground(0.))
@@ -837,7 +850,18 @@ fn coupled_shell_replay(reissner: bool) {
                 .into_iter()
                 .zip(pair.as_chunks::<16>().0)
             {
-                check_shell_model(name, tire, resolution, surface, block);
+                check_shell_model(name, tire, resolution, surface, block, false);
+                // Replay one small grid for each API with a raised, filtered box.
+                if resolution[0] == 5
+                    && ((surface == NodeCloud
+                        && tire == TireKind::Ancf4Lumped
+                        && name == "HMMWV_Reduced")
+                        || (surface == TriangleMesh
+                            && tire != TireKind::Ancf4Lumped
+                            && name == "HMMWV_Full"))
+                {
+                    check_shell_model(name, tire, resolution, surface, block, true);
+                }
             }
         }
     }
@@ -849,6 +873,7 @@ fn check_shell_model(
     resolution: [usize; 4],
     surface: chrono_rs::tire_fea::links::ContactSurfaceType,
     rows: &[Vec<f64>],
+    filtered: bool,
 ) {
     use chrono_rs::tire_fea::links::ContactSettings;
     let [circ, bead, side, tread] = resolution;
@@ -865,7 +890,12 @@ fn check_shell_model(
         ..Default::default()
     }));
     let mut free = [[0.; 2]; 8];
-    for (hit, z) in [-0.1, 0.45].into_iter().enumerate() {
+    for (hit, mut z) in [-0.1, 0.45].into_iter().enumerate() {
+        if filtered {
+            z = 0.45;
+            assert!(model.set_tire_ground_exclusion(Some(if hit == 0 { 7 } else { 0 })));
+            assert!(!model.set_tire_ground_exclusion(Some(15)));
+        }
         let (mut m, tires) = match tire {
             TireKind::Ancf4Lumped => {
                 model.initialize_lumped_tires(&|_| None, resolution, ground(z))

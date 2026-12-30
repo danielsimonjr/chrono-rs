@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Usage: bash models-hmmwv-coupled.sh BUILD OUT (requires Chrono_vehicle and FEA)
+# Usage: bash models-hmmwv-coupled.sh BUILD OUT [--filters] (requires Chrono_vehicle and FEA)
+# --filters requires the #735 FEA family fix. It verifies the three filtered
+# replay cases against the checked-in rows and leaves the full CSV unchanged.
 # For each grid (lumped 5/1/1/2 and 10/1/2/2, layered ANCF4 then Reissner 5/1/1/1), HMMWV_Reduced then HMMWV_Full (16 rows each).
 # Each grid runs node clouds followed by swept triangle surfaces.
 # Each run uses four coarse shell tires with and without ground contact.
@@ -7,6 +9,7 @@
 # ground Fz (N), xyz vectors for hub position, hub velocity, rim node 0 velocity,
 # lowest node position and velocity, all in world axes (m, m/s).
 set -euo pipefail
+[[ $# == 2 || ( $# == 3 && $3 == --filters ) ]] || exit 2
 build=$(realpath "${1:?Provide the shared Chrono build directory with Chrono_vehicle}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
@@ -27,7 +30,7 @@ cat > "$tmp/main.cpp" <<'CPP'
 using namespace chrono;
 using namespace chrono::vehicle;
 template <class T, class Node>
-void run(bool hit, bool triangles, TireModelType kind) {
+void run(bool hit, bool triangles, TireModelType kind, int excluded = -1) {
     T model;
     model.SetContactMethod(ChContactMethod::SMC);
     model.SetTireType(kind);
@@ -42,7 +45,7 @@ void run(bool hit, bool triangles, TireModelType kind) {
     terrain.Initialize();
     auto ground = std::make_shared<ChBody>();
     ground->SetFixed(true);
-    ground->SetPos(ChVector3d(-1., 0., hit ? 0.45 : -0.1));
+    ground->SetPos(ChVector3d(-1., 0., (hit || excluded >= 0) ? 0.45 : -0.1));
     utils::ChBodyGeometry surface;
     surface.materials.resize(1);
     surface.materials[0].mu = 0.6f;
@@ -50,6 +53,8 @@ void run(bool hit, bool triangles, TireModelType kind) {
     surface.materials[0].Y = 2e5f;
     surface.coll_boxes.emplace_back(VNULL, QUNIT, ChVector3d(10., 10., 0.2), 0);
     surface.CreateCollisionShapes(ground, 0, ChContactMethod::SMC);
+    if (excluded >= 0)
+        ground->GetCollisionModel()->DisallowCollisionsWith(excluded);
     sys->AddBody(ground);
     for (int k = 1; k <= 2; ++k) {
         model.Synchronize(sys->GetChTime(), DriverInputs{}, terrain);
@@ -80,9 +85,21 @@ void compare(TireModelType kind) {
     }
 }
 
+template <class T, class Node>
+void check_filters(bool triangles, TireModelType kind) {
+    // All three boxes are raised. Column 0 denotes the expected contact state.
+    run<T, Node>(false, triangles, kind, 7);
+    run<T, Node>(true, triangles, kind, 0);
+    run<T, Node>(true, triangles, kind);
+}
+
 int main(int argc, char** argv) {
     SetVehicleDataPath(std::string(argv[1]) + "/data/vehicle/");
-    if (argc > 2 && std::string(argv[2]) == "reissner")
+    if (argc > 2 && std::string(argv[2]) == "--filters") {
+        check_filters<hmmwv::HMMWV_Reduced, fea::ChNodeFEAxyz>(false, TireModelType::ANCF_LUMPED);
+        check_filters<hmmwv::HMMWV_Full, fea::ChNodeFEAxyz>(true, TireModelType::ANCF);
+        check_filters<hmmwv::HMMWV_Full, fea::ChNodeFEAxyzrot>(true, TireModelType::REISSNER);
+    } else if (argc > 2 && std::string(argv[2]) == "reissner")
         compare<fea::ChNodeFEAxyzrot>(TireModelType::REISSNER);
     else
         compare<fea::ChNodeFEAxyz>(argc > 2 ? TireModelType::ANCF : TireModelType::ANCF_LUMPED);
@@ -116,6 +133,19 @@ for grid in '5, 1, 1, 2' '10, 1, 2, 2'; do
     test "$(grep -Fc "SetMeshResolution($grid)" "$tmp/HMMWV.cpp")" = 4
     "${CXX:-$compiler}" "${flags[@]}" "$tmp/HMMWV.cpp" "${objects[@]}" \
         -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/run"
+    if [[ ${3:-} == --filters ]]; then
+        # Reduced lumped cloud and Full layered / Reissner triangles.
+        # Each block is air, contact, contact (8 wheel-step rows per run).
+        reference="$root/rust/tests/models-hmmwv-coupled.csv"
+        for start in 1 177 241; do
+            sed -n "${start},$((start + 15))p" "$reference" >> "$tmp/expected.csv"
+            sed -n "$((start + 8)),$((start + 15))p" "$reference" >> "$tmp/expected.csv"
+        done
+        OMP_NUM_THREADS=1 "$tmp/run" "$root" --filters | grep -E '^[01],' > "$tmp/filters.csv"
+        test "$(wc -l < "$tmp/filters.csv")" = 72
+        cmp "$tmp/filters.csv" "$tmp/expected.csv"
+        exit 0
+    fi
     OMP_NUM_THREADS=1 "$tmp/run" "$root" | grep -E '^[01],' >> "$tmp/rows.csv"
 done
 OMP_NUM_THREADS=1 "$tmp/run" "$root" layered | grep -E '^[01],' >> "$tmp/rows.csv"
