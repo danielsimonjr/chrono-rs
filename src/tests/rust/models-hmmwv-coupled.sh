@@ -2,7 +2,7 @@
 # Usage: bash models-hmmwv-coupled.sh BUILD OUT [--filters|--stock|--axles|--stock-step|--full-step] (requires Chrono_vehicle and FEA)
 # --axles runs one Reduced step on a raised box with the front tires at
 # stock lumped resolution and the rear pair coarsened to 5/1/1/2.
-# --stock-step and --full-step use the same box on Reduced and Full respectively, all four tires stock lumped.
+# --stock-step and --full-step use the same box on Reduced and Full respectively, two consecutive advances on four stock lumped tires.
 # --stock uses the unmodified tire classes and only computes initial contact.
 # Fields: 0 lumped / 1 layered / 2 Reissner, full, triangles, raised, count, ground Fxyz (N).
 # --filters requires the #735 FEA family fix. It verifies the three filtered
@@ -110,10 +110,12 @@ void check_filters(bool triangles, TireModelType kind) {
 int main(int argc, char** argv) {
     SetVehicleDataPath(std::string(argv[1]) + "/data/vehicle/");
     if (argc == 3 && std::string(argv[2]) == "--full-step") {
-        run<hmmwv::HMMWV_Full, fea::ChNodeFEAxyz>(true, false, TireModelType::ANCF_LUMPED, -1, -1, 1);
+        run<hmmwv::HMMWV_Full, fea::ChNodeFEAxyz>(true, false, TireModelType::ANCF_LUMPED);
         return 0;
     }
-    if (argc == 3 && std::string(argv[2]) == "--axles") {
+    if (argc == 3 && std::string(argv[2]) == "--stock-step") {
+        run<hmmwv::HMMWV_Reduced, fea::ChNodeFEAxyz>(true, false, TireModelType::ANCF_LUMPED);
+    } else if (argc == 3 && std::string(argv[2]) == "--axles") {
         run<hmmwv::HMMWV_Reduced, fea::ChNodeFEAxyz>(true, false, TireModelType::ANCF_LUMPED, -1, -1, 1);
     } else if (argc == 5) {
         int index = std::stoi(argv[2]);
@@ -158,13 +160,11 @@ if [[ ${3:-} == --stock || ${3:-} == --stock-step || ${3:-} == --full-step ]]; t
         -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/run"
     if [[ ${3:-} != --stock ]]; then
         output=models-hmmwv-stock-step.csv
-        driver=--axles
         if [[ $3 == --full-step ]]; then
             output=models-hmmwv-full-stock-step.csv
-            driver=--full-step
         fi
-        "$tmp/run" "$root" "$driver" | grep '^1,1,' > "$tmp/step.csv"
-        test "$(wc -l < "$tmp/step.csv")" = 4
+        "$tmp/run" "$root" "$3" | grep '^1,[12],' > "$tmp/step.csv"
+        test "$(wc -l < "$tmp/step.csv")" = 8
         cp "$tmp/step.csv" "$out/$output"
         exit
     fi
