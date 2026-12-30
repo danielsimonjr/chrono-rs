@@ -46147,24 +46147,27 @@ export async function createVehicleModels(source) {
         check(excluded === undefined || (Number.isInteger(excluded) && excluded >= 0 && excluded < 15));
         return { size, family, type, excluded };
     };
-    const tireSteps = (run, tireClass) => (name, { resolution, ground, dt, steps = 1, tireContactSurface = {}, ...options }) => {
+    const tireSteps = (run, tireClass) => (name, { resolution, rearResolution, ground, dt, steps = 1, tireContactSurface = {}, ...options }) => {
         const { size, family, type, excluded } = tireBox(tireContactSurface, ground);
-        check(Array.isArray(resolution) && resolution.length === 4
-            && resolution.every(x => Number.isInteger(x) && x > 0 && x <= 1024));
+        const grid = r => Array.isArray(r) && r.length === 4
+            && r.every(x => Number.isInteger(x) && x > 0 && x <= 1024);
+        const split = rearResolution !== undefined;
+        check(grid(resolution) && (!split || (tireClass === 0 && grid(rearResolution))));
         check(Number.isFinite(dt) && dt > 0 && Number.isInteger(steps) && steps >= 1 && steps <= 64);
         writeText(wasm, wrapperText(name, options));
-        const args = [...resolution, size, family, ...ground.center,
+        const args = [size, family, ...ground.center,
             ...ground.lengths, dt, steps, Number(type === "triangleMesh")];
-        const n = excluded === undefined ? run(...args)
-            : wasm.vehicle_model_filtered_tire_steps(...args, tireClass, excluded);
+        const n = split ? wasm.vehicle_model_lumped_axle_steps(...resolution, ...rearResolution, ...args, excluded ?? -1)
+            : excluded === undefined ? run(...resolution, ...args)
+            : wasm.vehicle_model_filtered_tire_steps(...resolution, ...args, tireClass, excluded);
         check(n > 0);
         const data = geometryResult(wasm, n);
-        let at = 0;
+        let at = split ? 2 : 0;
         const take = () => Array.from(data.subarray(at, at += 3));
         const state = () => ({ position: take(), velocity: take() });
-        const nodes = (n / (4 * steps) - 10) / 6;
-        return Array.from({ length: steps }, () => Array.from({ length: 4 }, () => ({
-            contacts: data[at++], groundForce: take(), hub: state(), nodes: Array.from({ length: nodes }, state),
+        const uniform = (n / (4 * steps) - 10) / 6;
+        return Array.from({ length: steps }, () => Array.from({ length: 4 }, (_, i) => ({
+            contacts: data[at++], groundForce: take(), hub: state(), nodes: Array.from({ length: split ? data[i >> 1] : uniform }, state),
         })));
     };
     return {
