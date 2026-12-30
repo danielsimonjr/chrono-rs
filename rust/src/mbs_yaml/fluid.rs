@@ -392,7 +392,7 @@ impl FsiParser {
         let (model, system) = match &self.description.fluid_model {
             FluidModel::Sph(_) => {
                 let model = Model::build_with(d, Frame::IDENTITY, "", quirks)?;
-                let system = self.description.sph_system_of(Some(&model))?;
+                let system = self.description.sph_system_of(Some(&model), self.options)?;
                 (model, CoupledSystem::Sph(Box::new(system)))
             }
             FluidModel::Tdpf(t) => {

@@ -376,7 +376,7 @@ fn create_yaml(kind: u32, quirks: bool) -> Result<Built, String> {
             let d = FsiDescription::load_with(text, &read, reference, &exists, options)
                 .map_err(|e| e.to_string())?;
             Ok(Built::Coupled(Box::new(
-                d.sph_system().map_err(|e| e.to_string())?,
+                d.sph_system_with(options).map_err(|e| e.to_string())?,
             )))
         }
         _ => Err("unknown kind".into()),

@@ -748,8 +748,8 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
     const rows = (await text("parser-fsi-cable.csv")).trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(rows.length, 384);
     let start = 0;
-    async function replay(yaml, checked, files, cables = 1, subset = false) {
-        const parser = await createFsiYamlParser(source, yaml, files, "scenes");
+    async function replay(yaml, checked, files, cables = 1, subset = false, options = {}) {
+        const parser = await createFsiYamlParser(source, yaml, files, "scenes", options);
         if (subset) parser.setOutputDir("run");
         const system = parser.createFsiSystem();
         const group = subset ? 4 : cables > 1 ? cables : Number(checked);
@@ -821,6 +821,14 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
         for (const mode of ["NONE", "AVERAGE"]) {
             const yaml = scenes[name].replace("node_directions: NONE", `node_directions: ${mode}`);
             await replay(yaml, false, scenes, cables, name === "subset.yaml");
+            if (name === "subset.yaml") {
+                for (const before of ["    - name: port", "    - name: short", "simulation:"]) {
+                    const mixed = yaml.replace(before, "    - name: missing\n" + before);
+                    const desc = await describeMbsYaml(source, "fsi", name, mixed, scenes, "scenes", compiled);
+                    assert.ok(desc.notes.some(note => note.includes("No FEA mesh with name 'missing'")));
+                    await replay(mixed, false, scenes, cables, true, compiled);
+                }
+            }
             start += 6 * (2 * cables + 1);
         }
     }
@@ -839,6 +847,25 @@ console.log(`${count} files, ${values} arguments, largest error ${worst}`);
         assert.throws(() => invalid.multibodySystem(), /not created/);
     }
     assert.equal(start, rows.length);
+    const absent = base.replace("name: cable", "name: absent");
+    const directOptions = { ...compiled, reference: "scenes" };
+    await assert.rejects(createSphFsiFromYaml(source, absent, scenes, { reference: "scenes" }), /FSI meshes/);
+    const rigidYaml = scenes["compound.yaml"].replace("simulation:", "  fsi_meshes:\n    - name: missing\nsimulation:");
+    const rigid = await createSphFsiFromYaml(source, rigidYaml, { ...scenes, "scenes/./cuboid.obj": scenes["cuboid.obj"] }, directOptions);
+    assert.deepEqual(rigid.nodes(), []);
+    for (const line of (await text("parser-fsi-compound.csv")).split("\n").slice(0, 5)) {
+        rigid.step();
+        const row = line.split(",").map(Number);
+        rigid.state().bodies[0].force.forEach((x, i) => assert.ok(Math.abs(x - row[17 + i]) < 1e-6));
+    }
+    const direct = await createSphFsiFromYaml(source, absent, scenes, directOptions);
+    assert.deepEqual(direct.nodes(), []);
+    const dup = scenes["subset.yaml"].replace("simulation:", "    - name: missing\n    - name: port\nsimulation:");
+    for (const yaml of [dup, absent.replace("node_directions: NONE", "node_directions: EXACT"), scenes["meshes.yaml"]]) {
+        const parser = await createFsiYamlParser(source, yaml, scenes, "scenes", { ...compiled, data });
+        assert.throws(() => parser.createFsiSystem(), /FSI/);
+        assert.throws(() => parser.multibodySystem(), /not created/);
+    }
     for (const [from, to] of [
         ["node_directions: NONE", "node_directions: EXACT"],
         ["name: cable", "name: missing"],

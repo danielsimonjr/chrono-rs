@@ -133,7 +133,7 @@ pub struct FsiDescription {
     pub visual: VisualSettings,
     /// Keys of the wrapper that the C++ parser never reads.
     pub ignored: Vec<String>,
-    /// Values that the C++ parser replaces without a message.
+    /// Replaced values and warnings for unmatched SPH mesh names in compiled mode.
     pub notes: Vec<String>,
 }
 
@@ -266,6 +266,21 @@ impl FsiDescription {
         let mut d = out.ok_or_else(|| missing("fsi"))?;
         d.ignored = holder.ignored;
         d.notes = holder.notes;
+        // Preserve the declarations (including order) for inspection. Resolve names
+        // against the actual model again when registering the surfaces.
+        if options.compiled_quirks
+            && d.fluid == FluidType::Sph
+            && d.node_directions != NodeDirections::Exact
+        {
+            for mesh in &d.meshes {
+                if !d.mbs.fea_beams.iter().any(|(name, _)| *name == mesh.name) {
+                    d.notes.push(format!(
+                        "No FEA mesh with name '{}' was found. Ignoring.",
+                        mesh.name
+                    ));
+                }
+            }
+        }
         Ok(d)
     }
 
@@ -450,8 +465,18 @@ impl FsiDescription {
     /// `fsi_meshes` participate only in the multibody solve. Refused: a TDPF fluid, other FSI meshes,
     /// and hull shapes of an FSI body. The untransformed mesh origin must lie inside the solid. Set external commands on the returned [`SphFsi`].
     /// Prescribed motors follow their functions at the beginning of every multibody substep.
+    /// Unmatched mesh names are errors here. For C++ warning-and-skip
+    /// behavior use [`super::fluid::FsiParser::new`] with `compiled_quirks`.
     pub fn sph_system(&self) -> Result<SphFsi, BuildError> {
-        self.sph_system_of(None)
+        self.sph_system_with(ReadOptions::default())
+    }
+
+    /// As [`Self::sph_system`], with C++ missing-name handling when
+    /// `compiled_quirks` is set. Use the same options in [`Self::load_with`]
+    /// to collect the warnings in [`Self::notes`]. Duplicate bindings to an
+    /// existing cable and overlapping nodes remain errors in both modes.
+    pub(crate) fn sph_system_with(&self, options: ReadOptions) -> Result<SphFsi, BuildError> {
+        self.sph_system_of(None, options)
     }
 
     // ChParserFsiYAML applies only the outer frame to the coupled phases.
@@ -463,7 +488,11 @@ impl FsiDescription {
     }
 
     /// [`FsiDescription::sph_system`] on a built multibody model of the wrapper, or on a new one.
-    pub(super) fn sph_system_of(&self, model: Option<&Model>) -> Result<SphFsi, BuildError> {
+    pub(super) fn sph_system_of(
+        &self,
+        model: Option<&Model>,
+        options: ReadOptions,
+    ) -> Result<SphFsi, BuildError> {
         use crate::sph::problem::{BodyMesh, Problem, RigidBody, Shape};
         use crate::sph::run::Config;
         let f = &self.fluid_file;
@@ -621,6 +650,9 @@ impl FsiDescription {
             use crate::sph::problem::FeaSurface;
 
             let Some((name, id)) = model.meshes.iter().find(|(name, _)| *name == mesh.name) else {
+                if options.compiled_quirks {
+                    continue;
+                }
                 return fluid_refusal(&mesh.name, "FSI meshes require a matching ANCF cable");
             };
             let Some(surface) = FsiSystem::cable_surface(&system, *id) else {

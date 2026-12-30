@@ -2022,8 +2022,85 @@ fn cable_exchange() {
     }
 }
 
+#[test]
+fn unmatched_cable_names() {
+    let load = |text: &str| FsiParser::load(text, &scene, "scenes", &|_| true, COMPILED).unwrap();
+    let missing = "    - name: missing\n";
+    let only_missing = scene("compound.yaml").unwrap().replace(
+        "simulation:",
+        &format!("  fsi_meshes:\n{missing}simulation:"),
+    );
+    let mut parser = FsiParser::load(
+        &only_missing,
+        &|name| scene(name.strip_prefix("scenes/./").unwrap_or(name)),
+        "scenes",
+        &|_| true,
+        COMPILED,
+    )
+    .unwrap();
+    let CoupledSystem::Sph(mut rigid) = parser.create_fsi_system(&|_| None).unwrap() else {
+        panic!("expected SPH")
+    };
+    assert!(rigid.fsi.nodes().is_empty());
+    for line in include_str!("parser-fsi-compound.csv").lines().take(5) {
+        rigid.fsi.step(&mut rigid.system, rigid.step).unwrap();
+        let force = rigid.fsi.body_load(0).unwrap().0;
+        for (actual, expected) in [force.x, force.y, force.z]
+            .into_iter()
+            .zip(line.split(',').skip(17))
+        {
+            assert!((actual - expected.parse::<f64>().unwrap()).abs() < 1e-6);
+        }
+    }
+    let base = scene("subset.yaml").unwrap();
+    let mut rows = include_str!("parser-fsi-cable.csv").lines();
+    rows.nth(323).unwrap();
+    for mode in ["NONE", "AVERAGE"] {
+        let yaml = base.replace("node_directions: NONE", &format!("node_directions: {mode}"));
+        for before in ["    - name: port", "    - name: short", "simulation:"] {
+            let mut parser = load(&yaml.replace(before, &format!("{missing}{before}")));
+            assert_eq!(parser.description().meshes.len(), 3);
+            assert!(parser
+                .description()
+                .notes
+                .iter()
+                .any(|n| n.contains("No FEA mesh with name 'missing'")));
+            replay_cable(&mut parser, false, &mut rows.clone());
+        }
+        rows.nth(29).unwrap();
+    }
+    assert!(rows.next().is_none());
+    let absent = scene("cable.yaml")
+        .unwrap()
+        .replace("name: cable", "name: absent");
+    let description = load(&absent).description().clone();
+    assert!(description.sph_system().is_err());
+    let mut p = FsiParser::new(description, COMPILED);
+    let CoupledSystem::Sph(s) = p.create_fsi_system(&|_| None).unwrap() else {
+        panic!("expected SPH")
+    };
+    assert!(s.fsi.nodes().is_empty());
+    for yaml in [
+        base.replace(
+            "simulation:",
+            &format!("{missing}    - name: port\nsimulation:"),
+        ),
+        absent.replace("node_directions: NONE", "node_directions: EXACT"),
+        scene("meshes.yaml").unwrap(),
+    ] {
+        let mut p = load(&yaml);
+        assert!(p.create_fsi_system(&sphere).is_err());
+        assert!(p
+            .multibody_system(chrono_rs::mbs_yaml::fluid::CoupledRef::Sph(&s))
+            .is_none());
+    }
+}
+
 fn replay_cable(parser: &mut FsiParser, checked: bool, rows: &mut std::str::Lines<'_>) {
-    let cables = parser.description().meshes.len();
+    let CoupledSystem::Sph(mut s) = parser.create_fsi_system(&|_| None).unwrap() else {
+        panic!("expected SPH")
+    };
+    let cables = s.fsi.interface().meshes_1d().len();
     let subset = cables < parser.description().mbs.fea_beams.len();
     let short_nodes = 2 * (cables - 1);
     let group = if subset {
@@ -2032,9 +2109,6 @@ fn replay_cable(parser: &mut FsiParser, checked: bool, rows: &mut std::str::Line
         cables as f64
     } else {
         f64::from(checked)
-    };
-    let CoupledSystem::Sph(mut s) = parser.create_fsi_system(&|_| None).unwrap() else {
-        panic!("expected SPH")
     };
     for step in 0..=5 {
         if step > 0 {

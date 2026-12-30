@@ -178,6 +178,13 @@ for k in {0..7}; do
 done | grep -E '^[0-7],' > "$out/parser-fsi-commands.csv"
 awk -F, 'NF != 8 || /nan|inf/ {exit 1} END {if (NR != 40) exit 1}' "$out/parser-fsi-commands.csv"
 
+# Missing-only FEA declarations warn without changing the rigid run.
+awk '/^simulation:/ {print "  fsi_meshes:\n    - name: missing"} {print}' compound.yaml > missing.yaml
+mv compound.yaml original.yaml
+mv missing.yaml compound.yaml
+OMP_NUM_THREADS=1 ./actual compound > missing.csv 2> missing.log
+grep -Fq "No FEA mesh with name 'missing' was found. Ignoring." missing.log
+mv original.yaml compound.yaml
 cp compound.yaml wrapper.yaml
 cp mbs_model.yaml moving.yaml
 for rates in moving both linear spin rest tensor rotated; do
@@ -199,6 +206,7 @@ for rates in moving both linear spin rest tensor rotated; do
     OMP_NUM_THREADS=1 ./actual compound
 done > "$out/parser-fsi-compound.csv"
 mv moving.yaml mbs_model.yaml
+head -n 5 "$out/parser-fsi-compound.csv" | cmp - missing.csv
 # Only the outer frame applies. Repeat with conflicting child frames and
 # compare each run with its frame-free children before keeping one copy.
 cp mbs.yaml mbs.base
@@ -265,6 +273,21 @@ for model in pair trio; do
 done >> "$out/parser-fsi-cable.csv"
 for mode in NONE AVERAGE; do
     sed "s/node_directions: NONE/node_directions: $mode/" subset.yaml > multi_run.yaml
-    OMP_NUM_THREADS=1 ./actual subset
+    OMP_NUM_THREADS=1 ./actual subset > matched.csv
+    cat matched.csv
+    for where in first middle last; do
+        awk -v where="$where" '
+            /^    - name: short/ && where == "middle" {print "    - name: missing"}
+            /^simulation:/ && where == "last" {print "    - name: missing"}
+            {print}
+            /^  fsi_meshes:/ && where == "first" {print "    - name: missing"}
+        ' multi_run.yaml > missing.yaml
+        mv multi_run.yaml valid.yaml
+        mv missing.yaml multi_run.yaml
+        OMP_NUM_THREADS=1 ./actual subset > skipped.csv 2> skipped.log
+        grep -Fq "No FEA mesh with name 'missing' was found. Ignoring." skipped.log
+        cmp matched.csv skipped.csv
+        mv valid.yaml multi_run.yaml
+    done
 done >> "$out/parser-fsi-cable.csv"
 awk -F, 'NF != 14 || /nan|inf/ {exit 1} END {if (NR != 384) exit 1}' "$out/parser-fsi-cable.csv"
