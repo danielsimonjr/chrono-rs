@@ -719,13 +719,14 @@ impl LinkLock {
         }
     }
 
-    /// Evaluate the joint as the compiled class does where that differs from the documented constraint:
+    /// Replay the historical C++ joint where it differs from the current implementation:
     ///
     /// - `LoadConstraintJacobians` returns at once when no row of the mask is active (ChLinkLock.cpp:1584), so the
     ///   limits of a FREE joint have zero Jacobians and no effect ([Self::limit_jacobians]).
     /// - `IntStateScatterReactions` does not step over a locked E0 row (ChLinkLock.cpp:854), so the torque takes the
     ///   rows E0, E1 and E2 in place of E1, E2 and E3, and the limits read the multiplier before their own
     ///   ([Self::int_state_scatter_reactions]).
+    /// - Translational stops contribute force but omit its moment about marker 2 (#792).
     /// - The derivatives of the rotation of an angle set ([RotRepresentation]) are the finite differences of
     ///   `QuatDtFromAngleSet` and `QuatDt2FromAngleSet`. The second one (ChRotation.cpp:304) divides once by its step of
     ///   1e-4 and steps by the second derivatives of the angles, so it is near zero ([Self::update_time]).
@@ -1421,17 +1422,23 @@ impl LinkLock {
             k += 1;
         }
         torque += self.marker2.rotation.conjugate().rotate(torque_l);
+        let mut stop_force = Vec3::ZERO;
         for (j, &(temp, upper, _)) in rows.iter().enumerate() {
             let sign = if upper { 1. } else { -1. };
             let value = l[k + j];
             match temp {
-                0 => force.x += sign * value,
-                1 => force.y += sign * value,
-                2 => force.z += sign * value,
+                0 => stop_force.x += sign * value,
+                1 => stop_force.y += sign * value,
+                2 => stop_force.z += sign * value,
                 4 => torque.x += sign * 0.5 * value,
                 5 => torque.y += sign * 0.5 * value,
                 _ => torque.z += sign * 0.5 * value,
             }
+        }
+        // A translational stop applies at marker 1. The mask's moment is already in torque.
+        force += stop_force;
+        if !self.compiled_quirks {
+            torque += p.cross(stop_force);
         }
         if !force.is_finite() || !torque.is_finite() {
             return false;

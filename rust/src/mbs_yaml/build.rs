@@ -30,8 +30,9 @@ use crate::function_operator::Operator;
 use crate::functions::{self, Interpolator};
 use crate::joints::{
     wrapper::{bushing_matrices, WrapperJoint},
-    Joint, Mode, MotorKind, Solver,
+    Joint, Mode, MotorKind, Rotation, Solver,
 };
+use crate::links::TorsionCurve;
 use crate::loads::{Bushing, LoadFunction, Modulation};
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::{BbContactSettings, Body, Smc, System};
@@ -243,6 +244,14 @@ pub struct BuiltMotor {
 }
 
 impl BuiltMotor {
+    pub(super) fn set_actuation(&mut self, value: f64, time: f64) -> Option<()> {
+        (self.function == FunctionSpec::Controller && self.history.set(value, time)).then_some(())
+    }
+
+    pub(crate) fn remember(&mut self) {
+        self.previous = Some(self.history.held()[0]);
+    }
+
     /// The value and the derivative that the motor takes in the step that starts at `t`.
     fn sample(&self, t: f64) -> Option<[f64; 2]> {
         if self.function != FunctionSpec::Controller {
@@ -363,6 +372,25 @@ pub struct BuiltController {
     previous: Option<Vec3>,
 }
 
+impl BuiltController {
+    /// Install the command at the start of one multibody step, including an FSI substep.
+    pub(crate) fn drive(&self, system: &mut System, compiled_quirks: bool) -> Option<()> {
+        let value = match self.previous {
+            Some(previous) if compiled_quirks => previous,
+            _ => self.value,
+        };
+        let load = system.loads.get_mut(self.load)?;
+        // `SetForce(load, local_load)`: global axes are not those of the model frame.
+        load.vector = value;
+        load.modulation = Modulation::Constant(1.);
+        Some(())
+    }
+
+    pub(crate) fn remember(&mut self) {
+        self.previous = Some(self.value);
+    }
+}
+
 /// A multibody system with instances of the model of YAML files, ready to step with the solver and
 /// integrator of its solver file. Each list of elements holds the instances one after another, each in file order.
 /// `body_names` has an entry for each body of the system, those of removed instances included.
@@ -406,7 +434,7 @@ pub struct Model {
     /// motor with a controller solves a step with the constraint error of the actuation of the step before.
     pub compiled_quirks: bool,
     /// The torsion index, free angle (rad) and table law of each nonlinear RSDA.
-    pub(super) curves: Vec<(usize, f64, ForceFunctor)>,
+    pub(super) curves: Vec<TorsionCurve>,
     pub(super) system: System,
     timestep: f64,
     end_time: f64,
@@ -453,7 +481,7 @@ struct Builder<'a> {
     frame: Frame,
     prefix: &'a str,
     ids: BTreeMap<String, usize>,
-    curves: Vec<(usize, f64, ForceFunctor)>,
+    curves: Vec<TorsionCurve>,
     system: System,
     loads: Vec<usize>,
     mounts: Vec<WrapperJoint>,
@@ -553,38 +581,22 @@ impl Builder<'_> {
         Ok(())
     }
 
-    /// Limit the rigid implicit view to bilateral, non-stiff models. Other cases retain the linearized path.
+    /// The implicit view supports bilateral models and, with direct HHT, elastic bushings.
     fn check_implicit_model(&self) -> Result<(), BuildError> {
         let kind = self.system.timestepper_type();
         if kind == Type::EulerImplicitLinearized {
             return Ok(());
         }
-        if self.d.joints.iter().any(|(_, j)| j.bushing.is_some())
+        let stiff = kind == Type::Hht && self.d.sim.solver.kind == SolverType::SparseLu;
+        if (!stiff && self.d.joints.iter().any(|(_, j)| j.bushing.is_some()))
             || !self.d.fea_beams.is_empty()
             || !self.d.fea_constraints.is_empty()
         {
             return refuse(
                 Part::Integrator,
                 kind.name(),
-                "requires rigid joints without bushings or finite elements",
+                "requires rigid bodies, with bushings only under HHT and SPARSE_LU",
             );
-        }
-        for (_, joint) in &self.d.joints {
-            match joint.kind {
-                JointType::Lock
-                | JointType::Revolute
-                | JointType::Spherical
-                | JointType::PointLine
-                | JointType::PointPlane
-                | JointType::Cylindrical => {}
-                _ => {
-                    return refuse(
-                        Part::Integrator,
-                        kind.name(),
-                        format!("unsupported {:?} joint", joint.kind),
-                    )
-                }
-            }
         }
         if self.d.motors.iter().any(|(_, m)| {
             m.actuation != MotorActuation::Force
@@ -900,11 +912,10 @@ impl Builder<'_> {
         for (name, j) in &self.d.joints {
             let (a, b) = self.pair(Part::Joint, name, &j.body1, &j.body2)?;
             let f = self.frame * j.frame;
-            let (p, x, y, z) = (
+            let (p, x, y) = (
                 f.position,
                 f.rotation.rotate(Vec3::X),
                 f.rotation.rotate(Vec3::Y),
-                f.rotation.rotate(Vec3::Z),
             );
             let full = format!("{}{name}", self.prefix);
             if let Some(bd) = &j.bushing {
@@ -935,12 +946,15 @@ impl Builder<'_> {
                 // ChLinkLockSpherical: point rows in the axes of marker 2.
                 JointType::Spherical => Joint::lock_spherical(a, b, p, bodies),
                 JointType::Revolute => Joint::lock_revolute(a, b, f, bodies),
-                JointType::Prismatic => Joint::prismatic(a, b, p, z, bodies),
-                // The rows of ChLinkLockCylindrical in the axes of marker 2; Joint::cylindrical takes those of body 1.
+                // These ChLinkLock masks use the two transverse axes of marker 2
+                // and the imaginary part of the relative quaternion.
+                JointType::Prismatic => {
+                    Joint::mate(a, b, f, f, [true, true, false, true, true, true], bodies)
+                }
                 JointType::Cylindrical => {
                     Joint::mate(a, b, f, f, [true, true, false, true, true, false], bodies)
                 }
-                JointType::Universal => Joint::universal(a, b, p, x, y, bodies),
+                JointType::Universal => Joint::universal_compiled(a, b, p, x, y, bodies),
                 // ChLinkLockPointLine and ChLinkLockPointPlane keep the point of marker 1
                 // (body 1) on the X line or on the XY plane of marker 2 (body 2).
                 JointType::PointLine => {
@@ -1091,14 +1105,20 @@ impl Builder<'_> {
             // The element starts at zero angle, so a free angle acts as a constant torque.
             let preload = preload + k * r.free_angle;
             let id = self.system.torsion_count();
-            if self
-                .system
-                .add_torsion(a, b, self.direction(r.axis), k, c, preload)
-                .is_err()
-            {
+            let tabulated = !(spring.is_empty() && damper.is_empty());
+            let added = if tabulated && self.system.implicit_stepper().is_some() {
+                self.system
+                    .add_model_rsda(a, b, r.axis, self.frame.rotation, [k, c, preload])
+                    .is_some()
+            } else {
+                self.system
+                    .add_torsion(a, b, self.direction(r.axis), k, c, preload)
+                    .is_ok()
+            };
+            if !added {
                 return refuse(Part::Rsda, name, "invalid torque law or axis");
             }
-            if !(spring.is_empty() && damper.is_empty()) {
+            if tabulated {
                 // The table laws of ChForceFunctors have one evaluation for a TSDA and an RSDA.
                 let Some(law) = ForceFunctor::nonlinear_spring_damper(spring, damper, preload)
                 else {
@@ -1603,12 +1623,11 @@ impl Model {
         let constraints = b.constraints()?;
         let tsdas = b.tsdas()?;
         let rsdas = b.rsdas()?;
-        if b.system.implicit_stepper().is_some() && !b.curves.is_empty() {
-            return refuse(
-                Part::Integrator,
-                b.system.timestepper_type().name(),
-                "tabulated RSDAs require linearized Euler",
-            );
+        if !self.compiled_quirks
+            && b.system.implicit_stepper().is_some()
+            && b.system.sample_torsion_curves(&b.curves).is_none()
+        {
+            return refuse(Part::Rsda, prefix, "invalid initial torque");
         }
         let controllers = b.loads()?;
         let mut motors = b.motors()?;
@@ -1663,6 +1682,22 @@ impl Model {
 
     pub fn system(&self) -> &System {
         &self.system
+    }
+    /// Constraint violations and multipliers in the link order and signs of ChParserMbsYAML.
+    /// A universal joint uses B minus A for the three point rows. Its dot row is unchanged.
+    pub fn constraint_state(&self) -> Result<(Vec<f64>, Vec<f64>), crate::physics::Error> {
+        let rows = self.system.load_constraint_jacobians()?;
+        let mut reactions = self.system.state_gather_reactions()?;
+        let mut gaps = Vec::with_capacity(rows.len());
+        for group in rows.chunk_by(|a, b| a.joint == b.joint) {
+            let joint = &self.system.joints[group[0].joint];
+            for (index, row) in group.iter().enumerate() {
+                let sign = joint.output_row_sign(index);
+                reactions[gaps.len()] *= sign;
+                gaps.push(sign * row.gap);
+            }
+        }
+        Ok((gaps, reactions))
     }
     /// Step size in seconds.
     pub fn timestep(&self) -> f64 {
@@ -1725,7 +1760,7 @@ impl Model {
     pub fn set_actuation(&mut self, motor: &str, value: f64) -> Option<()> {
         let t = self.system.time();
         let m = self.motors.iter_mut().find(|m| m.name == motor)?;
-        (m.function == FunctionSpec::Controller && m.history.set(value, t)).then_some(())
+        m.set_actuation(value, t)
     }
 
     /// Set the vector of the load controller of that full name (`ChLoadController::GetLoad`), in body axes or
@@ -1773,14 +1808,7 @@ impl Model {
     fn step_driven(&mut self) -> Option<()> {
         let mut trial = self.system.clone();
         for c in &self.controllers {
-            let value = match c.previous {
-                Some(previous) if self.compiled_quirks => previous,
-                _ => c.value,
-            };
-            let load = trial.loads.get_mut(c.load)?;
-            // `SetForce(load, local_load)`: global axes are not those of the model frame.
-            load.vector = value;
-            load.modulation = Modulation::Constant(1.);
+            c.drive(&mut trial, self.compiled_quirks)?;
         }
         self.drive(&mut trial)?;
         if self.singular {
@@ -1797,10 +1825,10 @@ impl Model {
         self.system = trial;
         self.stepped = self.starts.len();
         for c in &mut self.controllers {
-            c.previous = Some(c.value);
+            c.remember();
         }
         for m in &mut self.motors {
-            m.previous = Some(m.history.held()[0]);
+            m.remember();
             m.track_angle(self.system.bodies());
         }
         Some(())
@@ -1809,16 +1837,10 @@ impl Model {
     /// Give the motors and the nonlinear RSDAs in `system`, a copy of the system of the model, their commands and
     /// torques for the step that starts now. None if a function has no value.
     pub(crate) fn drive(&self, system: &mut System) -> Option<()> {
-        let t = system.time();
         for m in &self.motors {
             m.drive(system, self.compiled_quirks)?;
         }
-        for (id, free, law) in &self.curves {
-            let [_, angle, rate] = system.torsion(*id)?.state(system.bodies())?;
-            let torque = law.evaluate(t, *free, angle, rate)?;
-            system.set_torsion_law(*id, 0., 0., torque).then_some(())?;
-        }
-        Some(())
+        system.sample_torsion_curves(&self.curves)
     }
 
     /// `ChSystem::DoStepDynamics` of `system` with the solver of the solver file.
@@ -1841,12 +1863,17 @@ impl Model {
                 for &(_, id) in &self.joints {
                     lock_masks[id] = matches!(
                         system.joints.get(id)?,
-                        Joint::Anchored { .. } | Joint::MotionImposed(_)
+                        Joint::Anchored {
+                            rotation: Rotation::LockFixed { .. }
+                                | Rotation::LockSpherical { .. }
+                                | Rotation::LockRevolute { .. },
+                            ..
+                        } | Joint::MotionImposed(_)
                     );
                 }
             }
             return system
-                .advance_yaml_implicit(dt, lock_masks, solver.warm_start, pending)
+                .advance_yaml_implicit(dt, lock_masks, solver.warm_start, pending, &self.curves)
                 .ok();
         }
         system

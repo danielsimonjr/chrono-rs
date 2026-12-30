@@ -280,7 +280,7 @@ impl System {
     }
 
     /// `GetOffset_w` of each body; None for an inactive one.
-    pub(super) fn velocity_offsets(&self) -> Vec<Option<usize>> {
+    pub(crate) fn velocity_offsets(&self) -> Vec<Option<usize>> {
         let mut next = 0;
         self.bodies()
             .iter()

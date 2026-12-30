@@ -12,6 +12,7 @@
 // Authors: Alessandro Tasora, Radu Serban
 // =============================================================================
 
+#include <algorithm>
 #include <cmath>
 
 #include "chrono/physics/ChLinkLockGear.h"
@@ -317,15 +318,11 @@ void ChLinkLockGear::Update(double time, UpdateFlags update_flags) {
                 phase_setup_needed = false;
             }
 
-            double m_delta;
-            m_delta = -(a2 / realtau) - a1 - phase;
-
-            if (m_delta > CH_PI)
-                m_delta -= (CH_2PI);  // range -180..+180 is better than 0...360 deg
-            if (m_delta > (CH_PI / 4.0))
-                m_delta = (CH_PI / 4.0);  // phase correction only in +/- 45 deg
-            if (m_delta < -(CH_PI / 4.0))
-                m_delta = -(CH_PI / 4.0);
+            // Wrap both signs to (-pi, pi] before limiting the correction to 45 degrees.
+            // Shaft angles accumulate full turns, just as in ChLinkLockPulley.
+            double m_delta = -(a2 / realtau) - a1 - phase;
+            m_delta -= CH_2PI * std::ceil(m_delta / CH_2PI - 0.5);
+            m_delta = std::clamp(m_delta, -CH_PI / 4, CH_PI / 4);
 
             vrota.x() = vrota.y() = 0.0;
             vrota.z() = -m_delta;
