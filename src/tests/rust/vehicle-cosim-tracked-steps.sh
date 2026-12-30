@@ -22,7 +22,9 @@
 # Both options need a shared build with ELF symbol interposition. The sweep needs Python 3.8+.
 # --mixed runs the same four steps with each mixed pair of stock M113 powertrain components.
 # --json runs four steps of the three-file constructor, without the guide-pin displacement,
-# in OUT/vehicle-cosim-tracked-json.csv. The other options below describe the class replay.
+# in OUT/vehicle-cosim-tracked-json.csv. The companion vehicle-cosim-tracked-output.csv records the
+# R rows with time and reference position from results.dat and the time from each frame file after Advance.
+# The other options below describe the class replay.
 # BUILD as for vehicle-cosim-tracked.sh. Steps the two compiled nodes of that script on the terrain:
 # ChVehicleCosimTrackedVehicleNode (ChSystemSMC, ChSolverBB with 100 iterations) with the class M113_Vehicle_SinglePin and
 # the shafts powertrain of the M113, no driver (throttle 0.5), and ChVehicleCosimTerrainNodeRigid of
@@ -398,6 +400,9 @@ int main(int argc, char** argv) {
             contacts->step = n;
             car->GetVehicle()->GetSystem()->GetContactContainer()->ReportAllContacts(contacts);
             state(*car->GetVehicle(), n + 1);
+#ifdef CH_TRACKED_OUTPUT
+            car->OutputData(is);
+#endif
         }
     }
 #ifdef CH_WHEEL_INPUTS
@@ -426,6 +431,9 @@ if [[ ${3:-} == --json || ${3:-} == --mixed || ${3:-} == --rollers || ${3:-} == 
     steps=4
     name=json
     callback=()
+    if [[ $3 == --json ]]; then
+        callback=(-DCH_TRACKED_OUTPUT)
+    fi
     if [[ $3 == --rollers ]]; then
         vehicle=Marder/vehicle/marder_sp_joints_shafts.json
         power=Marder/powertrain/Marder_
@@ -470,6 +478,19 @@ if [[ ${3:-} == --json || ${3:-} == --mixed || ${3:-} == --rollers || ${3:-} == 
         (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" "$steps" "$tmp/caller" "$root/data" "$tmp/vdata" 0 "$height" 0 \
             "$vehicle" "${power}Engine${type}.json" "${power}AutomaticTransmission${type}.json" caller > "$tmp/caller.log")
         cmp "$tmp/json.csv" "$tmp/caller.csv"
+    fi
+    if [[ $3 == --json ]]; then
+        # Keep the original numeric tokens and exclude only the four wall-clock timers.
+        awk 'NR == FNR {
+                 if (NF != 8) exit 1
+                 row[NR] = "R," $1 "," $2 "," $3 "," $4
+                 next
+             }
+             NF != 1 || FNR != 1 { exit 1 }
+             { print row[++i] "," $1 }
+             END { if (NR != 8 || i != 4) exit 1 }' \
+            "$tmp/json_dir/MBS/results.dat" "$tmp/json_dir/MBS"/simulation/data_*.dat \
+            > "$out/vehicle-cosim-tracked-output.csv"
     fi
     cp "$tmp/json.csv" "$out/vehicle-cosim-tracked-$name.csv"
     exit 0

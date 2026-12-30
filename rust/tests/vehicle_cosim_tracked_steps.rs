@@ -611,6 +611,7 @@ fn the_three_json_files_install_and_drive_the_compiled_vehicle() {
             .is_err()
     );
 
+    let mut post = include_str!("vehicle-cosim-tracked-output.csv").lines();
     for (engine_type, gearbox_type, csv, shafts) in [
         (
             "Shafts",
@@ -683,8 +684,19 @@ fn the_three_json_files_install_and_drive_the_compiled_vehicle() {
             let e = differences(&node.vehicle.state().unwrap(), &state(&all, step + 1));
             println!("{engine_type}/{gearbox_type} step {step}: {e:?}");
             assert!(e.iter().zip(STATE).all(|(e, limit)| *e <= limit));
+            if shafts == 8 {
+                let record = post.next().unwrap();
+                let (prefix, time) = record.strip_prefix("R,").unwrap().rsplit_once(',').unwrap();
+                let (results, frame) = node.output([1., 0.5, 0.25, 0.125]).unwrap();
+                let timers = "1.0000000e+00  5.0000000e-01  2.5000000e-01  1.2500000e-01  \n";
+                assert_eq!(results, prefix.replace(',', "  ") + "  " + timers);
+                assert_eq!(frame, format!("{time} \n"));
+                assert!(node.output([0., f64::NAN, 0., 0.]).is_none());
+            }
         }
     }
+
+    assert_eq!(post.next(), None);
 
     // Selecting simple maps removes the six shafts of the shafts powertrain.
     let simple = make(

@@ -247,6 +247,8 @@ function vehicleFiles(folder) {
     };
     for (const bad of [{ files: {} }, { engineJSON: "{}" }, { transmissionJSON: undefined }, { engineJSON: "a\0b" }])
         await assert.rejects(createSteppedTrackedVehicle(wasm, { ...options, ...bad }), RangeError);
+    const post = readFileSync(new URL("vehicle-cosim-tracked-output.csv", import.meta.url), "utf8").trim().split("\n");
+    assert.equal(post.length, 4);
     for (const [engine, transmission, file, shafts] of [
         ["Shafts", "Shafts", "vehicle-cosim-tracked-json.csv", 8],
         ["Shafts", "SimpleMap", "vehicle-cosim-tracked-shaft-engine.csv", 4],
@@ -277,6 +279,16 @@ function vehicleFiles(folder) {
             checkDrive(step + 1);
             const e = differences(car.state(), state(step + 1, rows), 154, shafts);
             assert(e.every((d, k) => d <= STATE[k]), `${file} step ${step}: ${e}`);
+            if (shafts === 8) {
+                const [kind, t, x, y, z, frame] = post[step].trim().split(",");
+                assert.equal(kind, "R");
+                assert.throws(() => car.output([0, NaN, 0, 0]), RangeError);
+                assert.throws(() => car.output([0, 0, 0]), RangeError);
+                assert.deepEqual(car.output([1, 0.5, 0.25, 0.125]), {
+                    results: [t, x, y, z].join("  ") + "  1.0000000e+00  5.0000000e-01  2.5000000e-01  1.2500000e-01  \n",
+                    frame: frame + " \n",
+                });
+            }
         }
     }
     const simple = await createSteppedTrackedVehicle(wasm, {

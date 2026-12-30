@@ -254,19 +254,33 @@ pub extern "C" fn cosim_tracked_shoe(side: u32, shoe: u32) -> usize {
 /// or 0 on another rank, for a non-finite timer or another kind.
 #[no_mangle]
 pub extern "C" fn cosim_tracked_output(kind: u32, t0: f64, t1: f64, t2: f64, t3: f64) -> usize {
-    let text = super::vehicle_cosim::with_node(|node| match node {
-        RigReplayNode::TrackedVehicle(r) => {
-            let (results, frame) = r.node.physics.output([t0, t1, t2, t3])?;
-            match kind {
-                0 => Some(results),
-                1 => Some(frame),
-                _ => None,
-            }
-        }
+    let output = super::vehicle_cosim::with_node(|node| match node {
+        RigReplayNode::TrackedVehicle(r) => r.node.physics.output([t0, t1, t2, t3]),
         _ => None,
     });
-    let Some(text) = text else {
+    publish_tracked_output(kind, output)
+}
+
+/// As [cosim_tracked_output], for the live stepped vehicle at its current time.
+#[no_mangle]
+pub extern "C" fn cosim_tracked_vehicle_output(
+    kind: u32,
+    t0: f64,
+    t1: f64,
+    t2: f64,
+    t3: f64,
+) -> usize {
+    publish_tracked_output(kind, with_stepped(|node| node.output([t0, t1, t2, t3])))
+}
+
+fn publish_tracked_output(kind: u32, output: Option<(String, String)>) -> usize {
+    let Some((results, frame)) = output else {
         return 0;
+    };
+    let text = match kind {
+        0 => results,
+        1 => frame,
+        _ => return 0,
     };
     let n = text.len();
     INPUT.with(|p| p.replace(text.into_bytes()));

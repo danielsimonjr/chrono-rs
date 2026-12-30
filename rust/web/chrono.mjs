@@ -40865,15 +40865,20 @@ export async function createCosimTrackedRank(source, trace, rank, vehicleJSON, f
         // OnOutputData of rank 0: { results, frame } with the line of results.dat (solver timers `timers`, s) and the
         // frame file simulation/data_N.dat.
         output(timers = [0, 0, 0, 0]) {
-            check(rank === 0 && Array.isArray(timers) && timers.length === 4 && timers.every(Number.isFinite));
-            const [results, frame] = [0, 1].map(kind => {
-                const n = wasm.cosim_tracked_output(kind, ...timers);
-                check(n !== 0);
-                return pathString(wasm, n - 1);
-            });
-            return { results, frame };
+            check(rank === 0);
+            return trackedNodeOutput(wasm, wasm.cosim_tracked_output, timers);
         },
     };
+}
+
+function trackedNodeOutput(wasm, write, timers) {
+    check(Array.isArray(timers) && timers.length === 4 && timers.every(Number.isFinite));
+    const [results, frame] = [0, 1].map(kind => {
+        const n = write(kind, ...timers);
+        check(n !== 0);
+        return pathString(wasm, n - 1);
+    });
+    return { results, frame };
 }
 
 // The stepped vehicle of ChVehicleCosimTrackedVehicleNode: the M113 with single-pin tracks, its shafts powertrain and
@@ -40915,6 +40920,10 @@ export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0]
     if (chassisFixed) check(wasm.cosim_tracked_vehicle_set_chassis_fixed(true));
     const vector = v => Array.isArray(v) && v.length === 3;
     return {
+        // OnOutputData: results.dat and frame text for the current time, with solver timers in seconds.
+        output(timers = [0, 0, 0, 0]) {
+            return trackedNodeOutput(wasm, wasm.cosim_tracked_vehicle_output, timers);
+        },
         driveState() {
             const v = Array.from(geometryResult(wasm, wasm.cosim_tracked_vehicle_drive_state()));
             check(v.length === 16);
