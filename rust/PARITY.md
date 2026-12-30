@@ -2204,7 +2204,7 @@ expressions against Chrono with Eigen. Rust borrows scalar slices.
 JavaScript exposes typed views of a private Wasm allocation. Neither
 requires Eigen or depends on object layout.
 
-The [core reference tables](#reference-replays) contain 24728 samples from
+The [core reference tables](#reference-replays) contain 24746 samples from
 the repository C++ implementation. Each has a native Rust test and a
 JavaScript test using the compiled Wasm module. See the
 [public API](README.md#core-numerics) for limits. These checks use finite inputs. The 64 [single-precision cases](tests/core_single.rs)
@@ -2531,6 +2531,7 @@ the C++ links when run in a full checkout.
 | [ChBody.cpp](../src/chrono/physics/ChBody.cpp) · [ChContactable.cpp](../src/chrono/physics/ChContactable.cpp) | [physics](src/physics.rs) | `createSystem` | [core-contactable](tests/core-contactable.csv) |
 | [ChLoadBodyMesh.cpp](../src/chrono/physics/ChLoadBodyMesh.cpp) · [ChLoadsBody.cpp](../src/chrono/physics/ChLoadsBody.cpp) | [loads](src/loads.rs) | `createSystem` | [core-body-mesh](tests/core-body-mesh.csv) |
 | [ChLoadHydrodynamics.cpp](../src/chrono/physics/ChLoadHydrodynamics.cpp) | [loads](src/loads.rs) | `createSystem` | [core-hydrodynamics](tests/core-hydrodynamics.csv) |
+| [ChLoadHydrodynamics.cpp](../src/chrono/physics/ChLoadHydrodynamics.cpp) | [loads](src/loads.rs) | `createSystem` | [core-hydrodynamics-legacy](tests/core-hydrodynamics-legacy.csv) |
 | [ChLoader.h](../src/chrono/physics/ChLoader.h) · [ChLoaderU.cpp](../src/chrono/physics/ChLoaderU.cpp) · [ChLoaderUV.cpp](../src/chrono/physics/ChLoaderUV.cpp) · [ChLoaderUVW.cpp](../src/chrono/physics/ChLoaderUVW.cpp) · [ChLoad.cpp](../src/chrono/physics/ChLoad.cpp) | [loads](src/loads.rs) | `createSystem` | [core-loaders](tests/core-loaders.csv) |
 | [ChLoadsNodeXYZ.h](../src/chrono/physics/ChLoadsNodeXYZ.h) · [ChLoadsNodeXYZ.cpp](../src/chrono/physics/ChLoadsNodeXYZ.cpp) | [loads](src/loads.rs) | `createNodeLoad` | [core-node-loads](tests/core-node-loads.csv) |
 | [ChLoadsBody.h](../src/chrono/physics/ChLoadsBody.h) · [ChLoadsBody.cpp](../src/chrono/physics/ChLoadsBody.cpp) | [loads](src/loads.rs) | `createSystem` | [core-load-modulation](tests/core-load-modulation.csv) |
