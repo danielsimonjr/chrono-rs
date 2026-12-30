@@ -2310,6 +2310,14 @@ impl System {
         self.torsion.get(id)
     }
 
+    /// Advance the winding counters at the accepted pose. Trial poses
+    /// must leave the last accepted angle and number of turns intact.
+    pub(crate) fn track_torsion(&mut self) {
+        for link in &mut self.torsion {
+            link.track(&self.bodies);
+        }
+    }
+
     /// Add a rotational spring with its rest angle at the current pose.
     /// The axis is in world space. Positive preload acts on the second body.
     pub fn add_torsion(
@@ -3538,10 +3546,8 @@ impl System {
         for (id, link) in self.trial_springs.drain(..) {
             self.springs[id].ode = Some(link);
         }
-        for link in &mut self.torsion {
-            link.track(&self.next);
-        }
         std::mem::swap(&mut self.bodies, &mut self.next);
+        self.track_torsion();
         for (id, fixed) in inactive {
             let (old, body) = (&self.next[id], &mut self.bodies[id]);
             body.fixed = fixed;

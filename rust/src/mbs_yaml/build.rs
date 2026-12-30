@@ -1125,14 +1125,14 @@ impl Builder<'_> {
             };
             // The element starts at zero angle, so a free angle acts as a constant torque.
             let preload = preload + k * r.free_angle;
-            let id = self.system.torsion_count();
-            if self
-                .system
-                .add_torsion(a, b, self.direction(r.axis), k, c, preload)
-                .is_err()
-            {
+            // ChParserMbsYAML uses SetFromAxisX(axis) * Ry(pi/2), just as the
+            // generic suspension does. The transverse axis matters under tilt.
+            let Some(id) =
+                self.system
+                    .add_suspension_rsda(a, b, self.direction(r.axis), k, c, preload)
+            else {
                 return refuse(Part::Rsda, name, "invalid torque law or axis");
-            }
+            };
             if !(spring.is_empty() && damper.is_empty()) {
                 // The table laws of ChForceFunctors have one evaluation for a TSDA and an RSDA.
                 let Some(law) = ForceFunctor::nonlinear_spring_damper(spring, damper, preload)
@@ -1837,11 +1837,19 @@ impl Model {
     /// Give the motors and the nonlinear RSDAs in `system`, a copy of the system of the model, their commands and
     /// torques for the step that starts now. None if a function has no value.
     pub(crate) fn drive(&self, system: &mut System) -> Option<()> {
-        let t = system.time();
         for m in &self.motors {
             m.drive(system, self.compiled_quirks)?;
         }
-        for (id, free, law) in &self.curves {
+        Self::apply_rsda_curves(system, &self.curves)
+    }
+
+    /// Evaluate each nonlinear torque law once at the start of the step.
+    pub(super) fn apply_rsda_curves(
+        system: &mut System,
+        curves: &[(usize, f64, ForceFunctor)],
+    ) -> Option<()> {
+        let t = system.time();
+        for (id, free, law) in curves {
             let [_, angle, rate] = system.torsion(*id)?.state(system.bodies())?;
             let torque = law.evaluate(t, *free, angle, rate)?;
             system.set_torsion_law(*id, 0., 0., torque).then_some(())?;

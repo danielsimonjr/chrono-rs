@@ -1957,12 +1957,12 @@ fn a_phase_with_visualization_is_drawn() {
 }
 
 /// The C++ wrapper reads the same BEMIO file and evolves its own loads.
-/// Free motion, eight joint types, six drives and five rod cases use the
-/// same initial velocity and spin. Use the joint replay tolerances.
+/// Free motion, eight joint types, six drives, five rod cases and eight
+/// torsion cases share the initial velocity, spin and joint replay tolerances.
 #[test]
 fn tdpf_with_sea_stack() {
     let cases = include_str!("parser-fsi-sea.yaml").split("# case ").skip(1);
-    assert_eq!(cases.clone().count(), 20);
+    assert_eq!(cases.clone().count(), 28);
     for options in [DOCUMENTED, COMPILED] {
         let mut rows = include_str!("parser-fsi-sea.csv").lines();
         let mut peak = 0.0_f64;
@@ -1986,8 +1986,8 @@ fn tdpf_with_sea_stack() {
             else {
                 panic!("expected TDPF for {name}")
             };
-            let rod = block.contains("type: DISTANCE");
-            if rod {
+            let check_reset = block.contains("type: DISTANCE") || block.contains("type: RSDA");
+            if check_reset {
                 assert!(coupled.system.set_links(&[], 0.6).is_err());
             }
             let mut first = None;
@@ -2022,11 +2022,16 @@ fn tdpf_with_sea_stack() {
                     peak = peak.max(error);
                 }
             }
-            if rod {
+            if check_reset {
                 use chrono_rs::mbs_yaml::fluid::CoupledRef;
                 let system = parser
                     .multibody_system(CoupledRef::Tdpf(&coupled.system))
                     .unwrap();
+                assert_eq!(system.torsion_count(), block.matches("type: RSDA").count());
+                for id in 0..system.torsion_count() {
+                    let state = system.torsion(id).unwrap().state(system.bodies()).unwrap();
+                    assert!(state.into_iter().all(f64::is_finite));
+                }
                 let rods: Vec<_> = system
                     .load_constraint_jacobians()
                     .unwrap()
@@ -2043,7 +2048,7 @@ fn tdpf_with_sea_stack() {
             }
         }
         assert!(rows.next().is_none());
-        eprintln!("400 SEA-Stack records, peak error {peak:e}");
+        eprintln!("560 SEA-Stack records, peak error {peak:e}");
     }
 }
 

@@ -437,8 +437,8 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     // Independent C++ fluid and multibody integration with the pinned SEA-Stack.
     const seaCases = (await text("parser-fsi-sea.yaml")).split(/^# case /m).slice(1);
     const sea = (await text("parser-fsi-sea.csv")).trim().split("\n").map(line => line.split(",").map(Number));
-    assert.equal(seaCases.length, 20);
-    assert.equal(sea.length, 400);
+    assert.equal(seaCases.length, 28);
+    assert.equal(sea.length, 560);
     for (const compiledQuirks of [false, true]) {
         let peak = 0;
         for (const [test, entry] of seaCases.entries()) {
@@ -467,12 +467,12 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
                     peak = Math.max(peak, error);
                 });
             }
-            if (block.includes("type: DISTANCE")) {
+            if (block.includes("type: DISTANCE") || block.includes("type: RSDA")) {
                 system.reset();
                 assert.deepEqual(system.step(0.002), first);
             }
         }
-        console.log("400 SEA-Stack records, peak error", peak);
+        console.log("560 SEA-Stack records, peak error", peak);
     }
 
     // One hydrodynamic sphere and a dry payload. Multibody declaration

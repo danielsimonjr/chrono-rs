@@ -207,3 +207,147 @@
         type: RAMP
         intercept: 0.2
         slope: 2.0
+# case rsda_linear_spring
+  joints:
+    - name: j
+      type: REVOLUTE
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+  rsdas:
+    - name: r
+      type: RSDA
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+      free_angle: 6.0
+      spring_coefficient: 40
+      preload: 0.6
+# case rsda_nonlinear_spring
+  joints:
+    - name: j
+      type: REVOLUTE
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+  rsdas:
+    - name: r
+      type: RSDA
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+      free_angle: 6.0
+      preload: 0.4
+      spring_curve_data:
+        - [-1, -30]
+        - [0, 0]
+        - [0.5, 25]
+        - [1, 40]
+# case rsda_linear_damper
+  joints:
+    - name: j
+      type: REVOLUTE
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+  rsdas:
+    - name: r
+      type: RSDA
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+      damping_coefficient: 0.5
+# case rsda_nonlinear_damper
+  joints:
+    - name: j
+      type: REVOLUTE
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+  rsdas:
+    - name: r
+      type: RSDA
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+      damping_curve_data:
+        - [-2, -1.5]
+        - [0, 0]
+        - [2, 1]
+# case rsda_linear_spring_damper
+  joints:
+    - name: j
+      type: REVOLUTE
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+  rsdas:
+    - name: r
+      type: RSDA
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+      free_angle: 6.0
+      spring_coefficient: 40
+      damping_coefficient: 0.5
+      preload: -0.3
+# case rsda_tilted
+  rsdas:
+    - name: r
+      type: RSDA
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+      free_angle: 6.0
+      spring_coefficient: 40
+      damping_coefficient: 0.5
+      preload: -0.3
+# case rsda_tilted_reversed
+  rsdas:
+    - name: r
+      type: RSDA
+      body1: floor
+      body2: ball
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+      free_angle: 6.0
+      spring_coefficient: 40
+      damping_coefficient: 0.5
+      preload: -0.3
+# case rsda_nonlinear_spring_damper
+  joints:
+    - name: j
+      type: REVOLUTE
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+  rsdas:
+    - name: r
+      type: RSDA
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+      free_angle: 6.0
+      preload: 0.4
+      spring_curve_data:
+        - [-1, -30]
+        - [0, 0]
+        - [0.5, 25]
+        - [1, 40]
+      damping_curve_data:
+        - [-2, -1.5]
+        - [0, 0]
+        - [2, 1]

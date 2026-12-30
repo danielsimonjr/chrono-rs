@@ -92,9 +92,7 @@ impl System {
         for (mount, &plastic) in self.bushings.iter_mut().zip(&self.trial_plastic) {
             mount.plastic = plastic;
         }
-        for link in &mut self.torsion {
-            link.track(&self.bodies);
-        }
+        self.track_torsion();
         Ok(report)
     }
 

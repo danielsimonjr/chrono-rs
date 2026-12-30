@@ -14,6 +14,7 @@ use super::sph::{ReadOptions, SphDescription};
 use super::tdpf::TdpfDescription;
 use super::utils::{OutputSettings, Res, VisualSettings};
 use super::ParserYaml;
+use crate::force_functors::ForceFunctor;
 use crate::loads::{BodyLoad, LoadFunction};
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::System;
@@ -208,6 +209,7 @@ impl TdpfFsi {
 pub(crate) struct FloatingAssembly {
     system: System,
     motors: Vec<super::BuiltMotor>,
+    curves: Vec<(usize, f64, ForceFunctor)>,
     // Active MBS column block -> floating body index.
     order: Vec<usize>,
     compiled_quirks: bool,
@@ -231,6 +233,7 @@ impl FloatingAssembly {
         for m in &self.motors {
             m.drive(&mut self.system, self.compiled_quirks)?;
         }
+        Model::apply_rsda_curves(&mut self.system, &self.curves)?;
         let mut bodies = self.system.bodies().to_vec();
         for b in &mut bodies {
             b.clear_loads();
@@ -241,6 +244,11 @@ impl FloatingAssembly {
                     .link_loads
                     .get(i)?
                     .apply(&self.system.joints, &mut bodies, t)?;
+            }
+        }
+        for i in 0..self.system.torsion_count() {
+            for (id, _, torque) in self.system.torsion(i)?.loads(&bodies)? {
+                bodies[id].apply_torque(torque);
             }
         }
         let active = bodies.iter().filter(|b| !b.fixed);
@@ -298,6 +306,7 @@ impl FloatingAssembly {
             }
         }
         self.system.state_scatter_reactions(lambda).ok()?;
+        self.system.track_torsion();
         Some(())
     }
 }
@@ -584,7 +593,7 @@ impl FsiParser {
     /// Dry moving bodies participate in the multibody solve without direct fluid loading.
     /// Refused for a potential-flow fluid: FSI meshes and a frame acceleration, as in C++, a
     /// fixed FSI body, a body whose mass centre or principal axes are not its reference frame, and any part but the eight rigid
-    /// joint types, distance constraints, validated TSDA laws, body loads and linear or rotary motors. Loads and motors can be prescribed
+    /// joint types, distance constraints, validated TSDA and RSDA laws, body loads and linear or rotary motors. Loads and motors can be prescribed
     /// or controlled. The steps take the linearized implicit Euler
     /// integrator and a direct solve, whatever the solver file of the multibody model names.
     pub fn create_fsi_system(&mut self, files: &Files) -> Result<CoupledSystem, BuildError> {
@@ -633,7 +642,7 @@ impl FsiParser {
             return fluid_refusal(f, "the co-simulation step must be positive");
         }
         let m = &d.mbs;
-        if !(m.rsdas.is_empty() && m.fea_beams.is_empty()) {
+        if !m.fea_beams.is_empty() {
             return fluid_refusal(
                 f,
                 "a floating system has only bodies, joints, rods, springs, body loads and motors",
@@ -757,14 +766,16 @@ impl FsiParser {
             .set_links_with_springs(&links, 0.6, Some(&springs))
             .or_else(|e| fluid_refusal(f, e))?;
         system.yaml_loads = FloatingLoads::new(model, place);
-        if !model.constraints.is_empty() || !model.motors.is_empty() {
-            let count = links.len() + model.constraints.len() + model.motors.len();
+        if !model.constraints.is_empty() || !model.motors.is_empty() || !model.rsdas.is_empty() {
+            let count =
+                links.len() + model.constraints.len() + model.motors.len() + model.rsdas.len();
             if count > crate::tdpf::constraints::MAX_LINKS {
                 return fluid_refusal(f, "too many joints, rods, springs and motors");
             }
             system.install_assembly(FloatingAssembly {
                 system: model.system.clone(),
                 motors: model.motors.clone(),
+                curves: model.curves.clone(),
                 order: (0..model.body_names.len()).filter_map(place).collect(),
                 compiled_quirks: model.compiled_quirks,
             });
