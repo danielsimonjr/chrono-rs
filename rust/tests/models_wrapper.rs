@@ -1054,7 +1054,11 @@ fn shell_state(
         .spindle(
             &m.world,
             i / 2,
-            if i % 2 == 0 { Side::Left } else { Side::Right },
+            if i.is_multiple_of(2) {
+                Side::Left
+            } else {
+                Side::Right
+            },
         )
         .unwrap();
     let p = hub.frame.position;
