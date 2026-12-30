@@ -10261,6 +10261,20 @@ function sphFsiHandle(wasm, markers) {
     const timed = couplingClock(wasm, "sph_fsi", dt => wasm.sph_fsi_step(dt));
     return {
         markers,
+        // Names are the full motor or load controller names of the installed YAML model.
+        setActuation(motor, value) {
+            check(Number.isFinite(value));
+            writeText(wasm, motor);
+            check(wasm.sph_fsi_set_actuation(value) === 1);
+        },
+        setLoad(controller, load) {
+            const [x, y, z] = vector(load);
+            writeText(wasm, controller);
+            check(wasm.sph_fsi_set_load(x, y, z) === 1);
+        },
+        setCompiledQuirks(on) {
+            check(typeof on === "boolean" && wasm.sph_fsi_compiled_quirks(on) === 1);
+        },
         step(dt = 0) {
             check(Number.isFinite(dt) && dt >= 0);
             timed.step(dt);
