@@ -674,6 +674,67 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     }
     console.log("80 wet frame records in both modes, peak error", wetPeak);
 
+    const [tensorBodies, ...tensorCases] = (await text("parser-fsi-inertia.yaml")).split(/^# case /m);
+    const tensorRows = (await text("parser-fsi-inertia.csv")).trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(tensorCases.length, 5);
+    assert.equal(tensorRows.length, 100);
+    const oldBodies = modelText.slice(modelText.indexOf("  bodies:"), modelText.indexOf("    - name: floor"));
+    let tensorPeak = 0;
+    for (const compiledQuirks of [false, true]) {
+        for (const [test, entry] of tensorCases.entries()) {
+            const block = entry.slice(entry.indexOf("\n") + 1);
+            const wrapper = await changed("fluid_only.yaml", [
+                ["mbs_model.yaml", oldBodies, block + tensorBodies],
+                ["solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"],
+                ["solver.yaml", "1e-3", "2e-3"],
+            ], compiledQuirks);
+            const system = wrapper.createFsiSystem();
+            const initial = system.state();
+            const mass = system.massMatrix();
+            for (let i = 6; i < 12; ++i) for (let j = 0; j < 6; ++j) {
+                assert.equal(mass[i][j], 0);
+                assert.equal(mass[j][i], 0);
+            }
+            assert.equal(mass[9][10], -0.01);
+            assert.equal(mass[9][11], 0.02);
+            assert.equal(mass[11][10], 0.015);
+            for (let step = 1; step <= 20; ++step) {
+                const row = tensorRows[test * 20 + step - 1];
+                const { bodies, loads } = system.step(0.002);
+                // MBS order is payload first. Its spin is absolute, unlike the COM-local floating spin.
+                const mbs = wrapper.multibodySystem().bodies;
+                for (const [i, body] of bodies.entries()) {
+                    const view = mbs[1 - i];
+                    assert.deepEqual(view.position, body.position);
+                    assert.deepEqual(view.velocity, body.velocity);
+                    view.rotation.forEach((q, j) => assert.ok(Math.abs(q - body.rotation[j]) < 1e-12));
+                    const [s, x, y, z] = body.rotation;
+                    const [a, b, c] = body.angularVelocity;
+                    const world = [
+                        (1 - 2 * (y*y + z*z)) * a + 2 * (x*y - s*z) * b + 2 * (x*z + s*y) * c,
+                        2 * (x*y + s*z) * a + (1 - 2 * (x*x + z*z)) * b + 2 * (y*z - s*x) * c,
+                        2 * (x*z - s*y) * a + 2 * (y*z + s*x) * b + (1 - 2 * (x*x + y*y)) * c,
+                    ];
+                    view.angularVelocity.forEach((v, j) => assert.ok(Math.abs(v - world[j]) < 1e-12));
+                }
+                assert.equal(row.length, 34);
+                assert.deepEqual(row.slice(0, 2), [test, step]);
+                assert.deepEqual(loads[1], { force: [0, 0, 0], torque: [0, 0, 0] });
+                const values = [...comState(bodies[0]), ...loads[0].force, ...loads[0].torque, ...comState(bodies[1])];
+                assert.equal(values.length, 32);
+                values.forEach((x, j) => {
+                    const k = j >= 19 ? j - 19 : j;
+                    const tol = block.includes("bushing_data:") ? mountLimits[k] : (k < 3 || (k >= 6 && k < 10) ? 1e-12 : 1e-9);
+                    const y = row[j + 2], error = Math.abs(x - y);
+                    assert.ok(error < tol, "inertia " + [test, step, j, x, y]);
+                    tensorPeak = Math.max(tensorPeak, error);
+                });
+            }
+            assert.deepEqual(system.reset(), initial);
+        }
+    }
+    console.log("100 inertia records in both modes, peak error", tensorPeak);
+
     // The last two cases act on the wet sphere. The first eight act only on the dry payload.
     const loadCases = (await text("parser-fsi-body-loads.yaml")).split("---\n");
     const records = (await text("parser-fsi-body-loads.csv")).trim().split("\n").map(r => r.split(",").map(Number));
@@ -1026,7 +1087,7 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
         ["unset.yaml", [], /Unsupported/],
         ["fluid_only.yaml", [["fluid_only.yaml", bodyEntry, bodyEntry.repeat(2)]], /must be named once/],
         ["fluid_only.yaml", [["mbs_model.yaml", "      fixed: true\n      inertia:\n        moments: [1, 1, 1]\n        products: [0, 0, 0]",
-            "      inertia:\n        moments: [1, 1, 1]\n        products: [0.01, 0, 0]"]], /diagonal inertia/],
+            "      inertia:\n        moments: [1, 1, 1]\n        products: [2, 0, 0]"]], /invalid mass or inertia/],
         ["fluid_only.yaml", [["fluid_only.yaml", "time_step: 2e-3", "time_step: 0"]], /step must be positive/],
         ["fluid_only.yaml", [["mbs_model.yaml", "  bodies:\n", joint("SPHERICAL")
             .replace("axis: [0, 0, 1]", "bushing_data:\n        stiffness_linear: 100\n        damping_linear: 1\n        stiffness_rotational: 20\n        damping_rotational: 1")]], /bushing/],

@@ -1552,6 +1552,105 @@ fn floating_wet_frames() {
     eprintln!("80 wet frame records in both modes, peak error {peak:e}");
 }
 
+/// Inertia products belong to the declared COM axes. The multibody view
+/// stores a different principal frame, with the same world reference pose.
+#[test]
+fn floating_inertia() {
+    let (bodies, cases) = include_str!("parser-fsi-inertia.yaml")
+        .split_once("# case ")
+        .unwrap();
+    let text = scene("mbs_model.yaml").unwrap();
+    let old = &text[text.find("  bodies:").unwrap()..text.find("    - name: floor").unwrap()];
+    let mut peak = 0_f64;
+    for options in [DOCUMENTED, COMPILED] {
+        let mut rows = include_str!("parser-fsi-inertia.csv").lines();
+        for (case, entry) in cases.split("# case ").enumerate() {
+            let (name, block) = entry.split_once('\n').unwrap();
+            let mut parser = changed_with(
+                "fluid_only.yaml",
+                &[
+                    ("mbs_model.yaml", old, &format!("{block}{bodies}")),
+                    ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
+                    ("solver.yaml", "1e-3", "2e-3"),
+                ],
+                options,
+            )
+            .unwrap();
+            let specs = parser.description().mbs.bodies.clone();
+            let mut made = parser.create_fsi_system(&sphere).unwrap();
+            let CoupledSystem::Tdpf(ref t) = made else {
+                unreachable!()
+            };
+            let matrix = t.system.mass_matrix();
+            assert_eq!(matrix.len(), 144);
+            for i in 6..12 {
+                for j in 0..6 {
+                    assert_eq!(matrix[12 * i + j], 0.);
+                    assert_eq!(matrix[12 * j + i], 0.);
+                }
+            }
+            let dry = &t.system.bodies()[1];
+            for i in 0..3 {
+                for j in 0..3 {
+                    assert_eq!(matrix[12 * (9 + i) + 9 + j], dry.inertia[i][j]);
+                }
+            }
+            for step in 1..=20 {
+                let CoupledSystem::Tdpf(ref mut t) = made else {
+                    unreachable!()
+                };
+                let loads = t.system.step(0.002).unwrap();
+                assert_eq!(loads[1], Default::default());
+                let (f, m) = (loads[0].force, loads[0].torque);
+                let [wet, dry] = t.system.bodies() else {
+                    unreachable!()
+                };
+                let row: Vec<f64> = rows
+                    .next()
+                    .unwrap()
+                    .split(',')
+                    .map(|x| x.parse().unwrap())
+                    .collect();
+                assert_eq!(row.len(), 34);
+                assert_eq!(row[..2], [case as f64, f64::from(step)]);
+                let values = com_state(wet)
+                    .into_iter()
+                    .chain([f.x, f.y, f.z, m.x, m.y, m.z])
+                    .chain(com_state(dry));
+                for (j, (x, &y)) in values.zip(&row[2..]).enumerate() {
+                    let k = if j >= 19 { j - 19 } else { j };
+                    // Same bounds as tdpf_with_sea_stack, including bushing finite differences.
+                    let tol = match (block.contains("bushing_data:"), k) {
+                        (false, 0..=2 | 6..=9) => 1e-12,
+                        (true, 0..=2) => 5e-12,
+                        (true, 6..=9) => 5e-11,
+                        (true, 10..=12) => 1e-8,
+                        (true, 13..=15) => 2e-9,
+                        _ => 1e-9,
+                    };
+                    let error = (x - y).abs();
+                    assert!(error < tol, "{name} step {step} field {j}: {x} vs {y}");
+                    peak = peak.max(error);
+                }
+                let pair = [*dry, *wet];
+                let model = parser.multibody_system(made.get()).unwrap();
+                for (id, b) in pair.into_iter().enumerate() {
+                    let body = model.body(id).unwrap();
+                    let com = body.reference_moving_frame().frame * specs[id].1.com;
+                    assert!((com.position - b.position).norm() < 1e-12);
+                    assert!((com.rotation.conjugate() * b.rotation).vector().norm() < 1e-12);
+                    assert!(
+                        (body.angular_velocity - b.rotation.rotate(b.angular_velocity)).norm()
+                            < 1e-12
+                    );
+                }
+            }
+        }
+        assert!(rows.next().is_none());
+    }
+    eprintln!("100 inertia records in both modes, peak error {peak:e}");
+}
+
 #[test]
 fn floating_body_loads() {
     let mut rows = include_str!("parser-fsi-body-loads.csv").lines();
@@ -2096,9 +2195,9 @@ fn refusals_keep_the_state() {
         &[(
             "mbs_model.yaml",
             "      fixed: true\n      inertia:\n        moments: [1, 1, 1]\n        products: [0, 0, 0]",
-            "      inertia:\n        moments: [1, 1, 1]\n        products: [0.01, 0, 0]",
+            "      inertia:\n        moments: [1, 1, 1]\n        products: [2, 0, 0]",
         )],
-        "diagonal inertia",
+        "invalid mass or inertia",
     );
     refused(
         "fluid_only.yaml",

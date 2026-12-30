@@ -38,6 +38,8 @@ runs = [(prefix, i, entry) for prefix, group in [('', cases), ('dry', frames), (
         for i, entry in enumerate(group)]
 fixed = (folder / 'parser-fsi-anchored.yaml').read_text().split('# case ')[1:]
 runs.extend(('fixed', i, entry) for i, entry in enumerate(fixed))
+bodies, *inertias = (folder / 'parser-fsi-inertia.yaml').read_text().split('# case ')
+runs.extend(('inertia', i, entry) for i, entry in enumerate(inertias))
 for group, i, entry in runs:
     case, block = entry.split('\n', 1)
     d = Path(group + str(i))
@@ -49,6 +51,8 @@ for group, i, entry in runs:
             text = text.replace('  h5_reference_points:\n    - [0, 0, 0.25]\n', '')
         if name == 'mbs_model.yaml' and group == 'fixed':
             text = text[:text.index('  bodies:')] + block + text[text.index('      mass: 3.5'):]
+        elif name == 'mbs_model.yaml' and group == 'inertia':
+            text = text[:text.index('  bodies:')] + block + bodies + text[text.index('    - name: floor'):]
         elif name == 'mbs_model.yaml' and group == 'wet':
             text = text.replace('      initial_angular_velocity: [0, 0, 1]\n', block, 1)
         elif name == 'mbs_model.yaml':
@@ -84,10 +88,10 @@ int main(int argc, char** argv) {
         if (bodies.size() != 1 || fsi->GetBodies().size() != 1)
             return 2;
         auto payload = parser.GetMbsParser().FindBodiesByName("payload");
-        bool dry = group == "dry" || (fixed && test >= 2);
+        bool dry = group == "dry" || group == "inertia" || (fixed && test >= 2);
         if (fixed && !bodies[0]->IsFixed())
             return 4;
-        if (payload.size() != (dry ? 1u : 0u) && (group == "dry" || fixed))
+        if (payload.size() != (dry ? 1u : 0u) && (group == "dry" || group == "inertia" || fixed))
             return 3;
         const auto& ball = *bodies[0];
         for (int step = 1; step <= 20; ++step) {
@@ -132,6 +136,9 @@ if [[ "${3:-}" == --anchored ]]; then
     cp fixed.csv "$out/parser-fsi-anchored.csv"
     exit 0
 fi
+OMP_NUM_THREADS=1 ./reference 5 inertia.csv inertia
+awk -F, 'NF != 34 || /nan|inf/ { exit 1 } END { if (NR != 100) exit 1 }' inertia.csv
+cp inertia.csv "$out/parser-fsi-inertia.csv"
 OMP_NUM_THREADS=1 ./reference 4 wet.csv wet
 awk -F, 'NF != 21 || /nan|inf/ { exit 1 } END { if (NR != 80) exit 1 }' wet.csv
 cp wet.csv "$out/parser-fsi-wet-frames.csv"

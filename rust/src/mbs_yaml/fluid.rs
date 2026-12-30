@@ -16,7 +16,7 @@ use super::utils::{OutputSettings, Res, VisualSettings};
 use super::ParserYaml;
 use crate::force_functors::ForceFunctor;
 use crate::loads::{BodyLoad, LoadFunction};
-use crate::math::{Frame, Vec3};
+use crate::math::{Frame, Quat, Vec3};
 use crate::physics::System;
 use crate::sph::problem::Problem;
 use crate::sph::run;
@@ -212,9 +212,28 @@ pub(crate) struct FloatingAssembly {
     curves: Vec<(usize, f64, ForceFunctor)>,
     // Active MBS column block -> floating body index.
     order: Vec<usize>,
+    // Rotation from MBS principal axes to the declared COM axes, by floating slot.
+    principal_to_com: Vec<Quat>,
     // Floating blocks of the two ends in each load's own order. None is fixed.
     bushing_blocks: Vec<[Option<usize>; 2]>,
     compiled_quirks: bool,
+}
+
+// MBS diagonalizes inertia in its internal body frame P. Its local transform
+// is REF -> P, while the YAML COM frame is C -> REF. Invert their product.
+fn principal_to_com(body: &crate::physics::Body, spec: &super::description::Body) -> Quat {
+    if spec.inertia_products == Vec3::ZERO {
+        Quat::IDENTITY
+    } else {
+        (body.reference_to_com.rotation * spec.com.rotation)
+            .normalized()
+            .conjugate()
+    }
+}
+
+fn rotate_triplet(q: Quat, values: &mut [f64]) {
+    let v = q.rotate(Vec3::new(values[0], values[1], values[2]));
+    values[..3].copy_from_slice(&[v.x, v.y, v.z]);
 }
 
 impl FloatingAssembly {
@@ -260,7 +279,7 @@ impl FloatingAssembly {
         let active = bodies.iter().filter(|b| !b.fixed);
         for (&i, b) in self.order.iter().zip(active) {
             let (f, twist) = b.accumulated_loads();
-            let w = b.orientation.conjugate().rotate(twist);
+            let w = self.principal_to_com[i].rotate(b.orientation.conjugate().rotate(twist));
             for (dst, x) in applied[6 * i..6 * i + 6]
                 .iter_mut()
                 .zip([f.x, f.y, f.z, w.x, w.y, w.z])
@@ -279,6 +298,18 @@ impl FloatingAssembly {
                 let i = self.order.get(column / 6)?;
                 packed[6 * i + column % 6] += value;
             }
+            // The row multiplies a body-local rate. Convert its angular
+            // covector to COM axes before packing it with the floating rows.
+            for (block, &q) in packed
+                .as_chunks_mut::<6>()
+                .0
+                .iter_mut()
+                .zip(&self.principal_to_com)
+            {
+                if q != Quat::IDENTITY {
+                    rotate_triplet(q, &mut block[3..]);
+                }
+            }
             cq.push(packed);
             qc.push(-(row.gap / h).clamp(-recovery, recovery) - row.rate);
         }
@@ -289,7 +320,27 @@ impl FloatingAssembly {
     // the left side. Keep both off-diagonal blocks, without symmetrizing.
     pub(crate) fn add_bushing_blocks(&self, h: f64, n: usize, matrix: &mut [f64]) -> Option<()> {
         for (mount, ends) in self.system.bushings.iter().zip(&self.bushing_blocks) {
-            let terms = mount.implicit_terms(self.system.bodies(), h)?;
+            let mut terms = mount.implicit_terms(self.system.bodies(), h)?;
+            // Each pair block maps velocities to wrenches. Rotate its
+            // angular rows and columns, including mixed-body terms.
+            for (end, &slot) in ends.iter().enumerate() {
+                let Some(slot) = slot else { continue };
+                let q = self.principal_to_com[slot];
+                if q == Quat::IDENTITY {
+                    continue;
+                }
+                let k = end * 6 + 3;
+                for row in &mut terms.matrix {
+                    rotate_triplet(q, &mut row[k..]);
+                }
+                for col in 0..12 {
+                    let mut v = std::array::from_fn::<_, 3, _>(|i| terms.matrix[k + i][col]);
+                    rotate_triplet(q, &mut v);
+                    for (i, x) in v.into_iter().enumerate() {
+                        terms.matrix[k + i][col] = x;
+                    }
+                }
+            }
             for (i, row) in terms.matrix.iter().enumerate() {
                 let Some(a) = ends[i / 6] else { continue };
                 let start = (6 * a + i % 6) * n;
@@ -313,7 +364,10 @@ impl FloatingAssembly {
         let mut v = Vec::with_capacity(6 * bodies.len());
         for &i in &self.order {
             let b = bodies.get(i)?;
-            let (p, q, u, w) = (b.position, b.rotation, b.velocity, b.angular_velocity);
+            let axes = self.principal_to_com[i];
+            let (p, u) = (b.position, b.velocity);
+            let q = b.rotation * axes;
+            let w = axes.conjugate().rotate(b.angular_velocity);
             x.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
             v.extend([u.x, u.y, u.z, w.x, w.y, w.z]);
         }
@@ -615,9 +669,9 @@ impl FsiParser {
     /// hydrodynamic model of `files` ([`FloatingSystem`]), under the gravity of the wrapper.
     ///
     /// Dry moving bodies participate in the multibody solve without direct fluid loading.
-    /// Both wet and dry bodies may use an offset or rotated COM frame, with diagonal inertia in its axes.
+    /// Both wet and dry bodies may use an offset or rotated COM frame, with a positive-definite inertia tensor in its axes.
     /// Fixed wet bodies retain their state and receive fluid loads without a mechanical equation.
-    /// Refused for a potential-flow fluid: FSI meshes, frame acceleration, nonzero inertia products,
+    /// Refused for a potential-flow fluid: FSI meshes, frame acceleration,
     /// and any part but the eight rigid joint types, lock, spherical, revolute or universal bushings, distance constraints, validated TSDA and RSDA
     /// laws, body loads and linear or rotary motors. Loads and motors can be prescribed or controlled.
     /// The floating step uses linearized implicit Euler and a direct solve. A model with bushings must
@@ -701,6 +755,7 @@ impl FsiParser {
         let mut fixed = Vec::new();
         let mut states = Vec::new();
         let mut reference_to_com = Vec::with_capacity(wet);
+        let mut axes = Vec::with_capacity(bodies.len());
         for (slot, (name, id)) in bodies.iter().enumerate() {
             let refuse = |reason: &str| refuse(Part::Body, name, reason);
             let Some(b) = model.system.body_mut(*id) else {
@@ -717,22 +772,32 @@ impl FsiParser {
                 b.velocity = spec.lin_vel;
                 b.angular_velocity = b.orientation.rotate(spec.ang_vel);
             }
+            axes.push(principal_to_com(b, spec));
             if slot < wet {
-                reference_to_com.push(b.reference_to_com);
+                reference_to_com.push(spec.com.inverse());
             }
-            // Nonzero products would also rotate the MBS body's internal
-            // principal axes relative to ChBody::GetRot() and GetAngVelLocal().
-            if m.bodies[*id].1.inertia_products != Vec3::ZERO {
-                return refuse("a floating system requires diagonal inertia in COM axes");
-            }
-            let i = b.inertia;
+            // ChBody::SetInertiaXY takes signed (xy, xz, yz). Both the
+            // coupling and the floating solve use the declared COM axes.
+            let Vec3 {
+                x: xy,
+                y: xz,
+                z: yz,
+            } = spec.inertia_products;
+            let (i, rotation) = if spec.inertia_products == Vec3::ZERO {
+                (b.inertia, b.orientation)
+            } else {
+                (
+                    spec.inertia_moments,
+                    (spec.rot * spec.com.rotation).normalized(),
+                )
+            };
             states.push(FloatingBody {
                 mass: if b.fixed { spec.mass } else { b.mass() },
-                inertia: [[i.x, 0., 0.], [0., i.y, 0.], [0., 0., i.z]],
+                inertia: [[i.x, xy, xz], [xy, i.y, yz], [xz, yz, i.z]],
                 position: b.position,
-                rotation: b.orientation,
+                rotation,
                 velocity: b.velocity,
-                angular_velocity: b.orientation.conjugate().rotate(b.angular_velocity),
+                angular_velocity: rotation.conjugate().rotate(b.angular_velocity),
             });
         }
         // An end on a free body is its index; an end on a fixed body is the ground.
@@ -839,6 +904,7 @@ impl FsiParser {
                 motors: model.motors.clone(),
                 curves: model.curves.clone(),
                 order: (0..model.body_names.len()).filter_map(place).collect(),
+                principal_to_com: axes,
                 bushing_blocks: model
                     .system
                     .bushings
@@ -888,7 +954,8 @@ impl FsiParser {
                 for ((_, id), b) in self.bodies.iter().zip(s.bodies()) {
                     let body = system.body_mut(*id)?;
                     body.position = b.position;
-                    body.orientation = b.rotation;
+                    let axes = principal_to_com(body, &model.description.bodies[*id].1);
+                    body.orientation = b.rotation * axes;
                     body.velocity = b.velocity;
                     body.angular_velocity = b.rotation.rotate(b.angular_velocity);
                 }
@@ -921,9 +988,16 @@ impl FsiParser {
             let Some(model) = self.model_of(coupled) else {
                 return refuse(Part::Input, "output", "not a system of this parser");
             };
-            let Some(components) = model.output_with_multipliers(rows) else {
+            let Some(mut components) = model.output_with_multipliers(rows) else {
                 return refuse(Part::Input, "output", "the state is not finite");
             };
+            // ChBodyAuxRef reports the COM orientation in the axes of the
+            // original tensor. The multibody view keeps its principal axes.
+            if let CoupledRef::Tdpf(s) = coupled {
+                for ((_, id), b) in self.bodies.iter().zip(s.bodies()) {
+                    components.bodies[*id].com.rot = b.rotation;
+                }
+            }
             self.mbs
                 .write_output(frame, time, &[&components], &[])
                 .or_else(|e| refuse(Part::Input, "output", format!("{e:?}")))?;

@@ -173,11 +173,30 @@ fn on_system<T>(
 pub extern "C" fn fluid_parser_multibody() -> isize {
     call(|l| {
         on_system(fsi(l)?, |p, coupled| {
+            // The rigid solver uses principal axes. Report the declared COM rotation
+            // for full tensors, retaining the solver's world linear and angular rates.
+            let com: Vec<_> = if matches!(coupled, CoupledRef::Tdpf(_)) {
+                p.description()
+                    .mbs
+                    .bodies
+                    .iter()
+                    .map(|(_, spec)| {
+                        (spec.inertia_products != crate::math::Vec3::ZERO)
+                            .then_some(spec.com.rotation)
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let system = p.multibody_system(coupled).ok_or("not this system")?;
             let mut out = vec![system.time()];
             for id in 0.. {
                 let Some(b) = system.body(id) else { break };
-                let (p, q, v, w) = (b.position, b.orientation, b.velocity, b.angular_velocity);
+                let (p, v, w) = (b.position, b.velocity, b.angular_velocity);
+                let q = match com.get(id) {
+                    Some(Some(rot)) => b.reference_moving_frame().frame.rotation * *rot,
+                    _ => b.orientation,
+                };
                 out.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
                 out.extend([v.x, v.y, v.z, w.x, w.y, w.z]);
             }
