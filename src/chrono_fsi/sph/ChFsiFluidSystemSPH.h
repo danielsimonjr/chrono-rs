@@ -728,6 +728,8 @@ class CH_FSI_API ChFsiFluidSystemSPH : public ChFsiFluidSystem {
         std::vector<ChVector3d> bce_coords;   ///< local BCE coordinates: (u, y, z) in segment frame
         std::vector<ChVector3i> bce_ids;      ///< BCE identification (mesh ID, local segment ID, global segment ID)
         bool check_embedded;                  ///< if true, check for overlapping SPH particles
+        BcePatternMesh1D pattern;             ///< cross section selected when the mesh was registered
+        bool remove_center;                   ///< whether the stored cross section omits its center
     };
 
     /// SPH specification of a 2D FSI deformable solid surface.

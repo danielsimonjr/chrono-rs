@@ -1239,8 +1239,10 @@ void ChFsiFluidSystemSPH::OnAddFeaMesh1D(std::shared_ptr<FsiMesh1D> fsi_mesh, bo
     FsiSphMesh1D m;
     m.fsi_mesh = fsi_mesh;
     m.check_embedded = check_embedded;
+    m.pattern = m_pattern1D;
+    m.remove_center = m_remove_center1D;
 
-    CreateFeaMesh1DBce(fsi_mesh, m_pattern1D, m_remove_center1D, m.bce_ids, m.bce_coords, m.bce);
+    CreateFeaMesh1DBce(fsi_mesh, m.pattern, m.remove_center, m.bce_ids, m.bce_coords, m.bce);
     m_num_flex1D_meshes++;
     m_num_flex1D_nodes += fsi_mesh->GetNumNodes();
     m_num_flex1D_elements += fsi_mesh->GetNumElements();
