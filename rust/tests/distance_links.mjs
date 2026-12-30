@@ -82,4 +82,25 @@ const saved = sys.checkpoint(), info = sys.distanceLink(0);
 sys.setImposedDistance(0, 3);
 sys.restore(saved);
 assert.deepEqual(sys.distanceLink(0), info);
-console.log("36 ChLinkDistance frames, peak difference", peak);
+
+// Check both gaps before a step or update can reconstruct the cached C++ value.
+for (const mode of modes) {
+    for (const length of [1.25, 0.75, 1]) {
+        sys.reset();
+        const a = sys.addBody(), b = sys.addBody({ position: [length, 0, 0] });
+        const zero = [0, 0, 0];
+        const source = sys.addDistanceLink(a, b, zero, zero, { relative: true, length: 1, mode });
+        const copy = sys.cloneDistanceLink(source);
+        const gap = (mode === "max" ? -1 : 1) * (length - 1);
+        for (const id of [source, copy]) assert.equal(sys.distanceLink(id).gap, gap);
+        sys.openOutput({ format: "ascii" });
+        assert.equal(sys.writeOutput(0), true);
+        const gaps = sys.finishOutput().split("\n")
+            .filter(line => line.trim().startsWith("VIOLATIONS:"))
+            .map(line => Number(line.split(":")[1].trim()));
+        assert.deepEqual(gaps, [gap, gap]);
+        sys.setImposedDistance(copy, 2);
+        assert.equal(sys.distanceLink(source).gap, gap);
+    }
+}
+console.log("36 ChLinkDistance frames and 9 pre-update clone pairs, peak difference", peak);

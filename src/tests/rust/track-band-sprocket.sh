@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Usage: bash track-band-sprocket.sh BUILD OUT
+# Usage: bash track-band-sprocket.sh BUILD OUT [--legacy]
 # (shared Chrono_core and Chrono_vehicle)
 # The custom collision callback that ChSprocketBand registers (SprocketBandContactCB, ChSprocketBand.cpp), run on
 # the gear and the first tread of the M113 band bushing assembly in a ChTrackTestRig, 600 times: the gear at a
 # random pose, the tread near one tooth space at random depth, angle, tilt and side offset, the other treads far
 # away. Private members are read with -fno-access-control.
+# The last pose puts the tip exactly 1 mm inside the outer circle at mid-pitch.
+# --legacy verifies that the archived callback misses it and emits just the
+# original 600 poses. The current table also records the controlled pose.
 # Headerless cpp.csv, the kind first:
 #   0, case, gear position xyz and rotation wxyz, tread position xyz and rotation wxyz, contact count
 #   1, case, pA xyz, pB xyz, normal xyz, distance (gear is A, tread is B), in callback order
@@ -34,9 +37,11 @@ using namespace chrono::vehicle;
 struct Report : ChContactContainer::ReportContactCallback {
     std::ostringstream rows;
     int test = 0, count = 0;
+    double gap = 0;
     bool OnReportContact(const ChVector3d& pA, const ChVector3d& pB, const ChMatrix33<>& plane, double distance,
                          double, const ChVector3d&, const ChVector3d&, ChContactable*, ChContactable*, int) override {
         count++;
+        gap = distance;
         rows << std::setprecision(17) << 1 << ',' << test;
         for (const auto& v : {pA, pB, plane.GetAxisX()})
             rows << ',' << v.x() << ',' << v.y() << ',' << v.z();
@@ -65,7 +70,7 @@ int main(int, char** argv) {
     };
     const double pitch = CH_2PI / 17;
     auto container = sys->GetContactContainer();
-    for (int test = 0; test < 600; test++) {
+    for (int test = 0; test <= 600; test++) {
         ChVector3d axis(random(-1, 1), random(-1, 1), random(-1, 1));
         ChFrame<> base(ChVector3d(random(-2, 2), random(-2, 2), random(-2, 2)),
                        QuatFromAngleAxis(random(-3, 3), axis.GetNormalized()));
@@ -76,6 +81,14 @@ int main(int, char** argv) {
         ChFrame<> local(ChVector3d(r * std::cos(phi), random(-0.03, 0.03), r * std::sin(phi)),
                         QuatFromAngleY(turn) * QuatFromAngleX(random(-0.03, 0.03)));
         ChFrame<> pose = base * local;
+        if (test == 600) {
+            const double angle = pitch / 2;
+            const double outer = 0.240;
+            const double z = 0.04004 + 0.019552 / 2;
+            const auto radial = ChVector3d(std::cos(angle), 0, std::sin(angle));
+            base = ChFrame<>(VNULL, QUNIT);
+            pose = ChFrame<>(radial * (outer - 0.001 + z), QuatFromAngleY(std::atan2(-radial.x(), -radial.z())));
+        }
         gear->SetPos(base.GetPos());
         gear->SetRot(base.GetRot());
         tread->SetPos(pose.GetPos());
@@ -87,6 +100,16 @@ int main(int, char** argv) {
         auto report = std::make_shared<Report>();
         report->test = test;
         container->ReportAllContacts(report);
+        if (test == 600) {
+#ifdef LEGACY_BAND_TIP
+            if (report->count != 0)
+                return 1;
+            continue;
+#else
+            if (report->count != 1 || !(std::abs(report->gap + 0.001) <= 1e-12))
+                return 1;
+#endif
+        }
         csv << 0 << ',' << test;
         for (const auto& b : {gear, tread}) {
             const auto p = b->GetPos();
@@ -98,7 +121,16 @@ int main(int, char** argv) {
     }
 }
 CPP
-"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG ${CH_REF_ABI_FLAGS:-} -fno-access-control -I"$root/src" -I"$build" \
-    -I"$root/src/chrono/collision/bullet" -isystem "$eigen" "$out/contact.cpp" -L"$build/lib" \
+callback=()
+if [[ ${3:-} == --legacy ]]; then
+    # Restore only the narrow-phase height in a temporary translation unit.
+    file=$root/src/chrono_vehicle/tracked_vehicle/sprocket/ChSprocketBand.cpp
+    sed '/m_tread_arc_radius = shoe->GetToothArcRadius()/i\        m_tread_tip_height = shoe->GetToothHeight() + shoe->GetTreadThickness() / 2;' \
+        "$file" > "$out/legacy.cpp"
+    grep -q 'GetTreadThickness() / 2;' "$out/legacy.cpp"
+    callback=(-rdynamic -DCH_API_COMPILE_VEHICLE -DLEGACY_BAND_TIP "$out/legacy.cpp")
+fi
+"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG ${CH_REF_ABI_FLAGS:-} -fno-access-control -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" \
+    -I"$root/src/chrono/collision/bullet" -isystem "$eigen" "$out/contact.cpp" "${callback[@]}" -L"$build/lib" \
     -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$out/contact"
 "$out/contact" "$out/cpp.csv" "$repo/data" > "$out/log.txt"

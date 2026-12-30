@@ -116,9 +116,10 @@ impl Factored {
     fn new(
         matrix: CsrMatrix,
         shifted: Option<CsrMatrix>,
-        first_row: usize,
+        mesh: std::ops::Range<usize>,
         compliance: Vec<f64>,
     ) -> Result<Self, (LinearError, CsrMatrix)> {
+        let first_row = mesh.end;
         if first_row + compliance.len() == 0 {
             return Ok(Self {
                 matrix,
@@ -130,7 +131,7 @@ impl Factored {
         let factors = shifted
             .as_ref()
             .unwrap_or(&matrix)
-            .factor_lu_ordered(MAX_FACTOR_ENTRIES);
+            .factor_lu_joined(mesh, MAX_FACTOR_ENTRIES);
         let factors = match factors {
             Ok(factors) => factors,
             Err(error) => return Err((error, matrix)),
@@ -270,7 +271,8 @@ impl Joined {
             .sum()
         };
         let none = vec![0.; removed.len()];
-        let direct = Factored::new(matrix, None, size, none).map_err(|(e, m)| (failure(e), m));
+        let direct =
+            Factored::new(matrix, None, base..size, none).map_err(|(e, m)| (failure(e), m));
         let direct = match direct {
             Ok(f) => match f.solve(&rhs, 0.) {
                 Some(x) => Ok((f, x)),
@@ -290,7 +292,7 @@ impl Joined {
                     .collect();
                 entries.extend((size..).zip(&soft).map(|(i, &c)| (i, i, -c)));
                 let shifted = CsrMatrix::bordered(total, &blocks, entries, MAX_MATRIX_ENTRIES);
-                let f = Factored::new(matrix, Some(shifted.map_err(failure)?), size, soft)
+                let f = Factored::new(matrix, Some(shifted.map_err(failure)?), base..size, soft)
                     .map_err(|(e, _)| failure(e))?;
                 let x = f.solve(&rhs, 0.).ok_or(SINGULAR)?;
                 (f, x)

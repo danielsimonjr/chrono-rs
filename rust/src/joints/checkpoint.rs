@@ -95,8 +95,15 @@ impl Joint {
                         w.quat(marker_a)?;
                         w.quat(marker_b)
                     }
-                    Rotation::LockSpherical { marker_b } => {
-                        w.u8(6)?;
+                    Rotation::LockSpherical { marker_a, marker_b } => {
+                        // Preserve the old encoding when the missing first
+                        // marker is exactly aligned with body A.
+                        if marker_a == Quat::IDENTITY {
+                            w.u8(6)?;
+                        } else {
+                            w.u8(8)?;
+                            w.quat(marker_a)?;
+                        }
                         w.quat(marker_b)
                     }
                     Rotation::UniversalMarkers { marker_a, marker_b } => {
@@ -440,7 +447,12 @@ impl Joint {
                         marker_a: relative_rotation(r)?,
                         marker_b: relative_rotation(r)?,
                     },
-                    6 => Rotation::LockSpherical {
+                    tag @ (6 | 8) => Rotation::LockSpherical {
+                        marker_a: if tag == 6 {
+                            Quat::IDENTITY
+                        } else {
+                            relative_rotation(r)?
+                        },
                         marker_b: relative_rotation(r)?,
                     },
                     7 => {

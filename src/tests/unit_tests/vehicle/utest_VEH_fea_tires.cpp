@@ -13,10 +13,12 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <stdexcept>
 #include <unordered_set>
 
 #include "gtest/gtest.h"
 
+#include "chrono/collision/ChCollisionShapeBox.h"
 #include "chrono/fea/ChContactSurfaceMesh.h"
 #include "chrono/fea/ChContactSurfaceNodeCloud.h"
 #include "chrono/fea/ChLinkNodeFrame.h"
@@ -63,7 +65,7 @@ struct Mount {
 };
 
 template <class Tire>
-std::shared_ptr<Tire> Attach(Mount& mount, bool triangles) {
+std::shared_ptr<Tire> Attach(Mount& mount, bool triangles, int family = 13) {
     auto tire = chrono_types::make_shared<Tire>("toroidal");
     tire->SetRimRadius(0.3);
     tire->SetHeight(0.15);
@@ -71,7 +73,9 @@ std::shared_ptr<Tire> Attach(Mount& mount, bool triangles) {
     tire->SetDivCircumference(6);
     tire->SetDivWidth(4);
     if (triangles)
-        tire->SetContactSurfaceType(ChTire::ContactSurfaceType::TRIANGLE_MESH, 0.004);
+        tire->SetContactSurfaceType(ChTire::ContactSurfaceType::TRIANGLE_MESH, 0.004, family);
+    else if (family != 13)
+        tire->SetContactSurfaceType(ChTire::ContactSurfaceType::NODE_CLOUD, 0.01, family);
     static_cast<ChTire&>(*tire).Initialize(mount.wheel);
     mount.system.Setup();
     mount.system.Update(0., UpdateFlags::UPDATE_ALL);
@@ -157,6 +161,72 @@ TEST(FEATires, ANCFOffsets) {
 
 TEST(FEATires, ReissnerOffsets) {
     CheckOffsets<ReissnerToroidalTire>();
+}
+
+template <class Tire>
+void CheckFamilies() {
+    for (int family : {0, 7, 13, 14}) {
+        for (bool triangles : {false, true}) {
+            Mount mount(LEFT, 0, false);
+            auto tire = Attach<Tire>(mount, triangles, family);
+            auto surface = tire->GetContactSurface();
+            size_t count = 0;
+            auto check = [&](const auto& primitives) {
+                for (const auto& primitive : primitives) {
+                    auto model = primitive->GetCollisionModel();
+                    EXPECT_EQ(model->GetFamily(), family);
+                    EXPECT_TRUE(model->CollidesWith(family));
+                    ++count;
+                }
+            };
+            if (triangles) {
+                auto faces = std::dynamic_pointer_cast<ChContactSurfaceMesh>(surface);
+                ASSERT_TRUE(faces);
+                check(faces->GetTrianglesXYZ());
+                check(faces->GetTrianglesXYZRot());
+            } else {
+                auto nodes = std::dynamic_pointer_cast<ChContactSurfaceNodeCloud>(surface);
+                ASSERT_TRUE(nodes);
+                check(nodes->GetNodes());
+                check(nodes->GetNodesRot());
+            }
+            EXPECT_GT(count, 0u);
+        }
+    }
+}
+
+TEST(FEATires, CollisionFamilies) {
+    CheckFamilies<ANCFToroidalTire>();
+    CheckFamilies<ReissnerToroidalTire>();
+    for (int invalid : {-1, 15}) {
+        Mount mount(LEFT, 0, false);
+        EXPECT_THROW(Attach<ANCFToroidalTire>(mount, false, invalid), std::invalid_argument);
+        EXPECT_EQ(mount.system.GetNumMeshes(), 0u);
+    }
+}
+
+TEST(FEATires, CollisionFamilyFilter) {
+    auto contacts = [](int excluded) {
+        Mount mount(LEFT, 0, false);
+        mount.system.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
+        auto box = chrono_types::make_shared<ChBody>();
+        box->SetFixed(true);
+        auto material = chrono_types::make_shared<ChContactMaterialSMC>();
+        box->AddCollisionShape(chrono_types::make_shared<ChCollisionShapeBox>(material, 0.1, 0.1, 0.1));
+        box->EnableCollision(true);
+        if (excluded >= 0)
+            box->GetCollisionModel()->DisallowCollisionsWith(excluded);
+        mount.system.AddBody(box);
+        auto tire = Attach<ANCFToroidalTire>(mount, false, 7);
+        // Overlap node 0 (radius 0.01 m) by 0.005 m regardless of discretization.
+        box->SetPos(State(tire->GetMesh()->GetNodes()[0]).first - ChVector3d(0, 0, 0.055));
+        mount.system.ComputeCollisions();
+        return mount.system.GetNumContacts();
+    };
+    auto baseline = contacts(-1);
+    EXPECT_GT(baseline, 0u);
+    EXPECT_EQ(contacts(7), 0u);
+    EXPECT_EQ(contacts(0), baseline);
 }
 
 struct MeasuredTire : ANCFToroidalTire {

@@ -61,7 +61,7 @@ fn raw_matrices_and_principal_directions() {
 }
 
 #[test]
-fn raw_axes_preserve_even_cancelled_cross_products() {
+fn raw_axes_preserve_primary_directions_after_cancellation() {
     let rows = include_str!("core-basis3.csv").lines();
     assert_eq!(rows.clone().count(), 57);
     for line in rows {

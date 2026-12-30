@@ -4,6 +4,7 @@ use crate::driveline::track::{TrackMaterials, TrackedVehicleParts};
 use crate::powertrain::{ConfiguredPowertrain, ShaftPowertrainSpec};
 use crate::vehicle_cosim::tracked_vehicle::InitialTrackedVehicle;
 use crate::vehicle_models::tracked_model::{TrackedParts, TrackedPlacement};
+use crate::vehicle_models::tracked_sync::MixedTrackedPowertrain;
 
 #[derive(Clone, Debug)]
 pub(super) enum Source {
@@ -50,6 +51,7 @@ impl SteppedTrackedVehicle {
         }
         if ShaftPowertrainSpec::from_json(engine_json, transmission_json).is_none()
             && ConfiguredPowertrain::from_json(engine_json, transmission_json).is_none()
+            && !MixedTrackedPowertrain::accepts(engine_json, transmission_json)
         {
             return Err(CosimError::Invalid("unsupported tracked powertrain"));
         }

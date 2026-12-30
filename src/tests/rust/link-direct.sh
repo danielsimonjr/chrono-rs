@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# The archived table records zero slider reactions before #729. Use a matching historical core to replay it.
 # bash link-direct.sh BUILD OUT
 # The joints with rows of their own (no ChLinkLock and no ChLinkMate), each evaluated by its Update between two moving bodies:
 # ChLinkRevolute, ChLinkRevoluteSpherical, ChLinkRevoluteTranslational and ChLinkUniversal. Headerless cpp.csv with
@@ -167,6 +168,6 @@ int main() {
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
-    -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
+    -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
 "$tmp/reference" > "$out/cpp.csv"
