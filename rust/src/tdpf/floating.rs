@@ -144,6 +144,25 @@ impl FloatingSystem {
         if bodies.len() != n {
             return Err(format!("{} bodies for a model of {n} bodies", bodies.len()));
         }
+        Self::with_dry_bodies(model, bodies, gravity, reference_points)
+    }
+
+    /// FSI wrappers can attach moving bodies to a floating structure without
+    /// adding them to the hydrodynamic file. Keep those bodies after the wet ones.
+    pub(crate) fn with_dry_bodies(
+        model: HydroModel,
+        bodies: Vec<FloatingBody>,
+        gravity: Vec3,
+        reference_points: &[Vec3],
+    ) -> Result<Self, String> {
+        let n = model.bodies();
+        if !(n..=super::added_mass::MAX_BODIES).contains(&bodies.len()) {
+            return Err(format!(
+                "expected {n} to {} moving bodies, got {}",
+                super::added_mass::MAX_BODIES,
+                bodies.len()
+            ));
+        }
         if !(reference_points.is_empty() || reference_points.len() == n) {
             return Err(format!(
                 "{} hydro reference points for {n} bodies",
@@ -223,6 +242,7 @@ impl FloatingSystem {
         self.time
     }
 
+    /// Hydrodynamic bodies in file order, then any dry bodies in multibody order.
     pub fn bodies(&self) -> &[FloatingBody] {
         &self.bodies
     }
@@ -259,7 +279,7 @@ impl FloatingSystem {
     }
 
     /// `ChFsiSystemTDPF::SetBodyAddedMassBlocks` (`ChLoadHydrodynamics::SetBodyAddedMassBlocks`):
-    /// one 6 × 6N block per body (row-major, kg, kg·m and kg·m²) replaces the added mass from the
+    /// one 6 × 6N block per hydrodynamic body (N excludes dry bodies, row-major, kg, kg·m and kg·m²) replaces the added mass from the
     /// next step on, unshifted. `Err` (added mass kept) for a count or size that differs (the C++
     /// asserts) or a nonfinite value. The blocks stay through [Self::reset].
     pub fn set_added_mass_blocks(&mut self, blocks: &[Vec<f64>]) -> Result<(), String> {
@@ -277,12 +297,24 @@ impl FloatingSystem {
     /// The system mass matrix `M` of the module documentation (6N × 6N, row-major).
     pub fn mass_matrix(&self) -> Vec<f64> {
         let n6 = 6 * self.bodies.len();
-        let poses: Vec<Pose> = self.bodies.iter().map(FloatingBody::pose).collect();
-        // One pose per body: the count always matches.
+        let wet = self.model.bodies();
+        let poses: Vec<Pose> = self.bodies[..wet].iter().map(FloatingBody::pose).collect();
+        // Added mass couples only the hydrodynamic bodies. Preserve the full
+        // leading block, including off-diagonal interactions, at the new stride.
+        let width = 6 * wet;
         let mut m = self
             .added
             .matrix(&poses)
-            .unwrap_or_else(|| vec![0.; n6 * n6]);
+            .unwrap_or_else(|| vec![0.; width * width]);
+        if width < n6 {
+            m.resize(n6 * n6, 0.);
+            for row in (0..width).rev() {
+                let old = row * width;
+                let new = row * n6;
+                m.copy_within(old..old + width, new);
+                m[new + width..new + n6].fill(0.);
+            }
+        }
         for (i, b) in self.bodies.iter().enumerate() {
             for k in 0..3 {
                 m[(6 * i + k) * n6 + 6 * i + k] += b.mass;
@@ -295,15 +327,20 @@ impl FloatingSystem {
     }
 
     /// One co-simulation step of length `h` (s): the loads of the fluid at the current
-    /// states, then one multibody step. Returns those loads. `None` (state unchanged) for
+    /// states, then one multibody step. Returns one fluid load per moving body,
+    /// zero for each dry body. `None` (state unchanged) for
     /// a nonpositive or nonfinite step, a rejected fluid evaluation, a singular mass
     /// matrix or a nonfinite result.
     pub fn step(&mut self, h: f64) -> Option<Vec<BodyForce>> {
         if !(h > 0. && h.is_finite()) || !(self.time + h).is_finite() {
             return None;
         }
-        let states: Vec<BodyState> = self.bodies.iter().map(FloatingBody::state).collect();
-        let (loads, pending) = self.model.prepare(&states, self.time, Some(h))?;
+        let states: Vec<BodyState> = self.bodies[..self.model.bodies()]
+            .iter()
+            .map(FloatingBody::state)
+            .collect();
+        let (mut loads, pending) = self.model.prepare(&states, self.time, Some(h))?;
+        loads.resize(self.bodies.len(), BodyForce::default());
         let n6 = 6 * self.bodies.len();
         let m = self.mass_matrix();
         let u: Vec<f64> = self

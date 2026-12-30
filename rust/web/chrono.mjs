@@ -42350,12 +42350,13 @@ function tdpfFloatingHandle(wasm, bodies) {
         // false, frame1, frame2), or { kind: "spring", body1, body2, point1, point2, stiffness
         // (N/m), damping (N·s/m) } as ChLinkTSDA; absolute at the current poses. `recovery` is the
         // clamp of C / h (m/s, ChSystem::SetMaxPenetrationRecoverySpeed). Throws on invalid links.
-        // ChFsiSystemTDPF::SetBodyAddedMassBlocks: per body 6 rows of 6N values (kg, kg·m,
-        // kg·m², inertial frame about the body reference), unshifted. Throws on another size.
+        // ChFsiSystemTDPF::SetBodyAddedMassBlocks: N hydrodynamic bodies, each with 6 rows of
+        // 6N values (kg, kg·m, kg·m², inertial frame about the body reference), unshifted.
+        // Wasm checks N against the fluid model, which excludes any dry bodies.
         setAddedMassBlocks(blocks) {
-            check(Array.isArray(blocks) && blocks.length === bodies);
+            check(Array.isArray(blocks) && blocks.length > 0 && blocks.length <= bodies);
             const input = blocks.flat(2);
-            check(input.length === 36 * bodies * bodies && input.every(v => typeof v === "number"));
+            check(input.length === 36 * blocks.length ** 2 && input.every(v => typeof v === "number"));
             writeVectors(wasm, wasm.mesh_values, input);
             check(wasm.tdpf_floating_added_mass());
         },

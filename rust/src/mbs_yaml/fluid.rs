@@ -181,7 +181,8 @@ impl FluidParser {
 #[derive(Clone, Debug)]
 pub struct TdpfFsi {
     pub system: FloatingSystem,
-    /// Name and multibody index of each FSI body, in the order of the hydrodynamic file.
+    /// Name and multibody index of each moving body. The first `system.model().bodies()`
+    /// entries follow the hydrodynamic file. Dry bodies follow in multibody order.
     pub bodies: Vec<(String, usize)>,
     /// The co-simulation step (s).
     pub step: f64,
@@ -382,7 +383,8 @@ impl FsiParser {
     /// [`FsiDescription::sph_system`]; for a potential-flow fluid the free bodies and links of the model float in the
     /// hydrodynamic model of `files` ([`FloatingSystem`]), under the gravity of the wrapper.
     ///
-    /// Refused for a potential-flow fluid: FSI meshes and a frame acceleration, as in C++; a free body that is no FSI body, a
+    /// Dry moving bodies participate in the multibody solve without direct fluid loading.
+    /// Refused for a potential-flow fluid: FSI meshes and a frame acceleration, as in C++, a
     /// fixed FSI body, a body whose mass centre or principal axes are not its reference frame, and any part but the joints of
     /// [`LockKind`] and validated TSDA laws. The steps take the linearized implicit Euler
     /// integrator and a direct solve, whatever the solver file of the multibody model names.
@@ -450,6 +452,18 @@ impl FsiParser {
                 }
             }
         }
+        // The file and the added-mass blocks describe only this prefix.
+        let wet = bodies.len();
+        for (id, name) in model.body_names.iter().enumerate() {
+            if model.system.body(id).is_some_and(|b| !b.fixed)
+                && !bodies[..wet].iter().any(|b| b.1 == id)
+            {
+                bodies.push((name.clone(), id));
+            }
+        }
+        if bodies.len() > crate::tdpf::added_mass::MAX_BODIES {
+            return fluid_refusal(f, "too many moving bodies for a floating system");
+        }
         let place = |id: usize| bodies.iter().position(|b| b.1 == id);
         let mut free = Vec::new();
         for (name, id) in &bodies {
@@ -477,10 +491,6 @@ impl FsiParser {
         // An end on a free body is its index; an end on a fixed body is the ground.
         let mut ids = Vec::new();
         for (id, name) in model.body_names.iter().enumerate() {
-            let fixed = model.system.body(id).is_some_and(|b| b.fixed);
-            if !fixed && place(id).is_none() {
-                return refuse(Part::Body, name, "a free body must be an FSI body");
-            }
             ids.push((name.as_str(), place(id)));
         }
         let end = |part: Part, link: &str, body: &str| match ids.iter().find(|b| b.0 == body) {
@@ -531,9 +541,10 @@ impl FsiParser {
                 damping: 0.,
             });
         }
-        let fluid = t.fluid_system(free.len(), d.gravity, files, self.options)?;
-        let mut system = FloatingSystem::new(fluid, free, d.gravity, &t.h5_reference_points)
-            .or_else(|e| fluid_refusal(f, e))?;
+        let fluid = t.fluid_system(wet, d.gravity, files, self.options)?;
+        let mut system =
+            FloatingSystem::with_dry_bodies(fluid, free, d.gravity, &t.h5_reference_points)
+                .or_else(|e| fluid_refusal(f, e))?;
         // ChSystem::SetMaxPenetrationRecoverySpeed of a new system (ChSystem.cpp:56), which the parser keeps.
         system
             .set_links_with_springs(&links, 0.6, Some(&springs))

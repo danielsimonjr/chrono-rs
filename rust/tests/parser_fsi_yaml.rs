@@ -1198,6 +1198,145 @@ fn spring_wrapper(case: usize) -> FsiParser {
     spring_input(&format!("      free_length: {rest}\n      spring_coefficient: 900\n      preload: {preload}\n{damper}{stops}")).unwrap()
 }
 
+// Put the dry payload first in the MBS, ahead of the sphere and fixed floor.
+// The floating system must still map hydrodynamic block zero to the sphere.
+fn dry_wrapper(case: usize) -> FsiParser {
+    let mut header = match case {
+        0 => String::new(),
+        1..=3 => {
+            let kind = ["LOCK", "PRISMATIC", "REVOLUTE"][case - 1];
+            let (a,b) = if case == 3 { ("payload", "ball") } else { ("ball", "payload") };
+            format!("  joints:\n    - name: guide\n      type: {kind}\n      body1: {a}\n      body2: {b}\n      location: [0.1, 0, 0.3]\n      axis: [0, 0, 1]\n")
+        }
+        4 => "  tsdas:\n    - name: s\n      type: TSDA\n      body1: ball\n      body2: payload\n      point1: [0.05, 0.1, 0.3]\n      point2: [0.3, 0.1, -0.2]\n      free_length: 0.4\n      spring_coefficient: 900\n      damping_coefficient: 12\n".to_owned(),
+        _ => unreachable!(),
+    };
+    header.push_str("  bodies:\n    - name: payload\n      location: [0.3, 0, -0.2]\n      mass: 1\n      inertia:\n        moments: [1, 1, 1]\n        products: [0, 0, 0]\n");
+    changed(
+        "fluid_only.yaml",
+        &[("mbs_model.yaml", "  bodies:\n", &header)],
+    )
+    .unwrap()
+}
+
+#[test]
+fn floating_dry_payload() {
+    let mut rows = include_str!("parser-fsi-dry.csv").lines();
+    let mut forces = include_str!("parser-fsi-dry-loads.txt").split_whitespace();
+    let mut peak = 0_f64;
+    for case in 0..5 {
+        let mut parser = dry_wrapper(case);
+        let mut made = parser.create_fsi_system(&sphere).unwrap();
+        let CoupledSystem::Tdpf(ref mut t) = made else {
+            panic!("a TDPF system")
+        };
+        assert_eq!(
+            t.bodies,
+            [("ball".to_owned(), 1), ("payload".to_owned(), 0)]
+        );
+        assert_eq!(t.system.model().bodies(), 1);
+        let initial = t.system.bodies().to_vec();
+        let mass = t.system.mass_matrix();
+        assert_eq!(mass.len(), 144);
+        for i in 6..12 {
+            for j in 0..12 {
+                assert_eq!(mass[12 * i + j], f64::from(i == j));
+                assert_eq!(mass[12 * j + i], f64::from(i == j));
+            }
+        }
+        for step in 1..=20 {
+            let CoupledSystem::Tdpf(ref mut t) = made else {
+                unreachable!()
+            };
+            let loads = t.system.step(0.002).unwrap();
+            assert_eq!(loads.len(), 2);
+            assert_eq!(loads[1], Default::default());
+            let (f, tau) = (loads[0].force, loads[0].torque);
+            for x in [f.x, f.y, f.z, tau.x, tau.y, tau.z] {
+                let y: f64 = forces.next().unwrap().parse().unwrap();
+                assert!((x - y).abs() < 1e-9);
+            }
+            let row: Vec<f64> = rows
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|s| s.parse().unwrap())
+                .collect();
+            assert_eq!(row.len(), 28);
+            assert_eq!(row[..2], [case as f64, step as f64]);
+            let bodies = t.system.bodies().to_vec();
+            let model = parser.multibody_system(made.get()).unwrap();
+            for (id, b) in bodies.iter().enumerate() {
+                let (p, v, q, w) = (b.position, b.velocity, b.rotation, b.angular_velocity);
+                let out = model.body(1 - id).unwrap();
+                assert_eq!((out.position, out.velocity), (p, v));
+                for (j, x) in [
+                    p.x, p.y, p.z, v.x, v.y, v.z, q.w, q.x, q.y, q.z, w.x, w.y, w.z,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let y = row[2 + 13 * id + j];
+                    let diff = (x - y).abs();
+                    let tol = if matches!(j,3..=5|10..=12) {
+                        1e-9
+                    } else {
+                        1e-12
+                    };
+                    assert!(
+                        diff < tol,
+                        "case {case}, step {step}, body {id}, field {j}: {x} vs {y}"
+                    );
+                    peak = peak.max(diff);
+                }
+            }
+            if case == 0 {
+                assert!((bodies[1].velocity.z + 9.8 * 0.002 * step as f64).abs() < 1e-12);
+            }
+        }
+        let CoupledSystem::Tdpf(t) = made else {
+            unreachable!()
+        };
+        let mut system = t.system;
+        system.reset();
+        assert_eq!(system.bodies(), initial);
+        assert!(system
+            .set_added_mass_blocks(&[vec![0.; 72], vec![0.; 72]])
+            .is_err());
+        assert_eq!(system.mass_matrix(), mass);
+        system.set_added_mass_blocks(&[vec![0.; 36]]).unwrap();
+        assert_eq!(system.mass_matrix()[0], 3.5);
+    }
+    assert!(rows.next().is_none() && forces.next().is_none());
+    eprintln!("100 dry payload records, peak state error {peak:e}");
+}
+
+#[test]
+fn floating_body_limit_includes_dry_payloads() {
+    for count in [63, 64] {
+        let mut block = String::from("  bodies:\n");
+        for i in 0..count {
+            block.push_str(&format!("    - name: payload_{i}\n      location: [0, 0, 1]\n      mass: 1\n      inertia:\n        moments: [1, 1, 1]\n        products: [0, 0, 0]\n"));
+        }
+        let mut p = changed(
+            "fluid_only.yaml",
+            &[("mbs_model.yaml", "  bodies:\n", &block)],
+        )
+        .unwrap();
+        let system = p.create_fsi_system(&sphere);
+        if count == 63 {
+            let CoupledSystem::Tdpf(s) = system.unwrap() else {
+                unreachable!()
+            };
+            assert_eq!(s.system.bodies().len(), 64);
+            assert_eq!(s.system.model().bodies(), 1);
+        } else {
+            let error = system.unwrap_err().to_string();
+            assert!(error.contains("too many moving bodies"), "{error}");
+        }
+    }
+}
+
 #[test]
 fn floating_spring_motion() {
     let mut rows = include_str!("parser-fsi-springs.csv").lines();
@@ -1472,8 +1611,12 @@ fn refusals_keep_the_state() {
     );
     refused(
         "fluid_only.yaml",
-        &[("mbs_model.yaml", "      fixed: true\n", "")],
-        "must be an FSI body",
+        &[(
+            "mbs_model.yaml",
+            "      fixed: true\n",
+            "      com:\n        location: [0, 0.1, 0]\n",
+        )],
+        "mass centre",
     );
     refused(
         "fluid_only.yaml",

@@ -434,6 +434,76 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
         }
         return createFsiYamlParser(source, all[name], all, "scenes", { data });
     };
+    // One hydrodynamic sphere and a dry payload. Multibody declaration
+    // order is the reverse of the order in the floating system.
+    const dryRows = (await text("parser-fsi-dry.csv")).trim().split("\n").map(line => line.split(",").map(Number));
+    const dryLoads = (await text("parser-fsi-dry-loads.txt")).trim().split("\n").map(line => line.split(/\s+/).map(Number));
+    assert.equal(dryRows.length, 100);
+    assert.equal(dryLoads.length, 100);
+    let dryPeak = 0;
+    for (let test = 0; test < 5; ++test) {
+        let header = "";
+        if (test >= 1 && test <= 3) {
+            const kind = ["LOCK", "PRISMATIC", "REVOLUTE"][test - 1];
+            const [a, b] = test === 3 ? ["payload", "ball"] : ["ball", "payload"];
+            header = `  joints:\n    - name: guide\n      type: ${kind}\n      body1: ${a}\n      body2: ${b}\n` +
+                "      location: [0.1, 0, 0.3]\n      axis: [0, 0, 1]\n";
+        } else if (test === 4) {
+            header = "  tsdas:\n    - name: s\n      type: TSDA\n      body1: ball\n      body2: payload\n" +
+                "      point1: [0.05, 0.1, 0.3]\n      point2: [0.3, 0.1, -0.2]\n" +
+                "      free_length: 0.4\n      spring_coefficient: 900\n      damping_coefficient: 12\n";
+        }
+        header += "  bodies:\n    - name: payload\n      location: [0.3, 0, -0.2]\n      mass: 1\n" +
+            "      inertia:\n        moments: [1, 1, 1]\n        products: [0, 0, 0]\n";
+        const wrapper = await changed("fluid_only.yaml", [["mbs_model.yaml", "  bodies:\n", header]]);
+        const system = wrapper.createFsiSystem();
+        const initial = system.state(), mass = system.massMatrix();
+        assert.equal(initial.bodies.length, 2);
+        assert.equal(mass.length, 12);
+        for (let i = 6; i < 12; ++i) for (let j = 0; j < 12; ++j) {
+            assert.equal(mass[i][j], Number(i === j));
+            assert.equal(mass[j][i], Number(i === j));
+        }
+        for (let step = 1; step <= 20; ++step) {
+            const index = 20 * test + step - 1, row = dryRows[index];
+            const { bodies, loads } = system.step(0.002);
+            assert.equal(loads.length, 2);
+            assert.deepEqual(loads[1], { force: [0, 0, 0], torque: [0, 0, 0] });
+            [...loads[0].force, ...loads[0].torque].forEach((x, i) => assert.ok(Math.abs(x - dryLoads[index][i]) < 1e-9));
+            assert.equal(row.length, 28);
+            assert.deepEqual(row.slice(0, 2), [test, step]);
+            const model = wrapper.multibodySystem();
+            for (const [id, b] of bodies.entries()) {
+                assert.deepEqual(model.bodies[1 - id].position, b.position);
+                assert.deepEqual(model.bodies[1 - id].velocity, b.velocity);
+                [...b.position, ...b.velocity, ...b.rotation, ...b.angularVelocity].forEach((x, j) => {
+                    const y = row[2 + 13 * id + j], error = Math.abs(x - y);
+                    const tol = (j >= 3 && j < 6) || j >= 10 ? 1e-9 : 1e-12;
+                    assert.ok(error < tol, `dry ${test} step ${step} body ${id} field ${j}: ${x} vs ${y}`);
+                    dryPeak = Math.max(dryPeak, error);
+                });
+            }
+            if (test === 0) assert.ok(Math.abs(bodies[1].velocity[2] + 9.8 * 0.002 * step) < 1e-12);
+        }
+        assert.deepEqual(system.reset(), initial);
+        assert.throws(() => system.setAddedMassBlocks([Array(72).fill(0), Array(72).fill(0)]));
+        assert.deepEqual(system.massMatrix(), mass);
+        system.setAddedMassBlocks([Array(36).fill(0)]);
+        assert.equal(system.massMatrix()[0][0], 3.5);
+    }
+    console.log("100 dry payload records, peak state error", dryPeak);
+
+    for (const count of [63, 64]) {
+        let block = "  bodies:\n";
+        for (let i = 0; i < count; ++i) {
+            block += `    - name: payload_${i}\n      location: [0, 0, 1]\n      mass: 1\n` +
+                "      inertia:\n        moments: [1, 1, 1]\n        products: [0, 0, 0]\n";
+        }
+        const wrapper = await changed("fluid_only.yaml", [["mbs_model.yaml", "  bodies:\n", block]]);
+        if (count === 63) assert.equal(wrapper.createFsiSystem().state().bodies.length, 64);
+        else assert.throws(() => wrapper.createFsiSystem(), /too many moving bodies/);
+    }
+
     // Compare ChOutputASCII reaction frames to the independent C++ solve
     // in parser-fsi-reactions.sh. The same loads drive both multibody systems.
     const rows = (await text("parser-fsi-reactions.csv")).trim().split("\n");
@@ -629,7 +699,7 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
         ["unset.yaml", [], /Unsupported/],
         ["fluid_only.yaml", [["mbs_model.yaml", mass, `${mass}      fixed: true\n`]], /must be free/],
         ["fluid_only.yaml", [["mbs_model.yaml", mass, `${mass}      com:\n        location: [0.1, 0, 0]\n`]], /mass centre/],
-        ["fluid_only.yaml", [["mbs_model.yaml", "      fixed: true\n", ""]], /must be an FSI body/],
+        ["fluid_only.yaml", [["mbs_model.yaml", "      fixed: true\n", "      com:\n        location: [0, 0.1, 0]\n"]], /mass centre/],
         ["fluid_only.yaml", [["fluid_only.yaml", "time_step: 2e-3", "time_step: 0"]], /step must be positive/],
         ["fluid_only.yaml", [["mbs_model.yaml", "  bodies:\n", joint("SPHERICAL")]], /only LOCK, REVOLUTE and PRISMATIC/],
     ]) {

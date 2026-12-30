@@ -6,6 +6,9 @@
 # from FloatingSystem::step on the existing sphere.h5 regular-wave scene.
 # parser-fsi-spring-loads.txt holds five samples per case (ten for case 12)
 # (same added mass, world force and torque from FloatingSystem::step(h)).
+# parser-fsi-dry-loads.txt records 20 fluid force and moment samples per case
+# on the ball alone. Dry rows give case, step, then both moving bodies in order
+# (ball first), with position, velocity, quaternion and body angular velocity.
 # Spring rows give case, step, position, velocity, rotation, local angular velocity.
 # The inputs contain no joint reactions, velocities or constraint multipliers.
 # Rows: case, step, F1, F2, T1, T2 in marker axes and up to six violations.
@@ -15,6 +18,7 @@ mbs_yaml_init "$@"
 cat > reference.cpp <<'CPP'
 #include <iomanip>
 #include <iostream>
+#include <string>
 #include "chrono/physics/ChBody.h"
 #include "chrono/physics/ChLinkTSDA.h"
 #include "chrono/utils/ChForceFunctors.h"
@@ -24,21 +28,26 @@ cat > reference.cpp <<'CPP'
 #include "chrono/solver/ChDirectSolverLS.h"
 using namespace chrono;
 
-int main(int argc, char**) {
-    const bool springs = argc > 1;
+int main(int argc, char** argv) {
+    const bool dry = argc > 1 && std::string(argv[1]) == "dry";
+    const bool springs = argc > 1 && !dry;
     ChMatrixDynamic<> am(6, 6);
     for (int i = 0; i < 6; i++)
         for (int j = 0; j < 6; j++)
             std::cin >> am(i, j);
     std::cout << std::setprecision(17);
-    for (int test = 0; test < (springs ? 17 : 6); test++) {
+    for (int test = 0; test < (dry ? 5 : springs ? 17 : 6); test++) {
         ChSystemNSC sys;
         sys.SetSolver(chrono_types::make_shared<ChSolverSparseLU>());
         sys.SetGravitationalAcceleration({0, 0, -9.8});
         auto ball = chrono_types::make_shared<ChBody>();
         auto floor = chrono_types::make_shared<ChBody>();
-        floor->SetFixed(true);
-        floor->SetPos({0, 0, -5});
+        floor->SetFixed(!dry);
+        floor->SetPos(dry ? ChVector3d(0.3, 0, -0.2) : ChVector3d(0, 0, -5));
+        if (dry) {
+            floor->SetMass(1.);
+            floor->SetInertiaXX({1, 1, 1});
+        }
         ball->SetPos({0.05, 0, 0.3});
         ball->SetRot(QuatFromAngleX(CH_PI / 6));
         ball->SetPosDt({0.1, 0, -0.2});
@@ -50,7 +59,27 @@ int main(int argc, char**) {
         auto index = ball->AddAccumulator();
         std::shared_ptr<ChLinkLock> joint;
         std::shared_ptr<ChLinkTSDA> spring;
-        if (springs) {
+        if (dry) {
+            // The payload has mass and inertia but no hydrodynamic block or force.
+            if (test == 1)
+                joint = chrono_types::make_shared<ChLinkLockLock>();
+            if (test == 2)
+                joint = chrono_types::make_shared<ChLinkLockPrismatic>();
+            if (test == 3)
+                joint = chrono_types::make_shared<ChLinkLockRevolute>();
+            if (joint) {
+                joint->Initialize(test == 3 ? floor : ball, test == 3 ? ball : floor, ChFramed({0.1, 0, 0.3}, QUNIT));
+                sys.AddLink(joint);
+            }
+            if (test == 4) {
+                spring = chrono_types::make_shared<ChLinkTSDA>();
+                spring->Initialize(ball, floor, false, {0.05, 0.1, 0.3}, {0.3, 0.1, -0.2});
+                spring->SetRestLength(0.4);
+                spring->SetSpringCoefficient(900);
+                spring->SetDampingCoefficient(12);
+                sys.AddLink(spring);
+            }
+        } else if (springs) {
             spring = chrono_types::make_shared<ChLinkTSDA>();
             spring->Initialize(ball, floor, false, {0.05, 0.1, 0.3}, {0.3, 0.1, -0.2});
             if (test < 8) {
@@ -153,7 +182,7 @@ int main(int argc, char**) {
             ball->EmptyAccumulator(index);
             ball->AccumulateForce(index, f, ball->GetPos(), false);
             ball->AccumulateTorque(index, t, false);
-            if (spring && test >= 4 && test < 8) {
+            if (!dry && spring && test >= 4 && test < 8) {
                 auto a = ball->TransformPointLocalToParent(spring->GetPoint1Rel());
                 auto b = floor->TransformPointLocalToParent(spring->GetPoint2Rel());
                 double length = (a - b).Length();
@@ -164,12 +193,19 @@ int main(int argc, char**) {
                     return 2;
             }
             sys.DoStepDynamics(h);
-            if (springs) {
-                auto p = ball->GetPos(), v = ball->GetPosDt(), w = ball->GetAngVelLocal();
-                auto q = ball->GetRot();
-                std::cout << test << ',' << step << ',' << p.x() << ',' << p.y() << ',' << p.z() << ','
-                          << v.x() << ',' << v.y() << ',' << v.z() << ',' << q.e0() << ',' << q.e1() << ','
-                          << q.e2() << ',' << q.e3() << ',' << w.x() << ',' << w.y() << ',' << w.z() << '\n';
+            if (springs || dry) {
+                std::cout << test << ',' << step;
+                auto write_body = [](const ChBody& body) {
+                    auto p = body.GetPos(), v = body.GetPosDt(), w = body.GetAngVelLocal();
+                    auto q = body.GetRot();
+                    std::cout << ',' << p.x() << ',' << p.y() << ',' << p.z() << ','
+                              << v.x() << ',' << v.y() << ',' << v.z() << ',' << q.e0() << ',' << q.e1() << ','
+                              << q.e2() << ',' << q.e3() << ',' << w.x() << ',' << w.y() << ',' << w.z();
+                };
+                write_body(*ball);
+                if (dry)
+                    write_body(*floor);
+                std::cout << '\n';
                 continue;
             }
             auto a = joint->GetReaction1(), b = joint->GetReaction2();
@@ -193,3 +229,6 @@ awk -F, 'NF != 20 || /nan|inf/ { exit 1 } END { if (NR != 120) exit 1 }' "$out/p
 { head -n 1 "$root/rust/tests/parser-fsi-loads.txt"; cat "$root/rust/tests/parser-fsi-spring-loads.txt"; } |
     ./reference springs > "$out/parser-fsi-springs.csv"
 awk -F, 'NF != 15 || /nan|inf/ { exit 1 } END { if (NR != 90) exit 1 }' "$out/parser-fsi-springs.csv"
+{ head -n 1 "$root/rust/tests/parser-fsi-loads.txt"; cat "$root/rust/tests/parser-fsi-dry-loads.txt"; } |
+    ./reference dry > "$out/parser-fsi-dry.csv"
+awk -F, 'NF != 28 || /nan|inf/ { exit 1 } END { if (NR != 100) exit 1 }' "$out/parser-fsi-dry.csv"

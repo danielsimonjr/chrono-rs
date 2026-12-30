@@ -640,7 +640,7 @@ pub extern "C" fn tdpf_floating_links(count: usize, recovery: f64) -> bool {
     })
 }
 
-/// Input: per body of the floating system of `tdpf_floating_init` its 6 × 6N added-mass block,
+/// Input: per hydrodynamic body its 6 × 6N added-mass block (N excludes dry bodies),
 /// row-major. `ChFsiSystemTDPF::SetBodyAddedMassBlocks`: replaces the added mass, unshifted.
 /// Returns false (added mass kept) on invalid input.
 #[no_mangle]
@@ -649,7 +649,7 @@ pub extern "C" fn tdpf_floating_added_mass() -> bool {
         let Some(sys) = slot.as_mut() else {
             return false;
         };
-        let n = sys.bodies().len();
+        let n = sys.model().bodies();
         DATA.with_borrow(|d| {
             d.len() == 36 * n * n && {
                 let blocks: Vec<Vec<f64>> = d.chunks_exact(36 * n).map(<[f64]>::to_vec).collect();
