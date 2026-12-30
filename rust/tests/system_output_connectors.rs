@@ -4,8 +4,8 @@ use chrono_rs::{
         output::{OutputFormat, OutputMode},
         output_database::OutputDatabase,
     },
-    joints::{Joint, LineSegment},
-    math::Vec3,
+    joints::{GearSpec, Joint, LineSegment},
+    math::{Frame, Quat, Vec3},
     physics::{Body, Item, System},
     shaft::MotorFunction,
 };
@@ -221,6 +221,33 @@ fn actuator_output_follows_the_changing_line_of_action() {
 }
 
 #[test]
+fn gear_output_uses_both_contact_markers() {
+    check_markers(
+        "gear",
+        1,
+        include_str!("system-output-gear.csv"),
+        |_, bodies| {
+            Joint::lock_gear(
+                0,
+                1,
+                Frame::new(bodies[0].position, Quat::IDENTITY),
+                Frame::new(bodies[1].position, Quat::IDENTITY),
+                GearSpec {
+                    ratio: 0.5,
+                    pressure_angle: 0.2,
+                    helix_angle: -0.15,
+                    phase: 0.3,
+                    enforce_phase: true,
+                    ..GearSpec::default()
+                },
+                bodies,
+            )
+            .unwrap()
+        },
+    );
+}
+
+#[test]
 fn pulley_output_uses_the_two_upper_tangent_frames() {
     check_markers(
         "pulley",
@@ -317,7 +344,7 @@ fn check_markers(
         }
         actual.extend(&j.violations);
         let expected = &row[rows + 1..];
-        if matches!(name, "actuator" | "spline" | "pulley") {
+        if matches!(name, "actuator" | "spline" | "pulley" | "gear") {
             // C++ converts the moving marker basis through a quaternion.
             assert_eq!(actual.len(), expected.len());
             for (k, (x, y)) in actual.iter().zip(expected).enumerate() {

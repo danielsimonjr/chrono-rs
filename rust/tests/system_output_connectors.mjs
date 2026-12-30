@@ -1,4 +1,4 @@
-// The target values fit ASCII's six significant digits. The moving bases have roundoff in C++.
+// Compare gear values at ASCII precision. Other targets fit six significant digits up to roundoff.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
@@ -57,7 +57,9 @@ function checkJoint(text, sample, name, expected) {
         actual.push(...values.trim().split(/\s+/).filter(v => v !== "|").map(Number));
     }
     assert.equal(actual.length, expected.length);
-    const tolerance = ["spline", "actuator", "pulley"].includes(name) ? 1e-13 : 0;
+    // The C++ gear trace records 17 digits. Public ASCII output writes six.
+    if (name === "gear") expected = expected.map(x => Number(x.toPrecision(6)));
+    const tolerance = ["spline", "actuator", "pulley", "gear"].includes(name) ? 1e-13 : 0;
     for (const [i, value] of actual.entries())
         assert.ok(Math.abs(value - expected[i]) <= tolerance, `sample ${sample} ${name} field ${i}: ${value} vs ${expected[i]}`);
 }
@@ -104,6 +106,12 @@ await checkMarkers("system-output-universal.csv", "cardan", 4, world => {
 await checkMarkers("system-output-actuator.csv", "actuator", 1,
     world => world.addLinActuator(0, 1, [0.25, -0.5, 1.625], [0.25, -0.125, 1.625],
         { kind: "ramp", intercept: 0.25, slope: 0.5 }, 0.125));
+await checkMarkers("system-output-gear.csv", "gear", 1,
+    world => world.addLockGear(0, 1, {
+        shaftA: { position: [-0.5, 0.25, 0], rotation: [1, 0, 0, 0] },
+        shaftB: { position: [1, -0.25, 0.5], rotation: [1, 0, 0, 0] },
+        ratio: 0.5, pressureAngle: 0.2, helixAngle: -0.15, phase: 0.3, enforcePhase: true
+    }));
 await checkMarkers("system-output-pulley.csv", "pulley", 1,
     world => world.addPulley(0, 1, {
         pointA: [-0.5, 0.375, 0], axisA: [1, 1, 1], radiusA: 0.375,

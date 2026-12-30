@@ -161,6 +161,14 @@ impl MarkerLink {
                 let axis = (p - b.point_to_world(self.p2)).normalized();
                 (axis * x, Vec3::X * x, Vec3::ZERO)
             }
+            (MarkerRule::Gear(state), &[x]) => {
+                // The phase correction separates the markers. Transport the
+                // tooth load to marker 2 in its own frame, even after a scatter.
+                let axes = b.orientation * state.output_b?;
+                let f = Vec3::X * x;
+                let arm = axes.conjugate().rotate(p - b.point_to_world(self.p2));
+                (axes.rotate(f), f, arm)
+            }
             (MarkerRule::Pulley { .. }, &[x]) => {
                 // Both markers are reoriented along the upper belt tangent.
                 // Their separation is parallel to the force, so there is no

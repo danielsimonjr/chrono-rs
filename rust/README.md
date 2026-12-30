@@ -14561,6 +14561,13 @@ of scene 10 before [#780](https://github.com/danielsimonjr/chrono-rs/issues/780)
 `CompiledQuirks::gear_phase` (`gearPhase` in JavaScript). That version only subtracted
 one turn for errors above π and left errors below −π unchanged before clamping.
 
+System output expresses the two forces and moments in their respective gear marker frames.
+When a phase correction separates the two markers, the force on marker 2 produces a moment
+from that separation. The [output replay](tests/system-output-gear.csv) checks both frames
+after an independent rotation of each body, a checkpoint restart and unloading.
+New gear checkpoints keep both marker rotations. Older records retain their original
+output convention until the next marker update supplies both rotations.
+
 ### Revolute-translational joint
 
 `world.addRevoluteTranslational(a, b, {pivot, axis, point, directionX, directionY, distance})`
