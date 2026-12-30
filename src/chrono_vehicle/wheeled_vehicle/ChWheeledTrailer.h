@@ -43,7 +43,7 @@ namespace vehicle {
 class CH_VEHICLE_API ChWheeledTrailer {
   public:
     /// Destructor.
-    virtual ~ChWheeledTrailer() {}
+    virtual ~ChWheeledTrailer();
 
     /// Get the name identifier for this vehicle.
     const std::string& GetName() const { return m_name; }

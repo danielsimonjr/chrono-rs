@@ -388,3 +388,24 @@ TEST(ChronoVehicle, mounted_tires_owned_system) {
     CheckMountedTires(nullptr, false);
     CheckMountedTires(nullptr, true);
 }
+
+TEST(ChronoVehicle, mounted_trailer_tire) {
+    WheeledVehicle vehicle(GetVehicleDataFile("hmmwv/vehicle/HMMWV_Vehicle.json"), ChContactMethod::SMC, false, false);
+    vehicle.Initialize(ChCoordsys<>(VNULL, QUNIT));
+    auto system = vehicle.GetSystem();
+    auto body_count = system->GetBodies().size();
+    std::weak_ptr<ChWheel> wheel;
+    std::weak_ptr<ChTire> tire;
+    {
+        WheeledTrailer trailer(system, GetVehicleDataFile("ultra_tow/UT_Trailer.json"), false);
+        trailer.Initialize(vehicle.GetChassis());
+        auto left = trailer.GetAxle(0)->GetWheel(LEFT);
+        auto mounted = chrono_types::make_shared<TMeasyTire>(GetVehicleDataFile("hmmwv/tire/HMMWV_TMeasyTire.json"));
+        trailer.InitializeTire(mounted, left, VisualizationType::NONE);
+        wheel = left;
+        tire = mounted;
+    }
+    EXPECT_TRUE(tire.expired());
+    EXPECT_TRUE(wheel.expired());
+    EXPECT_EQ(system->GetBodies().size(), body_count);
+}

@@ -33,15 +33,9 @@ ChWheeledVehicle::ChWheeledVehicle(const std::string& name, ChContactMethod cont
 ChWheeledVehicle::ChWheeledVehicle(const std::string& name, ChSystem* system) : ChVehicle(name, system), m_parking_on(false) {}
 
 ChWheeledVehicle::~ChWheeledVehicle() {
-    // A mounted tire holds its wheel both directly and as its parent. Release the
-    // reverse reference while the system is still alive so FEA tires can detach.
     for (const auto& axle : m_axles) {
-        if (!axle)
-            continue;
-        for (const auto& wheel : axle->GetWheels()) {
-            if (wheel)
-                wheel->SetTire(nullptr);
-        }
+        if (axle)
+            axle->ReleaseTires();
     }
 }
 
