@@ -310,8 +310,7 @@ impl ForceLaw {
                 self.damper,
                 Response::Quadratic { .. } | Response::AirCoil { .. }
             )
-            && (!matches!(self.damper, Response::Map { .. })
-                || (self.spring == Response::Linear(0.) && self.stops.is_none()))
+            && (!matches!(self.damper, Response::Map { .. }) || self.spring == Response::Linear(0.))
             && !matches!(self.damper, Response::Banded { .. } if self.spring != Response::Linear(0.) || self.stops.is_some())
             && (!matches!(self.damper, Response::FedaShock)
                 || (self.spring == Response::Linear(0.)
@@ -475,15 +474,18 @@ impl ForceLaw {
         const COMPRESSION: &str = "Degressivity Compression";
         const EXPANSION: &str = "Degressivity Expansion";
         let degressive = split || part.contains(COMPRESSION) || part.contains(EXPANSION);
+        let stops = if part.contains(MIN) || part.contains(MAX) {
+            Some([part.number(MIN)?, part.number(MAX)?])
+        } else {
+            None
+        };
         if part.contains("Map Data") || part.contains("Deformation") {
             // ReadTSDAFunctorJSON leaves free_length at zero for maps.
-            // MapSpringDamperForce does not apply travel stops.
+            // Its paired length fields activate the default bump and rebound curves.
             if linear
                 || tabulated
                 || degressive
                 || part.contains("Free Length")
-                || part.contains(MIN)
-                || part.contains(MAX)
                 || part.contains(BUMP_CURVE)
                 || part.contains(REBOUND_CURVE)
             {
@@ -496,7 +498,7 @@ impl ForceLaw {
                     deformation: part.numbers("Deformation")?.to_vec(),
                     rows: part.table("Map Data")?.to_vec(),
                 },
-                stops: None,
+                stops,
                 preload: part.number_or("Preload", 0.)?,
                 stop_curves: None,
             };
@@ -523,11 +525,6 @@ impl ForceLaw {
                 return None;
             }
             0.
-        };
-        let stops = if part.contains(MIN) || part.contains(MAX) {
-            Some([part.number(MIN)?, part.number(MAX)?])
-        } else {
-            None
         };
         // SpringForce::set_stops replaces both curves; a port description
         // gives both or neither, and only with the stop lengths.
@@ -761,7 +758,9 @@ mod tests {
             r#"{"Deformation":[0,1],"Map Data":[[0,1,2],[0,3,4]]}"#,
             r#"{"Deformation":[0,1],"Map Data":[[1,1,2],[0,3,4]]}"#,
             r#"{"Deformation":[0,1],"Map Data":[[0,1,2],[1,3,4]],"Damping Coefficient":1}"#,
-            r#"{"Deformation":[0,1],"Map Data":[[0,1,2],[1,3,4]],"Minimum Length":1,"Maximum Length":2}"#,
+            r#"{"Deformation":[0,1],"Map Data":[[0,1,2],[1,3,4]],"Minimum Length":1}"#,
+            r#"{"Deformation":[0,1],"Map Data":[[0,1,2],[1,3,4]],"Maximum Length":2}"#,
+            r#"{"Deformation":[0,1],"Map Data":[[0,1,2],[1,3,4]],"Minimum Length":2,"Maximum Length":1}"#,
         ] {
             assert!(ForceLaw::from_json(text).is_none(), "{text}");
         }
