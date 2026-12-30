@@ -161,9 +161,10 @@ void ChTimestepperImplicit::OnAdvance(double dt) {
 
     // Track elapsed duration separately to avoid subtracting two large absolute times.
     double elapsed = 0;
+    double correction = 0;
     while (true) {
         const double proposal = h;
-        const double remaining = dt - elapsed;
+        const double remaining = (dt - elapsed) - correction;
         const bool last = remaining <= h || remaining - h < std::min({h_min, 1e-6, h * 1e-6});
         if (last)
             h = remaining;
@@ -232,7 +233,11 @@ void ChTimestepperImplicit::OnAdvance(double dt) {
                 cout << "   T = " << T + h << "  h = " << h << endl;
             }
 
-            elapsed += h;
+            // Compensate only accepted durations. For example, 32 steps of dt/32
+            // must use the same h even when repeated addition rounds upward.
+            const double next = elapsed + h;
+            correction += (std::max(elapsed, h) - next) + std::min(elapsed, h);
+            elapsed = next;
             T = last ? tfinal : T + h;
             AcceptStep();
             // A final remainder is not a controller-requested reduction.

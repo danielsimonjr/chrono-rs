@@ -1097,6 +1097,7 @@ impl<S: Integrable> Timestepper<S> {
         }
         self.h = self.h.min(dt);
         let mut elapsed = 0.;
+        let mut correction = 0.;
         let mut trials = 0;
         loop {
             if trials == c.max_trials {
@@ -1104,7 +1105,8 @@ impl<S: Integrable> Timestepper<S> {
             }
             trials += 1;
             // PrepareStep.
-            let (h, last) = StepControl::trial_step(self.h, dt - elapsed, c.min_step);
+            let remaining = (dt - elapsed) - correction;
+            let (h, last) = StepControl::trial_step(self.h, remaining, c.min_step);
             let mut anew = if c.step_control {
                 self.a.clone()
             } else {
@@ -1261,7 +1263,9 @@ impl<S: Integrable> Timestepper<S> {
                 true
             };
             if accept {
-                elapsed += h;
+                let next = elapsed + h;
+                correction += StepControl::duration_error(elapsed, h, next);
+                elapsed = next;
                 self.time = if last { end } else { self.time + h };
                 self.x = xnew;
                 self.v = vnew;
