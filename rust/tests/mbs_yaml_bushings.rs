@@ -11,9 +11,10 @@ fn build(case: usize, solver: &str) -> Result<Model, BuildError> {
     let head = parts.next().unwrap();
     let (_, joint) = parts.nth(case).unwrap().split_once('\n').unwrap();
     let text = format!("{head}\n{joint}\n");
-    Model::parse(
+    Model::parse_with(
         SCENE,
         &BTreeMap::from([("model", text.as_str()), ("solver", solver)]),
+        false,
     )
 }
 
