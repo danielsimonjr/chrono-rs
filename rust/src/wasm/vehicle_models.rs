@@ -1553,6 +1553,64 @@ pub extern "C" fn vehicle_model_ancf4_steps(
     surface: u32,
     lumped_only: bool,
 ) -> usize {
+    let class = if lumped_only {
+        TireClass::Lumped
+    } else {
+        TireClass::Ancf4
+    };
+    coupled_tire_steps(
+        class,
+        [circ, bead, side, tread],
+        (size, family, surface),
+        ([cx, cy, cz], [lx, ly, lz]),
+        dt,
+        steps,
+    )
+}
+
+/// As `vehicle_model_lumped_surface_steps`, requiring the Reissner tire.
+#[no_mangle]
+pub extern "C" fn vehicle_model_reissner_steps(
+    circ: usize,
+    bead: usize,
+    side: usize,
+    tread: usize,
+    size: f64,
+    family: u32,
+    cx: f64,
+    cy: f64,
+    cz: f64,
+    lx: f64,
+    ly: f64,
+    lz: f64,
+    dt: f64,
+    steps: usize,
+    surface: u32,
+) -> usize {
+    coupled_tire_steps(
+        TireClass::Reissner,
+        [circ, bead, side, tread],
+        (size, family, surface),
+        ([cx, cy, cz], [lx, ly, lz]),
+        dt,
+        steps,
+    )
+}
+
+enum TireClass {
+    Lumped,
+    Ancf4,
+    Reissner,
+}
+
+fn coupled_tire_steps(
+    class: TireClass,
+    resolution: [usize; 4],
+    (size, family, surface): (f64, u32, u32),
+    ([cx, cy, cz], [lx, ly, lz]): ([f64; 3], [f64; 3]),
+    dt: f64,
+    steps: usize,
+) -> usize {
     use crate::{
         math::Vec3,
         tire_fea::links::{ContactSettings, ContactSurfaceType},
@@ -1575,18 +1633,14 @@ pub extern "C" fn vehicle_model_ancf4_steps(
                 surface,
             })
             .then_some(())?;
-        if lumped_only
-            && model.options().tire != crate::vehicle_models::wrapper::TireKind::Ancf4Lumped
-        {
-            return None;
+        let load = |file: &str| files.get(file).map(|t| (*t).to_owned());
+        let ground = (Vec3::new(cx, cy, cz), Vec3::new(lx, ly, lz));
+        match class {
+            TireClass::Lumped => model.initialize_lumped_tires(&load, resolution, ground),
+            TireClass::Ancf4 => model.initialize_ancf4_tires(&load, resolution, ground),
+            TireClass::Reissner => model.initialize_reissner_tires(&load, resolution, ground),
         }
-        model
-            .initialize_ancf4_tires(
-                &|file| files.get(file).map(|t| (*t).to_owned()),
-                [circ, bead, side, tread],
-                (Vec3::new(cx, cy, cz), Vec3::new(lx, ly, lz)),
-            )
-            .ok()
+        .ok()
     });
     let Some((mut m, tires)) = installed else {
         return 0;

@@ -279,7 +279,8 @@ await replayColumns(true, "models-wrapper-column-legacy.csv");
     const models = await createVehicleModels(module);
     const rows = (await readFile(new URL("models-hmmwv-coupled.csv", import.meta.url), "utf8"))
         .trim().split("\n").map(line => line.split(",").map(Number));
-    const cases = [["ancfLumped", [5, 1, 1, 2]], ["ancfLumped", [10, 1, 2, 2]], ["ancf", [5, 1, 1, 1]]];
+    const cases = [["ancfLumped", [5, 1, 1, 2]], ["ancfLumped", [10, 1, 2, 2]], ["ancf", [5, 1, 1, 1]],
+        ["reissner", [5, 1, 1, 1]]];
     assert.equal(rows.length, 64 * cases.length);
     const replay = (steps, tire) => (name, resolution, height, changes = {}) => steps(name, {
         tire, contactMethod: "smc", compiledQuirks: true,
@@ -289,11 +290,15 @@ await replayColumns(true, "models-wrapper-column-legacy.csv");
     });
     const run = replay(models.lumpedTireSteps, "ancfLumped");
     const layered = replay(models.ancf4TireSteps, "ancf");
+    const reissner = replay(models.reissnerTireSteps, "reissner");
+    assert.throws(() => reissner("HMMWV_Full", [90, 2, 4, 6], 0), RangeError);
+    assert.throws(() => reissner("HMMWV_Full", [5, 1, 1, 1], 0, { tire: "ancf" }), RangeError);
     assert.throws(() => run("HMMWV_Full", [5, 1, 1, 1], 0, { tire: "ancf" }), RangeError);
     assert.throws(() => layered("HMMWV_Full", [90, 2, 4, 6], 0), RangeError);
     assert.throws(() => layered("HMMWV_Full", [5, 1, 1, 1], 0, { tire: "reissner" }), RangeError);
     for (const family of [-1, 15, 16]) {
         const invalid = { tireContactSurface: { type: "nodeCloud", family } };
+        assert.throws(() => reissner("HMMWV_Full", [5, 1, 1, 1], 0, invalid), RangeError);
         assert.throws(() => layered("HMMWV_Full", [5, 1, 1, 1], 0, invalid), RangeError);
         assert.throws(() => run("HMMWV_Full", [5, 1, 1, 1], 0, invalid), RangeError);
     }
@@ -304,17 +309,18 @@ await replayColumns(true, "models-wrapper-column-legacy.csv");
         { resolution: [2 ** 32 + 5, 1, 1, 2] }, { contactMethod: "nsc" }, { tireContactSurface: { type: "triangleMesh", size: 0 } },
         { tireContactSurface: { type: "unsupported" } }])
         assert.throws(() => run("HMMWV_Reduced", [5, 1, 1, 2], 0, changes), RangeError);
+    const calls = { ancf: layered, ancfLumped: run, reissner };
     for (const [grid, [tire, resolution]] of cases.entries()) {
         for (const [surface, type] of ["nodeCloud", "triangleMesh"].entries()) {
             for (const [model, name] of ["HMMWV_Reduced", "HMMWV_Full"].entries()) {
                 const base = grid * 64 + surface * 32 + model * 16;
-                checkAncf4Model(name, resolution, type, rows.slice(base, base + 16), tire === "ancf" ? layered : run);
+                checkShellModel(name, resolution, type, rows.slice(base, base + 16), calls[tire]);
             }
         }
     }
 }
 
-function checkAncf4Model(name, resolution, type, rows, run) {
+function checkShellModel(name, resolution, type, rows, run) {
     const [circ, bead, side, tread] = resolution;
     const nodeCount = circ * (2 * (bead + side + tread) + 1);
     const free = [];

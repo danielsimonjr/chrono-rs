@@ -6045,6 +6045,8 @@ Both HMMWV_Reduced and HMMWV_Full support coupled stepping. With compiled quirks
 
 Use `TireKind::Ancf` (JS `"ancf"`) for the multilayer tire. The C++ comparison uses a coarsened [5, 1, 1, 1] grid of 30 elements and 35 nodes per tire. Only the four division counts change from [90, 2, 4, 6]. The bead and sidewall each retain three plies, the tread retains four and the tire retains its 200 kPa inflation pressure. The lumped alternative uses `TireKind::Ancf4Lumped` (JS `"ancfLumped"`). The existing `initialize_lumped_tires` and `lumpedTireSteps` calls still require that alternative.
 
+For `TireKind::Reissner`, use `VehicleModel::initialize_reissner_tires`. In the example below change the method to `models.reissnerTireSteps` and the tire to `"reissner"`. The Reissner model fixes each rim node's full frame to the spindle with one mate. The comparison retains its orthotropic layers and 200 kPa pressure on the same [5, 1, 1, 1] grid. Compiled quirks select the C++ node frame, damping and gravity conventions. The same ground, resolution and element limits apply. The comparison covers two 10 µs steps from rest on each surface type.
+
 ```js
 // Two coupled steps with zero driver commands. One to 64 steps per call.
 const steps = models.ancf4TireSteps("HMMWV_Reduced", {

@@ -46400,9 +46400,10 @@ export async function createVehicleModels(source) {
         },
         tir(file) { return get(2, file); },
         lumpedTireSteps: tireSteps(wasm.vehicle_model_lumped_surface_steps),
+        reissnerTireSteps: tireSteps(wasm.vehicle_model_reissner_steps),
         ancf4TireSteps: tireSteps((...args) => wasm.vehicle_model_ancf4_steps(...args, false)),
         // HMMWV::Initialize through the creation of four deformable tires on the initial spindle frames.
-        // Returns initial mesh snapshots. Use ancf4TireSteps for coupled ANCF4 steps at explicit resolution.
+        // Returns initial mesh snapshots. Use ancf4TireSteps or reissnerTireSteps for coupled steps at explicit resolution.
         initializeDeformableTires(name, { tireContactSurface, ...options } = {}) {
             let type = -1, size = 0.01, family = 13;
             if (tireContactSurface !== undefined) {
