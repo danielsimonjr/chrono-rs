@@ -15,6 +15,8 @@
 # The additional band-bushing case checks all 211 rigid proxies and runs one
 # step. vehicle-cosim-tracked-band.csv holds both ranks' MPI records for the
 # shape, material, shoe locations, shared mass and first synchronization.
+# For the ANCF webs, vehicle-cosim-tracked-ancf.csv records the same exchange
+# with 3.8 kg per shoe. Stop both ranks after synchronization, before dynamics.
 # Output vehicle-cosim-tracked.csv: the M rows of vehicle-cosim.sh (PMPI record of each
 # rank): the census, the shoe geometry, mass and counts, then the states of all shoes and
 # the forces on them at each step; then the output of rank 0 after Initialize (OutputData(0)):
@@ -57,7 +59,8 @@ int main(int argc, char** argv) {
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
     int steps = std::stoi(argv[1]);
     const int mode = std::stoi(argv[5]);
-    const bool band = argc == 7 && std::string(argv[6]) == "band";
+    const bool ancf = argc == 7 && std::string(argv[6]) == "ancf";
+    const bool band = ancf || (argc == 7 && std::string(argv[6]) == "band");
     const int left = band ? 105 : 63;
     const int right = band ? 106 : 64;
     std::string out = argv[2];
@@ -68,7 +71,8 @@ int main(int argc, char** argv) {
     const double step = 1e-3;
     ChVehicleCosimBaseNode* node = nullptr;
     if (rank == MBS_NODE_RANK) {
-        const auto file = band ? "M113/vehicle/M113_Vehicle_BandBushing.json" : "M113/vehicle/M113_Vehicle_SinglePin.json";
+        const auto file = ancf ? "M113/vehicle/M113_Vehicle_BandANCF.json" :
+                          band ? "M113/vehicle/M113_Vehicle_BandBushing.json" : "M113/vehicle/M113_Vehicle_SinglePin.json";
         const auto car = GetVehicleDataFile(file);
         const auto engine = GetVehicleDataFile("M113/powertrain/M113_EngineShafts.json");
         const auto gearbox = GetVehicleDataFile("M113/powertrain/M113_AutomaticTransmissionShafts.json");
@@ -119,7 +123,7 @@ int main(int argc, char** argv) {
     if (rank == TERRAIN_NODE_RANK) {
         // Both tracks share the single M113 shoe mass sent during initialization.
         auto system = static_cast<ChVehicleCosimTerrainNodeRigid*>(node)->GetSystem();
-        const double mass = band ? 1.8 + 0.33 : 18.02;
+        const double mass = ancf ? 1.8 + 2.0 : band ? 1.8 + 0.33 : 18.02;
         for (int i = 0; i < left + right; ++i) {
             auto body = system->SearchBody("proxy_" + std::to_string(i));
             if (!body || body->GetMass() != mass) {
@@ -147,15 +151,16 @@ int main(int argc, char** argv) {
     for (int is = 0; is < steps; is++) {
         double time = is * step;
         node->Synchronize(is, time);
-        node->Advance(step);
+        if (!ancf)
+            node->Advance(step);
     }
-    if (chassis) {
+    if (chassis && !ancf) {
         // Gravity acts on every step. Only a free chassis should move.
         const bool moved = (chassis->GetPos() - position).Length() > 1e-12;
         if (moved == fixed || (fixed && (chassis->GetRot() != rotation || chassis->GetPosDt().Length() > 1e-12 || chassis->GetAngVelParent().Length() > 1e-12)))
             MPI_Abort(MPI_COMM_WORLD, 3);
-        chassis.reset();
     }
+    chassis.reset();
     delete node;
     trace_close();
     MPI_Finalize();
@@ -201,3 +206,8 @@ fi
     grep '^M,' "$tmp/band.0"
     grep '^M,' "$tmp/band.1"
 } >"$out/vehicle-cosim-tracked-band.csv"
+(cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" 1 "$tmp/ancf" "$root/data" "$tmp/vdata" 0 ancf > "$tmp/ancf.log")
+{
+    grep '^M,' "$tmp/ancf.0"
+    grep '^M,' "$tmp/ancf.1"
+} >"$out/vehicle-cosim-tracked-ancf.csv"
