@@ -752,9 +752,10 @@ class CH_FSI_API ChFsiFluidSystemSPH : public ChFsiFluidSystem {
 
     /// SPH solver-specific actions taken when a rigid solid is added as an FSI object.
     virtual void OnAddRigidBody(std::shared_ptr<FsiBody> fsi_body, bool check_embedded) override;
+    void OnAddRigidBody(std::shared_ptr<FsiBody> fsi_body, bool check_embedded, bool use_grid_bce);
 
     /// Create the local BCE coordinates, their body associations, and the initial global BCE positions for the given FSI rigid body.
-    void CreateRigidBodyBce(std::shared_ptr<FsiBody> fsi_body, std::vector<int>& bce_ids, std::vector<ChVector3d>& bce_coords, std::vector<ChVector3d>& bce);
+    void CreateRigidBodyBce(std::shared_ptr<FsiBody> fsi_body, bool use_grid_bce, std::vector<int>& bce_ids, std::vector<ChVector3d>& bce_coords, std::vector<ChVector3d>& bce);
 
 #ifdef CHRONO_FEA
     /// SPH solver-specific actions taken when a 1D deformable solid is added as an FSI object.

@@ -247,11 +247,10 @@ pub extern "C" fn mbs_yaml_integrator() -> usize {
 pub extern "C" fn mbs_yaml_constraint_state() -> usize {
     MODEL
         .with_borrow(|slot| {
-            let system = slot.as_ref()?.system();
-            let rows = system.load_constraint_jacobians().ok()?;
-            let mut out = vec![rows.len() as f64];
-            out.extend(rows.iter().map(|r| r.gap));
-            out.extend(system.state_gather_reactions().ok()?);
+            let (gaps, reactions) = slot.as_ref()?.constraint_state().ok()?;
+            let mut out = vec![gaps.len() as f64];
+            out.extend(gaps);
+            out.extend(reactions);
             let size = out.len();
             DATA.with(|slot| slot.replace(out));
             Some(size)

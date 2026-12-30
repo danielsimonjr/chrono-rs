@@ -12,7 +12,7 @@ const [head, ...parts] = (await read("mbs-yaml-kinds-models.yaml")).split(/^# ca
 const cases = ["joint_lock", "motor_rotation_force_constant", "motor_rotation_force_sine", "motor_linear_force_sine",
     "motor_rotation_force_controller", "motor_linear_force_controller",
     "controller_force_true", "controller_force_false", "controller_torque_true", "controller_torque_false",
-    "joint_point_line", "joint_point_plane", "joint_cylindrical"];
+    "joint_point_line", "joint_point_plane", "joint_cylindrical", "joint_prismatic", "joint_universal"];
 const methods = ["EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED", "HHT", "HHT", "EULER_IMPLICIT"];
 const settings = (s, m, r) => `chrono-version: 11.0
 contact_method: NSC
@@ -66,18 +66,22 @@ function checkMethod(sim, m) {
 }
 
 const rows = (await read("mbs-yaml-integrators.csv")).trim().split("\n").map(line => line.split(",").map(Number));
+const wrenches = (await read("mbs-yaml-joint-wrenches.csv")).trim().split("\n").map(line => line.split(",").map(Number));
 const bounds = [2e-12, 2e-9, 3e-13, 2e-6];
 const worst = [0, 0, 0, 0];
 await replay(rows, false);
 await replay((await read("mbs-yaml-integrators-archive.csv")).trim().split("\n").map(line => line.split(",").map(Number)), true);
 async function replay(rows, legacy) {
-    let index = 0, failures = 0;
+    let index = 0, failures = 0, output = 0;
     for (const s of legacy ? [0, 1] : [0, 1, 2, 3]) for (const [m, method] of methods.entries())
         for (const [c, name] of (legacy ? cases.slice(0, 2) : cases).entries()) for (const r of [0, 1]) {
             if ((s === 2 && m !== 1 && m !== 2) || (s === 3 && m !== 1)) continue;
             const sim = await load(settings(s, m, r), name);
             if (legacy) sim.setLegacyPsorMassFactor(true);
             checkMethod(sim, m);
+            const reported = c >= 13 ? await createMbsYamlParser(source, { model: modelText(name), solver: settings(s, m, r),
+                simulation: scene.slice(scene.indexOf("simulation:")) }, { compiledQuirks: true }) : null;
+            reported?.populate();
             const drive = new Drive();
             let attached;
             if (c >= 4 && c < 10) {
@@ -145,10 +149,22 @@ async function replay(rows, legacy) {
                 assert.equal(reactions.length, row[35]);
                 gaps.forEach((x, i) => check(2, x, 36 + i));
                 reactions.forEach((x, i) => check(3, x, 42 + i));
+                if (reported) {
+                    reported.step();
+                    const { values, violations } = reported.outputComponents().joints[0];
+                    const expected = wrenches[output++];
+                    assert.deepEqual(expected.slice(0, 5), row.slice(0, 5));
+                    assert.equal(violations.length, gaps.length);
+                    violations.forEach((x, i) => check(2, x, 36 + i));
+                    assert.equal(values.length, 12);
+                    values.forEach((v, i) => assert.ok(Math.abs(v - expected[5 + i]) <= bounds[3],
+                        [index, method, name, "output", i, v, expected[5 + i]].join(",")));
+                }
             }
         }
-    assert.deepEqual([index, failures], legacy ? [208, 16] : [1980, 72]);
+    assert.deepEqual([index, failures], legacy ? [208, 16] : [2280, 84]);
     assert.equal(rows.length, index);
+    if (!legacy) assert.equal(output, wrenches.length);
 }
 
 // One faulty rollback cannot strand an earlier controller in a trial step.
@@ -209,8 +225,6 @@ for (const m of [1, 3]) for (const [from, to] of [
     ["iterations: 16", "iterations: 100001"], ["PSOR", "APGD"], ["PSOR", "APGD\n  warm_start: true"],
 ]) await assert.rejects(load(settings(1, m, 0).replace(from, to), cases[0], false), new RegExp(methods[m]));
 await assert.rejects(load(settings(2, 3, 0), cases[0], false), /HHT/);
-for (const name of ["joint_prismatic", "joint_universal"]) for (const m of [1, 2, 3])
-    await assert.rejects(load(settings(0, m, 0), name, false), new RegExp(methods[m]));
-for (const name of ["bushing_lock", "motor_rotation_speed_revolute", "motor_rotation_speed_controller", "motor_linear_position_controller", "motor_rotation_force_polynomial"])
+for (const name of ["motor_rotation_speed_revolute", "motor_rotation_speed_controller", "motor_linear_position_controller", "motor_rotation_force_polynomial"])
     await assert.rejects(load(settings(0, 3, 0), name, false), /HHT/);
 console.log("MBS YAML integrators, pose, velocity, gap, multiplier errors", worst);

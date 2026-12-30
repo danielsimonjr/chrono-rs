@@ -137,6 +137,9 @@ system-copy.csv	system-copy		system-copy.csv
 system-output-connectors.csv	system-output-connectors		cpp.csv
 system-output-trajectory.csv	system-output-connectors	--trajectory	cpp.csv
 system-output-spherical.csv	system-output-connectors	--spherical	cpp.csv
+system-output-revolute.csv	system-output-connectors	--revolute	cpp.csv
+system-output-universal.csv	system-output-connectors	--universal	cpp.csv
+system-output-weld.csv	system-output-connectors	--weld	cpp.csv
 system-output-motor.csv	system-output-motor		cpp.csv
 system-output-setpoint.csv	motor-setpoint-substeps	--output	cpp.csv
 system-items.csv	system-items		system-items.csv
@@ -1291,6 +1294,7 @@ track-rig-moving.csv	track-rig-moving		cpp.csv
 track-rig-rollers.csv	track-rig-rollers		cpp.csv
 track-rig-rotational.csv	track-rig-rotational		cpp.csv
 track-rig-throttle.csv	track-rig-throttle		cpp.csv
+track-vehicle-band-speed.csv	track-vehicle		band-speed.csv
 track-vehicle-speed.csv	track-vehicle		speed.csv
 track-vehicle.csv	track-vehicle		cpp.csv
 track-wheels.csv	track-drive	?	-

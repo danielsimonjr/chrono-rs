@@ -271,6 +271,7 @@ pub struct Problem {
     names: BTreeMap<usize, String>,
     meshes: Vec<(usize, BodyMesh)>,
     references: Vec<Frame>,
+    grid_bce: BTreeSet<usize>,
     /// FEA surfaces with their embedded check.
     surfaces: Vec<(FeaSurface, bool)>,
     /// The 1-D and the 2-D surface of each mesh of `add_fea_mesh`, as numbers in `surfaces`.
@@ -337,6 +338,7 @@ impl Problem {
             names: BTreeMap::new(),
             meshes: Vec::new(),
             references: Vec::new(),
+            grid_bce: BTreeSet::new(),
             surfaces: Vec::new(),
             fea_meshes: Vec::new(),
             body_bce: Vec::new(),
@@ -1244,17 +1246,20 @@ pub struct FsiSetup {
     pub wavemaker: Option<usize>,
 }
 
-/// `CreateRigidBodyBce` for the primitives (`CreatePointsSphereInterior(r, true)`,
-/// `CreatePointsBoxInterior`, `CreatePointsCylinderInterior(r, l, true)`): markers in the body
-/// reference frame.
-pub(crate) fn body_markers(shapes: &[Shape], d0: f64, layers: usize) -> Result<Vec<Vec3>, Error> {
+/// `CreateRigidBodyBce` for primitives in the body reference frame.
+fn body_markers(
+    shapes: &[Shape],
+    d0: f64,
+    layers: usize,
+    use_grid: bool,
+) -> Result<Vec<Vec3>, Error> {
     let mut out = Vec::new();
     for s in shapes {
         let (center, rot, points) = match *s {
             Shape::Sphere { center, radius } => (
                 center,
                 Quat::IDENTITY,
-                crate::bce::sphere(radius, d0, layers, false, true, false),
+                crate::bce::sphere(radius, d0, layers, false, !use_grid, false),
             ),
             Shape::Box { center, rot, dims } => {
                 (center, rot, crate::bce::box_shell(dims, d0, layers, false))
@@ -1267,7 +1272,7 @@ pub(crate) fn body_markers(shapes: &[Shape], d0: f64, layers: usize) -> Result<V
             } => (
                 center,
                 rot,
-                crate::bce::cylinder(radius, length, d0, layers, false, true),
+                crate::bce::cylinder(radius, length, d0, layers, false, !use_grid),
             ),
         };
         let points = points.ok_or(Error::InvalidInput)?;

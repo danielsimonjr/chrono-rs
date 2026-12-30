@@ -140,18 +140,26 @@ void ChFsiSystem::ApplyFrameAcceleration(double time) {
 }
 
 std::shared_ptr<FsiBody> ChFsiSystem::AddRigidBody(std::shared_ptr<ChBody> body, std::shared_ptr<ChBodyGeometry> geometry, bool check_embedded) {
+    auto fsi_body = RegisterRigidBody(body, geometry, check_embedded);
+    m_sysCFD->OnAddRigidBody(fsi_body, check_embedded);
+    return fsi_body;
+}
+
+std::shared_ptr<FsiBody> ChFsiSystem::RegisterRigidBody(std::shared_ptr<ChBody> body, std::shared_ptr<ChBodyGeometry> geometry, bool check_embedded) {
     ChAssertAlways(m_fsi_interface);
     if (geometry)
         m_sysCFD->ValidateRigidBodyGeometry(*geometry);
-    auto fsi_body = m_fsi_interface->AddRigidBody(body, geometry, check_embedded);
-    m_sysCFD->OnAddRigidBody(fsi_body, check_embedded);
-    return fsi_body;
+    return m_fsi_interface->AddRigidBody(body, geometry, check_embedded);
 }
 
 #ifdef CHRONO_FEA
 
 void ChFsiSystem::UseNodeDirections(NodeDirectionsMode mode) {
     ChAssertAlways(m_fsi_interface);
+    // Neither interface transfers element directions yet. Reject before changing either side of the coupling.
+    if (mode == NodeDirectionsMode::EXACT)
+        throw std::invalid_argument("EXACT FEA node directions are not supported. Use NONE or AVERAGE.");
+
     ChDebugLog("uses direction data? " << (mode != NodeDirectionsMode::NONE));
     m_fsi_interface->UseNodeDirections(mode);
     if (m_sysCFD)
