@@ -939,10 +939,10 @@ impl InstalledTracked {
                 || systems.0.nsc().is_none()
                 || systems.0.joint_solver != Solver::Psor
                 || web.element != AncfElementType::Ancf4
-                || !matches!(web.elements, [1..=4, 1] | [1..=2, 2])
+                || !matches!(web.elements, [1..=4, 1] | [1..=2, 2] | [1, 3])
             {
                 return Err(TrackedModelError::Unsupported(
-                    "ANCF band tracks require ANCF4 webs with up to four elements and at most two across, NSC and a direct solver",
+                    "ANCF band tracks require ANCF4 webs with up to four elements and at most three across, NSC and a direct solver",
                 ));
             }
         }

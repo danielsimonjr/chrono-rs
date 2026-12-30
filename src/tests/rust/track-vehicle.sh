@@ -144,11 +144,11 @@ trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp/vehicle"
 cp -R "$repo/data/vehicle/M113" "$tmp/vehicle/"
 shoe=M113/track_shoe/M113_TrackShoeBandANCF.json
-for grid in 1-1 2-1 1-2 2-2 3-1 4-1; do
+for grid in 1-1 2-1 1-2 2-2 3-1 4-1 1-3; do
     length=${grid%-*}
     width=${grid#*-}
     sed -e "s/Number Elements Length\": 3/Number Elements Length\": $length/" \
         -e "s/Number Elements Width\": 4/Number Elements Width\": $width/" "$repo/data/vehicle/$shoe" > "$tmp/vehicle/$shoe"
     "$out/vehicle" "$tmp/$grid.csv" "$tmp" band "$length,$width" >> "$out/log.txt"
 done
-cat "$tmp/1-1.csv" "$tmp/2-1.csv" "$tmp/1-2.csv" "$tmp/2-2.csv" "$tmp/3-1.csv" "$tmp/4-1.csv" > "$out/band-speed.csv"
+cat "$tmp/1-1.csv" "$tmp/2-1.csv" "$tmp/1-2.csv" "$tmp/2-2.csv" "$tmp/3-1.csv" "$tmp/4-1.csv" "$tmp/1-3.csv" > "$out/band-speed.csv"

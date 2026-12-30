@@ -211,7 +211,7 @@ fn band_tracks_start_at_rest_when_only_the_chassis_has_speed() {
         Vec3::new(1.5, -0.7, 0.9),
         Quat::from_axis_angle(Vec3::Z, 0.4) * Quat::from_axis_angle(Vec3::X, 0.05),
     );
-    let grids = [(1, 1), (2, 1), (1, 2), (2, 2), (3, 1), (4, 1)];
+    let grids = [(1, 1), (2, 1), (1, 2), (2, 2), (3, 1), (4, 1), (1, 3)];
     let mut count = 0;
     for line in include_str!("track-vehicle-band-speed.csv").lines() {
         let row: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();

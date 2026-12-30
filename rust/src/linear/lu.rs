@@ -249,7 +249,7 @@ impl CsrMatrix {
                 .map(move |&j| (i, j))
         });
         let (degree, _) = order::order_and_fill(n, entries, &self.deferred_rows())?;
-        let factor = |keep_node_order: bool| {
+        let factor = |keep_node_order: bool, reverse_components: bool| {
             let mut sequence: Vec<_> = (0..n).collect();
             sequence.sort_unstable_by_key(|&i| {
                 if group[i] == n {
@@ -257,7 +257,11 @@ impl CsrMatrix {
                 } else {
                     let original = keep_node_order && mesh.contains(&i);
                     (
-                        group[i],
+                        if reverse_components {
+                            n - 1 - group[i]
+                        } else {
+                            group[i]
+                        },
                         i >= mesh.end,
                         if original { i } else { degree[i] },
                     )
@@ -272,10 +276,16 @@ impl CsrMatrix {
         // On a structured web the input node order follows adjacent sections.
         // Keep that order if minimum degree creates too much fill at the
         // interior nodes. The attachments and rigid system stay in place.
-        match factor(false) {
-            Err(LinearError::StorageLimit) => factor(true),
-            result => result,
+        for keep_node_order in [false, true] {
+            match factor(keep_node_order, false) {
+                Err(LinearError::StorageLimit) => {}
+                result => return result,
+            }
         }
+        // An attachment pivot can fill the next web through a shared body.
+        // Try the opposite traversal with the same within-web degree order.
+        // Rigid rows stay last. Only a storage failure reaches this retry.
+        factor(false, true)
     }
 
     /// [Self::factor_lu_ordered] in the order `position` (the new place of each variable) with the expected
