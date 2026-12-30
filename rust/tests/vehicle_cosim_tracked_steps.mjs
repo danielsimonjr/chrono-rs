@@ -81,20 +81,24 @@ const place = { location: [5, 0, 0.59], terrainHeight: 0.05 };
     assert(differences(probe.state(), state(3))[0] > STATE[0]);
 }
 
-const normals = readTable("vehicle-cosim-tracked-wheel-inputs.csv");
-const rawRows = indexRows(normals);
-for (const [supplied, continuous] of [[false, false], [true, false], [false, true], [true, true]]) {
+await assert.rejects(createSteppedTrackedVehicle(wasm, { boxCylinderFaces: 1 }));
+for (const [supplied, continuous, boxCylinderFaces = false] of [
+    [false, false], [true, false], [false, true], [true, true], [false, true, true], [true, true, true],
+]) {
+    const of = indexRows(readTable(boxCylinderFaces ? "vehicle-cosim-tracked-face.csv" : "vehicle-cosim-tracked-steps.csv"));
+    const normals = readTable(boxCylinderFaces ? "vehicle-cosim-tracked-face-inputs.csv" : "vehicle-cosim-tracked-wheel-inputs.csv");
+    const rawRows = indexRows(normals);
     let restored = 0;
-    const vehicle = await createSteppedTrackedVehicle(wasm, place);
-    assert(differences(vehicle.state(), state(0)).every(e => e <= 1e-15));
+    const vehicle = await createSteppedTrackedVehicle(wasm, { ...place, boxCylinderFaces });
+    assert(differences(vehicle.state(), state(0, of)).every(e => e <= 1e-15));
     const worst = [0, 0, 0, 0, 0];
     let force = 0, point = 0, onGears = 0, guides = 0, count = 0;
     // The last step is that from state 36 with the sprocket gears moved along their axes: the guide pins touch them.
     for (const step of [...Array(STEPS).keys(), STEPS + 1]) {
         if (!continuous) {
-            vehicle.setState(state(step));
+            vehicle.setState(state(step, of));
         } else if (step === STEPS + 1) {
-            assert.equal(count, 3563);
+            assert.equal(count, boxCylinderFaces ? 3686 : 3563);
             const live = vehicle.state();
             for (const [i, id] of GEARS.entries()) {
                 const gear = live.bodies[id];
@@ -122,7 +126,7 @@ for (const [supplied, continuous] of [[false, false], [true, false], [false, tru
         } else {
             replayStep(vehicle, contacts, of, step, supplied);
         }
-        differences(vehicle.state(), state(step + 1)).forEach((e, k) => { worst[k] = Math.max(worst[k], e); });
+        differences(vehicle.state(), state(step + 1, of)).forEach((e, k) => { worst[k] = Math.max(worst[k], e); });
         const reports = vehicle.contacts();
         assert.equal(reports.length, contacts.length);
         count += reports.length;
@@ -150,7 +154,7 @@ for (const [supplied, continuous] of [[false, false], [true, false], [false, tru
     assert(worst.every((e, k) => e <= STATE[k]));
     assert(force <= FORCE && point <= POINT);
     if (supplied && continuous) assert.equal(restored, normals.length);
-    assert.equal(count, 3731);
+    assert.equal(count, boxCylinderFaces ? 3880 : 3731);
     assert(onGears > 10);
     assert.equal(guides, 13);
 }

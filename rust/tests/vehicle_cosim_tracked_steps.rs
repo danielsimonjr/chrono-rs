@@ -170,22 +170,22 @@ fn stationary_sprocket_reports_the_force_through_the_contact_plane() {
 
 #[test]
 fn each_step_matches_the_compiled_node() {
-    replay(false, false);
+    replay(false, false, false);
 }
 
 #[test]
 fn each_step_with_external_contacts_matches_the_compiled_node() {
-    replay(true, false);
+    replay(true, false, false);
 }
 
 #[test]
 fn continuous_with_terrain_messages_and_automatic_contacts() {
-    replay(false, true);
+    replay(false, true, false);
 }
 
 #[test]
 fn continuous_with_supplied_solver_contacts() {
-    replay(true, true);
+    replay(true, true, false);
 }
 
 #[test]
@@ -202,15 +202,32 @@ fn projected_axes_change_the_supplied_trajectory() {
     assert!(e[0] > STATE[0], "projected control: {e:?}");
 }
 
-fn replay(supplied: bool, continuous: bool) {
-    let all = rows();
+#[test]
+fn continuous_box_cylinder_faces() {
+    replay(false, true, true);
+    replay(true, true, true);
+}
+
+fn replay(supplied: bool, continuous: bool, faces: bool) {
+    let all = if faces {
+        parse_rows(include_str!("vehicle-cosim-tracked-face.csv"))
+    } else {
+        rows()
+    };
     let mut node = node();
+    if faces {
+        assert!(node.vehicle.set_box_cylinder_faces(true));
+    }
     let start = differences(&node.vehicle.state().unwrap(), &state(&all, 0));
     assert!(start.iter().all(|&e| e <= 1e-15), "{start:?}");
     let (mut worst, mut force, mut point) = ([0_f64; 5], 0_f64, 0_f64);
     let (mut on_gears, mut guides) = (0, 0);
     let mut count = 0;
-    let normals = parse_rows(include_str!("vehicle-cosim-tracked-wheel-inputs.csv"));
+    let normals = parse_rows(if faces {
+        include_str!("vehicle-cosim-tracked-face-inputs.csv")
+    } else {
+        include_str!("vehicle-cosim-tracked-wheel-inputs.csv")
+    });
     let mut restored = 0;
     for step in (0..STEPS).chain([GUIDE]) {
         if !continuous {
@@ -218,7 +235,7 @@ fn replay(supplied: bool, continuous: bool) {
         } else if step == GUIDE {
             // Displace just the two live gears for the separate guide-pin
             // probe. No state is written during the 36 ordinary advances.
-            assert_eq!(count, 3563);
+            assert_eq!(count, if faces { 3686 } else { 3563 });
             let mut live = node.vehicle.state().unwrap();
             for (id, delta) in GEARS.into_iter().zip([0.03, -0.03]) {
                 let gear = &mut live.bodies[id];
@@ -299,7 +316,8 @@ fn replay(supplied: bool, continuous: bool) {
     if continuous && supplied {
         assert_eq!(restored, normals.len());
     }
-    assert_eq!(count, 3731);
+    assert_eq!(count, if faces { 3880 } else { 3731 });
+    assert!(!node.vehicle.set_box_cylinder_faces(!faces));
     assert!(on_gears > 10);
     assert_eq!(guides, 13);
 }

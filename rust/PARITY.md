@@ -178,7 +178,7 @@ C++ reference tests. The generated inventory is the current count.
 ### Follow-up comparisons
 
 - [M113 idler contact sensitivity](https://github.com/danielsimonjr/chrono-rs/issues/621)
-  remains open. The [test-only Rust query](src/geometry/box_cylinder_test.rs)
+  remains open. The [optional Rust query](src/geometry/box_cylinder.rs)
   compares the [C++ diagnostic](../src/tests/rust/box-cylinder-face.sh) in both
   shape orders at 50 poses. Run `bash src/tests/rust/box-cylinder-face.sh BUILD rust/tests/diagnostics`
   with a shared single-precision Bullet build, then
@@ -199,8 +199,16 @@ C++ reference tests. The generated inventory is the current count.
   changes by 238.84 N and the net moment by 11.70 N·m. The face experiment
   checks both signs at 1, 0.1, 0.01 and 0.001 times the original perturbation,
   including the subsequent body pairs and their multiplicities.
-  This separate experiment leaves the production collision algorithm
-  unchanged. The installed M113 now has a
+  The default dispatcher retains GJK. To select the interior-face query
+  in C++, set the `cbtCollisionDispatcher::CD_BOX_CYLINDER_FACE` flag
+  on the vehicle's Bullet dispatcher before initialization, preserving its other flags.
+  Run `bash src/tests/rust/vehicle-cosim-tracked-steps.sh BUILD OUT --box-cylinder-reference`
+  to verify the original trajectory and input normals byte for byte, then generate a
+  separate [C++ trajectory](tests/vehicle-cosim-tracked-face.csv) and
+  [input normals](tests/vehicle-cosim-tracked-face-inputs.csv) with this flag.
+  This uses the option from the first advance. The resulting C++ counts are
+  3,686 contacts over 36 advances and 194 after moving the two live gears.
+  The installed M113 has a
   continuous test with automatic contacts and another with supplied
   [solver normals](tests/vehicle-cosim-tracked-wheel-inputs.csv). Both keep
   the original BB settings and tolerances. These tests do not establish stability under perturbations.
