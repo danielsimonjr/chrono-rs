@@ -244,6 +244,14 @@ pub struct BuiltMotor {
 }
 
 impl BuiltMotor {
+    pub(super) fn set_actuation(&mut self, value: f64, time: f64) -> Option<()> {
+        (self.function == FunctionSpec::Controller && self.history.set(value, time)).then_some(())
+    }
+
+    pub(crate) fn remember(&mut self) {
+        self.previous = Some(self.history.held()[0]);
+    }
+
     /// The value and the derivative that the motor takes in the step that starts at `t`.
     fn sample(&self, t: f64) -> Option<[f64; 2]> {
         if self.function != FunctionSpec::Controller {
@@ -364,6 +372,25 @@ pub struct BuiltController {
     /// The vector of the previous step, which the compiled C++ applies (see
     /// [`Model::compiled_quirks`]); `None` before the first step.
     previous: Option<Vec3>,
+}
+
+impl BuiltController {
+    /// Install the command at the start of one multibody step, including an FSI substep.
+    pub(crate) fn drive(&self, system: &mut System, compiled_quirks: bool) -> Option<()> {
+        let value = match self.previous {
+            Some(previous) if compiled_quirks => previous,
+            _ => self.value,
+        };
+        let load = system.loads.get_mut(self.load)?;
+        // `SetForce(load, local_load)`: global axes are not those of the model frame.
+        load.vector = value;
+        load.modulation = Modulation::Constant(1.);
+        Some(())
+    }
+
+    pub(crate) fn remember(&mut self) {
+        self.previous = Some(self.value);
+    }
 }
 
 /// A multibody system with instances of the model of YAML files, ready to step with the solver and
@@ -556,13 +583,16 @@ impl Builder<'_> {
         Ok(())
     }
 
-    /// The implicit view supports bilateral models and, with direct HHT, elastic bushings.
+    /// The implicit view supports bilateral models and, with a direct solve, elastic bushings.
     fn check_implicit_model(&self) -> Result<(), BuildError> {
         let kind = self.system.timestepper_type();
         if kind == Type::EulerImplicitLinearized {
             return Ok(());
         }
-        let stiff = kind == Type::Hht && self.d.sim.solver.kind == SolverType::SparseLu;
+        let stiff = matches!(
+            kind,
+            Type::Hht | Type::EulerImplicit | Type::EulerImplicitProjected
+        ) && self.d.sim.solver.kind == SolverType::SparseLu;
         if (!stiff && self.d.joints.iter().any(|(_, j)| j.bushing.is_some()))
             || !self.d.fea_beams.is_empty()
             || !self.d.fea_constraints.is_empty()
@@ -570,7 +600,7 @@ impl Builder<'_> {
             return refuse(
                 Part::Integrator,
                 kind.name(),
-                "requires rigid bodies, with bushings only under HHT and SPARSE_LU",
+                "requires rigid bodies, with elastic bushings only under SPARSE_LU",
             );
         }
         if self
@@ -1728,7 +1758,7 @@ impl Model {
     pub fn set_actuation(&mut self, motor: &str, value: f64) -> Option<()> {
         let t = self.system.time();
         let m = self.motors.iter_mut().find(|m| m.name == motor)?;
-        (m.function == FunctionSpec::Controller && m.history.set(value, t)).then_some(())
+        m.set_actuation(value, t)
     }
 
     /// Set the vector of the load controller of that full name (`ChLoadController::GetLoad`), in body axes or
@@ -1776,14 +1806,7 @@ impl Model {
     fn step_driven(&mut self) -> Option<()> {
         let mut trial = self.system.clone();
         for c in &self.controllers {
-            let value = match c.previous {
-                Some(previous) if self.compiled_quirks => previous,
-                _ => c.value,
-            };
-            let load = trial.loads.get_mut(c.load)?;
-            // `SetForce(load, local_load)`: global axes are not those of the model frame.
-            load.vector = value;
-            load.modulation = Modulation::Constant(1.);
+            c.drive(&mut trial, self.compiled_quirks)?;
         }
         self.drive(&mut trial)?;
         if self.singular {
@@ -1800,10 +1823,10 @@ impl Model {
         self.system = trial;
         self.stepped = self.starts.len();
         for c in &mut self.controllers {
-            c.previous = Some(c.value);
+            c.remember();
         }
         for m in &mut self.motors {
-            m.previous = Some(m.history.held()[0]);
+            m.remember();
             m.track_angle(self.system.bodies());
         }
         Some(())

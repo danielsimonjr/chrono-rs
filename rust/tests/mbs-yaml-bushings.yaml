@@ -1,4 +1,4 @@
-# Bodies shared by the HHT bushing models. Each section supplies one joint.
+# Bodies shared by the direct bushing comparisons. The last case adds a rigid guide.
 chrono-version: 11.0
 model:
   name: elastic
@@ -113,3 +113,20 @@ model:
         damping_linear: 60
         stiffness_rotational: 300
         damping_rotational: 4
+# case guided_arm
+  joints:
+    - name: j
+      type: LOCK
+      body1: arm
+      body2: tip
+      location: [0.4, 0.12, 0.33]
+      bushing_data:
+        stiffness_linear: 7e3
+        damping_linear: 60
+        stiffness_rotational: 300
+        damping_rotational: 4
+    - name: guide
+      type: POINT_PLANE
+      body1: arm
+      body2: ground
+      location: [0.23, 0.1, 0.3]

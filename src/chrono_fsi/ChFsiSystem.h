@@ -252,6 +252,9 @@ class CH_FSI_API ChFsiSystem {
     /// Derived classes must also construct and set the FSI interface (`m_fsi_interface`).
     ChFsiSystem(ChSystem* sysMBS, ChFsiFluidSystem* sysCFD);
 
+    /// Register a body with the interface before notifying the fluid solver.
+    std::shared_ptr<FsiBody> RegisterRigidBody(std::shared_ptr<ChBody> body, std::shared_ptr<ChBodyGeometry> geometry, bool check_embedded);
+
     /// Select the co-simulation coupling scheme.
     /// This is deliberately not part of the public API: a concrete ChFsiSystem is responsible for selecting the
     /// scheme that is valid for its fluid solver, and may choose to expose this setting to its own users.

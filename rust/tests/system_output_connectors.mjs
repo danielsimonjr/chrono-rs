@@ -1,4 +1,4 @@
-// The exact dyadic values in these fixtures fit ASCII's six significant digits.
+// Compare gear and clearance values at ASCII precision. Other targets fit six significant digits up to roundoff.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
@@ -57,8 +57,11 @@ function checkJoint(text, sample, name, expected) {
         actual.push(...values.trim().split(/\s+/).filter(v => v !== "|").map(Number));
     }
     assert.equal(actual.length, expected.length);
+    // The C++ generator records 17 digits. Public ASCII output writes six.
+    if (name === "gear" || name === "clearance") expected = expected.map(x => Number(x.toPrecision(6)));
+    const tolerance = ["spline", "actuator", "pulley", "gear", "clearance"].includes(name) ? 1e-13 : 0;
     for (const [i, value] of actual.entries())
-        assert.ok(value === expected[i], `sample ${sample} ${name} field ${i}: ${value} vs ${expected[i]}`);
+        assert.ok(Math.abs(value - expected[i]) <= tolerance, `sample ${sample} ${name} field ${i}: ${value} vs ${expected[i]}`);
 }
 
 const path = await createSystem(wasm, [0, 0, 0]);
@@ -100,6 +103,31 @@ await checkMarkers("system-output-universal.csv", "cardan", 4, world => {
     return world.addUniversalFrame(0, 1, pivot, [1, -1, 1, 1]);
 });
 
+await checkMarkers("system-output-actuator.csv", "actuator", 1,
+    world => world.addLinActuator(0, 1, [0.25, -0.5, 1.625], [0.25, -0.125, 1.625],
+        { kind: "ramp", intercept: 0.25, slope: 0.5 }, 0.125));
+await checkMarkers("system-output-prismatic.csv", "prismatic", 7, world => {
+    const handle = world.addPrismatic(0, 1, pivot, [1, 0, 0]);
+    world.setPrismaticLimits(handle, { min: -0.25, max: 0.125 });
+    return handle;
+});
+await checkMarkers("system-output-clearance.csv", "clearance", 3,
+    world => world.addClearance(0, 1, { position: pivot, rotation: [1, 0, 0, 0] },
+        { position: [0.125, -0.5, -0.25], rotation: [1, 0, 0, 0] }, 0.125));
+await checkMarkers("system-output-gear.csv", "gear", 1,
+    world => world.addLockGear(0, 1, {
+        shaftA: { position: [-0.5, 0.25, 0], rotation: [1, 0, 0, 0] },
+        shaftB: { position: [1, -0.25, 0.5], rotation: [1, 0, 0, 0] },
+        ratio: 0.5, pressureAngle: 0.2, helixAngle: -0.15, phase: 0.3, enforcePhase: true
+    }));
+await checkMarkers("system-output-pulley.csv", "pulley", 1,
+    world => world.addPulley(0, 1, {
+        pointA: [-0.5, 0.375, 0], axisA: [1, 1, 1], radiusA: 0.375,
+        pointB: [1.125, -0.25, 0.5], axisB: [1, 1, 1], radiusB: 0.25
+    }));
+await checkMarkers("system-output-spline.csv", "spline", 2,
+    world => world.addPointSpline(0, 1, pivot, [[-2, 0.5, 0], [2, 0.5, 0]]));
+
 async function checkMarkers(file, name, rows, install) {
     const world = await createSystem(wasm, [0, 0, 0]);
     world.addBody({});
@@ -113,7 +141,8 @@ async function checkMarkers(file, name, rows, install) {
     assert.equal(trace.length, 2 * rows + 3);
     for (const [sample, line] of trace.entries()) {
         const row = line.split(",").map(Number);
-        assert.equal(row.length, 13 + 2 * rows);
+        const gaps = name === "prismatic" ? 5 : name === "clearance" ? 2 : rows;
+        assert.equal(row.length, 13 + rows + gaps);
         assert.equal(row[0], sample);
         if (sample === 1) coords[8] += 0.125;
         if (sample === rows + 1) {
@@ -137,5 +166,15 @@ async function checkMarkers(file, name, rows, install) {
         world.openOutput({ format: "ascii" });
         assert.equal(world.writeOutput(sample), true);
         checkJoint(world.finishOutput(), sample, name, row.slice(rows + 1));
+        if (name === "prismatic" && (lambda[5] === 1 || lambda[6] === 1)) {
+            const lower = lambda[5] === 1;
+            world.setPrismaticLimits(item.index, lower ? { min: -0.25 } : { max: 0.125 });
+            lambda.splice(lower ? 6 : 5, 1);
+            world.stateScatterReactions(lambda);
+            world.openOutput({ format: "ascii" });
+            assert.equal(world.writeOutput(sample), true);
+            checkJoint(world.finishOutput(), sample, name, row.slice(rows + 1));
+            world.setPrismaticLimits(item.index, { min: -0.25, max: 0.125 });
+        }
     }
 }

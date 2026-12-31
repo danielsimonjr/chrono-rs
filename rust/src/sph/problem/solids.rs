@@ -227,6 +227,18 @@ impl Problem {
         ok
     }
 
+    /// Select Cartesian BCE sampling for the spheres and cylinders of a rigid body.
+    /// Use the zero-based position in the list passed to [Self::prepare] or [Self::build_fsi],
+    /// independent of its multibody system ID. Passing false restores the polar default.
+    /// As for [Self::add_body_mesh], preparation rejects an absent body.
+    pub fn set_body_grid_bce(&mut self, body: usize, use_grid: bool) {
+        if use_grid {
+            self.grid_bce.insert(body);
+        } else {
+            self.grid_bce.remove(&body);
+        }
+    }
+
     /// `AddRigidBodyMesh`: a mesh of body number `body`, which gets the BCE markers of
     /// `CreatePointsMesh` after those of its primitives. With the embedded check of the body the
     /// particles inside the mesh are removed.
@@ -516,7 +528,9 @@ impl Problem {
     }
 
     fn process(&mut self, bodies: &[ProblemBody]) -> Result<Prepared, Error> {
-        if self.meshes.iter().any(|(body, _)| *body >= bodies.len()) {
+        if self.meshes.iter().any(|(body, _)| *body >= bodies.len())
+            || self.grid_bce.last().is_some_and(|&i| i >= bodies.len())
+        {
             return Err(Error::InvalidInput);
         }
         let names = std::mem::take(&mut self.names);
@@ -547,7 +561,12 @@ impl Problem {
             // The markers are placed along the reference axes (a sphere has no axes of its own).
             let back = reference.inverse();
             let shapes: Vec<_> = b.shapes.iter().map(|s| s.moved(back)).collect();
-            let mut markers = body_markers(&shapes, self.spacing, self.layers as usize)?;
+            let mut markers = body_markers(
+                &shapes,
+                self.spacing,
+                self.layers as usize,
+                self.grid_bce.contains(&i),
+            )?;
             for p in &mut markers {
                 *p = reference.transform_point(*p);
             }

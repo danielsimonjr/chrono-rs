@@ -640,11 +640,17 @@ impl System {
         } else {
             self.check_rigid_items()?;
         }
-        // Only the YAML direct HHT solve assembles elastic bushing blocks.
+        // The direct YAML solve uses the integrator’s velocity and position
+        // factors. Projected Euler uses mass alone for stabilization.
         // Plastic history needs a separate commit on acceptance.
         if (!self.bushings.is_empty()
             && (scope == Scope::Rods
-                || !matches!(stepper.kind, TimestepperKind::Hht { .. })
+                || !matches!(
+                    stepper.kind,
+                    TimestepperKind::Hht { .. }
+                        | TimestepperKind::EulerImplicit
+                        | TimestepperKind::EulerImplicitProjected
+                )
                 || self.joint_solver == Solver::ChronoPsor
                 || self.bushings.iter().any(|b| b.yield_force.is_some())))
             || self.link_loads.iter().any(|load| {
