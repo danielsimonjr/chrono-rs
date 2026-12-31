@@ -85,13 +85,13 @@ TEST(SphFluidDynamicsRK2MCC, PropagatesMidpointVolumetricStrainRate) {
     const double bx = 0.16;
     const double by = 0.16;
     const double bz = 0.10;
-    const double dt = 1e-4;
+    const double dt = 5e-4;
 
     ChSystemSMC sysMBS;
     ChFsiProblemCartesian fsi(spacing, &sysMBS);
     fsi.SetVerbose(false);
-    fsi.SetGravitationalAcceleration(ChVector3d(0, 0, -9.81));
-    sysMBS.SetGravitationalAcceleration(ChVector3d(0, 0, -9.81));
+    fsi.SetGravitationalAcceleration(ChVector3d(0, 0, -98.1));
+    sysMBS.SetGravitationalAcceleration(ChVector3d(0, 0, -98.1));
 
     ChFsiFluidSystemSPH::SoilProperties mat_props;
     mat_props.density = 1700.0;
@@ -156,7 +156,7 @@ TEST(SphFluidDynamicsRK2MCC, PropagatesMidpointVolumetricStrainRate) {
             const double expected_sv = std::max(1.0, before[i].sv * (1.0 - after[i].ev * dt));
             EXPECT_NEAR(after[i].sv, expected_sv, 1e-5 * std::max(1.0, expected_sv)) << "Particle " << i;
         }
-        if (std::abs(after[i].sv - before[i].sv) > 1e-7) {
+        if (std::abs(after[i].sv - before[i].sv) > 1e-5) {
             sv_changed_count++;
         }
     }
