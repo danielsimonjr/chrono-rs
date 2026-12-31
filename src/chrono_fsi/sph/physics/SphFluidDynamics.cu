@@ -227,6 +227,10 @@ __device__ void checkActivityD(const Real3& pos,
     }
 }
 
+// Number of out-of-domain fluid markers reported by UpdateActivityD in the current call.
+// Shared by the two launches of one UpdateActivity call and reset at the start of each call.
+__device__ static unsigned int domainGuardPrintCountD = 0;
+
 __global__ void UpdateActivityD(const Real4* posRadD,
                                 Real3* velMasD,
                                 const Real3* pos_bodies_D,
@@ -241,7 +245,8 @@ __global__ void UpdateActivityD(const Real4* posRadD,
                                 const Real4* rhoPreMuD,
                                 double time,
                                 uint* decision = nullptr,
-                                bool implicit = false) {
+                                bool implicit = false,
+                                volatile bool* error_flag = nullptr) {
     uint index = blockIdx.x * blockDim.x + threadIdx.x;
     if (index >= countersD.numAllMarkers) {
         return;
@@ -287,6 +292,29 @@ __global__ void UpdateActivityD(const Real4* posRadD,
             active = -1;
             extended = -1;
         }
+
+        // A fluid marker more than 40h outside the domain on a non-periodic axis is an error, as in
+        // calcHashD. Such a marker is made a zombie above and left out of the active list, so
+        // calcHashD never sees it and cannot report it; report it here instead. Markers outside by
+        // less than 40h stay zombies, and periodic axes are left to calcHashD, which still sees
+        // their markers because they are not made zombies.
+        if (error_flag) {
+            const Real margin = 40 * paramsD.h;
+            const Real3 lo = domainOrigin - mR3(margin);
+            const Real3 hi = domainOrigin + domainDims + mR3(margin);
+            if ((!x_periodic && (pos.x < lo.x || pos.x > hi.x)) ||  //
+                (!y_periodic && (pos.y < lo.y || pos.y > hi.y)) ||  //
+                (!z_periodic && (pos.z < lo.z || pos.z > hi.z))) {
+                const unsigned int max_reports = 5;
+                const unsigned int report = atomicAdd(&domainGuardPrintCountD, 1u);
+                if (report < max_reports) {
+                    printf("[UpdateActivityD] fluid index %u (%f %f %f) is more than 40h outside the domain\n", index, pos.x, pos.y, pos.z);
+                } else if (report == max_reports) {
+                    printf("[UpdateActivityD] further reports of fluid markers more than 40h outside the domain are suppressed\n");
+                }
+                *error_flag = true;
+            }
+        }
     }
 
     if (decision) {
@@ -312,6 +340,15 @@ bool SphFluidDynamics::UpdateActivity(std::shared_ptr<SphMarkerDataD> sphMarkers
     uint numBlocks, numThreads;
     computeGridSize((uint)n, 1024, numBlocks, numThreads);
 
+    gpuResetErrorFlag(m_errflagD);
+    {
+        // Static storage remains valid until the asynchronous copy completes.
+        static const unsigned int zero = 0;
+        gpuError err = gpuMemcpyToSymbolAsync(domainGuardPrintCountD, &zero, sizeof(zero));
+        if (err != gpuSuccess)
+            gpuThrowError(gpuGetErrorString(err));
+    }
+
     auto launch = [&](uint* decision) {
         UpdateActivityD<<<numBlocks, numThreads>>>(
             mR4CAST(sphMarkersD->posRadD), mR3CAST(sphMarkersD->velMasD), mR3CAST(m_data_mgr.fsiBodyState_D->pos),
@@ -319,7 +356,7 @@ bool SphFluidDynamics::UpdateActivity(std::shared_ptr<SphMarkerDataD> sphMarkers
             thrust::raw_pointer_cast(m_data_mgr.ad_body_D.data()), thrust::raw_pointer_cast(m_data_mgr.ad_node1D_D.data()),
             thrust::raw_pointer_cast(m_data_mgr.ad_node2D_D.data()), INT_32CAST(m_data_mgr.activityIdentifierOriginalD),
             INT_32CAST(m_data_mgr.extendedActivityIdentifierOriginalD), mR4CAST(sphMarkersD->rhoPresMuD), time,
-            decision, implicit);
+            decision, implicit, m_errflagD);
     };
 
     bool refresh = false;
@@ -333,6 +370,7 @@ bool SphFluidDynamics::UpdateActivity(std::shared_ptr<SphMarkerDataD> sphMarkers
         refresh = action == 1;
     }
     launch(nullptr);
+    gpuCheckErrorFlag(m_errflagD, "UpdateActivityD (fluid marker more than 40h outside the domain)");
     return refresh;
 }
 
