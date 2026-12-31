@@ -231,6 +231,7 @@ SET(NarrowPhaseCollision_HDRS
 	NarrowPhaseCollision/cbtGjkConvexCast.h
 	NarrowPhaseCollision/cbtGjkEpa2.h
 	NarrowPhaseCollision/cbtGjkEpaPenetrationDepthSolver.h
+	NarrowPhaseCollision/cbtBoxCylinderFace.h
 	NarrowPhaseCollision/cbtGjkPairDetector.h
 	NarrowPhaseCollision/cbtManifoldPoint.h
 	NarrowPhaseCollision/cbtMinkowskiPenetrationDepthSolver.h

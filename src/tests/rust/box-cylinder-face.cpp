@@ -1,10 +1,13 @@
 // Single-precision Bullet input transforms of M113 bodies 89 and 123, both child
-// indices 1. See box-cylinder-face.sh. The direct query does not use a manifold.
+// indices 1. See box-cylinder-face.sh. A separate dispatcher check uses a fresh manifold.
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
+#include "BulletCollision/CollisionDispatch/cbtCollisionObjectWrapper.h"
+#include "BulletCollision/CollisionDispatch/cbtConvexConvexAlgorithm.h"
+#include "BulletCollision/CollisionDispatch/cbtDefaultCollisionConfiguration.h"
 #include "BulletCollision/CollisionShapes/cbtBoxShape.h"
 #include "BulletCollision/CollisionShapes/cbtCylinderShape.h"
 #include "BulletCollision/NarrowPhaseCollision/cbtGjkPairDetector.h"
@@ -57,6 +60,33 @@ static long double plane_distance(const cbtTransform& c, const cbtTransform& b) 
            0.00500000081956L - 2 * 0.00999999977648L;
 }
 
+// Compare both world-local dispatchers against the independent direct queries.
+// A shared manifold retains the exact points before the usual refresh.
+static void check_dispatch(cbtCollisionDispatcher& dispatcher,
+                           cbtConvexShape* first,
+                           cbtConvexShape* second,
+                           const cbtGjkPairDetector::ClosestPointInput& input,
+                           const cbtPointCollector& expected) {
+    cbtCollisionObject a, b;
+    a.setCollisionShape(first);
+    b.setCollisionShape(second);
+    a.setWorldTransform(input.m_transformA);
+    b.setWorldTransform(input.m_transformB);
+    cbtCollisionObjectWrapper wa(nullptr, first, &a, input.m_transformA, -1, -1);
+    cbtCollisionObjectWrapper wb(nullptr, second, &b, input.m_transformB, -1, -1);
+    cbtPersistentManifold manifold(&a, &b, 0, 0.02f, BT_LARGE_FLOAT);
+    cbtManifoldResult report(&wa, &wb);
+    cbtCollisionAlgorithmConstructionInfo ci;
+    ci.m_dispatcher1 = &dispatcher;
+    cbtConvexConvexAlgorithm algorithm(&manifold, ci, &wa, &wb, nullptr, 0, 0);
+    algorithm.processCollision(&wa, &wb, cbtDispatcherInfo(), &report);
+    require(manifold.getNumContacts() == 1, "expected one dispatcher contact");
+    const auto& pt = manifold.getContactPoint(0);
+    require(pt.getDistance() == expected.m_distance && pt.m_normalWorldOnB == expected.m_normalOnBInWorld &&
+                pt.getPositionWorldOnB() == expected.m_pointInWorld,
+            "dispatcher disagrees with direct query");
+}
+
 int main(int argc, char** argv) {
     const bool stock = argc == 2 && std::strcmp(argv[1], "--stock") == 0;
     require(argc == 1 || stock, "usage: probe [--stock]");
@@ -69,7 +99,10 @@ int main(int argc, char** argv) {
     box.setImplicitShapeDimensions(cbtVector3(0.0399999991059f, 0.0800000056624f, 0.00500000081956f));
     cylinder.setImplicitShapeDimensions(cbtVector3(0.244999989867f, 0.244999989867f, 0.0224999990314f));
     const auto b = shoe();
-    const cbtConvexShape* shapes[] = {&cylinder, &box};
+    cbtConvexShape* shapes[] = {&cylinder, &box};
+    cbtDefaultCollisionConfiguration config;
+    cbtCollisionDispatcher ordinary(&config), enabled(&config);
+    enabled.setDispatcherFlags(enabled.getDispatcherFlags() | cbtCollisionDispatcher::CD_BOX_CYLINDER_FACE);
     int certified = 0;
     for (int pose = 0; pose < 2; ++pose) {
         for (int j = -12; j <= 12; ++j) {
@@ -98,6 +131,11 @@ int main(int argc, char** argv) {
                 cbtPointCollector legacy;
                 original.getClosestPointsNonVirtual(input, legacy, nullptr);
                 require(legacy.m_hasResult, "legacy GJK has no result");
+                // Disable the test-only interception. Only the per-dispatcher flag can select the face query here.
+                EnableBoxCylinderFace(false);
+                check_dispatch(enabled, shapes[reverse], shapes[1 - reverse], input, result);
+                check_dispatch(ordinary, shapes[reverse], shapes[1 - reverse], input, legacy);
+                EnableBoxCylinderFace(true);
                 const auto& sample = stock ? legacy : result;
                 const auto& direction = sample.m_normalOnBInWorld;
                 const auto witness = reverse ? sample.m_pointInWorld : sample.m_pointInWorld + direction * sample.m_distance;
