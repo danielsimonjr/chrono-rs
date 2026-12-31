@@ -1,6 +1,7 @@
 set(TESTS
     utest_VEH_destructors
     utest_VEH_connector_inertia
+    utest_VEH_track_bending_functor
     utest_VEH_track_rig_files
     utest_VEH_track_wheel_visuals
     utest_VEH_wheel_rack
