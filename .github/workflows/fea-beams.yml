@@ -9,6 +9,8 @@ on:
       - 'src/tests/rust/fea-beam-queries.sh'
       - 'rust/tests/fea-beam-queries.csv'
       - 'rust/tests/fea_beam_queries.*'
+  schedule:
+    - cron: '17 7 * * 6'
   workflow_dispatch:
 
 permissions:
@@ -21,6 +23,7 @@ concurrency:
 jobs:
   beams:
     runs-on: ubuntu-latest
+    timeout-minutes: 140
     steps:
       - uses: actions/checkout@v4
         with:

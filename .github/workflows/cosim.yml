@@ -23,6 +23,12 @@ on:
       - 'rust/tests/vehicle-cosim-tracked-two-connectors.csv'
       - 'rust/tests/vehicle_cosim_tracked*'
       - 'rust/tests/vehicle-cosim-tracked-band.csv'
+      - 'data/vehicle/cosim/terrain/rigid.json'
+      - 'src/tests/rust/box-cylinder-query.cpp'
+      - 'src/tests/rust/legacy-double-pin.bash'
+      - 'src/tests/rust/vehicle-cosim-pmpi.h'
+  schedule:
+    - cron: '17 4 * * 6'
   workflow_dispatch:
 
 permissions:
@@ -34,6 +40,7 @@ concurrency:
 jobs:
   mpi:
     runs-on: ubuntu-latest
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with:

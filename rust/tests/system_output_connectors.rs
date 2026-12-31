@@ -4,8 +4,8 @@ use chrono_rs::{
         output::{OutputFormat, OutputMode},
         output_database::OutputDatabase,
     },
-    joints::{Joint, LineSegment},
-    math::Vec3,
+    joints::{GearSpec, Joint, LineSegment},
+    math::{Frame, Quat, Vec3},
     physics::{Body, Item, System},
     shaft::MotorFunction,
 };
@@ -196,6 +196,133 @@ fn universal_reactions_follow_both_markers_across_restart() {
     );
 }
 
+#[test]
+fn actuator_output_follows_the_changing_line_of_action() {
+    check_markers(
+        "actuator",
+        1,
+        include_str!("system-output-actuator.csv"),
+        |_, bodies| {
+            Joint::lin_actuator(
+                0,
+                1,
+                Vec3::new(0.25, -0.5, 1.625),
+                Vec3::new(0.25, -0.125, 1.625),
+                MotorFunction::Ramp {
+                    intercept: 0.25,
+                    slope: 0.5,
+                },
+                0.125,
+                bodies,
+            )
+            .unwrap()
+        },
+    );
+}
+
+#[test]
+fn prismatic_output_transports_both_stop_loads_to_the_guide() {
+    check_markers(
+        "prismatic",
+        7,
+        include_str!("system-output-prismatic.csv"),
+        |pivot, bodies| Joint::prismatic(0, 1, pivot, Vec3::X, bodies).unwrap(),
+    );
+}
+
+#[test]
+fn clearance_output_reports_the_stop_load_and_only_the_two_mask_gaps() {
+    check_markers(
+        "clearance",
+        3,
+        include_str!("system-output-clearance.csv"),
+        |pivot, bodies| {
+            Joint::clearance(
+                0,
+                1,
+                Frame::new(pivot, Quat::IDENTITY),
+                Frame::new(Vec3::new(0.125, -0.5, -0.25), Quat::IDENTITY),
+                0.125,
+                bodies,
+            )
+            .unwrap()
+        },
+    );
+}
+
+#[test]
+fn gear_output_uses_both_contact_markers() {
+    check_markers(
+        "gear",
+        1,
+        include_str!("system-output-gear.csv"),
+        |_, bodies| {
+            Joint::lock_gear(
+                0,
+                1,
+                Frame::new(bodies[0].position, Quat::IDENTITY),
+                Frame::new(bodies[1].position, Quat::IDENTITY),
+                GearSpec {
+                    ratio: 0.5,
+                    pressure_angle: 0.2,
+                    helix_angle: -0.15,
+                    phase: 0.3,
+                    enforce_phase: true,
+                    ..GearSpec::default()
+                },
+                bodies,
+            )
+            .unwrap()
+        },
+    );
+}
+
+#[test]
+fn pulley_output_uses_the_two_upper_tangent_frames() {
+    check_markers(
+        "pulley",
+        1,
+        include_str!("system-output-pulley.csv"),
+        |_, bodies| {
+            Joint::pulley(
+                0,
+                1,
+                Vec3::new(-0.5, 0.375, 0.),
+                Vec3::new(1., 1., 1.),
+                Vec3::new(1.125, -0.25, 0.5),
+                Vec3::new(1., 1., 1.),
+                0.375,
+                0.25,
+                bodies,
+            )
+            .unwrap()
+        },
+    );
+}
+
+#[test]
+fn spline_output_uses_the_nearest_point_and_transverse_axes() {
+    check_markers(
+        "spline",
+        2,
+        include_str!("system-output-spline.csv"),
+        |pivot, bodies| {
+            Joint::point_spline(
+                0,
+                1,
+                pivot,
+                LineSegment {
+                    a: Vec3::new(-2., 0.5, 0.),
+                    b: Vec3::new(2., 0.5, 0.),
+                },
+                1e-6,
+                bodies,
+            )
+            .unwrap()
+        },
+    );
+}
+
 fn check_markers(
     name: &str,
     rows: usize,
@@ -205,12 +332,20 @@ fn check_markers(
     let (mut s, mut x) = scene();
     let pivot = Vec3::new(0.25, -0.5, 0.125);
     s.joints.push(install(pivot, s.bodies()));
+    if name == "prismatic" {
+        assert!(s.set_prismatic_limits(0, Some(-0.25), Some(0.125)));
+    }
     assert!(s.set_item_name(Item::Joint(0), name));
     assert_eq!(trace.lines().count(), 2 * rows + 3);
     let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
     for (sample, line) in trace.lines().enumerate() {
         let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
-        assert_eq!(row.len(), 13 + 2 * rows);
+        let gaps = match name {
+            "prismatic" => 5,
+            "clearance" => 2,
+            _ => rows,
+        };
+        assert_eq!(row.len(), 13 + rows + gaps);
         assert_eq!(row[0], sample as f64);
         if sample == 1 {
             x[8] += 0.125;
@@ -241,12 +376,43 @@ fn check_markers(
         s.state_scatter_reactions(&lambda).unwrap();
         let frame = s.output_components().unwrap();
         let j = &frame.joints[0];
+        // Dropping the inactive stop must retain the load of the active one
+        // even though the remaining upper multiplier now occupies slot 5.
+        if name == "prismatic" && (lambda[5] == 1. || lambda[6] == 1.) {
+            let lower = lambda[5] == 1.;
+            assert!(s.set_prismatic_limits(0, lower.then_some(-0.25), (!lower).then_some(0.125)));
+            lambda.remove(if lower { 6 } else { 5 });
+            s.state_scatter_reactions(&lambda).unwrap();
+            let single = s.output_components().unwrap();
+            let k = &single.joints[0];
+            assert_eq!(
+                [j.force1, j.force2, j.torque1, j.torque2],
+                [k.force1, k.force2, k.torque1, k.torque2]
+            );
+            assert_eq!(j.violations, k.violations);
+            assert!(s.set_prismatic_limits(0, Some(-0.25), Some(0.125)));
+        }
         let mut actual = Vec::new();
         for v in [j.force1, j.force2, j.torque1, j.torque2] {
             actual.extend([v.x, v.y, v.z]);
         }
         actual.extend(&j.violations);
-        assert_eq!(actual, &row[rows + 1..], "sample {sample}");
+        let expected = &row[rows + 1..];
+        if matches!(
+            name,
+            "actuator" | "spline" | "pulley" | "gear" | "clearance"
+        ) {
+            // C++ converts the moving marker basis through a quaternion.
+            assert_eq!(actual.len(), expected.len());
+            for (k, (x, y)) in actual.iter().zip(expected).enumerate() {
+                assert!(
+                    (x - y).abs() < 1e-13,
+                    "{name} sample {sample} field {k}: {x} vs {y}"
+                );
+            }
+        } else {
+            assert_eq!(actual, expected, "sample {sample}");
+        }
         s.write_output(sample as i32, &mut db).unwrap();
     }
     let text = String::from_utf8(db.finish().unwrap()).unwrap();
@@ -288,5 +454,44 @@ fn legacy_spherical_checkpoint_keeps_body_a_axes() {
     assert!(saved.windows(legacy.len()).any(|record| record == legacy));
     let restored = System::from_checkpoint(&saved).unwrap();
     assert_eq!(restored.joints, [joint]);
+    assert_eq!(restored.checkpoint().unwrap(), saved);
+}
+
+#[test]
+fn legacy_moving_markers_preserve_their_checkpoint_layout() {
+    let mut s = System::new(Vec3::ZERO);
+    for _ in 0..2 {
+        s.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    }
+    let law = MotorFunction::Ramp {
+        intercept: 1.,
+        slope: 0.,
+    };
+    let line = LineSegment {
+        a: Vec3::ZERO,
+        b: Vec3::X,
+    };
+    s.joints
+        .push(Joint::lin_actuator(0, 1, Vec3::Y, Vec3::ZERO, law, 0.1, s.bodies()).unwrap());
+    s.joints
+        .push(Joint::point_spline(0, 1, Vec3::Y, line, 1e-6, s.bodies()).unwrap());
+    // With body A initially unrotated the stored first marker is the
+    // identity, also the convention for records written before tags 6 and 7.
+    let saved = s.checkpoint().unwrap();
+    let mut prefix = vec![12u8];
+    prefix.extend(0u32.to_le_bytes());
+    prefix.extend(1u32.to_le_bytes());
+    prefix.extend(
+        [0f64, 1., 0., 0., 0., 0.]
+            .into_iter()
+            .flat_map(f64::to_le_bytes),
+    );
+    for (mask, tag) in [(1, 0), (6, 2)] {
+        let mut record = prefix.clone();
+        record.extend([mask, tag]);
+        assert!(saved.windows(record.len()).any(|x| x == record));
+    }
+    let restored = System::from_checkpoint(&saved).unwrap();
+    assert_eq!(restored.joints, s.joints);
     assert_eq!(restored.checkpoint().unwrap(), saved);
 }

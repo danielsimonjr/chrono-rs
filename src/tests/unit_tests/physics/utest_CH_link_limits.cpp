@@ -10,6 +10,7 @@
 //
 // =============================================================================
 
+#include <cmath>
 #include <memory>
 #include <sstream>
 
@@ -19,6 +20,7 @@
 #include "chrono/input_output/ChOutputASCII.h"
 #include "chrono/physics/ChLinkDistance.h"
 #include "chrono/physics/ChLinkLockClearance.h"
+#include "chrono/physics/ChLinkLockGear.h"
 #include "chrono/physics/ChLinkLockLinActuator.h"
 #include "chrono/physics/ChLinkLockPulley.h"
 #include "chrono/physics/ChSystemNSC.h"
@@ -311,6 +313,127 @@ TEST(LinkLimits, GatherLimitRowsInDescriptorOrder) {
     round_trip(5);
 }
 
+TEST(LinkLimits, TranslationalStopsApplyAtTheFirstMarker) {
+    for (int axis = 0; axis < 3; ++axis) {
+        for (int upper = 0; upper < 2; ++upper) {
+            SCOPED_TRACE(::testing::Message() << axis << ", upper " << upper);
+            Pair pair;
+            pair.base->SetFixed(false);
+            auto link = chrono_types::make_shared<ChLinkLockAlign>();
+            auto& stop = axis == 0 ? link->LimitX() : (axis == 1 ? link->LimitY() : link->LimitZ());
+            stop.SetActive(true);
+            stop.SetMin(-0.125);
+            stop.SetMax(0.125);
+            pair.Attach(link);
+            ChVector3d offset(0.25, 0.375, 0.5);
+            offset[axis] = upper ? 0.125 : -0.125;
+            pair.pin->SetPos(offset);
+            pair.sys.Update();
+            ChPhysicsItem& item = *link;
+            ChSystemDescriptor descriptor;
+            item.InjectConstraints(descriptor);
+            item.LoadConstraintJacobians();
+            ASSERT_EQ(item.GetNumConstraints(), 5u);
+            auto& row = upper ? stop.constr_upper : stop.constr_lower;
+            ChVector3d force = VNULL;
+            force[axis] = upper ? 8 : -8;
+            const auto torque = Vcross(offset, force);
+            auto check = [&]() {
+                const auto w1 = link->GetReaction1();
+                const auto w2 = link->GetReaction2();
+                EXPECT_LT((w1.force + force).Length(), 1e-12);
+                EXPECT_LT(w1.torque.Length(), 1e-12);
+                EXPECT_LT((w2.force - force).Length(), 1e-12);
+                EXPECT_LT((w2.torque - torque).Length(), 1e-12);
+                for (int k = 0; k < 3; ++k)
+                    EXPECT_NEAR(w2.torque[k], 8 * row.Get_Cq_b()(3 + k), 1e-12);
+            };
+            ChVectorDynamic<> values = ChVectorDynamic<>::Zero(7);
+            values(0) = -77;
+            values(4 + upper) = 8;
+            item.IntStateScatterReactions(1, values);
+            check();
+            row.SetLagrangeMultiplier(2);
+            item.ConstraintsFetch_react(4);
+            check();
+            row.SetLagrangeMultiplier(0);
+            item.ConstraintsFetch_react(4);
+            EXPECT_LT(link->GetReaction2().torque.Length(), 1e-12);
+        }
+    }
+}
+
+TEST(LinkLimits, MaskAndLimitMomentsAddOnce) {
+    Pair pair;
+    auto link = chrono_types::make_shared<ChLinkLockPrismatic>();
+    link->LimitZ().SetActive(true);
+    link->LimitZ().SetMin(-0.5);
+    link->LimitZ().SetMax(0.5);
+    pair.Attach(link);
+    const ChVector3d offset(0.25, 0.375, 0.5);
+    pair.pin->SetPos(offset);
+    pair.sys.Update();
+    ChPhysicsItem& item = *link;
+    ASSERT_EQ(item.GetNumConstraints(), 7u);
+    ChVectorDynamic<> values(7);
+    values << 2, -3, 0, 0, 0, 0, 8;
+    item.IntStateScatterReactions(0, values);
+    const ChVector3d force(-2, 3, 8);
+    EXPECT_LT((link->GetReaction2().force - force).Length(), 1e-12);
+    EXPECT_LT((link->GetReaction2().torque - Vcross(offset, force)).Length(), 1e-12);
+    EXPECT_LT(link->GetReaction1().torque.Length(), 1e-12);
+}
+
+TEST(LinkLimits, FreeJointStopsWorkWithoutMaskRows) {
+    for (int axis = 0; axis < 3; ++axis) {
+        for (double sign : {-1., 1.}) {
+            SCOPED_TRACE(::testing::Message() << axis << ", sign " << sign);
+            Pair pair;
+            pair.sys.SetTimestepperType(ChTimestepper::Type::EULER_IMPLICIT_LINEARIZED);
+            pair.sys.SetSolverType(ChSolver::Type::PSOR);
+            pair.pin->SetMass(2);
+            auto link = chrono_types::make_shared<ChLinkLockFree>();
+            auto& stop = axis == 0 ? link->LimitX() : (axis == 1 ? link->LimitY() : link->LimitZ());
+            stop.SetActive(true);
+            stop.SetMin(-0.125);
+            stop.SetMax(0.125);
+            pair.Attach(link);
+            ASSERT_EQ(link->GetNumConstraintsBilateral(), 0u);
+            ASSERT_EQ(link->GetNumConstraintsUnilateral(), 2u);
+            ChVector3d direction = VNULL;
+            direction[axis] = sign;
+            pair.pin->SetPos(0.125 * direction);
+            pair.pin->SetPosDt(direction);
+            ASSERT_TRUE(pair.sys.DoStepDynamics(0.001));
+            EXPECT_LT((pair.pin->GetPos() - 0.125 * direction).Length(), 1e-12);
+            EXPECT_LT(pair.pin->GetPosDt().Length(), 1e-10);
+            EXPECT_LT((link->GetReaction2().force - 2000 * direction).Length(), 1e-7);
+        }
+    }
+}
+
+TEST(LinkLimits, FreeJointLoadsOnlyActiveStopRows) {
+    Pair pair;
+    pair.base->SetFixed(false);
+    auto link = chrono_types::make_shared<ChLinkLockFree>();
+    pair.Attach(link);
+    ChPhysicsItem& item = *link;
+    ASSERT_EQ(item.GetNumConstraints(), 0u);
+    item.LoadConstraintJacobians();
+    auto& stop = link->LimitRz();
+    stop.SetActive(true);
+    stop.SetMin(-1);
+    stop.SetMax(1);
+    stop.constr_lower.SetDisabled(true);
+    ChSystemDescriptor descriptor;
+    item.InjectConstraints(descriptor);
+    ASSERT_EQ(descriptor.GetConstraints().size(), 1u);
+    ASSERT_EQ(descriptor.GetConstraints()[0], &stop.constr_upper);
+    item.LoadConstraintJacobians();
+    EXPECT_NEAR(stop.constr_upper.Get_Cq_a()(5), -0.5, 1e-12);
+    EXPECT_NEAR(stop.constr_upper.Get_Cq_b()(5), 0.5, 1e-12);
+}
+
 TEST(LinkLimits, SolvedStopsPreserveForceLevelMultipliers) {
     for (bool angular : {false, true}) {
         for (double sign : {1., -1.}) {
@@ -412,6 +535,44 @@ TEST(LinkLimits, CenteredAndAxiallyOffsetPinsKeepTheHoleAxis) {
     }
 }
 
+TEST(LinkLimits, RotationMaskUsesEveryActiveJacobianRow) {
+    struct RotationMask : ChLinkLock {
+        RotationMask(bool vector_rows) { BuildLink(false, false, false, true, vector_rows, vector_rows, vector_rows); }
+    };
+    for (bool vector_rows : {false, true}) {
+        Pair pair;
+        pair.base->SetFixed(false);
+        auto link = chrono_types::make_shared<RotationMask>(vector_rows);
+        pair.Attach(link);
+        pair.pin->SetRot(QuatFromAngleZ(CH_PI / 3));
+        pair.sys.Update();
+        ChPhysicsItem& item = *link;
+        ChSystemDescriptor descriptor;
+        item.InjectConstraints(descriptor);
+        item.LoadConstraintJacobians();
+        auto& rows = descriptor.GetConstraints();
+        const int count = vector_rows ? 4 : 1;
+        ASSERT_EQ(rows.size(), count);
+        // Both body origins coincide with the markers. Only the relative rotation is nonzero.
+        for (int i = 0; i < count; ++i) {
+            SCOPED_TRACE(::testing::Message() << count << " rows, row " << i);
+            auto& row = link->GetMask().GetConstraint(3 + i);
+            ASSERT_EQ(rows[i], &row);
+            const auto jac = row.Get_Cq_b();
+            const ChVector3d torque(8 * jac(3), 8 * jac(4), 8 * jac(5));
+            EXPECT_GT(torque.Length(), 1.);
+            ChVectorDynamic<> values = ChVectorDynamic<>::Zero(count);
+            values(i) = 8;
+            item.IntStateScatterReactions(0, values);
+            EXPECT_LT((link->GetReaction2().torque - torque).Length(), 1e-12);
+            row.SetLagrangeMultiplier(2);
+            item.ConstraintsFetch_react(4);
+            EXPECT_LT((link->GetReaction2().torque - torque).Length(), 1e-12);
+            row.SetLagrangeMultiplier(0);
+        }
+    }
+}
+
 TEST(LinkLimits, StopsFollowTheWholeMask) {
     struct ScalarMask : ChLinkLock {
         ScalarMask() { BuildLink(false, false, false, true, false, false, false); }
@@ -485,6 +646,43 @@ TEST(LinkLimits, UnilateralMaskAndLimitsShareDescriptorOrder) {
     item.IntLoadResidual_CqL(1, r, loads, 1.);
     EXPECT_NEAR(r(0), -2, 1e-12);
     EXPECT_NEAR(r(1), 7, 1e-12);
+}
+
+TEST(LinkLimits, GearPhaseUsesTheShortestCorrectionBeforeClamping) {
+    // External gears with parallel shafts and a 1:1 ratio meet at (0.3, 0, 0).
+    // With no pressure or pitch angle the residual is the first marker's Y coordinate.
+    auto check = [](double phase, double correction, bool enforce, bool automatic) {
+        SCOPED_TRACE(phase);
+        Pair pair;
+        pair.base->SetPos({0.6, 0, 0});
+        auto gear = chrono_types::make_shared<ChLinkLockGear>();
+        gear->SetTransmissionRatio(1);
+        gear->SetPressureAngle(0);
+        gear->SetPitchAngle(0);
+        gear->SetEnforcePhase(enforce);
+        gear->SetPhase(phase);
+        if (automatic)
+            gear->SetPhaseAutomatically();
+        pair.Attach(gear);
+        const ChVector3d first(0.3 * std::cos(correction), 0.3 * std::sin(correction), 0);
+        const ChVector3d second(0.3, 0, 0);
+        EXPECT_LT((gear->GetMarker1()->GetAbsCoordsys().pos - first).Length(), 1e-12);
+        EXPECT_LT((gear->GetMarker2()->GetAbsCoordsys().pos - second).Length(), 1e-12);
+        ASSERT_EQ(gear->GetConstraintViolation().size(), 1);
+        EXPECT_NEAR(gear->GetConstraintViolation()(0), first.y(), 1e-12);
+        EXPECT_NEAR(gear->GetPhase(), automatic ? 0.0 : phase, 1e-12);
+    };
+    for (int turns = -2; turns <= 2; ++turns) {
+        const double shift = turns * CH_2PI;
+        check(shift, 0, true, false);
+        check(shift - 0.5, 0.5, true, false);
+        check(shift + 0.5, -0.5, true, false);
+        check(shift - 1.2, CH_PI / 4, true, false);
+        check(shift + 1.2, -CH_PI / 4, true, false);
+        check(shift + CH_PI, CH_PI / 4, true, false);
+    }
+    check(CH_2PI - 0.5, 0, false, false);
+    check(CH_2PI - 0.5, 0, true, true);
 }
 
 TEST(LinkLimits, PulleyUpdatesBeforeAnyVisualPass) {

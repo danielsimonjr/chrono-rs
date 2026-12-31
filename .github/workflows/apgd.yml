@@ -7,6 +7,8 @@ on:
       - 'src/tests/unit_tests/physics/utest_CH_apgd.cpp'
       - 'src/tests/rust/apgd.sh'
       - 'rust/tests/apgd*.csv'
+  schedule:
+    - cron: '17 0 * * 6'
   workflow_dispatch:
 
 permissions:
@@ -19,6 +21,7 @@ concurrency:
 jobs:
   apgd:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:

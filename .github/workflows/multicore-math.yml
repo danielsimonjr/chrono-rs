@@ -6,6 +6,10 @@ on:
       - 'src/chrono/multicore_math/**'
       - 'src/tests/rust/multicore-regression.sh'
       - 'src/tests/unit_tests/multicore/utest_MCORE_backends.cpp'
+      - 'src/chrono/core/ChApiCE.h'
+      - 'src/chrono/core/ChPlatform.h'
+  schedule:
+    - cron: '17 19 * * 6'
   workflow_dispatch:
 
 permissions:
@@ -18,6 +22,7 @@ concurrency:
 jobs:
   backends:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:

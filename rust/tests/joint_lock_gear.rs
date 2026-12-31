@@ -2,10 +2,10 @@
 //! with pressure and helix angles and an automatic phase, bevel gears with outward shafts, spur gears with an enforced
 //! phase, bevel gears with shafts toward the apex whose shaft 1 moves at every step, internal bevel gears with a phase
 //! error above pi, spur gears whose rotation 1 crosses +pi, spur gears with a phase error above 45 degrees, bevel and
-//! spur gears on either side of the shaft angle that separates them, spur gears with a phase error below -pi and
-//! `CompiledQuirks::gear_phase`),
-//! each gear on a
-//! ChLinkLockRevolute to a fixed truss and driven by a torque that changes sign at step 41. The tolerance, declared
+//! spur gears on either side of the shaft angle that separates them, spur gears with a phase error below -pi).
+//! Replay the last scene before #780 separately with `CompiledQuirks::gear_phase`.
+//! Each gear turns on a ChLinkLockRevolute attached to a fixed truss. The torque reverses at step 41.
+//! The tolerance, declared
 //! before the comparison, is 1e-11 relative to the larger of one and the expected value; the C++ PSOR solver runs 2000
 //! sweeps with tolerance zero. The multiplier of the gear row has 1e-9: it is an impulse divided by the step of 1 ms,
 //! so the 1e-12 agreement of the velocities becomes about 1e-9 in the multiplier. The largest gap (5e-10) stays when
@@ -169,77 +169,86 @@ fn same_sign(q: Quat, reference: &[f64]) -> [f64; 4] {
 
 #[test]
 fn replays_the_cpp_gears() {
-    let rows: Vec<Vec<f64>> = CSV
-        .lines()
-        .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
-        .collect();
-    assert_eq!(rows.len(), 880);
+    let scenes = scenes();
     let mut worst = [0f64; 2];
-    for (k, scene) in scenes().iter().enumerate() {
-        let mut w = world(scene);
-        // The error of the last scene starts below -pi, where the compiled update turns the long way.
-        w.set_compiled_quirks(CompiledQuirks {
-            gear_phase: k == 10,
-            ..Default::default()
-        });
-        let phase = w.joints[2].gear_report(w.bodies()).unwrap().phase;
-        if scene.spec.automatic_phase {
-            assert_ne!(phase, scene.spec.phase);
-        }
-        for v in rows.iter().filter(|v| v[0] as usize == k) {
-            let step = v[1] as usize;
-            let torque = if step <= 40 { 2. } else { -3. };
-            w.body_mut(1)
-                .unwrap()
-                .apply_torque(Vec3::new(0., 0., torque));
-            w.step(1e-3).unwrap();
-            let report = w.joints[2].gear_report(w.bodies()).unwrap();
-            // SetPhaseAutomatically takes the phase of the first update only.
-            assert_eq!(report.phase, phase, "scene {k} step {step}");
-            let marker2 = Quat::new(v[13], v[14], v[15], v[16]).rotate(Vec3::X);
-            let mut actual = vec![w.time(), report.rotations[0], report.rotations[1]];
-            actual.extend(report.radii);
-            for p in [
-                report.markers[0],
-                report.markers[1],
-                report.axis,
-                report.shaft_a,
-            ] {
-                actual.extend([p.x, p.y, p.z]);
+    // The first ten trajectories did not change. Keep the original error below -pi for the compatibility switch.
+    let archive = include_str!("joint-lock-gear-archive.csv");
+    for (data, legacy) in [(CSV, false), (archive, true)] {
+        let rows: Vec<Vec<f64>> = data
+            .lines()
+            .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
+            .collect();
+        assert_eq!(rows.len(), if legacy { 80 } else { 880 });
+        for (k, scene) in scenes.iter().enumerate().skip(if legacy { 10 } else { 0 }) {
+            let mut w = world(scene);
+            if legacy {
+                w.set_compiled_quirks(CompiledQuirks {
+                    gear_phase: true,
+                    ..Default::default()
+                });
             }
-            let mut expected = v[2..13].to_vec();
-            expected.extend([marker2.x, marker2.y, marker2.z]);
-            expected.extend(&v[17..20]);
-            for (i, at) in [(1, 20), (2, 27)] {
-                let b = &w.bodies()[i];
-                actual.extend(same_sign(b.orientation, &v[at..at + 4]));
-                actual.extend([
-                    b.angular_velocity.x,
-                    b.angular_velocity.y,
-                    b.angular_velocity.z,
-                ]);
-                expected.extend(&v[at..at + 7]);
+            let phase = w.joints[2].gear_report(w.bodies()).unwrap().phase;
+            if scene.spec.automatic_phase {
+                assert_ne!(phase, scene.spec.phase);
             }
-            actual.push(w.link_reaction(2).unwrap().multipliers[0]);
-            expected.push(v[34]);
-            for (i, (a, e)) in actual.iter().zip(&expected).enumerate() {
-                let tolerance = if i + 1 == actual.len() {
-                    MULTIPLIER_TOLERANCE
-                } else {
-                    TOLERANCE
-                };
-                let kind = usize::from(i + 1 == actual.len());
-                worst[kind] = worst[kind].max((a - e).abs() / e.abs().max(1.));
-                assert!(
-                    (a - e).abs() < tolerance * e.abs().max(1.),
-                    "scene {k} step {step} field {i}: {a} vs {e}"
-                );
+            let start = if legacy { 0 } else { k * 80 };
+            let samples = &rows[start..start + 80];
+            for (i, v) in samples.iter().enumerate() {
+                let step = i + 1;
+                assert_eq!(v.len(), 35);
+                assert_eq!(v[..2], [k as f64, step as f64]);
+                let torque = if step <= 40 { 2. } else { -3. };
+                w.body_mut(1)
+                    .unwrap()
+                    .apply_torque(Vec3::new(0., 0., torque));
+                w.step(1e-3).unwrap();
+                let report = w.joints[2].gear_report(w.bodies()).unwrap();
+                // SetPhaseAutomatically takes the phase of the first update only.
+                assert_eq!(report.phase, phase, "scene {k} step {step}");
+                let marker2 = Quat::new(v[13], v[14], v[15], v[16]).rotate(Vec3::X);
+                let mut actual = vec![w.time(), report.rotations[0], report.rotations[1]];
+                actual.extend(report.radii);
+                for p in [
+                    report.markers[0],
+                    report.markers[1],
+                    report.axis,
+                    report.shaft_a,
+                ] {
+                    actual.extend([p.x, p.y, p.z]);
+                }
+                let mut expected = v[2..13].to_vec();
+                expected.extend([marker2.x, marker2.y, marker2.z]);
+                expected.extend(&v[17..20]);
+                for (i, at) in [(1, 20), (2, 27)] {
+                    let b = &w.bodies()[i];
+                    actual.extend(same_sign(b.orientation, &v[at..at + 4]));
+                    actual.extend([
+                        b.angular_velocity.x,
+                        b.angular_velocity.y,
+                        b.angular_velocity.z,
+                    ]);
+                    expected.extend(&v[at..at + 7]);
+                }
+                actual.push(w.link_reaction(2).unwrap().multipliers[0]);
+                expected.push(v[34]);
+                for (i, (a, e)) in actual.iter().zip(&expected).enumerate() {
+                    let tolerance = if i + 1 == actual.len() {
+                        MULTIPLIER_TOLERANCE
+                    } else {
+                        TOLERANCE
+                    };
+                    let kind = usize::from(i + 1 == actual.len());
+                    worst[kind] = worst[kind].max((a - e).abs() / e.abs().max(1.));
+                    assert!(
+                        (a - e).abs() < tolerance * e.abs().max(1.),
+                        "scene {k} step {step} field {i}: {a} vs {e}"
+                    );
+                }
             }
         }
     }
     println!(
-        "joint-lock-gear: {} samples, largest error {:e} (multiplier {:e})",
-        rows.len(),
+        "joint-lock-gear: 880 current and 80 historical samples, largest error {:e} (multiplier {:e})",
         worst[0],
         worst[1]
     );

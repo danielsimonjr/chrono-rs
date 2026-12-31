@@ -10,6 +10,9 @@ on:
       - 'rust/gpu/shaders/dem.wgsl'
       - 'src/tests/rust/dem-*'
       - 'rust/tests/dem-mesh-*.csv'
+      - 'data/testing/dem/one_facet.obj'
+  schedule:
+    - cron: '17 5 * * 6'
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,6 +22,7 @@ concurrency:
 jobs:
   dem-host:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
