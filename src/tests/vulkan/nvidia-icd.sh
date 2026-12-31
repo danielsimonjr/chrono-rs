@@ -11,5 +11,7 @@ done
 info=$(VK_DRIVER_FILES=$icd vulkaninfo)
 grep -E 'deviceName|driverInfo' <<< "$info" | sort -u >&2
 grep -Eq 'vendorID *= *0x10de' <<< "$info" || { echo "$icd reports no NVIDIA device" >&2; exit 1; }
-grep -q VK_KHR_ray_tracing_pipeline <<< "$info" || { echo "The driver reports no ray tracing pipeline" >&2; exit 1; }
+for extension in VK_KHR_ray_tracing_pipeline VK_KHR_acceleration_structure; do
+    grep -q "$extension" <<< "$info" || { echo "The driver does not support $extension" >&2; exit 1; }
+done
 echo "$icd"

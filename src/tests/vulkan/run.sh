@@ -20,8 +20,8 @@ cmake --build "$build" --parallel "$(nproc)" -- -k 0 > "$out/build.log" 2>&1 \
 
 ctest --test-dir "$build" -L sensor --no-tests=error --timeout 1800 --verbose --output-junit "$out/ctest.xml" > "$out/ctest.log" 2>&1 || fail=1
 grep -E 'tests passed|\*\*\*' "$out/ctest.log"
-# Chrono::Sensor renders on the CPU when it finds no device. Its message is a failure here.
-if grep -n "using CPU fallback" "$out/ctest.log"; then echo "FAILED: a sensor test rendered on the CPU"; fail=1; fi
+# Chrono::Sensor renders on the CPU, without a message, when it cannot open a ray tracing device. nvidia-icd.sh checks
+# the device and its extensions, but the tests do not report which renderer they used.
 
 if [ -z "${VSG_SOURCE:-}" ] || [ -z "${VSG_BUILD:-}" ]; then
   export VSG_SOURCE=$build/vsg-source VSG_BUILD=$build/vsg-build

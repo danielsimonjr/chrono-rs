@@ -86,7 +86,10 @@ for f in .github/workflows/*.yml; do gh workflow run "$(basename "$f")" --ref BR
 
 The GPU jobs start only when the repository variable `CUDA_RUNNER` is `on`. Otherwise they are skipped and do not wait. Pull requests from forks never start them.
 
-`src/tests/vulkan/nvidia-icd.sh` restricts the Vulkan loader to the NVIDIA driver, and the browser tests stop when Chrome reports a software renderer. A test therefore cannot pass on the CPU by accident.
+`src/tests/vulkan/nvidia-icd.sh` restricts the Vulkan loader to the NVIDIA driver, so lavapipe is never selected. The WebGPU tests also stop when Chrome reports a software renderer. Two tests can still use the CPU without a failure:
+
+- The Vulkan renderer of `chrono_sensor` uses its CPU code when it cannot open a ray tracing device. The script checks the device and its extensions first, but the tests do not report the renderer.
+- `viewer.cjs` accepts any WebGL renderer.
 
 Packages for Ubuntu 24.04 with NVIDIA driver 580:
 
@@ -114,6 +117,6 @@ These tests stay in the CPU lane, so that they run without the GPU runner. They 
 
 ## Not covered
 
-- Windows of `chrono_vsg` and `chrono_irrlicht`. `gpu-vulkan.yml` tests the offscreen mesh, visibility and camera code of `chrono_vsg`, but does not build the module.
+- The windows of `chrono_vsg` and `chrono_irrlicht`. `gpu-vulkan.yml` tests the offscreen mesh, visibility and camera code of `chrono_vsg`, but does not build the module.
 - Demos, HIP, and the Metal renderer of `chrono_sensor`.
 - The CUDA kernels of `chrono_fsi` and `chrono_dem` through the co-simulation nodes.
