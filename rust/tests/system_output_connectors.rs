@@ -233,7 +233,7 @@ fn free_slider_gives_the_same_output_for_marker_and_mass_center_rows() {
 #[test]
 fn screw_output_includes_the_thread_couple() {
     let table = include_str!("system-output-screw.csv");
-    assert_eq!(table.lines().count(), 26);
+    assert_eq!(table.lines().count(), 50);
     for (hand, lead) in [std::f64::consts::FRAC_PI_4, -std::f64::consts::FRAC_PI_4]
         .into_iter()
         .enumerate()
@@ -244,7 +244,7 @@ fn screw_output_includes_the_thread_couple() {
             .joints
             .push(Joint::screw(0, 1, pivot, Vec3::X, lead, system.bodies()).unwrap());
         let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
-        for (sample, line) in table.lines().skip(hand * 13).take(13).enumerate() {
+        for (sample, line) in table.lines().skip(hand * 25).take(25).enumerate() {
             let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
             assert_eq!(row.len(), 24);
             assert_eq!(row[..2], [sample as f64, lead]);
@@ -255,10 +255,20 @@ fn screw_output_includes_the_thread_couple() {
                 x[3..7].copy_from_slice(&[0.5, -0.5, -0.5, -0.5]);
                 x[10..14].copy_from_slice(&[0., 0., -1., 0.]);
             }
+            if sample >= 13 {
+                // Nut orientations for the four tilted marker pairs in the C++ driver.
+                let tilted = [
+                    [-0.5, -0.5, -0.5, -0.5],
+                    [-0.5, -0.5, 0.5, -0.5],
+                    [-0.8, -0.4, -0.4, -0.2],
+                    [0.8, -0.4, -0.4, -0.2],
+                ];
+                x[10..14].copy_from_slice(&tilted[(sample - 13) / 3]);
+            }
             system
                 .state_scatter(&x, &[0.; 12], sample as f64 * 0.125)
                 .unwrap();
-            if sample == 6 {
+            if sample == 6 || sample == 16 {
                 system = System::from_checkpoint(&system.checkpoint().unwrap()).unwrap();
             }
             system.state_scatter_reactions(&row[2..7]).unwrap();
@@ -662,7 +672,8 @@ fn slide_modes_report_moving_and_guide_wrenches() {
         .unwrap();
         s.joints.push(joint);
         let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
-        for sample in 0..2 * n + 3 {
+        let last = if kind < 2 { 2 } else { 4 } * (n + 1);
+        for sample in 0..=last {
             let row: Vec<f64> = trace
                 .next()
                 .unwrap()
@@ -681,9 +692,15 @@ fn slide_modes_report_moving_and_guide_wrenches() {
             if sample == 2 * n + 2 {
                 x[10..14].copy_from_slice(&[0.5; 4]);
             }
+            if sample == 3 * n + 3 {
+                x[10..14].copy_from_slice(&[0.5, -0.5, 0.5, 0.5]);
+            }
+            if sample == 4 * n + 4 {
+                x[10..14].copy_from_slice(&[0., 1., 0., 0.]);
+            }
             s.state_scatter(&x, &[0.; 12], sample as f64 * 0.125)
                 .unwrap();
-            if sample == n + 1 {
+            if sample == n + 1 || sample == 3 * n + 3 {
                 let saved = s.checkpoint().unwrap();
                 s = System::from_checkpoint(&saved).unwrap();
                 assert_eq!(s.joints[0], joint);
@@ -806,7 +823,7 @@ fn compact_anchors_report_world_loads_after_scatter() {
         };
         s.joints.push(joint.unwrap());
         let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
-        let samples = n + if kind == 2 { 4 } else { 8 };
+        let samples = [11, 27, 8][kind];
         for sample in 0..samples {
             let row: Vec<f64> = trace
                 .next()
@@ -830,9 +847,21 @@ fn compact_anchors_report_world_loads_after_scatter() {
             } else if sample == n + 6 {
                 x[7..10].copy_from_slice(&[0.625, 0.25, 0.75]);
             }
+            if kind == 1 {
+                match sample {
+                    13 => x[10..].copy_from_slice(&[0.5, 0.5, 0.5, 0.5]),
+                    17 | 26 => x[10..].copy_from_slice(&[0.5, -0.5, -0.5, -0.5]),
+                    21 => {
+                        x[3..7].copy_from_slice(&[0.5, 0.5, 0.5, 0.5]);
+                        x[10..].copy_from_slice(&[0.8, 0., 0.6, 0.]);
+                    }
+                    25 => x[10..].copy_from_slice(&[-0.5, -0.5, -0.5, 0.5]),
+                    _ => {}
+                }
+            }
             s.state_scatter(&x, &[0.; 12], sample as f64 * 0.125)
                 .unwrap();
-            if sample == 1 {
+            if sample == 1 || (kind == 1 && sample == 21) {
                 s = System::from_checkpoint(&s.checkpoint().unwrap()).unwrap();
             }
             s.state_scatter_reactions(&row[3..3 + n]).unwrap();
@@ -843,7 +872,28 @@ fn compact_anchors_report_world_loads_after_scatter() {
                 actual.extend([v.x, v.y, v.z]);
             }
             actual.extend(&j.violations);
-            assert_eq!(actual, row[8..20 + n], "mode {kind} sample {sample}");
+            assert_eq!(actual.len(), 12 + n);
+            for (i, (&value, &expected)) in actual.iter().zip(&row[8..]).enumerate() {
+                let tolerance = if kind == 1 && (21..=24).contains(&sample) {
+                    1e-13
+                } else {
+                    0.
+                };
+                assert!(
+                    (value - expected).abs() <= tolerance,
+                    "mode {kind} sample {sample} field {i}: {value} vs {expected}"
+                );
+            }
+            if kind == 1 && sample == 13 {
+                // The recovered torque is for output only. The solver still
+                // applies the two transverse rows, without a world X couple.
+                let mut residual = [0.; 12];
+                s.load_residual_cql(&mut residual, &row[3..3 + n], 1.)
+                    .unwrap();
+                let local = Vec3::new(residual[9], residual[10], residual[11]);
+                assert_eq!(s.bodies()[1].orientation.rotate(local).x, 0.);
+                assert_eq!(j.torque2.x, 0.25);
+            }
             if kind < 2 && sample == n + 2 {
                 // The compact solver still applies the force at B's anchor.
                 // Its moment about B's mass center excludes the output lever.
