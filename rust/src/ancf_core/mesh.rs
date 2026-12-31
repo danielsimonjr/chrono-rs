@@ -1039,6 +1039,12 @@ impl<E: Element> Mesh<E> {
     /// Turn on smooth contact (`ChSystemSMC` with Bullet collision) with `settings`, keeping the surfaces and boxes
     /// already added and clearing the contact history. Invalid settings leave the mesh unchanged.
     pub fn set_contact(&mut self, settings: ContactSettings) -> Result<(), Error> {
+        // The scalar shell query uses the swept radius with no additional collision envelope.
+        if settings.envelope != 0.
+            && (0..self.contact_surface_count()).any(|id| self.contact_triangles(id).is_some())
+        {
+            return Err(Error::InvalidInput);
+        }
         let mut next = contact::Contacts::new(settings)?;
         if let Some(old) = self.contact.take() {
             next.keep_shapes(old);
@@ -1063,6 +1069,19 @@ impl<E: Element> Mesh<E> {
     ) -> Result<usize, Error> {
         let contact = self.contact.as_mut().ok_or(Error::InvalidInput)?;
         contact.add_cloud(&self.nodes, ids, radius, material)
+    }
+
+    /// Swept XYZ triangles of a mounted ANCF tire against a fixed box.
+    pub(crate) fn add_tire_triangles(
+        &mut self,
+        faces: Vec<[usize; 3]>,
+        radius: f64,
+        material: ContactMaterial,
+    ) -> Result<(), Error> {
+        self.contact
+            .as_mut()
+            .ok_or(Error::InvalidInput)?
+            .add_triangles(&self.nodes, faces, radius, material)
     }
 
     /// Add a box of side lengths `lengths` (m) centred on rotation node `node` in its frame, the

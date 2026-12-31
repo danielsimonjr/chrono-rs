@@ -461,7 +461,7 @@ double MapSpringDamperForce::evaluate(double time,
 
     auto F = wd1 * F1 + wd2 * F2;
 
-    return m_P - F;
+    return m_P - F + evaluate_stops(length);
 }
 
 rapidjson::Value MapSpringDamperForce::exportJSON(rapidjson::Document::AllocatorType& allocator) {

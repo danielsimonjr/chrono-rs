@@ -76,8 +76,13 @@ fn checkpoint_replays_loaded_stops() {
 #[test]
 fn impacts_release_and_reactivation_match_chrono() {
     let mut rows = include_str!("joint-prismatic-limits.csv").lines();
-    for scene in 0..5 {
+    for scene in 0..6 {
         let (mut w, axis) = setup(scene);
+        if scene == 5 {
+            // The guide is fixed. Recover the offset slowly enough that
+            // a transverse moment arm remains at the axial impact.
+            w.body_mut(1).unwrap().position = Vec3::new(0.125, 0., HI);
+        }
         let mut links = Couplings::default();
         let mut train = Train::default();
         if scene == 4 {

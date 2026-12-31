@@ -244,3 +244,31 @@ fn laws_give_the_same_force() {
     assert_eq!(number(&spring, "min length"), Some(0.25));
     assert_eq!(number(&spring, "max length"), Some(2.));
 }
+
+#[test]
+fn mapped_law_keeps_custom_stops_through_conversion() {
+    let mut map = ForceFunctor::map_spring_damper(
+        &[-0.125, 0.125],
+        &[-1., 1.],
+        &[vec![-3., -1.], vec![1., 3.]],
+        7.,
+    )
+    .unwrap();
+    map.enable_stops(0.375, 0.625).unwrap();
+    map.set_stops(&[[0., 0.], [0.25, 60.]], &[[0., 0.], [0.25, 100.]])
+        .unwrap();
+    let law = map.law(0.5).unwrap();
+    for (length, stop) in [
+        (0.25, 30.),
+        (0.375, 0.),
+        (0.5, 0.),
+        (0.625, 0.),
+        (0.75, -50.),
+    ] {
+        for velocity in [-2., -0.5, 0., 0.5, 2.] {
+            let expected = 7. - 8. * (length - 0.5) - 2. * velocity + stop;
+            assert_eq!(map.evaluate(0., 0.5, length, velocity), Some(expected));
+            assert_eq!(law.force(length, velocity), expected);
+        }
+    }
+}
