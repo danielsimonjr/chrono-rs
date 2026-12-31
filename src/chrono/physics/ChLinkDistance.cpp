@@ -13,6 +13,7 @@
 // =============================================================================
 
 #include "chrono/physics/ChLinkDistance.h"
+#include "chrono/physics/ChSystem.h"
 
 namespace chrono {
 
@@ -99,10 +100,32 @@ ChFramed ChLinkDistance::GetFrame2Rel() const {
     return ChFrame<>(m_pos2, Q_loc2);
 }
 
+// Keep the last accepted sample available to output. Refresh the residual and Jacobian
+// before the next solve, even when no contacts would otherwise trigger an update.
+void ChLinkDistance::SetEndPoint1Rel(const ChVector3d& mset) {
+    m_pos1 = mset;
+    if (system)
+        system->ForceUpdate();
+}
+
+void ChLinkDistance::SetEndPoint2Rel(const ChVector3d& mset) {
+    m_pos2 = mset;
+    if (system)
+        system->ForceUpdate();
+}
+
+void ChLinkDistance::SetImposedDistance(const double mset) {
+    distance = mset;
+    if (system)
+        system->ForceUpdate();
+}
+
 void ChLinkDistance::SetMode(Mode new_mode) {
     mode = new_mode;
     mode_sign = (mode == Mode::UNILATERAL_MAXDISTANCE ? -1.0 : +1.0);
     Cx.SetMode(mode == Mode::BILATERAL ? ChConstraint::Mode::LOCK : ChConstraint::Mode::UNILATERAL);
+    if (system)
+        system->ForceUpdate();
 }
 
 void ChLinkDistance::Update(double time, UpdateFlags update_flags) {
