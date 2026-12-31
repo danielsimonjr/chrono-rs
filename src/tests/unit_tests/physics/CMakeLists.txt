@@ -19,6 +19,7 @@ set(TESTS
     utest_CH_checkpoint
     utest_CH_checkpoint_ascii
     utest_CH_spring_jacobians
+    utest_CH_nsc_bounce_threshold
 )
 
 if(CH_ENABLE_MODULE_FEA)

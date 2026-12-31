@@ -46,10 +46,10 @@ class ChApi ChSystemNSC : public ChSystem {
     /// Replace the contact container and adopt the incoming container's minimum bounce speed.
     virtual void SetContactContainer(std::shared_ptr<ChContactContainer> container) override;
 
-    /// Minimum rebounce speed for elastic collision (default: 0.15).
-    /// For elastic collisions with nonzero restitution coefficient, objects will rebounce only if their relative
-    /// colliding speed is above this threshold. Default 0.15 m/s. If this value is set too low, aliasing problems can
-    /// happen with small high frequency rebounces and settling to static stacking might be more difficult.
+    /// Minimum rebound speed for elastic collision (default: 0.15).
+    /// For elastic collisions with nonzero restitution coefficient e, objects will rebound only if their rebound speed
+    /// e * |v_n| is above this threshold. Default 0.15 m/s. If this value is set too low, aliasing problems can
+    /// happen with small high frequency rebounds and settling to static stacking might be more difficult.
     void SetMinBounceSpeed(double value);
 
     // SERIALIZATION
