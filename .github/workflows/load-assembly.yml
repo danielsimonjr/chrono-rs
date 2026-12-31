@@ -6,6 +6,7 @@ on:
       - 'src/chrono/physics/ChLoad*'
       - 'src/chrono/fea/ChLoadsNodeXYZRot.*'
       - 'src/tests/unit_tests/physics/utest_CH_load_assembly.cpp'
+      - 'src/tests/unit_tests/physics/utest_CH_load_node_xyz_body.cpp'
       - 'src/tests/rust/load-hooks.sh'
       - 'rust/tests/load-hooks.csv'
       - 'src/tests/rust/fea-node-loads.sh'
@@ -49,6 +50,14 @@ jobs:
             -L"$RUNNER_TEMP/cpp/lib" -Wl,-rpath,"$RUNNER_TEMP/cpp/lib" \
             -lChrono_core -lgtest_main -lgtest -pthread -o "$RUNNER_TEMP/test-loads"
           "$RUNNER_TEMP/test-loads"
+      - name: Check ChLoadNodeXYZBody offsets for plain and gradient nodes
+        run: |
+          g++ -std=c++17 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -Isrc -I"$RUNNER_TEMP/cpp" \
+            -Isrc/chrono/collision/bullet -Isrc/chrono_thirdparty/yaml-cpp/include -isystem /usr/include/eigen3 \
+            src/tests/unit_tests/physics/utest_CH_load_node_xyz_body.cpp \
+            -L"$RUNNER_TEMP/cpp/lib" -Wl,-rpath,"$RUNNER_TEMP/cpp/lib" \
+            -lChrono_core -lgtest_main -lgtest -pthread -o "$RUNNER_TEMP/test-load-node-xyz-body"
+          "$RUNNER_TEMP/test-load-node-xyz-body"
       - name: Compare the C++ generator against the Rust and WebAssembly reference
         run: |
           bash src/tests/rust/load-hooks.sh "$RUNNER_TEMP/cpp" "$RUNNER_TEMP/hooks"
