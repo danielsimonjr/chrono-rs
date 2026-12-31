@@ -8,6 +8,7 @@ set(TESTS
     utest_VEH_scm_backend
     utest_VEH_scm
     utest_VEH_scm_gpu_fallback
+    utest_VEH_track_driveline_bds_inputs
 )
 
 if(CH_ENABLE_MODULE_FEA)
