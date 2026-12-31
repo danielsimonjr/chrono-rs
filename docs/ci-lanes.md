@@ -16,6 +16,40 @@ A pull request that changes only prose starts only the docs lane. A pull request
 - `.txt` files are not prose. The tests read many of them, for example `rust/tests/*.txt` and `data/robot/robosimian/actuation/*.txt`.
 - `rust/PARITY.md` and `rust/audits/` are tracking tables. Only `rust/check-parity.mjs` reads them, and the docs lane runs that script.
 
+## Runner placement
+
+Light jobs run on GitHub-hosted runners (#1115). On Linux, these runners use `ubuntu-latest`, which is currently Ubuntu 26.04. The moved jobs set up the pinned Rust toolchain and the other tools that they need.
+
+| Workflow | GitHub-hosted jobs | Runner |
+|---|---|---|
+| `docs.yml` | `docs` | `ubuntu-latest` |
+| `rust.yml` | `lint`, `portable`, `bindings`, `wasm`, `package`, `browser` | `ubuntu-latest` |
+| `rust.yml` | `gpu` on Windows and macOS | `windows-latest`, `macos-latest` |
+| `dem-contact.yml` | `dem-host` | `ubuntu-latest` |
+| `gps-routes.yml` | `routes` | `ubuntu-latest` |
+| `multicore-math.yml` | `backends` | `ubuntu-latest` |
+| `native-portability.yml` | `compare`, `wasm-build`, `wasm-truck` | `ubuntu-latest`; Windows matrix entries use `windows-latest` |
+| `steering.yml` | `wasm`, `high-sweep-control` (manual only) | `ubuntu-latest` |
+| `native-portability.yml`, `steering.yml` | `native` on Windows | `windows-latest` |
+
+Native, Vulkan, CUDA, net and runtime jobs stay on the NVIDIA A10 self-hosted runners. So do the other workflows that build the C++ Chrono core or its larger modules.
+
+| Workflow | A10 jobs |
+|---|---|
+| `rust.yml` | `native`, `gpu` (Linux, Vulkan), `net`, `runtime` |
+| `cuda.yml` | `cuda` |
+| `gpu-vulkan.yml` | `vulkan` |
+| `gpu-webgpu.yml` | `webgpu` |
+| `vulkan-lifecycle.yml` | `lavapipe` |
+| `native-cache.yml` | `measure` |
+| `native-portability.yml` | `native` on Linux |
+| `steering.yml` | `native` on Linux, `relocation` |
+| Other CPU workflows | `apgd.yml`, `brake-release.yml`, `contact-segments.yml`, `contact-state.yml`, `cosim.yml`, `drawbar.yml`, `fea-beams.yml`, `fea-tires.yml`, `feda-settings.yml`, `field-moving-frame.yml`, `field-pressure.yml`, `field-thermal-shared.yml`, `link-limits.yml`, `load-assembly.yml`, `mbs-instances.yml`, `mbs-yaml-trajectory.yml`, `modal-damping.yml`, `output-schema.yml`, `pac02.yml`, `psor-mass.yml`, `scm-rays.yml`, `sensor-dynamics.yml`, `sparse-lu.yml`, `system-mesh.yml`, `tire-exchange.yml`, `wheel-rack.yml`, `yaml-sessions.yml` |
+
+The A10 CPU jobs use the runner label in the repository variable `CI_RUNNER` (`evo-x2`), or `ubuntu-latest` when that variable is not set. Pull requests from forks use `ubuntu-latest` for these jobs. The three GPU workflows use `[self-hosted, linux, cuda]`.
+
+Native and golden jobs are moving to an Ubuntu 24.04 container on the A10 runners. The pull request for that change is still in progress, so the current workflows do not use that container yet.
+
 ## Workflows
 
 Limits are in minutes for each job. The YAML file holds the full path list.
@@ -71,6 +105,44 @@ A time limit is about two times the 90th percentile of the recent runs, with a m
 - The GPU lane has no run on `main`. Start it by hand.
 
 GitHub can disable scheduled workflows in a fork. Check the Actions tab after the merge.
+
+## Required check: ci-gate
+
+Every pull request workflow in this repository is path-filtered, so no single
+job runs on every pull request and none can be required by name. The
+ci-gate commit status is the required check on main instead.
+
+.github/workflows/ci-gate.yml runs on every pull request, with no path filter,
+and on merge_group. It reads the newest run of every other workflow on the head
+commit and publishes the status ci-gate:
+
+- failure when any newest run concluded failure, cancelled, timed_out,
+  action_required or startup_failure.
+- pending while any newest run on the commit has not completed.
+- success when every newest run completed with success, skipped or neutral,
+  and also when no path-filtered workflow ran for the change.
+
+The gate judges workflow runs, not individual jobs, so an evaluation normally
+costs one API call to list the runs and one to post the status. It reads jobs
+only for failed runs, at most three, to name the failing jobs.
+
+The pull request run waits two minutes for the other workflows to register and
+then evaluates once. It does not poll. Jobs on the self-hosted runners can
+queue for hours, so instead, each time another workflow completes, the
+workflow_run trigger evaluates the commit again and updates the same status.
+The workflow lists those workflows by name, so a new workflow must be added to
+that list to trigger a re-evaluation. Evaluations of one commit run one at a
+time.
+
+Allowed-failure checks: none. No workflow marks a job continue-on-error.
+
+The status is written with the workflow token, which is read-only for pull
+requests from forks. A fork pull request therefore gets no ci-gate status until
+a maintainer re-runs it; there are no fork pull requests today.
+
+An open pull request whose checks finished before this gate reached main has no
+ci-gate status until something re-evaluates it: a new push, merging main into
+the branch, or a re-run of one of its workflows.
 
 ## Force a full run
 
