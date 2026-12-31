@@ -313,11 +313,14 @@ inline void added(const char* name, std::shared_ptr<ChBody> body, std::shared_pt
 class ChFsiSystem {
   public:
     virtual ~ChFsiSystem() {}
+    std::vector<std::shared_ptr<ChBody>> m_bodies;
+    const auto& GetBodies() const { return m_bodies; }
     void SetVerbose(bool v) { record().f(Call("ChFsiSystem::SetVerbose")["verbose"], v); }
     void SetStepSizeCFD(double h) { record().n(Call("ChFsiSystem::SetStepSizeCFD")["step"], h); }
     void Initialize() { Call("ChFsiSystem::Initialize"); }
     void AttachMultibodySystem(ChSystem* sys) { attached("ChFsiSystem::AttachMultibodySystem", m_sys = sys); }
     void AddRigidBody(std::shared_ptr<ChBody> body, std::shared_ptr<utils::ChBodyGeometry> geometry, bool check) {
+        m_bodies.push_back(body);
         added("ChFsiSystem::AddRigidBody", body, geometry, check);
     }
     void SetFrameAcceleration(const ChVector3d& direction, std::shared_ptr<ChFunction> f) {
@@ -405,6 +408,7 @@ class ChFsiProblemSPH {
     }
     void AttachMultibodySystem(ChSystem* sys) { attached("AttachMultibodySystem", m_fsi->m_sys = m_sys = sys); }
     void AddRigidBody(std::shared_ptr<ChBody> body, std::shared_ptr<utils::ChBodyGeometry> geometry, bool check) {
+        m_fsi->m_bodies.push_back(body);
         added("AddRigidBody", body, geometry, check);
     }
     void UseNodeDirections(NodeDirectionsMode mode) {

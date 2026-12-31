@@ -270,15 +270,19 @@ void ChLoadHydrodynamics::IntLoadResidual_F(const unsigned int off, ChVectorDyna
     auto num_bodies = m_body_blocks.size();
 
     // Velocity-dependent accelerations, stacked in block order
-    ChVectorDynamic<> c_all(6 * num_bodies);
-    for (size_t j = 0; j < num_bodies; j++)
-        c_all.segment(6 * j, 6) = ComputeCentripetalTerm(m_body_blocks[j]);
+    ChVectorDynamic<> c_all = ChVectorDynamic<>::Zero(6 * num_bodies);
+    for (size_t j = 0; j < num_bodies; j++) {
+        if (m_body_blocks[j].body->IsActive())
+            c_all.segment(6 * j, 6) = ComputeCentripetalTerm(m_body_blocks[j]);
+    }
     if (c_all.isZero(0))
         return;
 
     // Update R += c * F
     for (size_t i = 0; i < num_bodies; i++) {
         const auto& b = m_body_blocks[i];
+        if (!b.body->IsActive())
+            continue;
         ChVectorN<double, 6> f = -(b.block * c_all);
         auto offset = b.body->GetOffset_w();
         R.segment(offset, 6) += c * (ComputeTransformation(b).transpose() * f);
@@ -291,19 +295,20 @@ void ChLoadHydrodynamics::IntLoadResidual_Mv(const unsigned int off, ChVectorDyn
     // Added mass matrix at the current body configuration
     ComputeAddedMassMatrix();
 
-    // Compress w to entries corresponding to the hydrodynamic bodies
-    ChVectorDynamic<> w1(6 * num_bodies);
-    int i = 0;
-    for (const auto& b : m_body_blocks) {
-        auto offset = b.body->GetOffset_w();
-        w1(Eigen::seq(i, i + 5)) = w(Eigen::seq(offset, offset + 5));
-        i += 6;
+    // The added mass matrix uses body block order. Fixed and sleeping bodies keep their blocks,
+    // but have no coordinates in the system vectors and must contribute zero to the product.
+    ChVectorDynamic<> w1 = ChVectorDynamic<>::Zero(6 * num_bodies);
+    for (size_t k = 0; k < num_bodies; k++) {
+        const auto& body = m_body_blocks[k].body;
+        if (body->IsActive())
+            w1.segment(6 * k, 6) = w.segment(body->GetOffset_w(), 6);
     }
 
-    // Update R += c * M * w
+    // Scatter only to the active rows, just as the KRM block does.
     for (size_t k = 0; k < num_bodies; k++) {
-        auto offset = m_body_blocks[k].body->GetOffset_w();
-        R(Eigen::seq(offset, offset + 5)) += c * m_M.middleRows(6 * k, 6) * w1;
+        const auto& body = m_body_blocks[k].body;
+        if (body->IsActive())
+            R.segment(body->GetOffset_w(), 6) += c * m_M.middleRows(6 * k, 6) * w1;
     }
 }
 

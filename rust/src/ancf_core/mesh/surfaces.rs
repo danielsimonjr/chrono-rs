@@ -72,7 +72,12 @@ impl<E: Element> Mesh<E> {
         self.contact.as_ref()?.cloud(id)
     }
 
-    /// The contact surfaces in order (`GetContactSurfaces`).
+    /// Node indices of every triangle on swept surface `id`, indexed by [`super::MeshContact::node`].
+    pub fn contact_triangles(&self, id: usize) -> Option<&[[usize; 3]]> {
+        self.contact.as_ref()?.triangles(id)
+    }
+
+    /// The node cloud contact surfaces in order (`GetContactSurfaces`).
     pub fn contact_surfaces(&self) -> impl Iterator<Item = (&[usize], f64, ContactMaterial)> {
         (0..self.contact_surface_count()).filter_map(|id| self.contact_surface(id))
     }

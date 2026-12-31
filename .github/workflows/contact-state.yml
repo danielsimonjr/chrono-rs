@@ -15,6 +15,8 @@ on:
       - 'src/chrono/serialization/ChArchive.h'
       - 'src/tests/unit_tests/physics/utest_CH_contact_state.cpp'
       - 'src/tests/unit_tests/physics/utest_CH_compute_contact.cpp'
+  schedule:
+    - cron: '17 3 * * 6'
   workflow_dispatch:
 
 permissions:
@@ -26,7 +28,8 @@ concurrency:
 
 jobs:
   contacts:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# bash core-hydrodynamics.sh BUILD OUT
+# bash core-hydrodynamics.sh BUILD OUT [--legacy]
+# For --legacy use ChLoadHydrodynamics.cpp from before #835 (for example c119d7e94).
 # ChLoadHydrodynamics: its hooks at one state and steps of a ChSystemNSC with the Euler implicit linearized stepper.
 # Headerless cpp.csv, rows of scene, hook, values.
 #   0 the setup: the number of bodies; for each the mass, the principal moments, the position and rotation of the COM
@@ -11,13 +12,13 @@
 #   10 + k the bodies after step 5 (k + 1): position, rotation, velocity, angular velocity in body axes
 #   4 the blocks set before step 31 with the axes, as in the setup
 # Scenes 0 to 3: two free ChBody and a ChBodyAuxRef with a turned COM frame, all in another order in the load, beside a
-#   body out of the fluid, for each of the axes, then with the first body of the load fixed. IntLoadResidual_F and
-#   IntLoadResidual_Mv use the offset 0 of a fixed body, which is that of the first free body.
+#   body out of the fluid, for each of the axes, then with the first body of the load fixed. The residuals skip the
+#   fixed body. The legacy build adds its rows to the first free body.
 # Scenes 10 to 15: 60 steps of 5 ms of the bodies of scenes 0 and 1 under gravity with ChSolverSparseLU, ChSolverBB and
 #   ChSolverAPGD, which take the mass inverse. SetBodyAddedMassBlocks, UpdateBodyAddedMassBlocks and SetAddedMassFrame
 #   change the load before step 31.
-# Scenes 20 and 21: 4 steps of scenes 2 and 3 with ChSolverSparseLU, a row 10 + k after each. The rows of the fixed body
-#   add its momentum to the first free body in every step, whose speed grows until the factorization fails after step 10.
+# Scenes 20 and 21: 4 steps of scenes 2 and 3 with ChSolverSparseLU, a row 10 + k after each. The dry body falls freely
+#   except in the legacy replay, where it incorrectly receives momentum from the fixed participant.
 #   Scene 22: scene 10 with a ChLinkLockRevolute
 #   between the first two bodies at a point 0.4 m along x from the first body, about its z axis.
 # Scenes 30 and 31: a fixed floor z = 0 and two balls of radius 0.25 m in the fluid, the second out of reach of the floor,
@@ -313,4 +314,8 @@ int main() {
 CPP
 "${CXX:-$compiler}" -std=c++20 -O2 -DNDEBUG -I"$build" -I"$root/src" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-"$tmp/reference" > "$out/cpp.csv"
+case "${3:-}" in
+    "") "$tmp/reference" > "$out/cpp.csv" ;;
+    --legacy) "$tmp/reference" | awk -F, '/^(2|3|20|21),/ {print; count++} END {if (count != 18) exit 1}' > "$out/core-hydrodynamics-legacy.csv" ;;
+    *) echo "Expected --legacy or no third argument" >&2; exit 1 ;;
+esac

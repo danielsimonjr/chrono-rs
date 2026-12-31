@@ -43,7 +43,7 @@ class ChApiParsers ChParserFsiYAML : public ChParserYAML {
     /// Load the simulation and visualization settings from the specified YAML node.
     void LoadSimData(const YAML::Node& yaml) override;
 
-    /// Create and return a ChFsiSystem combining a Chrono MBS system and a fluid solver.
+    /// Create a fresh coupled system and reset parser lookups and output lists. Prior systems stay populated.
     void CreateFsiSystem();
 
     /// Return the multibody YAML parser.
