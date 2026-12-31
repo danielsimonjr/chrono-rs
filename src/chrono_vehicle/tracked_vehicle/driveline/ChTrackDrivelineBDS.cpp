@@ -120,6 +120,8 @@ void ChTrackDrivelineBDS::CombineDriverInputs(const DriverInputs& driver_inputs,
     } else if (driver_inputs.m_steering < 0) {
         braking_right -= driver_inputs.m_steering;
     }
+    braking_left = ChClamp(braking_left, 0.0, 1.0);
+    braking_right = ChClamp(braking_right, 0.0, 1.0);
 }
 
 // -----------------------------------------------------------------------------
