@@ -24,8 +24,8 @@ The audit has 8 open and 5,611 inapplicable entries.
 [Rust references](audits/README.md#rust-references) include 2 module-only and 0 mixed entries. Each declaration counts once.
 <!-- progress:end -->
 
-**Nine declarations remain open across eight source files.** Four need
-both implementation work and comparison tests. Five have open test
+**Eight declarations remain open across seven source files.** Four need
+both implementation work and comparison tests. Four have open test
 requirements. A failing comparison can still require a code change.
 Run `node rust/check-parity.mjs --open` to list the source signatures.
 
@@ -38,7 +38,6 @@ Run `node rust/check-parity.mjs --open` to list the source signatures.
 | [Multibody YAML](audits/ChParserMbsYAML.h.tsv) | 1 | Check `Populate` with beam attachments, controllers and solver histories across integration methods. |
 | [Fluid–structure YAML](audits/ChParserFsiYAML.h.tsv) | 1 | Verify the combined `CreateFsiSystem` changes against the full parser suite on both targets. |
 | [Vehicle YAML](audits/ChParserVehicleYAML.h.tsv) | 1 | Compare `CreateVehicle` with full-resolution belt contacts. |
-| [Terrain GPU ray casting](audits/SCMRaycastGpuKernels.cu.tsv) | 1 | Compare single and double precision with the CUDA kernel on hardware. |
 
 ### Targeted checks for open declarations
 
