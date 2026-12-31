@@ -62,9 +62,7 @@ void VerifySolidAxleInitializesAndSteps(std::shared_ptr<ChSolidAxle> susp,
         steering->Initialize(chassis, ChVector3d(0, 0, 0.545), QUNIT);
     }
 
-    auto axle = chrono_types::make_shared<ChAxle>();
-    axle->m_suspension = susp;
-    axle->Initialize(chassis, nullptr, steering, rel_loc, ChVector3d(0), 0.0, 0.0, 0.0);
+    susp->Initialize(chassis, nullptr, steering, rel_loc, 0.0, 0.0);
 
     susp->AddVisualizationAssets(VisualizationType::PRIMITIVES);
 
