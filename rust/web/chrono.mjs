@@ -46152,12 +46152,15 @@ export async function createVehicleModels(source) {
         const grid = r => Array.isArray(r) && r.length === 4
             && r.every(x => Number.isInteger(x) && x > 0 && x <= 1024);
         const split = rearResolution !== undefined;
-        check(grid(resolution) && (!split || (tireClass === 0 && grid(rearResolution))));
+        const stock = tireClass === 3;
+        check(stock ? resolution === undefined && !split
+            : grid(resolution) && (!split || (tireClass === 0 && grid(rearResolution))));
         check(Number.isFinite(dt) && dt > 0 && Number.isInteger(steps) && steps >= 1 && steps <= 64);
         writeText(wasm, wrapperText(name, options));
         const args = [size, family, ...ground.center,
             ...ground.lengths, dt, steps, Number(type === "triangleMesh")];
-        const n = split ? wasm.vehicle_model_lumped_axle_steps(...resolution, ...rearResolution, ...args, excluded ?? -1)
+        const n = stock ? run(...args, excluded ?? -1)
+            : split ? wasm.vehicle_model_lumped_axle_steps(...resolution, ...rearResolution, ...args, excluded ?? -1)
             : excluded === undefined ? run(...resolution, ...args)
             : wasm.vehicle_model_filtered_tire_steps(...resolution, ...args, tireClass, excluded);
         check(n > 0);
@@ -46422,6 +46425,7 @@ export async function createVehicleModels(source) {
                 contacts: data[i * 4], groundForce: Array.from(data.subarray(i * 4 + 1, i * 4 + 4)),
             }));
         },
+        stockLumpedTireSteps: tireSteps(wasm.vehicle_model_stock_lumped_steps, 3),
         lumpedTireSteps: tireSteps(wasm.vehicle_model_lumped_surface_steps, 0),
         reissnerTireSteps: tireSteps(wasm.vehicle_model_reissner_steps, 2),
         ancf4TireSteps: tireSteps((...args) => wasm.vehicle_model_ancf4_steps(...args, false), 1),

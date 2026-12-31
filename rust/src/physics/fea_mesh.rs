@@ -62,6 +62,9 @@ impl MeshLink {
 /// The meshes of a [System], their links to bodies and links between nodes.
 #[derive(Debug, Default)]
 pub(super) struct MeshItems {
+    // Separately budgeted single-layer components. The public mesh
+    // insertion and structural edit APIs cannot enlarge these assemblies.
+    shell_components: bool,
     // None at the index of a removed mesh.
     meshes: Vec<Option<MeshItem>>,
     // None at the index of a removed link.
@@ -79,6 +82,7 @@ impl Clone for MeshItems {
         Self {
             meshes: self.meshes.iter().map(|m| m.as_ref().map(copy)).collect(),
             links: self.links.clone(),
+            shell_components: self.shell_components,
         }
     }
 }
@@ -119,15 +123,37 @@ impl System {
     /// ([Self::set_mesh_automatic_gravity]). None, with the system unchanged, for a system that holds [MAX_MESHES]
     /// meshes or whose meshes would have more than [MAX_UNKNOWNS] unknowns, [MAX_ELEMENTS] elements, [MAX_ACCUMULATORS]
     /// force accumulators or [MAX_FACES] faces of mesh surfaces together.
-    pub fn add_mesh(&mut self, mut mesh: Mesh) -> Option<usize> {
+    /// Also refuses additions to a sealed shell assembly until [Self::remove_all_meshes].
+    pub fn add_mesh(&mut self, mesh: Mesh) -> Option<usize> {
+        self.insert_mesh(mesh, false)
+    }
+
+    // Dedicated component budget for independent 40 x 10 single-layer
+    // ANCF4 grids. At most 4 x 400 shells, 4 x (40 x 11 + 1) nodes
+    // including the fixed box, and the usual global solve/storage caps.
+    pub(crate) fn add_shell_component(&mut self, mesh: Mesh) -> Option<usize> {
+        use crate::fea::step::Element;
+        if mesh.element_count() > 400 || mesh.node_count() > 441
+            || !(0..mesh.element_count()).all(|i| {
+                matches!(mesh.element(i), Some((_, Element::ShellAncf(e))) if e.layer_count() == 1)
+            })
+        {
+            return None;
+        }
+        self.insert_mesh(mesh, true)
+    }
+
+    fn insert_mesh(&mut self, mut mesh: Mesh, components: bool) -> Option<usize> {
         let held = self.meshes.as_deref();
         let total = |count: fn(&Mesh) -> usize| {
             let held = held.iter().flat_map(|items| items.meshes.iter().flatten());
             count(&mesh) + held.map(|m| count(&m.mesh)).sum::<usize>()
         };
-        if held.is_some_and(|items| items.meshes.len() >= MAX_MESHES)
-            || total(unknowns) > MAX_UNKNOWNS
-            || total(Mesh::element_count) > MAX_ELEMENTS
+        if held.is_some_and(|items| {
+            items.shell_components != components
+                || items.meshes.len() >= if components { 4 } else { MAX_MESHES }
+        }) || total(unknowns) > MAX_UNKNOWNS
+            || (!components && total(Mesh::element_count) > MAX_ELEMENTS)
             || total(Mesh::accumulator_count) > MAX_ACCUMULATORS
             || total(Mesh::surface_face_count) > MAX_FACES
         {
@@ -135,6 +161,7 @@ impl System {
         }
         mesh.set_time(self.time);
         let items = self.meshes.get_or_insert_with(Box::default);
+        items.shell_components = components;
         items.meshes.push(Some(MeshItem {
             mesh,
             info: ObjectInfo::new(),
@@ -158,7 +185,11 @@ impl System {
 
     /// Mesh `id`, to change its nodes, elements, loads and own links. A step fails with [StepFailure::Mesh] when a link
     /// of the system no longer fits its node.
+    /// Sealed shell components expose only immutable mesh access.
     pub fn mesh_mut(&mut self, id: usize) -> Option<&mut Mesh> {
+        if self.meshes.as_deref()?.shell_components {
+            return None;
+        }
         self.mesh_item_mut(id).map(|m| &mut m.mesh)
     }
 
@@ -272,12 +303,13 @@ impl System {
 
     /// `ChLinkNodeNode` between two (mesh, node) pairs. Constrain the three
     /// world coordinates of two distinct XYZ nodes. Their slopes remain free.
-    /// Refuse missing, incompatible, identical or already joined endpoints.
+    /// Refuse sealed shell components or missing, incompatible, identical or already joined endpoints.
     pub fn add_mesh_node_link(&mut self, a: (usize, usize), b: (usize, usize)) -> Option<usize> {
         self.mesh(a.0)?.joined_point(a.1)?;
         self.mesh(b.0)?.joined_point(b.1)?;
         let items = self.meshes.as_deref_mut()?;
-        if a == b
+        if items.shell_components
+            || a == b
             || items.links.len() >= MAX_MESH_LINKS
             || items
                 .links
