@@ -36,9 +36,9 @@ double ReboundVelocityAfterImpact(double init_speed, double restitution, double 
     ground->SetFixed(true);
     sys.AddBody(ground);
 
-    // Sphere of radius 0.1 touching the ground at z = 0.1, moving downward at init_speed.
+    // Sphere of radius 0.1 touching the ground at z = 0.1 (zero initial penetration so settling yields v_z = 0).
     auto ball = chrono_types::make_shared<ChBodyEasySphere>(0.1, 1000.0, false, true, mat);
-    ball->SetPos(ChVector3d(0, 0, 0.1 - 1e-4));
+    ball->SetPos(ChVector3d(0, 0, 0.1));
     ball->SetPosDt(ChVector3d(0, 0, -init_speed));
     sys.AddBody(ball);
 
@@ -50,15 +50,15 @@ double ReboundVelocityAfterImpact(double init_speed, double restitution, double 
 
 TEST(NSCBounceThresholdTest, ComparesReboundSpeedAgainstMinBounceSpeed) {
     // Colliding speed |v_n| = 0.5 m/s > min_bounce_speed = 0.15 m/s,
-    // but rebound speed e * |v_n| = 0.2 * 0.5 = 0.10 m/s < 0.15 m/s => settles without elastic bounce.
+    // but rebound speed e * |v_n| = 0.2 * 0.5 = 0.10 m/s < 0.15 m/s => settles with zero rebound.
     const double v_below = ReboundVelocityAfterImpact(0.5, 0.2, 0.15);
-    EXPECT_LT(v_below, 0.05);
+    EXPECT_NEAR(v_below, 0.0, 1e-4);
 
     // Same colliding speed |v_n| = 0.5 m/s with e = 0.8 => rebound speed e * |v_n| = 0.40 m/s > 0.15 m/s => rebounds.
     const double v_above = ReboundVelocityAfterImpact(0.5, 0.8, 0.15);
-    EXPECT_NEAR(v_above, 0.40, 0.05);
+    EXPECT_NEAR(v_above, 0.40, 1e-3);
 
     // Lowering min_bounce_speed below e * |v_n| = 0.10 m/s enables the elastic bounce for the e = 0.2 impact.
     const double v_enabled = ReboundVelocityAfterImpact(0.5, 0.2, 0.05);
-    EXPECT_NEAR(v_enabled, 0.10, 0.03);
+    EXPECT_NEAR(v_enabled, 0.10, 1e-3);
 }
