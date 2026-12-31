@@ -168,7 +168,7 @@ Change Log
 
 ## [Fixed] State reset in the Chrono::FSI-SPH particle relocator
 
-`SphParticleRelocator` now resets the `pcEvSv` state (compressive pressure, volumetric strain rate and specific volume) of the particles it shifts or moves.
+`SphParticleRelocator` now resets the `pcEvSv` state (compressive pressure, volumetric strain rate and specific volume) of the particles it shifts or moves. The Rust and WebAssembly port resets it too, with and without the compiled quirks. `System::shift_walls`, `System::shift_particles`, `shiftBoundary` and `shiftParticles` no longer take a compiled-quirks option.
 
 ## [Changed] Continuous integration lanes
 

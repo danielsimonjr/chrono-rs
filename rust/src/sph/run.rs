@@ -882,13 +882,10 @@ impl System {
     /// `dest` at `spacing` (m, [relocator::move_aabb_to_aabb]), and the computational domain
     /// translates by `wall_shift` ([Self::set_domain]). The moved markers get zero velocity,
     /// pressure, stress and Cam-Clay state (pcEvSv), and the reference density and viscosity
-    /// (the relocator properties of `CreateParticleRelocator`). `shift_op` and `togrid_op`
-    /// (SphParticleRelocator.cu:52 and :120) say "Reset all other marker properties" of the six
-    /// zipped marker arrays but leave the sixth, pcEvSv, as it was: a particle taken from the rear
-    /// slab lands at another depth with the consolidation pressure and specific volume of its old
-    /// place. With `compiled_quirks` the moved markers keep pcEvSv, as compiled. Returns the
-    /// number of moved particles, or None, with the system unchanged, for the input that the
-    /// relocator rejects.
+    /// (the relocator properties of `CreateParticleRelocator`). `compiled_quirks` keeps the
+    /// results of the last force evaluation in their old order, as compiled. Returns the number of
+    /// moved particles, or None, with the system unchanged, for the input that the relocator
+    /// rejects.
     ///
     /// [relocator::move_aabb_to_aabb]: super::relocator::move_aabb_to_aabb
     pub fn move_patch(
@@ -906,7 +903,7 @@ impl System {
         );
         let mut next = self.clone();
         let moved = next.move_particles(src_min, src_max, dest, spacing, compiled_quirks)?;
-        if !next.shift_walls(wall_shift, compiled_quirks) || !next.set_domain(min, max) {
+        if !next.shift_walls(wall_shift) || !next.set_domain(min, max) {
             return None;
         }
         *self = next;
@@ -914,15 +911,13 @@ impl System {
     }
 
     // The state that the relocator gives to a moved marker.
-    fn reset_marker(&mut self, i: usize, compiled_quirks: bool) {
+    fn reset_marker(&mut self, i: usize) {
         let (a, c) = (&mut self.state, &self.config);
         a.velocity[i] = Vec3::ZERO;
         a.rho_pres_mu[i] = [c.rho0, 0., c.mu0, a.rho_pres_mu[i][3]];
         a.tau_diag[i] = Vec3::ZERO;
         a.tau_off[i] = Vec3::ZERO;
-        if !compiled_quirks {
-            a.pc_ev_sv[i] = Vec3::ZERO;
-        }
+        a.pc_ev_sv[i] = Vec3::ZERO;
     }
 
     /// Give fluid particle `i` the state of `FsiDataManager::AddSphParticle`. False, with the
@@ -946,34 +941,25 @@ impl System {
     /// `ChFsiProblemSPH::BCEShift`: move the wall markers by `shift` (m) and reset them as
     /// [Self::move_patch] does; the computational domain stays. False, with the system unchanged,
     /// for a value that is not finite.
-    pub fn shift_walls(&mut self, shift: Vec3, compiled_quirks: bool) -> bool {
-        self.shift_range(
-            self.num_fluid..self.num_fluid + self.num_wall,
-            shift,
-            compiled_quirks,
-        )
+    pub fn shift_walls(&mut self, shift: Vec3) -> bool {
+        self.shift_range(self.num_fluid..self.num_fluid + self.num_wall, shift)
     }
 
     /// `ChFsiProblemSPH::SPHShift`: move every fluid particle by `shift` (m), otherwise as
     /// [Self::shift_walls].
-    pub fn shift_particles(&mut self, shift: Vec3, compiled_quirks: bool) -> bool {
-        self.shift_range(0..self.num_fluid, shift, compiled_quirks)
+    pub fn shift_particles(&mut self, shift: Vec3) -> bool {
+        self.shift_range(0..self.num_fluid, shift)
     }
 
     // SphParticleRelocator::Shift of the markers in `range`.
-    fn shift_range(
-        &mut self,
-        range: std::ops::Range<usize>,
-        shift: Vec3,
-        compiled_quirks: bool,
-    ) -> bool {
+    fn shift_range(&mut self, range: std::ops::Range<usize>, shift: Vec3) -> bool {
         let mut at = self.state.position[range.clone()].iter();
         if !at.all(|&p| (p + shift).is_finite()) {
             return false;
         }
         for i in range {
             self.state.position[i] += shift;
-            self.reset_marker(i, compiled_quirks);
+            self.reset_marker(i);
         }
         self.neighbors = None;
         true
@@ -1052,7 +1038,7 @@ impl System {
         }
         for k in 0..moved {
             self.state.position[first + k] = target(k);
-            self.reset_marker(first + k, compiled_quirks);
+            self.reset_marker(first + k);
         }
         self.neighbors = None;
         Some(moved)

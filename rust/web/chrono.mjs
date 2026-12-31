@@ -10428,15 +10428,13 @@ function sphRunHandle(wasm, markers) {
             check(n >= 0);
             return n;
         },
-        // BCEShift: the wall markers move by `shift` (m) and lose their state. compiledQuirks keeps their pcEvSv.
-        shiftBoundary(shift, { compiledQuirks = false } = {}) {
-            check(typeof compiledQuirks === "boolean");
-            check(wasm.sph_run_shift_walls(...vector(shift), compiledQuirks) === 1);
+        // BCEShift: the wall markers move by `shift` (m) and lose their state.
+        shiftBoundary(shift) {
+            check(wasm.sph_run_shift_walls(...vector(shift)) === 1);
         },
         // SPHShift: the same for every fluid particle; the walls stay.
-        shiftParticles(shift, { compiledQuirks = false } = {}) {
-            check(typeof compiledQuirks === "boolean");
-            check(wasm.sph_run_shift_particles(...vector(shift), compiledQuirks) === 1);
+        shiftParticles(shift) {
+            check(wasm.sph_run_shift_particles(...vector(shift)) === 1);
         },
         // AddSphParticle for fluid particle i: position (m), velocity (m/s), density (kg/m³), pressure (Pa), viscosity (Pa s) and
         // in a granular problem the stress tauDiagonal (XX, YY, ZZ) and tauOffDiagonal (XY, XZ, YZ) (Pa) and the

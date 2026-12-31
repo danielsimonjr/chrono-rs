@@ -475,9 +475,9 @@ fn relocated_markers_lose_their_state() {
     let before = s.clone();
     let nan = Vec3::new(f64::NAN, 0., 0.);
     let huge = Vec3::new(f64::MAX, 0., 0.);
-    assert!(!s.shift_walls(nan, false) && s.shift_walls(huge, false));
+    assert!(!s.shift_walls(nan) && s.shift_walls(huge));
     s = before.clone();
-    assert!(s.shift_walls(Vec3::new(0.1, 0., -0.2), false));
+    assert!(s.shift_walls(Vec3::new(0.1, 0., -0.2)));
     let (nf, a, b) = (s.num_fluid(), before.state(), s.state());
     for i in 0..b.position.len() {
         if i < nf {
@@ -490,8 +490,8 @@ fn relocated_markers_lose_their_state() {
     }
     // SPHShift takes the particles and leaves the walls.
     let mut s = before.clone();
-    assert!(!s.shift_particles(nan, false) && s.state() == before.state());
-    assert!(s.shift_particles(Vec3::new(0.1, 0., -0.2), false));
+    assert!(!s.shift_particles(nan) && s.state() == before.state());
+    assert!(s.shift_particles(Vec3::new(0.1, 0., -0.2)));
     let b = s.state();
     for i in 0..nf {
         assert_eq!(b.position[i], a.position[i] + Vec3::new(0.1, 0., -0.2));

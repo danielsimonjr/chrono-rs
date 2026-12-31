@@ -20,9 +20,8 @@
 //! points (1 m patch, spacing 0.1 m, shift 0.3 m: 9 coincident particles after the second move),
 //! and with a shift below half the spacing the particles stop following the walls. The indices
 //! advance by `shift + 1` here; [CrmTerrain::set_compiled_quirks] restores the compiled update.
-//! The relocator functors of SphParticleRelocator.cu reset every marker array of a moved particle
-//! but its Cam-Clay state (pcEvSv), against their own comment; [CrmTerrain::synchronize_system]
-//! resets it too unless the compiled quirks are on.
+//! [CrmTerrain::synchronize_system] resets every marker array of a moved particle, its Cam-Clay
+//! state (pcEvSv) included, as the relocator functors of SphParticleRelocator.cu do.
 
 use crate::geometry::{Aabb, IntAabb};
 use crate::math::Vec3;
@@ -273,9 +272,9 @@ impl CrmTerrain {
         self.moved = true;
     }
 
-    /// Advance the rear and front indices by `shift` cells per move, and keep the Cam-Clay state
-    /// (pcEvSv) of the particles that [Self::synchronize_system] moves, as compiled (see the
-    /// module documentation and [System::move_patch]).
+    /// Advance the rear and front indices by `shift` cells per move, and keep the results of the
+    /// last force evaluation in their old order, as compiled (see the module documentation and
+    /// [System::move_patch]).
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
     }
