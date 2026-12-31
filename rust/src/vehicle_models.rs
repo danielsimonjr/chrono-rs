@@ -75,8 +75,7 @@
 //! ([feda::pac02_json], `models-feda-tire.sh`).
 //!
 //! Where a class contradicts its documentation (the driven axles and the
-//! wheelbase of `Duro_Vehicle` and `U401_Vehicle`, the converter capacity
-//! factor map of `FMTV_AutomaticTransmissionShafts`), the description holds
+//! wheelbase of `Duro_Vehicle` and `U401_Vehicle`), the description holds
 //! the documented value and [compiled_json] gives the compiled one.
 //!
 //! The descriptions leave out what the C++ classes also hold: the chassis
@@ -601,13 +600,6 @@ pub fn tracked_json(class: &str, brake: BrakeType, compiled_quirks: bool) -> Opt
 ///   description has the rear classes (UAZBUS_BrakeSimple.h and
 ///   UAZBUS_BrakeShafts.h declare front and rear models), as
 ///   `UAZBUS_SAEVehicle` does; the compiled rows (`S`) name the front classes.
-/// - `FMTV_AutomaticTransmissionShafts` fills its torque converter capacity
-///   factor map, documented as a function of the speed ratio, with the engine
-///   torque map of `FMTV_EngineShafts` (speeds of -100 to 2700 RPM in rad/s,
-///   factors 200 to -400). The default holds the capacity factor map of
-///   `data/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionShafts.json`, read
-///   by the C++ JSON template; the compiled map gives a capacity factor of
-///   200 to 202 over the speed ratios 0 to 1.
 /// - `UAZBUS_SAEToeBarLeafspringAxle` damps its rotational springs at 0.05
 ///   times their stiffness, but its rear lateral spring with the stiffness
 ///   of the front one (UAZBUS_SAEToeBarLeafspringAxle.cpp:219).
