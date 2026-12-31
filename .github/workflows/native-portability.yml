@@ -100,7 +100,8 @@ jobs:
         if: runner.os == 'Linux' && runner.environment == 'self-hosted'
         shell: bash
         run: |
-          ldd --version | head -1
+          libc_version="$(ldd --version 2>&1)"
+          printf '%s\n' "${libc_version%%$'\n'*}"
           rustc --version
           ccache --show-stats || true
       - name: Exercise the report parser and failure path in an isolated crate
