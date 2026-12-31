@@ -55,8 +55,7 @@ jobs:
           path: archived-cosim
       - name: Build C++ vehicle co-simulation with Open MPI
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libeigen3-dev ninja-build libopenmpi-dev openmpi-bin
+          bash "$GITHUB_WORKSPACE/.github/scripts/install-apt.sh" libeigen3-dev ninja-build libopenmpi-dev openmpi-bin
           cmake -S . -B "$RUNNER_TEMP/cpp" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O0 -DNDEBUG" \
             -DBUILD_SHARED_LIBS=ON -DBUILD_DEMOS=OFF -DBUILD_TESTING=OFF \

@@ -410,7 +410,7 @@ void ChOptixEngine::RenderProcess(RenderThread& tself, std::shared_ptr<ChOptixSe
         }
 
         // wait for stream to synchronize
-        cudaStreamSynchronize(sensor->GetCudaStream());
+        CUDA_ERROR_CHECK(cudaStreamSynchronize(sensor->GetCudaStream()));
 #if PROFILE
         auto elapsed = std::chrono::high_resolution_clock::now() - start;
         auto milli = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
