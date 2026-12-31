@@ -6,7 +6,7 @@ const fs = require("node:fs");
 (async () => {
     const browser = await chromium.launch({
         executablePath: process.env.CHROMIUM_PATH,
-        args: ["--enable-unsafe-swiftshader"],
+        args: ["--enable-unsafe-swiftshader", ...(process.env.CHROMIUM_FLAGS ?? "").split(" ").filter(Boolean)],
     });
     try {
         const page = await browser.newPage({viewport: {width: 1150, height: 830}});

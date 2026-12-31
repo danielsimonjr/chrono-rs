@@ -1,0 +1,50 @@
+name: Documentation and declaration audits
+# The documentation lane: no compiler and no package installation. See docs/ci-lanes.md.
+# The audits compare rust/PARITY.md and rust/audits with the C++ headers, the Rust sources and the tests,
+# so changes of these files run the lane too.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**.md'
+      - 'docs/**'
+      - 'doxygen/**'
+      - 'LICENSE'
+      - 'rust/**'
+      - 'src/chrono*/**'
+      - 'src/tests/**'
+      - '.github/scripts/check-prose.py'
+      - '.github/workflows/docs.yml'
+  pull_request:
+    paths:
+      - '**.md'
+      - 'docs/**'
+      - 'doxygen/**'
+      - 'LICENSE'
+      - 'rust/**'
+      - 'src/chrono*/**'
+      - 'src/tests/**'
+      - '.github/scripts/check-prose.py'
+      - '.github/workflows/docs.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: docs-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  docs:
+    # Uses the CI_RUNNER label when the repository variable is set, and ubuntu-latest otherwise.
+    # Pull requests from forks stay on ubuntu-latest.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      # The first parent of the merge commit is the base of the change.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Check the added Markdown lines
+        run: python3 .github/scripts/check-prose.py
+      - name: Check declaration audits against the source tree
+        run: node rust/check-parity.mjs --rows

@@ -15,6 +15,7 @@ const MAX_ELEMENTS: usize = 1 << 18;
 pub struct Mesh {
     surface: Arc<TriangleMesh>,
     margin: f64,
+    face_radii: Option<Arc<[f64]>>,
     // The envelope of a rounded mesh in metres, None for a plain one.
     envelope: Option<f64>,
 }
@@ -33,6 +34,7 @@ impl Mesh {
         Some(Self {
             surface: Arc::new(TriangleMesh::new(vertices, triangles).ok()?),
             margin,
+            face_radii: None,
             envelope: None,
         })
     }
@@ -62,10 +64,11 @@ impl Mesh {
 
     /// The mesh as a rounded one with its margin as the radius, `envelope` of which is the envelope.
     pub(super) fn with_envelope(self, envelope: f64) -> Option<Self> {
-        (self.margin > 0. && (0. ..=self.margin).contains(&envelope)).then_some(Mesh {
-            envelope: Some(envelope),
-            ..self
-        })
+        (self.face_radii.is_none() && self.margin > 0. && (0. ..=self.margin).contains(&envelope))
+            .then_some(Mesh {
+                envelope: Some(envelope),
+                ..self
+            })
     }
 
     pub fn vertices(&self) -> &[Vec3] {
@@ -76,6 +79,29 @@ impl Mesh {
         self.surface.faces()
     }
 
+    /// Give each triangle a swept radius in metres, in triangle order.
+    /// The reference ray cast adds the winning radius to the common margin
+    /// after comparing raw crossings. Rounded Bullet meshes use a different
+    /// intersection rule and cannot take this option.
+    pub fn with_face_radii(mut self, radii: Vec<f64>) -> Option<Self> {
+        if self.is_rounded()
+            || radii.len() != self.triangles().len()
+            || !radii
+                .iter()
+                .all(|&r| r >= 0. && (self.margin + r).is_finite())
+        {
+            return None;
+        }
+        self.face_radii = Some(radii.into());
+        Some(self)
+    }
+
+    /// The optional swept radii supplied to [Self::with_face_radii].
+    pub fn face_radii(&self) -> Option<&[f64]> {
+        self.face_radii.as_deref()
+    }
+
+    /// The common margin, excluding any per-face radius.
     pub fn margin(&self) -> f64 {
         self.margin
     }
@@ -125,7 +151,7 @@ impl Mesh {
         rasterize_surface(
             self.vertices(),
             self.triangles(),
-            self.margin,
+            |i| self.margin + self.face_radii().map_or(0., |r| r[i]),
             frame,
             grid,
             remaining,
@@ -233,14 +259,14 @@ fn rounded_entry(corners: [Vec3; 3], r: f64, ray: Vec3) -> Option<(f64, f64)> {
 pub(super) fn rasterize_surface(
     vertices: &[Vec3],
     triangles: &[[usize; 3]],
-    margin: f64,
+    margin: impl Fn(usize) -> f64,
     frame: Frame,
     grid: &Grid,
     remaining: &mut usize,
     mut emit: impl FnMut(usize, f64, f64),
 ) -> Option<()> {
     let world = project(vertices, triangles, 0., frame, grid, remaining)?;
-    for &face in triangles {
+    for (i, &face) in triangles.iter().enumerate() {
         let [a, b, c] = face.map(|id| world[id]);
         let [xs, ys] = padded_range(grid, [a, b, c], 0.)?;
         if xs.is_empty() || ys.is_empty() {
@@ -259,7 +285,7 @@ pub(super) fn rasterize_surface(
         let inverse = 1. / normal.z;
         // The kernel orients the normal toward the ray origin below the
         // mesh, then adds the margin along that normal for either winding.
-        let correction = margin * normal.normalized().z.abs();
+        let correction = margin(i) * normal.normalized().z.abs();
         for y in ys {
             let row = y.checked_mul(grid.columns)?;
             for x in xs.clone() {

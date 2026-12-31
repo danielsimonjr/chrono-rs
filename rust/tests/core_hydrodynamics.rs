@@ -16,13 +16,18 @@ use chrono_rs::{
 use std::collections::BTreeMap;
 
 const TABLE: &str = include_str!("core-hydrodynamics.csv");
+const LEGACY: &str = include_str!("core-hydrodynamics-legacy.csv");
 const DT: f64 = 5e-3;
 
 type Scene = BTreeMap<usize, Vec<f64>>;
 
 fn scenes() -> BTreeMap<usize, Scene> {
+    read_scenes(TABLE)
+}
+
+fn read_scenes(csv: &str) -> BTreeMap<usize, Scene> {
     let mut out: BTreeMap<usize, Scene> = BTreeMap::new();
-    for line in TABLE.lines() {
+    for line in csv.lines() {
         let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
         let hooks = out.entry(row[0] as usize).or_default();
         assert!(hooks.insert(row[1] as usize, row[2..].to_vec()).is_none());
@@ -99,25 +104,31 @@ fn state(system: &System) -> Vec<f64> {
 #[test]
 fn hooks_match_chrono() {
     let mut worst = 0f64;
-    for (id, s) in scenes().iter().filter(|(id, _)| **id < 10) {
-        // Scenes 2 and 3 have the rows of a fixed body at the offset 0.
-        let (system, load) = world(&s[&0], *id >= 2);
-        let n = s[&1].len();
-        let mut r: Vec<f64> = (0..n).map(|i| 0.05 * i as f64).collect();
-        system.hydrodynamic_residual_f(load, &mut r, 0.7).unwrap();
-        worst = worst.max(close(&r, &s[&1], 4e-14, &format!("scene {id} F")));
-        let w: Vec<f64> = (0..n).map(|i| 0.1 * i as f64 - 0.4).collect();
-        let mut r = vec![0.; n];
-        system
-            .hydrodynamic_residual_mv(load, &mut r, &w, 0.3)
-            .unwrap();
-        worst = worst.max(close(&r, &s[&2], 4e-14, &format!("scene {id} Mv")));
-        let krm = system.hydrodynamic_krm(load, 1.3).unwrap();
-        worst = worst.max(close(&krm, &s[&3], 4e-14, &format!("scene {id} KRM")));
-        assert!(system
-            .hydrodynamic_load(load)
-            .unwrap()
-            .supports_checkpoint());
+    for (csv, legacy) in [(TABLE, false), (LEGACY, true)] {
+        let records = read_scenes(csv);
+        for id in 0..4 {
+            if legacy && id < 2 {
+                continue;
+            }
+            let s = &records[&id];
+            let (system, load) = world(&s[&0], legacy);
+            let n = s[&1].len();
+            let mut r: Vec<f64> = (0..n).map(|i| 0.05 * i as f64).collect();
+            system.hydrodynamic_residual_f(load, &mut r, 0.7).unwrap();
+            worst = worst.max(close(&r, &s[&1], 4e-14, &format!("scene {id} F")));
+            let w: Vec<f64> = (0..n).map(|i| 0.1 * i as f64 - 0.4).collect();
+            let mut r = vec![0.; n];
+            system
+                .hydrodynamic_residual_mv(load, &mut r, &w, 0.3)
+                .unwrap();
+            worst = worst.max(close(&r, &s[&2], 4e-14, &format!("scene {id} Mv")));
+            let krm = system.hydrodynamic_krm(load, 1.3).unwrap();
+            worst = worst.max(close(&krm, &s[&3], 4e-14, &format!("scene {id} KRM")));
+            assert!(system
+                .hydrodynamic_load(load)
+                .unwrap()
+                .supports_checkpoint());
+        }
     }
     println!("hooks {worst:e}");
 }
@@ -255,17 +266,19 @@ fn a_ball_slides_on_a_floor_in_a_fluid_as_in_chrono() {
     }
 }
 
-// C++ defect, ChLoadHydrodynamics.cpp:266-311: the residual hooks use the offset of every body, and ChAssembly.cpp:691-699
-// gives none to a fixed body, whose offset stays 0. Its rows load the first free body, which then gains speed in every step.
+// Before #835 the residual hooks put an inactive body's rows on the first free body.
 #[test]
 fn a_fixed_body_loads_no_other_body_by_default() {
     let s = scenes();
+    let old = read_scenes(LEGACY);
     for id in [20, 21] {
-        let (system, load) = world(&s[&id][&0], true);
-        println!(
-            "scene {id}: {:e}",
-            steps(id, &s[&id], system, load, 4, 1, 1e-12)
-        );
+        for (table, legacy) in [(&s, false), (&old, true)] {
+            let (system, load) = world(&table[&id][&0], legacy);
+            println!(
+                "scene {id} legacy={legacy} error {:e}",
+                steps(id, &table[&id], system, load, 4, 1, 1e-12)
+            );
+        }
         let (mut system, load) = world(&s[&id][&0], false);
         // The first body is out of the fluid: it falls and keeps its horizontal speed.
         let first = system.bodies()[0].velocity;
@@ -350,8 +363,8 @@ fn other_steppers_refuse_an_added_mass() {
 }
 
 // A fixed body does not turn: the speed that it stores puts no centripetal term -A_ba w x (w x r) on a coupled body, unless
-// `compiled_quirks` reads it as the compiled class does. Here w = 2 rad/s about z, r = 1 m on x and A_ba = 0.5 kg; the
-// compiled class also puts the row of the fixed body, 3 kg x 4 m/s2, on the first free body.
+// `compiled_quirks` reads it as C++ did before #835. Here w = 2 rad/s about z, r = 1 m on x and A_ba = 0.5 kg; the
+// historical class also puts the row of the fixed body, 3 kg x 4 m/s2, on the first free body.
 #[test]
 fn a_stored_speed_of_a_fixed_body_loads_no_other_body() {
     for (quirks, fixed, force) in [(false, true, 0.), (true, true, 14.), (false, false, 2.)] {
