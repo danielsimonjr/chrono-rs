@@ -350,9 +350,9 @@ void ChBuilderBeamANCF_3243::BuildBeam(std::shared_ptr<ChMesh> mesh,            
                                        const ChVector3d B,                       // ending point
                                        const double h,                           // height
                                        const double w,                           // width
-                                       const ChVector3d dir_u,                   // initial nodal direction u
-                                       const ChVector3d dir_v,                   // initial nodal curvature v
-                                       const ChVector3d dir_w,                   // initial nodal curvature w
+                                       const ChVector3d dir_u,                   // initial nodal axial gradient director u (dr/dx)
+                                       const ChVector3d dir_v,                   // initial nodal cross-section director v (dr/dy, height direction)
+                                       const ChVector3d dir_w,                   // initial nodal cross-section director w (dr/dz, width direction)
                                        const bool grav,                          // set true to apply gravity force
                                        const double damp                         // damping
 ) {
@@ -398,8 +398,8 @@ void ChBuilderBeamANCF_3333::BuildBeam(std::shared_ptr<ChMesh> mesh,            
                                        const ChVector3d B,                       // ending point
                                        const double h,                           // height
                                        const double w,                           // width
-                                       const ChVector3d DIR,                     // initial nodal direction
-                                       const ChVector3d CUR,                     // initial nodal curvature
+                                       const ChVector3d DIR,                     // initial nodal cross-section director v (dr/dy, height direction)
+                                       const ChVector3d CUR,                     // initial nodal cross-section director w (dr/dz, width direction)
                                        const bool grav,                          // set true to apply gravity force
                                        const double damp                         // damping
 ) {
