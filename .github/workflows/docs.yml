@@ -16,14 +16,43 @@ on:
       - '.github/scripts/check-prose.py'
       - '.github/workflows/docs.yml'
   pull_request:
+    # Only the files the two checks read. Push runs on main keep the wider list above.
+    # check-prose.py reads the added lines of *.md files and checks that their relative link targets exist.
+    # check-parity.mjs reads rust/PARITY.md, rust/audits, the declaration sources under src (headers, .inl, .cu),
+    # src/chrono/functions/*.cpp, src/tests/rust generators and regen-map.tsv, rust/src, rust/web, rust/tests,
+    # rust/gpu and rust/bindings evidence, and its own helper modules.
     paths:
       - '**.md'
       - 'docs/**'
       - 'doxygen/**'
       - 'LICENSE'
-      - 'rust/**'
-      - 'src/chrono*/**'
-      - 'src/tests/**'
+      - 'rust/*.mjs'
+      - 'rust/audits/**'
+      - 'rust/src/**'
+      - 'rust/web/**'
+      - 'rust/tests/**'
+      - 'rust/gpu/**'
+      - 'rust/bindings/**'
+      - 'src/**/*.h'
+      - 'src/**/*.hh'
+      - 'src/**/*.hpp'
+      - 'src/**/*.hxx'
+      - 'src/**/*.inl'
+      - 'src/**/*.ipp'
+      - 'src/**/*.tpp'
+      - 'src/**/*.tcc'
+      - 'src/**/*.cu'
+      - 'src/**/*.cuh'
+      - 'src/chrono/functions/*.cpp'
+      - 'src/tests/rust/**'
+      - 'src/tests/unit_tests/core/utest_CH_solver_analyze.cpp'
+      - 'src/tests/unit_tests/fea/utest_FEA_beam_sections.cpp'
+      - 'src/tests/unit_tests/parsers/utest_PARSERS_mbs_instances.cpp'
+      - 'src/tests/unit_tests/parsers/utest_PARSERS_yaml_sessions.cpp'
+      - 'src/tests/unit_tests/physics/utest_CH_contact_state.cpp'
+      - 'src/tests/unit_tests/physics/utest_CH_link_limits.cpp'
+      - 'src/tests/unit_tests/vehicle/utest_VEH_fea_tires.cpp'
+      - 'src/tests/unit_tests/vehicle/utest_VEH_wheel_rack.cpp'
       - '.github/scripts/check-prose.py'
       - '.github/workflows/docs.yml'
   workflow_dispatch:
@@ -34,9 +63,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   docs:
-    # Uses the CI_RUNNER label when the repository variable is set, and ubuntu-latest otherwise.
-    # Pull requests from forks stay on ubuntu-latest.
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       # The first parent of the merge commit is the base of the change.
@@ -44,6 +71,14 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
       - name: Check the added Markdown lines
         run: python3 .github/scripts/check-prose.py
       - name: Check declaration audits against the source tree

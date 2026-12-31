@@ -52,6 +52,71 @@ struct Pair {
     }
 };
 
+TEST(DistanceLink, ChangesBetweenSteps) {
+    using Mode = ChLinkDistance::Mode;
+    enum class Edit { None, Max, Min, Length, FirstRel, FirstAbs, SecondRel, SecondAbs };
+    for (auto edit : {Edit::None, Edit::Max, Edit::Min, Edit::Length, Edit::FirstRel, Edit::FirstAbs, Edit::SecondRel,
+                      Edit::SecondAbs}) {
+        SCOPED_TRACE(static_cast<int>(edit));
+        for (bool force_update : {false, true}) {
+            SCOPED_TRACE(force_update);
+            Pair pair;
+            pair.sys.SetGravitationalAcceleration(ChVector3d(2, 0, 0));
+            pair.sys.SetTimestepperType(ChTimestepper::Type::EULER_IMPLICIT_LINEARIZED);
+            pair.sys.SetSolverType(ChSolver::Type::PSOR);
+            pair.sys.GetSolver()->AsIterative()->SetMaxIterations(30);
+            pair.sys.GetSolver()->AsIterative()->SetTolerance(0);
+            pair.pin->SetMass(1);
+            pair.pin->SetPos(VECT_X);
+            auto link = chrono_types::make_shared<ChLinkDistance>();
+            link->Initialize(pair.base, pair.pin, true, VNULL, VNULL, false, 1, Mode::BILATERAL);
+            pair.sys.AddLink(link);
+            pair.sys.DoStepDynamics(0.125);
+            ASSERT_NEAR(pair.pin->GetPos().x(), 1, 1e-10);
+            ASSERT_NEAR(link->GetReaction2().force.x(), 2, 1e-10);
+
+            switch (edit) {
+                case Edit::None:
+                    break;
+                case Edit::Max:
+                    link->SetMode(Mode::UNILATERAL_MAXDISTANCE);
+                    break;
+                case Edit::Min:
+                    link->SetMode(Mode::UNILATERAL_MINDISTANCE);
+                    break;
+                case Edit::Length:
+                    link->SetImposedDistance(1.03125);
+                    break;
+                case Edit::FirstRel:
+                    link->SetEndPoint1Rel(0.03125 * VECT_X);
+                    break;
+                case Edit::FirstAbs:
+                    link->SetEndPoint1Abs(0.03125 * VECT_X);
+                    break;
+                case Edit::SecondRel:
+                    link->SetEndPoint2Rel(-0.03125 * VECT_X);
+                    break;
+                case Edit::SecondAbs:
+                    link->SetEndPoint2Abs(0.96875 * VECT_X);
+                    break;
+            }
+
+            // The previous solve is still the last accepted sample until the next update.
+            EXPECT_NEAR(link->GetConstraintViolation()(0), 0, 1e-10);
+            EXPECT_NEAR(link->GetReaction2().force.x(), 2, 1e-10);
+            if (force_update)
+                pair.sys.ForceUpdate();
+            pair.sys.DoStepDynamics(0.125);
+            bool held = edit == Edit::None || edit == Edit::Max;
+            EXPECT_NEAR(pair.pin->GetPos().x(), held ? 1 : 1.03125, 1e-10);
+            EXPECT_NEAR(pair.pin->GetPosDt().x(), held ? 0 : 0.25, 1e-10);
+            EXPECT_NEAR(link->GetConstraintViolation()(0), edit == Edit::Min ? 0.03125 : 0, 1e-10);
+            EXPECT_NEAR(link->GetReaction1().force.x(), held ? 2 : 0, 1e-10);
+            EXPECT_NEAR(link->GetReaction2().force.x(), held ? 2 : 0, 1e-10);
+        }
+    }
+}
+
 TEST(LinearActuator, InitialDirectionAndStroke) {
     const auto tilt = QuatFromAngleZ(0.6) * QuatFromAngleY(-0.05) * QuatFromAngleX(0.05);
     for (const auto& rot : {QUNIT, tilt, QuatFromAngleZ(-CH_PI_2)}) {
