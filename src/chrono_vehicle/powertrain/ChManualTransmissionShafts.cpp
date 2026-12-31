@@ -40,8 +40,6 @@ ChManualTransmissionShafts::~ChManualTransmissionShafts() {
 
 // -----------------------------------------------------------------------------
 void ChManualTransmissionShafts::Initialize(std::shared_ptr<ChChassis> chassis) {
-    ChTransmission::Initialize(chassis);
-
     assert(chassis->GetBody()->GetSystem());
     ChSystem* sys = chassis->GetBody()->GetSystem();
 
@@ -84,10 +82,9 @@ void ChManualTransmissionShafts::Initialize(std::shared_ptr<ChChassis> chassis) 
     // the possibility of transmitting a reaction torque to the box (the truss).
     m_gears = chrono_types::make_shared<ChShaftsGearbox>();
     m_gears->Initialize(m_clutchShaft, m_driveshaft, chassis->GetBody(), dir_transmissionblock);
-    m_gears->SetTransmissionRatio(m_current_gear_ratio);
     sys->Add(m_gears);
 
-    ChPart::Initialize();
+    ChTransmission::Initialize(chassis);
 }
 
 // -----------------------------------------------------------------------------
