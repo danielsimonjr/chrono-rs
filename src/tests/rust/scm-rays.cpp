@@ -3,6 +3,8 @@
 #include <barrier>
 #include <cassert>
 #include <cmath>
+#include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <mutex>
 #include <thread>
@@ -55,7 +57,7 @@ namespace chrono::vehicle {
 
 // Run one vertical ray from below the surface, as in the SCM CPU path.
 template <class Real>
-void Check(RaycastGpuState& state, const std::vector<ChBody*>& bodies, double x, int body, double z) {
+auto Check(RaycastGpuState& state, const std::vector<ChBody*>& bodies, double x, int body, double z) {
     assert(EnsureLocalMesh(state, bodies));
     std::vector<RaycastBodyTransform> transforms;
     for (size_t i = 0; i < bodies.size(); ++i)
@@ -93,6 +95,7 @@ void Check(RaycastGpuState& state, const std::vector<ChBody*>& bodies, double x,
     assert(result.hit == (body >= 0) && result.body_slot == body);
     if (result.hit)
         assert(std::abs(result.hit_z - z) <= (sizeof(Real) == 4 ? 1e-6 : 1e-12));
+    return result;
 }
 
 auto Add(ChBody& body, double x, double radius, double z = 0) {
@@ -105,20 +108,38 @@ auto Add(ChBody& body, double x, double radius, double z = 0) {
 }
 
 template <class Real>
-void Run() {
+void Run(std::ostream* samples) {
     RaycastGpuState state;
 #ifdef CHECK_DEVICE
     state.ctx = scm_raycast_gpu_create(0, sizeof(Real) == 4 ? ScmRaycastGpuPrecision::kFP32 : ScmRaycastGpuPrecision::kFP64);
     assert(state.ctx);
 #endif
-    for (bool reverse : {false,true}) {
-        ChBody b;
-        Add(b, reverse ? 1 : -1, reverse ? 0.03 : 0.01);
-        Add(b, reverse ? -1 : 1, reverse ? 0.01 : 0.03);
-        b.GetCollisionModel()->SetEnvelope(0.00390625f);
-        Check<Real>(state, {&b}, -1, 0, -0.01390625);
-        Check<Real>(state, {&b}, 1, 0, -0.03390625);
-        Check<Real>(state, {&b}, 0, -1, 0);
+    // One body, two faces with different swept radii. Record the kernel's
+    // result before releasing its state so both ports can replay the rays.
+    for (bool reverse : {false, true}) {
+        const double r0 = reverse ? 0.03 : 0.01;
+        const double r1 = reverse ? 0.01 : 0.03;
+        const double envelope = 0.00390625;
+        auto cast = [&](double x0, double z0, double x1, double z1, double x, int slot, double level) {
+            ChBody b;
+            Add(b, x0, r0, z0);
+            Add(b, x1, r1, z1);
+            b.GetCollisionModel()->SetEnvelope(envelope);
+            auto result = Check<Real>(state, {&b}, x, slot, level);
+            if (samples) {
+                *samples << 8 * sizeof(Real) << ',' << x0 << ',' << z0 << ',' << r0 << ',' << x1 << ',' << z1 << ',' << r1 << ',' << envelope << ',' << x << ','
+                         << result.body_slot << ',' << result.hit_z << '\n';
+            }
+        };
+        const double left = reverse ? 1 : -1;
+        cast(left, 0, -left, 0, -1, 0, -0.01390625);
+        cast(left, 0, -left, 0, 1, 0, -0.03390625);
+        cast(left, 0, -left, 0, 0, -1, 0);
+        // Both triangles cover x=0. On a tie take the first. A height
+        // difference smaller than the radius difference must still win.
+        cast(-0.125, 0, 0.125, 0, 0, 0, -envelope - r0);
+        cast(-0.125, -0.0078125, 0.125, 0, 0, 0, -0.0078125 - envelope - r0);
+        cast(-0.125, 0, 0.125, -0.0078125, 0, 0, -0.0078125 - envelope - r1);
     }
     // First body's lane 1 ties second body's lane 0. The face in lane 0
     // must win only after it moves strictly closer.
@@ -157,7 +178,7 @@ void Run() {
 }
 }  // namespace chrono::vehicle
 
-int main() {
+int main(int argc, char** argv) {
 #ifdef CHECK_DEVICE
     if (!scm_gpu_device_available()) {
         std::cout << "SKIP: CUDA device unavailable\n";
@@ -167,6 +188,14 @@ int main() {
 #else
     std::cout << "Host emulation with 256 synchronized lanes, no device execution\n";
 #endif
-    chrono::vehicle::Run<float>();
-    chrono::vehicle::Run<double>();
+    std::ofstream file;
+    if (argc == 2) {
+        file.exceptions(std::ios::badbit | std::ios::failbit);
+        file.open(argv[1]);
+        file << std::setprecision(17);
+    }
+    chrono::vehicle::Run<float>(argc == 2 ? &file : nullptr);
+    chrono::vehicle::Run<double>(argc == 2 ? &file : nullptr);
+    if (file.is_open())
+        file.close();
 }

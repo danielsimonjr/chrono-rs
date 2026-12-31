@@ -7,13 +7,18 @@ import { createSystem } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
-const csv = await readFile(new URL("core-hydrodynamics.csv", import.meta.url), "utf8");
-const scenes = new Map();
-for (const line of csv.trim().split("\n")) {
-    const [scene, hook, ...values] = line.split(",").map(Number);
-    if (!scenes.has(scene)) scenes.set(scene, []);
-    scenes.get(scene)[hook] = values;
+async function readScenes(filename) {
+    const csv = await readFile(new URL(filename, import.meta.url), "utf8");
+    const table = new Map();
+    for (const line of csv.trim().split("\n")) {
+        const [scene, hook, ...values] = line.split(",").map(Number);
+        if (!table.has(scene)) table.set(scene, []);
+        table.get(scene)[hook] = values;
+    }
+    return table;
 }
+const scenes = await readScenes("core-hydrodynamics.csv");
+const historical = await readScenes("core-hydrodynamics-legacy.csv");
 const DT = 5e-3, worst = {};
 function close(actual, expected, bound, what, group) {
     assert.equal(actual.length, expected.length, what);
@@ -56,18 +61,20 @@ const state = (world, count) => Array.from({ length: count }, (_, i) => {
     return [...s.position, ...s.orientation, ...s.velocity, ...rotate(conj(s.orientation), s.angularVelocity)];
 }).flat();
 
-for (const [id, s] of scenes) {
-    if (id >= 10) continue;
-    const { load } = await scene(s[0], id >= 2), n = s[1].length;
+for (const [id, legacy] of [[0, false], [1, false], [2, false], [3, false], [2, true], [3, true]]) {
+    const s = (legacy ? historical : scenes).get(id);
+    const { load } = await scene(s[0], legacy), n = s[1].length;
     close(load.loadResidualF(Array.from({ length: n }, (_, i) => 0.05 * i), 0.7), s[1], 4e-14, `scene ${id} F`, "hooks");
     const w = Array.from({ length: n }, (_, i) => 0.1 * i - 0.4);
     close(load.loadResidualMv(Array(n).fill(0), w, 0.3), s[2], 4e-14, `scene ${id} Mv`, "hooks");
     close(load.loadKRM(1.3).flat(), s[3], 4e-14, `scene ${id} KRM`, "hooks");
 }
-for (const [id, solver, last = 60, every = 5, bound = 4e-13] of [[10, "psor"], [11, "psor"], [12, "bb"], [13, "bb"],
-    [14, "apgd"], [15, "apgd"], [22, "psor"], [20, "psor", 4, 1, 1e-12], [21, "psor", 4, 1, 1e-12]]) {
-    const s = scenes.get(id);
-    const { world, load, count } = await scene(s[0], every === 1);
+for (const [id, solver, last = 60, every = 5, bound = 4e-13, legacy = false] of [[10, "psor"], [11, "psor"], [12, "bb"], [13, "bb"],
+    [14, "apgd"], [15, "apgd"], [22, "psor"],
+    [20, "psor", 4, 1, 1e-12], [21, "psor", 4, 1, 1e-12],
+    [20, "psor", 4, 1, 1e-12, true], [21, "psor", 4, 1, 1e-12, true]]) {
+    const s = (legacy ? historical : scenes).get(id);
+    const { world, load, count } = await scene(s[0], legacy);
     world.setJointSolver(solver);
     if (id === 22) {
         const { position: p, orientation: q } = world.state(0);

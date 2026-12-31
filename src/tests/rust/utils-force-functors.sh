@@ -103,7 +103,7 @@ int main() {
     nsd->SetPreload(12.5);
     nsd->add_pointK(-1, -10000);
     nsd->add_pointC(0, 0);
-    map->enable_stops(0.4, 0.6);  // MapSpringDamperForce writes them, but evaluate does not use them
+    map->enable_stops(0.4, 0.6);  // The only difference from the first map run is the stop force.
     rows->add_pointC(3, {8, 9});
     spring(12)->enable_stops(0.4, 0.6);
     spring(12)->set_stops(Table{}, Table{});
