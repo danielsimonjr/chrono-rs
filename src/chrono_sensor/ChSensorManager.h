@@ -288,7 +288,6 @@ class CH_SENSOR_API ChSensorManager {
     bool m_verbose;           ///< enable printing of messages and warnings
     bool m_debug;             ///< enable debug options in sensors (if supported)
     int m_optix_reflections;  ///< maximum number of ray tracing recursions
-    int m_num_keyframes;      ///< number of keyframes to use
 
     // class variables
     ChSystem* m_system;                                     ///< Chrono system the manager is attached to
