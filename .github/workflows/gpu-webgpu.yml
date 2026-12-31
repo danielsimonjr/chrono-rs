@@ -1,0 +1,103 @@
+name: WebGPU and WebGL GPU tests
+# The tests that rust.yml runs on lavapipe and SwiftShader, on the self-hosted NVIDIA runner with the gate of cuda.yml.
+# rust/web/chrono.mjs is not in the list: most pull requests change it, and rust.yml covers it.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/gpu-webgpu.yml'
+      - 'src/tests/vulkan/nvidia-icd.sh'
+      - 'rust/gpu/**'
+      - 'rust/web/*-gpu.mjs'
+      - 'rust/web/*-shader.mjs'
+      - 'rust/web/render*.mjs'
+      - 'rust/web/ray-tracer.mjs'
+      - 'rust/web/controls.mjs'
+      - 'rust/web/viewer.mjs'
+      - 'rust/web/index.html'
+      - 'rust/src/camera.rs'
+      - 'rust/src/camera/**'
+      - 'rust/src/dem.rs'
+      - 'rust/src/dem/**'
+      - 'rust/src/multicore_math.rs'
+      - 'rust/src/multicore_math/**'
+      - 'rust/src/rays.rs'
+      - 'rust/src/rays/**'
+      - 'rust/src/render.rs'
+      - 'rust/src/render/**'
+      - 'rust/src/scm.rs'
+      - 'rust/src/scm/**'
+      - 'rust/src/soil.rs'
+      - 'rust/src/soil/**'
+      - 'rust/src/sph.rs'
+      - 'rust/src/sph/**'
+      - 'rust/src/assets/vsg.rs'
+      - 'rust/tests/common/rays.rs'
+      - 'rust/tests/common/studio.rs'
+      - 'rust/tests/common/vsg_models.rs'
+      - 'rust/tests/webgpu*.cjs'
+      - 'rust/tests/*-webgpu.cjs'
+      - 'rust/tests/render-gpu.cjs'
+      - 'rust/tests/controls.cjs'
+      - 'rust/tests/viewer.cjs'
+      - 'rust/tests/multicore-rectangular.csv'
+      - 'rust/tests/optix-sensors.csv'
+      - 'rust/tests/optix-volume.csv'
+      - 'rust/tests/sph-boundary.csv'
+      - 'rust/tests/sph-cfd.csv'
+      - 'rust/tests/sph-shifting.csv'
+      - 'rust/tests/vsg-offscreen.csv'
+      - 'rust/tests/vsg-perspective.csv'
+      - 'rust/tests/vsg-wave-pixels.csv'
+      - '!**.md'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gpu-webgpu-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  webgpu:
+    if: vars.CUDA_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, linux, cuda]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select the NVIDIA Vulkan driver
+        run: |
+          icd=$(bash src/tests/vulkan/nvidia-icd.sh)
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+      - name: Compare the native kernels with the CPU and the recorded browser results
+        working-directory: rust/gpu
+        env:
+          CHRONO_GPU_REQUIRED: 1
+          CHRONO_GPU_ADAPTER: high-performance
+          WGPU_BACKEND: vulkan
+        run: cargo test --locked --no-fail-fast -- --nocapture
+      - name: Build the browser packages
+        if: '!cancelled()'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          sh rust/package.sh --runtime
+          sh rust/package.sh --from-wasm dist-runtime/chrono_rs.wasm
+      - name: Run the WebGPU and WebGL examples in Chrome on the GPU
+        if: '!cancelled()'
+        env:
+          HARDWARE: 1
+          # Vulkan for WebGPU, WebGL and the compositor of headless Chrome, without a display.
+          CHROMIUM_FLAGS: --use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface
+        run: |
+          npm install --no-save --no-package-lock --ignore-scripts playwright@1.56.1
+          CHROMIUM_PATH=$(command -v google-chrome)
+          export CHROMIUM_PATH
+          fail=0
+          for test in "webgpu dist" "webgpu-rays dist" "sph-webgpu dist" "scm-webgpu dist" "viewer dist" \
+              "render-gpu dist-runtime" "controls dist-runtime"; do
+            echo "== $test"
+            node "rust/tests/${test% *}.cjs" "${test#* }" || { echo "FAILED $test"; fail=1; }
+          done
+          exit $fail

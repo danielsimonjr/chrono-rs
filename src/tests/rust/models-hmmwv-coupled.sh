@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Usage: bash models-hmmwv-coupled.sh BUILD OUT (requires Chrono_vehicle and FEA)
-# For each grid (5/1/1/2 then 10/1/2/2), HMMWV_Reduced then HMMWV_Full (16 rows each)
-# on four coarse ANCF4 lumped tires with and without ground contact.
+# For each grid (5/1/1/2 then 10/1/2/2), HMMWV_Reduced then HMMWV_Full (16 rows each).
+# First grid: node clouds then triangle surfaces. Second grid: node clouds only.
+# Each run uses four coarse ANCF4 lumped tires with and without ground contact.
 # Fields: raised box, step, wheel (FL FR RL RR), lowest node, total contacts,
 # ground Fz (N), xyz vectors for hub position, hub velocity, rim node 0 velocity,
 # lowest node position and velocity, all in world axes (m, m/s).
@@ -25,11 +26,12 @@ cat > "$tmp/main.cpp" <<'CPP'
 using namespace chrono;
 using namespace chrono::vehicle;
 template <class T>
-void run(bool hit) {
+void run(bool hit, bool triangles = false) {
     T model;
     model.SetContactMethod(ChContactMethod::SMC);
     model.SetTireType(TireModelType::ANCF_LUMPED);
-    model.SetTireContactSurfaceType(ChTire::ContactSurfaceType::NODE_CLOUD, 0.01, 7);
+    using Surface = ChTire::ContactSurfaceType;
+    model.SetTireContactSurfaceType(triangles ? Surface::TRIANGLE_MESH : Surface::NODE_CLOUD, 0.01, 7);
     model.Initialize();
     auto sys = model.GetSystem();
     auto& vehicle = model.GetVehicle();
@@ -67,12 +69,18 @@ void run(bool hit) {
         }
     }
 }
-int main(int, char** argv) {
+int main(int argc, char** argv) {
     SetVehicleDataPath(std::string(argv[1]) + "/data/vehicle/");
     run<hmmwv::HMMWV_Reduced>(false);
     run<hmmwv::HMMWV_Reduced>(true);
     run<hmmwv::HMMWV_Full>(false);
     run<hmmwv::HMMWV_Full>(true);
+    if (argc == 3) {
+        run<hmmwv::HMMWV_Reduced>(false, true);
+        run<hmmwv::HMMWV_Reduced>(true, true);
+        run<hmmwv::HMMWV_Full>(false, true);
+        run<hmmwv::HMMWV_Full>(true, true);
+    }
 }
 CPP
 models="$root/src/chrono_models/vehicle"
@@ -94,7 +102,9 @@ for grid in '5, 1, 1, 2' '10, 1, 2, 2'; do
     test "$(grep -Fc "SetMeshResolution($grid)" "$tmp/HMMWV.cpp")" = 4
     "${CXX:-$compiler}" "${flags[@]}" "$tmp/HMMWV.cpp" "${objects[@]}" \
         -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/run"
-    OMP_NUM_THREADS=1 "$tmp/run" "$root" | grep -E '^[01],' >> "$tmp/rows.csv"
+    options=()
+    if [[ "$grid" == '5, 1, 1, 2' ]]; then options+=(triangles); fi
+    OMP_NUM_THREADS=1 "$tmp/run" "$root" "${options[@]}" | grep -E '^[01],' >> "$tmp/rows.csv"
 done
-test "$(wc -l < "$tmp/rows.csv")" = 64
+test "$(wc -l < "$tmp/rows.csv")" = 96
 mv "$tmp/rows.csv" "$out/models-hmmwv-coupled.csv"

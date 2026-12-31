@@ -4209,8 +4209,8 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_damper_laws_in_checked_records() {
-        let record = |spring: Response, damper: Response, stops: bool| {
+    fn validates_mapped_stops_and_rejects_invalid_damper_laws_in_checked_records() {
+        let record = |spring: Response, damper: Response, stops: Option<[f64; 2]>| {
             let mut w = legacy_springs(0., 0.);
             for byte in TSDA_TAG {
                 w.u8(byte).unwrap();
@@ -4219,10 +4219,10 @@ mod tests {
             w.usize(0).unwrap();
             write_response(&mut w, &spring).unwrap();
             write_response(&mut w, &damper).unwrap();
-            w.bool(stops).unwrap();
-            if stops {
-                w.f64(0.5).unwrap();
-                w.f64(1.5).unwrap();
+            w.bool(stops.is_some()).unwrap();
+            if let Some([min, max]) = stops {
+                w.f64(min).unwrap();
+                w.f64(max).unwrap();
             }
             w.f64(0.).unwrap();
             w.finish()
@@ -4241,20 +4241,44 @@ mod tests {
         if let Response::Map { deformation, .. } = &mut descending {
             deformation.reverse();
         }
+        // TS01 stores the default travel stops alongside the damper map.
+        // Verify both sides of the interval and preserve the original bytes.
+        let bytes = record(zero.clone(), damper_map(), Some([0.5, 1.5]));
+        let restored = System::from_checkpoint(&bytes).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), bytes);
+        let law = restored.springs[0].law.as_ref().unwrap();
+        assert_eq!(law.damper, damper_map());
+        assert_eq!(law.stops, Some([0.5, 1.5]));
+        let mut free = law.clone();
+        free.stops = None;
+        for (length, stop) in [(0.49, 1000.), (1., 0.), (1.51, -1000.)] {
+            let delta = law.force(length, 0.3) - free.force(length, 0.3);
+            assert!((delta - stop).abs() < 1e-10);
+        }
         for bytes in [
-            record(damper_map(), zero.clone(), false),
-            record(degressive, zero.clone(), false),
-            record(Response::Linear(1.), damper_map(), false),
-            record(zero.clone(), damper_map(), true),
-            record(zero.clone(), duplicate, false),
-            record(zero.clone(), descending, false),
+            record(damper_map(), zero.clone(), None),
+            record(degressive, zero.clone(), None),
+            record(Response::Linear(1.), damper_map(), None),
+            record(zero.clone(), damper_map(), Some([-0.5, 1.5])),
+            // A banded damper already has its own bump response.
+            record(
+                zero.clone(),
+                Response::Banded {
+                    window: [0.9, 1.1],
+                    midstroke: [12., 20.],
+                    bump: [5., 60.],
+                },
+                Some([0.5, 1.5]),
+            ),
+            record(zero.clone(), duplicate, None),
+            record(zero.clone(), descending, None),
             record(
                 Response::Quadratic {
                     linear: 1.,
                     quadratic: -1.,
                 },
                 zero.clone(),
-                false,
+                None,
             ),
             record(
                 Response::AirCoil {
@@ -4265,7 +4289,7 @@ mod tests {
                     exponent: 1.,
                 },
                 zero.clone(),
-                false,
+                None,
             ),
             record(
                 zero.clone(),
@@ -4273,7 +4297,7 @@ mod tests {
                     linear: 1.,
                     quadratic: 1.,
                 },
-                false,
+                None,
             ),
             record(
                 zero,
@@ -4282,7 +4306,7 @@ mod tests {
                     compression: 1.,
                     expansion: 1.,
                 },
-                false,
+                None,
             ),
         ] {
             assert!(System::from_checkpoint(&bytes).is_none());
