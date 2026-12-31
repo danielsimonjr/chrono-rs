@@ -55,3 +55,8 @@ set_tests_properties(utest_VEH_scm_gpu_fallback_nodevice PROPERTIES
 if(TARGET Chrono_vehicle_cosim)
     build_utests(YES "utest_VEH_cosim_obstacle" "vehicle" "Chrono_vehicle_cosim")
 endif()
+
+if(TARGET ChronoModels_vehicle)
+    build_utests(YES "utest_VEH_fmtv_converter_map" "vehicle" "${LIBS};ChronoModels_vehicle")
+    target_compile_definitions(utest_VEH_fmtv_converter_map PRIVATE CH_VEH_DATA="${CMAKE_SOURCE_DIR}/data/vehicle/")
+endif()
