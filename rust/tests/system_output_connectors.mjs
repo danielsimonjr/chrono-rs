@@ -49,19 +49,29 @@ for (const [sample, line] of trace.entries()) {
     }
 }
 
-function checkJoint(text, sample, name, expected) {
+function jointValues(text, name) {
     const joint = text.split(`'${name}'`)[1];
     const actual = [];
     for (const label of ["REACTION FORCE 1/2:", "REACTION TORQUE 1/2:", "VIOLATIONS:"]) {
         const values = joint.split(label)[1].split("\n")[0];
         actual.push(...values.trim().split(/\s+/).filter(v => v !== "|").map(Number));
     }
+    return actual;
+}
+
+function checkJoint(text, sample, name, expected) {
+    const actual = jointValues(text, name);
     assert.equal(actual.length, expected.length);
     // The C++ generator records 17 digits. Public ASCII output writes six.
-    if (name === "gear" || name === "clearance") expected = expected.map(x => Number(x.toPrecision(6)));
+    if (name === "gear" || name === "clearance" || name === "screw") expected = expected.map(x => Number(x.toPrecision(6)));
     const tolerance = ["spline", "actuator", "pulley", "gear", "clearance"].includes(name) ? 1e-13 : 0;
-    for (const [i, value] of actual.entries())
-        assert.ok(Math.abs(value - expected[i]) <= tolerance, `sample ${sample} ${name} field ${i}: ${value} vs ${expected[i]}`);
+    for (const [i, value] of actual.entries()) {
+        // Rotating a tilted screw load back to the marker can leave roundoff
+        // on a zero component. Keep the aligned frames and nonzero loads exact.
+        const nearZero = name === "screw" && sample >= 13 && Math.abs(expected[i]) < 1e-13;
+        const limit = nearZero ? 1e-13 : tolerance;
+        assert.ok(Math.abs(value - expected[i]) <= limit, `sample ${sample} ${name} field ${i}: ${value} vs ${expected[i]}`);
+    }
 }
 
 const path = await createSystem(wasm, [0, 0, 0]);
@@ -200,4 +210,190 @@ async function checkMarkers(file, name, rows, install) {
             world.setPrismaticLimits(item.index, { min: -0.25, max: 0.125 });
         }
     }
+}
+
+// Each handedness uses the compact solver inputs recovered from C++ Cq^T L.
+const screws = (await readFile(new URL("system-output-screw.csv", import.meta.url), "utf8")).trim().split("\n");
+assert.equal(screws.length, 50);
+for (const [hand, lead] of [Math.PI / 4, -Math.PI / 4].entries()) {
+    const world = await createSystem(wasm, [0, 0, 0]);
+    world.addBody({});
+    world.addBody({});
+    const coords = initial.slice();
+    world.stateScatter(coords, v, 0);
+    world.addScrew(0, 1, pivot, axis, lead);
+    const item = { kind: "joint", index: 0 };
+    world.setItemName(item, "screw");
+    for (const [sample, line] of screws.slice(hand * 25, hand * 25 + 25).entries()) {
+        const row = line.split(",").map(Number);
+        assert.equal(row.length, 24);
+        assert.deepEqual(row.slice(0, 2), [sample, lead]);
+        if (sample === 1) coords[8] += 0.125;
+        if (sample === 6) {
+            coords.splice(3, 4, 0.5, -0.5, -0.5, -0.5);
+            coords.splice(10, 4, 0, 0, -1, 0);
+        }
+        if (sample >= 13) {
+            const tilted = [
+                [-0.5, -0.5, -0.5, -0.5],
+                [-0.5, -0.5, 0.5, -0.5],
+                [-0.8, -0.4, -0.4, -0.2],
+                [0.8, -0.4, -0.4, -0.2],
+            ];
+            coords.splice(10, 4, ...tilted[Math.floor((sample - 13) / 3)]);
+        }
+        world.stateScatter(coords, v, sample * 0.125);
+        if (sample === 6 || sample === 16) {
+            world.restore(world.checkpoint());
+            world.setItemName(item, "screw");
+        }
+        world.stateScatterReactions(row.slice(2, 7));
+        world.openOutput({ format: "ascii" });
+        assert.equal(world.writeOutput(sample), true);
+        checkJoint(world.finishOutput(), sample, "screw", row.slice(7));
+    }
+}
+
+{
+    // Unit mass and inertia. With pitch 1/8 the axial impulse is -1 N s.
+    const world = await createSystem(wasm, [0, 0, 0]);
+    world.addBody({ fixed: true });
+    world.addBody({ mass: 1 });
+    world.setVelocity(1, [0, 0, 65 / 64]);
+    world.addScrew(0, 1, [0, 0, 0], [0, 0, 1], Math.PI / 4);
+    world.setItemName({ kind: "joint", index: 0 }, "screw");
+    world.step(1 / 64);
+    world.openOutput({ format: "ascii" });
+    assert.equal(world.writeOutput(1), true);
+    const text = world.finishOutput();
+    const pair = label => text.split(label)[1].split("\n")[0].trim().split(/\s+/).filter(t => t !== "|").map(Number);
+    assert.deepEqual(pair("REACTION FORCE 1/2:").map(x => x + 0), [0, 0, -64, 0, 0, 64]);
+    assert.deepEqual(pair("REACTION TORQUE 1/2:").map(x => x + 0), [0, 0, 8, 0, 0, -8]);
+}
+
+// Moving marker 1 on B and guide marker 2 on A, including a restart after a half-turn.
+const slideTable = (await readFile(new URL("system-output-slide.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+let slideRow = 0;
+for (const [kind, n] of [2, 1, 4, 3, 4, 4].entries()) {
+    const world = await createSystem(wasm, [0, 0, 0]);
+    world.addBody({});
+    world.addBody({});
+    const coords = initial.slice();
+    const mount = coords.slice();
+    if (kind === 5) mount.splice(10, 4, 0.5, 0.5, 0.5, -0.5);
+    world.stateScatter(mount, v, 0);
+    if (kind >= 4) {
+        world.addRevolutePrismatic(0, 1, [1.25, -0.25, 0.5], [0, 1, 0], [1, 0, 0]);
+    } else {
+        const add = ["addPointLine", "addPointPlane", "addCylindrical", "addPlanar"][kind];
+        world[add](0, 1, pivot, kind === 0 ? [0, 1, 0] : [1, 0, 0]);
+    }
+    const item = { kind: "joint", index: 0 };
+    world.setItemName(item, "slide");
+    const last = (kind < 2 ? 2 : 4) * (n + 1);
+    for (let sample = 0; sample <= last; ++sample) {
+        const row = slideTable[slideRow++];
+        assert.equal(row.length, 23);
+        assert.deepEqual(row.slice(0, 3), [kind, sample, n]);
+        if (sample === 1) coords[8] += 0.125;
+        if (sample === n + 1) {
+            coords.splice(3, 4, 0.5, -0.5, -0.5, -0.5);
+            coords.splice(10, 4, 0, 0, -1, 0);
+        }
+        if (sample === 2 * n + 2) coords.splice(10, 4, 0.5, 0.5, 0.5, 0.5);
+        if (sample === 3 * n + 3) coords.splice(10, 4, 0.5, -0.5, 0.5, 0.5);
+        if (sample === 4 * n + 4) coords.splice(10, 4, 0, 1, 0, 0);
+        world.stateScatter(coords, v, sample * 0.125);
+        if (sample === n + 1 || sample === 3 * n + 3) {
+            const saved = world.checkpoint();
+            world.restore(saved);
+            assert.deepEqual(world.checkpoint(), saved);
+            world.setItemName(item, "slide");
+        }
+        world.stateScatterReactions(row.slice(3, 3 + n));
+        world.openOutput({ format: "ascii" });
+        assert.equal(world.writeOutput(sample), true);
+        checkJoint(world.finishOutput(), sample, "slide", row.slice(7, 19 + n));
+    }
+}
+assert.equal(slideRow, slideTable.length);
+
+// Compact joints have world point rows, without a stored pair of markers.
+const compact = (await readFile(new URL("system-output-compact.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+let compactRow = 0;
+for (const [kind, n] of [3, 5, 4].entries()) {
+    const world = await createSystem(wasm, [0, 0, 0]);
+    world.addBody({});
+    world.addBody({});
+    world.stateScatter(initial, v, 0);
+    if (kind === 0) world.addSpherical(0, 1, pivot);
+    if (kind === 1) world.addRevolute(0, 1, pivot, [0, 0, 1]);
+    if (kind === 2) world.addUniversal(0, 1, pivot, [1, 0, 0], [0, 1, 0]);
+    let coords = initial.slice();
+    const samples = [11, 27, 8][kind];
+    for (let sample = 0; sample < samples; ++sample) {
+        const row = compact[compactRow++];
+        assert.equal(row.length, 25);
+        assert.deepEqual(row.slice(0, 3), [kind, sample, n]);
+        if (sample === 1) coords = [0.125, -1.25, 0.875, -0.5, 0.5, 0.5, 0.5, 0.625, 0.25, 0.375, 1, 0, 0, 0];
+        if (sample === n + 2) coords[8] += 0.125;
+        if (sample === n + 4) coords.splice(7, 3, 0.875, 0.125, 0.75);
+        if (sample === n + 5) coords.splice(7, 3, 0.375, 0.375, 0);
+        if (sample === n + 6) coords.splice(7, 3, 0.625, 0.25, 0.75);
+        if (kind === 1) {
+            if (sample === 13) coords.splice(10, 4, 0.5, 0.5, 0.5, 0.5);
+            if (sample === 17 || sample === 26) coords.splice(10, 4, 0.5, -0.5, -0.5, -0.5);
+            if (sample === 21) {
+                coords.splice(3, 4, 0.5, 0.5, 0.5, 0.5);
+                coords.splice(10, 4, 0.8, 0, 0.6, 0);
+            }
+            if (sample === 25) coords.splice(10, 4, -0.5, -0.5, -0.5, 0.5);
+        }
+        world.stateScatter(coords, v, sample * 0.125);
+        if (sample === 1 || (kind === 1 && sample === 21)) world.restore(world.checkpoint());
+        world.setItemName({ kind: "joint", index: 0 }, "compact");
+        world.stateScatterReactions(row.slice(3, 3 + n));
+        world.openOutput({ format: "ascii" });
+        assert.equal(world.writeOutput(sample), true);
+        const actual = jointValues(world.finishOutput(), "compact");
+        assert.equal(actual.length, 12 + n);
+        for (const [i, value] of actual.entries()) {
+            const cpp = row[8 + i];
+            // The live ASCII stream prints six significant digits. Compact
+            // tilt uses radians, unlike the two quaternion components in C++.
+            const tilted = kind === 1 && sample >= 13;
+            const expected = tilted ? Number(cpp.toPrecision(6)) : cpp;
+            const tolerance = tilted && sample >= 21 && sample <= 24 ? 1e-13 : 0;
+            assert.ok(Math.abs(value - expected) <= tolerance,
+                `kind ${kind}, sample ${sample}, field ${i}: ${value} vs ${expected}`);
+        }
+        if (kind === 1 && sample === 13) {
+            // Body B's local Z is world X after the first tilt.
+            const residual = world.loadResidualCqL(Array(12).fill(0), row.slice(3, 3 + n), 1);
+            assert.equal(residual[11] + 0, 0);
+            assert.equal(actual[9], 0.25);
+        }
+        if (kind < 2 && sample === n + 2) {
+            const residual = world.loadResidualCqL(Array(12).fill(0), row.slice(3, 3 + n), 1);
+            assert.deepEqual(Array.from(residual.slice(9)), [0.75, -0.375, 0]);
+            assert.equal(actual[9], 0.125);
+        }
+    }
+}
+assert.equal(compactRow, compact.length);
+
+{
+    // A unit mass stopped at its anchor in 1/64 s transfers 64 N to the support.
+    const world = await createSystem(wasm, [0, 0, 0]);
+    world.addBody({ fixed: true });
+    world.addBody({ mass: 1 });
+    world.setVelocity(1, [0, 1, 0]);
+    world.addSpherical(0, 1, [0, 0, 0]);
+    world.setItemName({ kind: "joint", index: 0 }, "ball");
+    world.step(1 / 64);
+    world.openOutput({ format: "ascii" });
+    assert.equal(world.writeOutput(1), true);
+    checkJoint(world.finishOutput(), 1, "ball", [0, 64, 0, 0, -64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
 }
