@@ -137,31 +137,37 @@ void mrole::Initialize() {
     }
 
     // Create the tires and set parameters depending on type.
+    auto init_tires = [&](auto make_tire) {
+        const auto& axles = m_vehicle->GetAxles();
+        const bool is_4_axle = (axles.size() == 4);
+        const bool is_2_axle = (axles.size() == 2);
+        const char* names_4[4][2] = {{"FL1", "FR1"}, {"FL2", "FR2"}, {"RL1", "RR1"}, {"RL2", "RR2"}};
+        const char* names_2[2][2] = {{"FL", "FR"}, {"RL", "RR"}};
+        for (size_t i = 0; i < axles.size(); ++i) {
+            for (int side : {LEFT, RIGHT}) {
+                std::string name;
+                if (is_4_axle) {
+                    name = names_4[i][side];
+                } else if (is_2_axle) {
+                    name = names_2[i][side];
+                } else {
+                    name = (side == LEFT ? "L" : "R") + std::to_string(i + 1);
+                }
+                auto tire = make_tire(name);
+                m_vehicle->InitializeTire(tire, axles[i]->m_wheels[side], VisualizationType::NONE);
+                if (i == 0 && side == LEFT)
+                    m_tire_mass = tire->GetMass();
+            }
+        }
+    };
+
     switch (m_tireType) {
         case TireModelType::RIGID:
         case TireModelType::RIGID_MESH: {
             bool use_mesh = (m_tireType == TireModelType::RIGID_MESH);
-
-            auto tire_FL1 = chrono_types::make_shared<mrole_RigidTire>("FL1", use_mesh);
-            auto tire_FR1 = chrono_types::make_shared<mrole_RigidTire>("FR1", use_mesh);
-            auto tire_FL2 = chrono_types::make_shared<mrole_RigidTire>("FL2", use_mesh);
-            auto tire_FR2 = chrono_types::make_shared<mrole_RigidTire>("FR2", use_mesh);
-            auto tire_RL1 = chrono_types::make_shared<mrole_RigidTire>("RL1", use_mesh);
-            auto tire_RR1 = chrono_types::make_shared<mrole_RigidTire>("RR1", use_mesh);
-            auto tire_RL2 = chrono_types::make_shared<mrole_RigidTire>("RL2", use_mesh);
-            auto tire_RR2 = chrono_types::make_shared<mrole_RigidTire>("RR2", use_mesh);
-
-            m_vehicle->InitializeTire(tire_FL1, m_vehicle->GetAxle(0)->m_wheels[LEFT], VisualizationType::NONE);
-            m_vehicle->InitializeTire(tire_FR1, m_vehicle->GetAxle(0)->m_wheels[RIGHT], VisualizationType::NONE);
-            m_vehicle->InitializeTire(tire_FL2, m_vehicle->GetAxle(1)->m_wheels[LEFT], VisualizationType::NONE);
-            m_vehicle->InitializeTire(tire_FR2, m_vehicle->GetAxle(1)->m_wheels[RIGHT], VisualizationType::NONE);
-            m_vehicle->InitializeTire(tire_RL1, m_vehicle->GetAxle(2)->m_wheels[LEFT], VisualizationType::NONE);
-            m_vehicle->InitializeTire(tire_RR1, m_vehicle->GetAxle(2)->m_wheels[RIGHT], VisualizationType::NONE);
-            m_vehicle->InitializeTire(tire_RL2, m_vehicle->GetAxle(3)->m_wheels[LEFT], VisualizationType::NONE);
-            m_vehicle->InitializeTire(tire_RR2, m_vehicle->GetAxle(3)->m_wheels[RIGHT], VisualizationType::NONE);
-
-            m_tire_mass = tire_FL1->GetMass();
-
+            init_tires([use_mesh](const std::string& name) {
+                return chrono_types::make_shared<mrole_RigidTire>(name, use_mesh);
+            });
             break;
         }
         /*
@@ -184,82 +190,19 @@ void mrole::Initialize() {
         case TireModelType::TMEASY: {
             switch (m_ctis) {
                 case CTIS::ROAD: {
-                    auto tire_FL1 = chrono_types::make_shared<mrole_TMeasyTire>("FL1");
-                    auto tire_FR1 = chrono_types::make_shared<mrole_TMeasyTire>("FR1");
-                    auto tire_FL2 = chrono_types::make_shared<mrole_TMeasyTire>("FL2");
-                    auto tire_FR2 = chrono_types::make_shared<mrole_TMeasyTire>("FR2");
-                    auto tire_RL1 = chrono_types::make_shared<mrole_TMeasyTire>("RL1");
-                    auto tire_RR1 = chrono_types::make_shared<mrole_TMeasyTire>("RR1");
-                    auto tire_RL2 = chrono_types::make_shared<mrole_TMeasyTire>("RL2");
-                    auto tire_RR2 = chrono_types::make_shared<mrole_TMeasyTire>("RR2");
-
-                    m_vehicle->InitializeTire(tire_FL1, m_vehicle->GetAxle(0)->m_wheels[LEFT], VisualizationType::NONE);
-                    m_vehicle->InitializeTire(tire_FR1, m_vehicle->GetAxle(0)->m_wheels[RIGHT],
-                                              VisualizationType::NONE);
-                    m_vehicle->InitializeTire(tire_FL2, m_vehicle->GetAxle(1)->m_wheels[LEFT], VisualizationType::NONE);
-                    m_vehicle->InitializeTire(tire_FR2, m_vehicle->GetAxle(1)->m_wheels[RIGHT],
-                                              VisualizationType::NONE);
-                    m_vehicle->InitializeTire(tire_RL1, m_vehicle->GetAxle(2)->m_wheels[LEFT], VisualizationType::NONE);
-                    m_vehicle->InitializeTire(tire_RR1, m_vehicle->GetAxle(2)->m_wheels[RIGHT],
-                                              VisualizationType::NONE);
-                    m_vehicle->InitializeTire(tire_RL2, m_vehicle->GetAxle(3)->m_wheels[LEFT], VisualizationType::NONE);
-                    m_vehicle->InitializeTire(tire_RR2, m_vehicle->GetAxle(3)->m_wheels[RIGHT],
-                                              VisualizationType::NONE);
-
-                    m_tire_mass = tire_FL1->GetMass();
-
+                    init_tires([](const std::string& name) {
+                        return chrono_types::make_shared<mrole_TMeasyTire>(name);
+                    });
                 } break;
                 case CTIS::OFFROAD_SOIL: {
-                    auto tire_FL1 = chrono_types::make_shared<mrole_TMeasyTireSoil>("FL1");
-                    auto tire_FR1 = chrono_types::make_shared<mrole_TMeasyTireSoil>("FR1");
-                    auto tire_FL2 = chrono_types::make_shared<mrole_TMeasyTireSoil>("FL2");
-                    auto tire_FR2 = chrono_types::make_shared<mrole_TMeasyTireSoil>("FR2");
-                    auto tire_RL1 = chrono_types::make_shared<mrole_TMeasyTireSoil>("RL1");
-                    auto tire_RR1 = chrono_types::make_shared<mrole_TMeasyTireSoil>("RR1");
-                    auto tire_RL2 = chrono_types::make_shared<mrole_TMeasyTireSoil>("RL2");
-                    auto tire_RR2 = chrono_types::make_shared<mrole_TMeasyTireSoil>("RR2");
-
-                    m_vehicle->InitializeTire(tire_FL1, m_vehicle->GetAxle(0)->m_wheels[LEFT], VisualizationType::NONE);
-                    m_vehicle->InitializeTire(tire_FR1, m_vehicle->GetAxle(0)->m_wheels[RIGHT],
-                                              VisualizationType::NONE);
-                    m_vehicle->InitializeTire(tire_FL2, m_vehicle->GetAxle(1)->m_wheels[LEFT], VisualizationType::NONE);
-                    m_vehicle->InitializeTire(tire_FR2, m_vehicle->GetAxle(1)->m_wheels[RIGHT],
-                                              VisualizationType::NONE);
-                    m_vehicle->InitializeTire(tire_RL1, m_vehicle->GetAxle(2)->m_wheels[LEFT], VisualizationType::NONE);
-                    m_vehicle->InitializeTire(tire_RR1, m_vehicle->GetAxle(2)->m_wheels[RIGHT],
-                                              VisualizationType::NONE);
-                    m_vehicle->InitializeTire(tire_RL2, m_vehicle->GetAxle(3)->m_wheels[LEFT], VisualizationType::NONE);
-                    m_vehicle->InitializeTire(tire_RR2, m_vehicle->GetAxle(3)->m_wheels[RIGHT],
-                                              VisualizationType::NONE);
-
-                    m_tire_mass = tire_FL1->GetMass();
-
+                    init_tires([](const std::string& name) {
+                        return chrono_types::make_shared<mrole_TMeasyTireSoil>(name);
+                    });
                 } break;
                 case CTIS::OFFROAD_SAND: {
-                    auto tire_FL1 = chrono_types::make_shared<mrole_TMeasyTireSand>("FL1");
-                    auto tire_FR1 = chrono_types::make_shared<mrole_TMeasyTireSand>("FR1");
-                    auto tire_FL2 = chrono_types::make_shared<mrole_TMeasyTireSand>("FL2");
-                    auto tire_FR2 = chrono_types::make_shared<mrole_TMeasyTireSand>("FR2");
-                    auto tire_RL1 = chrono_types::make_shared<mrole_TMeasyTireSand>("RL1");
-                    auto tire_RR1 = chrono_types::make_shared<mrole_TMeasyTireSand>("RR1");
-                    auto tire_RL2 = chrono_types::make_shared<mrole_TMeasyTireSand>("RL2");
-                    auto tire_RR2 = chrono_types::make_shared<mrole_TMeasyTireSand>("RR2");
-
-                    m_vehicle->InitializeTire(tire_FL1, m_vehicle->GetAxle(0)->m_wheels[LEFT], VisualizationType::NONE);
-                    m_vehicle->InitializeTire(tire_FR1, m_vehicle->GetAxle(0)->m_wheels[RIGHT],
-                                              VisualizationType::NONE);
-                    m_vehicle->InitializeTire(tire_FL2, m_vehicle->GetAxle(1)->m_wheels[LEFT], VisualizationType::NONE);
-                    m_vehicle->InitializeTire(tire_FR2, m_vehicle->GetAxle(1)->m_wheels[RIGHT],
-                                              VisualizationType::NONE);
-                    m_vehicle->InitializeTire(tire_RL1, m_vehicle->GetAxle(2)->m_wheels[LEFT], VisualizationType::NONE);
-                    m_vehicle->InitializeTire(tire_RR1, m_vehicle->GetAxle(2)->m_wheels[RIGHT],
-                                              VisualizationType::NONE);
-                    m_vehicle->InitializeTire(tire_RL2, m_vehicle->GetAxle(3)->m_wheels[LEFT], VisualizationType::NONE);
-                    m_vehicle->InitializeTire(tire_RR2, m_vehicle->GetAxle(3)->m_wheels[RIGHT],
-                                              VisualizationType::NONE);
-
-                    m_tire_mass = tire_FL1->GetMass();
-
+                    init_tires([](const std::string& name) {
+                        return chrono_types::make_shared<mrole_TMeasyTireSand>(name);
+                    });
                 } break;
             }
 
