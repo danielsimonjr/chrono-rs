@@ -251,8 +251,7 @@ class ChMatterPeri : public ChMatterPeriBase {
             return false;
 
         // avoid adding bonds more distant than the mean horizon of the two particles
-        if ((anodeA->GetPos() - anodeB->GetPos()).Length() >
-            0.5 * (anodeA->GetHorizonRadius() + anodeB->GetHorizonRadius()))
+        if ((anodeA->GetPos() - anodeB->GetPos()).Length() > 0.5 * (anodeA->GetHorizonRadius() + anodeB->GetHorizonRadius()))
             return false;
 
         if (!(anodeA->is_requiring_bonds && anodeB->is_requiring_bonds) && anodeA->is_boundary && anodeB->is_boundary &&
