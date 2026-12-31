@@ -251,6 +251,23 @@ void GetShaderFromFile(OptixDeviceContext context,
     // A benign race at worst costs another process-wide-consistent retry, so no lock is taken.
     static bool emit_optixir = (CH_OPTIX_EMIT_OPTIXIR != 0);
 
+    // chrono-rs #965: on Turing (compute capability 7.5) with CUDA 13.0 and driver 580, the
+    // OptiX-IR build of the camera closest-hit program faults with an illegal access in the
+    // path integrator's recursive optixTrace (utest_SEN_camera_convergence,
+    // supersampling_reduces_noise_path_gi). The same shaders compiled to PTX pass there
+    // (diagnostic branch diag/optix-965-ptx). OptiX-IR stays the default elsewhere, because
+    // the driver's PTX front end aborts on Blackwell (sm_120).
+    static bool checked_turing = false;
+    if (emit_optixir && !checked_turing) {
+        checked_turing = true;
+        int device = 0;
+        cudaDeviceProp prop = {};
+        if (cudaGetDevice(&device) == cudaSuccess && cudaGetDeviceProperties(&prop, device) == cudaSuccess &&
+            prop.major == 7 && prop.minor == 5) {
+            emit_optixir = false;
+        }
+    }
+
     if (emit_optixir) {
         const std::string optixir = compile_shader(true);
         log[0] = '\0';
