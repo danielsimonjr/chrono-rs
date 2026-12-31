@@ -145,11 +145,14 @@ void ChWheeledVehicle::ApplyParkingBrake(bool lock) {
     if (m_parking_on == lock)
         return;
 
+    bool applied = false;
     for (auto& axle : m_axles) {
-        if (!axle->m_suspension->IsSteerable())
+        if (!axle->m_suspension->IsSteerable()) {
             axle->m_suspension->ApplyParkingBrake(lock);
+            applied = true;
+        }
     }
-    m_parking_on = lock;
+    m_parking_on = lock ? applied : false;
 }
 
 // Set visualization type for the various subsystems
