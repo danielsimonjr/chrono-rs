@@ -2070,9 +2070,14 @@ order. The guide uses the direction supplied at assembly as X for a line
 and Z for the other three joints. Its remaining axes follow the default
 `Basis3` convention in body A. The moving marker starts aligned with it.
 Output uses the C++ lock mask to select the translation and quaternion
-gaps. The slide loads use the solver Jacobians. The
-cylindrical and planar comparisons apply loads with parallel axes and
-check the tilt gaps separately on release.
+gaps. The slide loads use the solver Jacobians. With tilted cylindrical,
+planar or revolute-prismatic markers, the two compact angular rows give
+the moments transverse to guide Z. Output uses the two quaternion tilt
+rows of the C++ lock to recover the axial moment. It applies equal and
+opposite corrections in the marker frames. At opposed axes, the transverse
+moments cannot determine that axial moment. Output keeps the compact
+loads when the squared projection `w² + z²` of the relative quaternion
+is at most machine epsilon. The solver rows are unchanged.
 
 Rust callers constructing `Joint::Slide` literals must now specify
 `marker_b`, the optional orientation of the moving marker in B's axes.
@@ -2130,7 +2135,13 @@ and revolute joints, output transfers the opposite wrench from A to B
 as in ChLinkLock. A transverse offset of 0.125 m under a 1 N force adds
 0.125 N·m to the reported moment on B. An offset along the force adds
 no moment. The compact solver still applies each force at its own anchor.
-Its Jacobian, generalized forces and hinge tilt in radians are unchanged.
+When two hinge axes tilt apart, the pure couple is perpendicular to
+their sum in ChLinkLock. Output retains the two transverse solver
+components and recovers the axial component on the first hinge axis.
+At opposed axes the transverse components cannot determine the axial
+couple, so output keeps the solver couple. This changes only the two
+reported moments. The compact Jacobian, generalized forces and tilt
+gaps in radians are unchanged.
 Use `addLockSpherical` or `addLockRevolute` for the rotating marker rows.
 
 Rack coordinate output still needs a C++ comparison. See

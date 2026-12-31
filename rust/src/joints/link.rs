@@ -76,10 +76,23 @@ impl Joint {
         let force = Vec3::new(*x, *y, *z);
         let couple = match (rotation, angular) {
             (Rotation::Free, []) => Vec3::ZERO,
-            (Rotation::Hinge { axis_a, .. }, [u, v]) => {
+            (Rotation::Hinge { axis_a, axis_b }, [u, v]) => {
                 let axis = first.frame().rotation.rotate(axis_a.normalized());
+                let other = second.frame().rotation.rotate(axis_b.normalized());
                 let [p, q] = perpendiculars(axis);
-                p * *u + q * *v
+                let transverse = p * *u + q * *v;
+                // The two ChLinkLock tilt rows apply a couple perpendicular
+                // to the sum of the marker Z axes. Retain the compact solver's
+                // projection onto A's transverse plane. For unit axes the
+                // sum dotted with A is half its squared length.
+                let sum = axis + other;
+                let squared = sum.dot(sum);
+                if squared <= 4. * f64::EPSILON {
+                    // Opposed axes do not determine the axial component.
+                    transverse
+                } else {
+                    transverse - axis * (2. * transverse.dot(other - axis) / squared)
+                }
             }
             (Rotation::Locked(_), [x, y, z]) => Vec3::new(*x, *y, *z),
             _ => return None,

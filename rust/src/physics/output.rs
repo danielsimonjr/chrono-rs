@@ -141,18 +141,27 @@ impl System {
         };
         let mut nut = load(1, moving, moving_local);
         let mut support = load(0, guide, guide_local);
-        if let Some(projection) = screw_projection {
-            // In guide axes, the two tilt rows are proportional to (w,z,-y)
-            // and (-z,w,x). Their cross product n cancels both multipliers.
-            // The C++ axial row uses either d(w) or d(z), whose projections
-            // on n are -z/2 and w/2. Preserve the transverse moments from
-            // the compact rows and solve for just the missing axial couple.
+        let projected_moment = match kind {
+            LockType::Cylindrical | LockType::PlanePlane | LockType::RevolutePrismatic => Some(0.),
+            _ => screw_projection.map(|projection| projection * lambda[4]),
+        };
+        if let Some(projected) = projected_moment {
+            // In guide axes, the two C++ tilt rows are proportional to
+            // (w,z,-y) and (-z,w,x). Their cross product n cancels both
+            // multipliers. Only a screw has an additional angular term.
+            // Keep the compact transverse moments and recover the missing
+            // axial couple from the projection onto n.
             let n = Vec3::new(
                 q.w * q.y + q.z * q.x,
                 q.z * q.y - q.w * q.x,
                 q.w * q.w + q.z * q.z,
             );
-            let correction = (projection * lambda[4] - n.dot(q.rotate(nut.torque))) / n.z;
+            // Opposed guide axes lose both transverse projections. Keep
+            // the compact loads when the axial couple is indeterminate.
+            if screw_projection.is_none() && n.z <= f64::EPSILON {
+                return Some(([nut, support], violations));
+            }
+            let correction = (projected - n.dot(q.rotate(nut.torque))) / n.z;
             if !correction.is_finite() {
                 return None;
             }
