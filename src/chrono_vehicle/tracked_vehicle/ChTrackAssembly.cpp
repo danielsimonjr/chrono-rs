@@ -428,8 +428,8 @@ void ChTrackAssembly::SaveCheckpoint(ChCheckpoint& database) const {
         roller->SaveCheckpoint(database);
     }
 
-    for (int i = 0; i < GetNumTrackShoes(); i++) {
-        GetTrackShoe(0)->SaveCheckpoint(database);
+    for (size_t i = 0; i < GetNumTrackShoes(); i++) {
+        GetTrackShoe(i)->SaveCheckpoint(database);
     }
 }
 
@@ -451,8 +451,8 @@ void ChTrackAssembly::LoadCheckpoint(ChCheckpoint& database) {
         roller->LoadCheckpoint(database);
     }
 
-    for (int i = 0; i < GetNumTrackShoes(); i++) {
-        GetTrackShoe(0)->LoadCheckpoint(database);
+    for (size_t i = 0; i < GetNumTrackShoes(); i++) {
+        GetTrackShoe(i)->LoadCheckpoint(database);
     }
 }
 
