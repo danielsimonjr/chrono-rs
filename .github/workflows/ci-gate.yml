@@ -26,43 +26,46 @@ on:
   pull_request:
   merge_group:
   workflow_run:
+    # workflow_run name filters are glob patterns, so a literal '+' (as in
+    # "C++") must be escaped as '\+'. Unescaped, GitHub rejects the trigger and
+    # every workflow_run event ends in startup_failure.
     workflows:
-      - "C++ APGD solver"
-      - "C++ controlled brake release"
-      - "C++ FEA contact segments"
-      - "C++ contact regressions"
+      - 'C\+\+ APGD solver'
+      - 'C\+\+ controlled brake release'
+      - 'C\+\+ FEA contact segments'
+      - 'C\+\+ contact regressions'
       - "Vehicle co-simulation MPI regressions"
       - "CUDA tests"
       - "DEM host contact and allocation regressions"
       - "Documentation and declaration audits"
-      - "Drawbar rig C++ regressions"
-      - "C++ FEA beam section queries"
-      - "C++ FEA tire mounts and pressure"
+      - 'Drawbar rig C\+\+ regressions'
+      - 'C\+\+ FEA beam section queries'
+      - 'C\+\+ FEA tire mounts and pressure'
       - "FEDA tire and ride height regressions"
-      - "C++ moving field link"
-      - "C++ field pressure"
-      - "C++ shared thermal assembly"
-      - "C++ GPS route regressions"
+      - 'C\+\+ moving field link'
+      - 'C\+\+ field pressure'
+      - 'C\+\+ shared thermal assembly'
+      - 'C\+\+ GPS route regressions'
       - "Vulkan GPU tests"
       - "WebGPU and WebGL GPU tests"
-      - "C++ link limits and clearance"
-      - "C++ load assembly"
+      - 'C\+\+ link limits and clearance'
+      - 'C\+\+ load assembly'
       - "YAML model instance ownership"
       - "YAML multibody trajectory"
-      - "C++ modal damping and mass"
-      - "C++ multicore math regressions"
+      - 'C\+\+ modal damping and mass'
+      - 'C\+\+ multicore math regressions'
       - "Measure native compiler caching"
       - "Native portability diagnostics"
-      - "C++ and Rust output schemas"
-      - "C++ Pac02 tire regression"
-      - "C++ projected solver mass scaling"
+      - 'C\+\+ and Rust output schemas'
+      - 'C\+\+ Pac02 tire regression'
+      - 'C\+\+ projected solver mass scaling'
       - "Rust and WebAssembly"
-      - "C++ SCM ray-cast tests"
-      - "C++ dynamic sensor frames and sample timing"
+      - 'C\+\+ SCM ray-cast tests'
+      - 'C\+\+ dynamic sensor frames and sample timing'
       - "SparseLU regression tests"
       - "HMMWV Pitman steering comparisons"
-      - "C++ system mesh sensitivity"
-      - "C++ and Wasm tire checkpoint exchange"
+      - 'C\+\+ system mesh sensitivity'
+      - 'C\+\+ and Wasm tire checkpoint exchange'
       - "Vulkan device lifecycle"
       - "Wheel rig steering rack tests"
       - "YAML session and SPH settings tests"
@@ -96,17 +99,6 @@ jobs:
           sparse-checkout: .github/scripts
           path: ci-gate-trusted
 
-      # Only before the gate reaches the default branch (the pull request that
-      # introduces it), and only for a branch in this repository, never a fork.
-      - name: Fall back to this repository's pull request head before the gate is on the default branch
-        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-          sparse-checkout: .github/scripts
-          path: ci-gate-head
-
       - name: Evaluate ci-gate
         env:
           GH_TOKEN: ${{ github.token }}
@@ -116,19 +108,13 @@ jobs:
           GRACE_SECONDS: "120"
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          script=""
-          if [ -f ci-gate-trusted/.github/scripts/ci-gate.py ]; then
-            script=ci-gate-trusted/.github/scripts/ci-gate.py
-            echo "Using the default branch copy of ci-gate.py"
-          elif [ "${{ github.event_name }}" = "pull_request" ] && [ "${{ github.event.pull_request.head.repo.full_name }}" = "${{ github.repository }}" ] && [ -f ci-gate-head/.github/scripts/ci-gate.py ]; then
-            script=ci-gate-head/.github/scripts/ci-gate.py
-            echo "Default branch has no ci-gate.py yet; using this repository's pull request head copy"
-          fi
-          if [ -z "$script" ]; then
-            echo "::error::No trusted ci-gate.py found; posting ci-gate=error for $SHA"
+          script=ci-gate-trusted/.github/scripts/ci-gate.py
+          if [ ! -f "$script" ]; then
+            echo "::error::No ci-gate.py on the default branch; posting ci-gate=error for $SHA"
             curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
               "$GITHUB_API_URL/repos/$REPO/statuses/$SHA" \
               -d "{\"state\":\"error\",\"context\":\"ci-gate\",\"description\":\"gate script missing on the default branch\",\"target_url\":\"$RUN_URL\"}"
             exit 1
           fi
+          echo "Using the default branch copy of ci-gate.py"
           python3 "$script"
