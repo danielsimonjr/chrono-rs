@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Usage: bash system-output-shafts.sh BUILD OUT [--torsion|--motor]
+# Usage: bash system-output-shafts.sh BUILD OUT [--torsion|--motor|--clutch|--freewheel]
 # C++ ChSystem::WriteOutput, ASCII frames. Columns are step, position,
 # speed, acceleration and torque for each shaft, relative position, speed
-# and acceleration, then both reactions of a gear, an explicit spring or a load motor.
+# and acceleration, then both couple reactions.
+# The symmetric clutch transmits at most 3 N m. It locks under 5 N m
+# and slips under -10 N m. The forward freewheel runs free first and
+# engages when the relative motion reverses. Both use PSOR.
 # The motor ramps through zero. The command at output time differs from
 # the preceding sample used for the shaft accelerations. The motor run
 # also repeats the same motion with a constant command updated between
@@ -15,6 +18,8 @@ case "${3:-}" in
     "") mode=gear ;;
     --motor) mode=motor ;;
     --torsion) mode=torsion ;;
+    --clutch) mode=clutch ;;
+    --freewheel) mode=freewheel ;;
     *) echo "Unknown output case $3" >&2; exit 2 ;;
 esac
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
@@ -29,6 +34,8 @@ trap 'rm -rf -- "$tmp"' EXIT
 cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/functions/ChFunctionConst.h"
 #include "chrono/functions/ChFunctionRamp.h"
+#include "chrono/physics/ChShaftsClutch.h"
+#include "chrono/physics/ChShaftsFreewheel.h"
 #include "chrono/physics/ChShaftsGear.h"
 #include "chrono/physics/ChShaftsMotorLoad.h"
 #include "chrono/physics/ChShaftsTorsionSpring.h"
@@ -57,7 +64,18 @@ int main(int argc, char* argv[]) {
     sys.AddShaft(input);
     sys.AddShaft(output);
     std::shared_ptr<ChFunctionConst> command;
-    if (torsion) {
+    if (argc == 2 && std::string(argv[1]) == "clutch") {
+        auto clutch = chrono_types::make_shared<ChShaftsClutch>();
+        clutch->Initialize(input, output);
+        clutch->SetTorqueLimit(3);
+        sys.Add(clutch);
+    } else if (argc == 2 && std::string(argv[1]) == "freewheel") {
+        auto wheel = chrono_types::make_shared<ChShaftsFreewheel>();
+        wheel->Initialize(input, output);
+        wheel->SetJammingMode();
+        wheel->SetFreeForward();
+        sys.Add(wheel);
+    } else if (torsion) {
         auto spring = chrono_types::make_shared<ChShaftsTorsionSpring>();
         spring->Initialize(input, output);
         spring->SetTorsionalStiffness(12);

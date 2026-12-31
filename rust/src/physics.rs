@@ -1298,6 +1298,7 @@ pub struct System {
     /// The multipliers of the rows of each joint, except those of the distance joints.
     multipliers: Vec<crate::joints::RowMultipliers>,
     distance_reactions: Vec<(usize, crate::joints::DistanceSample)>,
+    edited_distance_output: std::collections::BTreeMap<usize, distance::DistanceOutput>,
     hydraulic_reactions: Vec<(crate::joints::Joint, crate::joints::JointReaction)>,
     prismatic_reactions: Vec<(usize, [crate::joints::AnchorReaction; 2])>,
     universal_reactions: Vec<(usize, [crate::joints::UniversalReaction; 2])>,
@@ -1412,6 +1413,7 @@ impl System {
             reactions: Vec::new(),
             multipliers: Vec::new(),
             distance_reactions: Vec::new(),
+            edited_distance_output: Default::default(),
             hydraulic_reactions: Vec::new(),
             prismatic_reactions: Vec::new(),
             universal_reactions: Vec::new(),
@@ -3556,6 +3558,7 @@ impl System {
         self.hydraulic_samples.clear();
         self.hydraulic_reactions.clear();
         self.prismatic_reactions = projection.sliders;
+        self.edited_distance_output.clear();
         self.distance_reactions = projection.distances;
         self.universal_reactions = projection.universals;
         self.link_reactions = projection.links;

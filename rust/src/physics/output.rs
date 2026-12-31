@@ -265,6 +265,10 @@ impl System {
                         }
                         _ => None,
                     };
+                    let distance = self.pending_distance_output(i);
+                    if let Some(sample) = distance {
+                        gaps[i][0] = sample.gap;
+                    }
                     let part = |k: usize| {
                         if let Some(forces) = rack {
                             return [forces[k], Vec3::ZERO];
@@ -272,7 +276,10 @@ impl System {
                         if let Some(w) = local_reactions.or(connector) {
                             return [w[k].force, w[k].torque];
                         }
-                        if let Some(tension) = self.distance_reaction(i) {
+                        if let Some(tension) = distance
+                            .map(|sample| sample.tension)
+                            .or_else(|| self.distance_reaction(i))
+                        {
                             // Each local X axis points towards the opposite anchor.
                             return [Vec3::X * tension, Vec3::ZERO];
                         }
