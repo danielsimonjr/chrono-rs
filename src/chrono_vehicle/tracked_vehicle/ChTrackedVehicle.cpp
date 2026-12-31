@@ -487,7 +487,23 @@ std::string ChTrackedVehicle::ExportComponentList() const {
         jsonDocument.AddMember("chassis", jsonSubDocument, jsonDocument.GetAllocator());
     }
 
-    //// TODO add array of rear chassis subsystems
+    if (!m_chassis_rear.empty()) {
+        rapidjson::Value rearChassisArray(rapidjson::kArrayType);
+        for (const auto& c : m_chassis_rear) {
+            rapidjson::Document jsonSubDocument(&jsonDocument.GetAllocator());
+            jsonSubDocument.SetObject();
+            c->ExportComponentList(jsonSubDocument);
+            rearChassisArray.PushBack(jsonSubDocument, jsonDocument.GetAllocator());
+        }
+        jsonDocument.AddMember("rear chassis", rearChassisArray, jsonDocument.GetAllocator());
+    }
+
+    if (m_driveline) {
+        rapidjson::Document jsonSubDocument(&jsonDocument.GetAllocator());
+        jsonSubDocument.SetObject();
+        m_driveline->ExportComponentList(jsonSubDocument);
+        jsonDocument.AddMember("driveline", jsonSubDocument, jsonDocument.GetAllocator());
+    }
 
     {
         rapidjson::Document jsonSubDocument(&jsonDocument.GetAllocator());
