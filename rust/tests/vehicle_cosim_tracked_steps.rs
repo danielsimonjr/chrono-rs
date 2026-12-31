@@ -214,9 +214,15 @@ fn replay(supplied: bool, continuous: bool, faces: bool) {
     } else {
         rows()
     };
+    // A fresh independent system receives only the first system's solver inputs.
+    let mut peer = (continuous && !supplied).then(node);
     let mut node = node();
+    assert!(node.vehicle.wheel_contact_inputs().is_empty());
     if faces {
         assert!(node.vehicle.set_box_cylinder_faces(true));
+        if let Some(other) = &mut peer {
+            assert!(other.vehicle.set_box_cylinder_faces(true));
+        }
     }
     let start = differences(&node.vehicle.state().unwrap(), &state(&all, 0));
     assert!(start.iter().all(|&e| e <= 1e-15), "{start:?}");
@@ -242,9 +248,13 @@ fn replay(supplied: bool, continuous: bool, faces: bool) {
                 gear.pos += gear.rot.rotate(Vec3::Y) * delta;
             }
             assert!(node.vehicle.set_state(&live));
+            if let Some(other) = &mut peer {
+                // The two states were equal before the same gear displacement.
+                assert!(other.vehicle.set_state(&live));
+            }
         }
         let hits: Vec<Hit> = of(&all, 'C', step).map(|r| hit(r)).collect();
-        if continuous && supplied {
+        if continuous {
             // N rows store only wheel normals changed by the projection to the
             // report plane. Compare against the original C rows, never the inputs.
             let mut inputs = hits.clone();
@@ -258,7 +268,26 @@ fn replay(supplied: bool, continuous: bool, faces: bool) {
                 *n = raw;
                 restored += 1;
             }
-            replay_step(&mut node, &all, step, &inputs, true);
+            replay_step(&mut node, &all, step, &inputs, supplied);
+            let raw = node.vehicle.wheel_contact_inputs();
+            let expected: Vec<_> = inputs.into_iter().filter(|h| !on_gear(h)).collect();
+            assert_eq!(raw.len(), expected.len());
+            if let Some(other) = &mut peer {
+                // Both contact laws start from the same geometry as C++.
+                if step == 0 {
+                    assert_eq!(raw, expected);
+                }
+                replay_step(other, &all, step, &raw, true);
+                assert_eq!(other.vehicle.wheel_contact_inputs(), raw);
+                assert!(other.vehicle.state() == node.vehicle.state(), "step {step}");
+                // Native detection runs before sprocket callbacks. A supplied wheel
+                // callback runs after them. Check both ordered groups independently.
+                let mut reports = node.vehicle.contacts();
+                reports.rotate_left(raw.len());
+                assert!(reports == other.vehicle.contacts(), "step {step}");
+            } else {
+                assert_eq!(raw, expected, "step {step}");
+            }
         } else {
             replay_step(&mut node, &all, step, &hits, supplied);
         }
@@ -313,7 +342,7 @@ fn replay(supplied: bool, continuous: bool, faces: bool) {
     assert!(worst.iter().zip(STATE).all(|(e, bound)| *e <= bound));
     assert!(force <= FORCE);
     assert!(point <= POINT);
-    if continuous && supplied {
+    if continuous {
         assert_eq!(restored, normals.len());
     }
     assert_eq!(count, if faces { 3880 } else { 3731 });
@@ -377,6 +406,7 @@ fn rejected_input_leaves_the_vehicle_unchanged() {
     let all = rows();
     let mut unplaced = vehicle();
     assert!(unplaced.state().is_none() && !unplaced.set_wheel_contacts(&[]));
+    assert!(unplaced.wheel_contact_inputs().is_empty());
     assert!(!unplaced.set_state(&state(&all, 0)));
     assert!(unplaced.step(STEP).is_err());
     let nowhere = Frame {
@@ -443,6 +473,7 @@ fn rejected_input_leaves_the_vehicle_unchanged() {
 
     node.advance(STEP).unwrap();
     assert!(node.vehicle.contacts().iter().all(|r| on_gear(&r.hit)));
+    assert!(node.vehicle.wheel_contact_inputs().is_empty());
     assert!(node.vehicle.set_state(&before));
     assert!(node.vehicle.set_wheel_contacts(&many[1..]));
     assert!(node.vehicle.set_wheel_contacts(&given));
@@ -460,6 +491,7 @@ fn rejected_input_leaves_the_vehicle_unchanged() {
             .count(),
         given.len()
     );
+    assert_eq!(node.vehicle.wheel_contact_inputs(), given);
     // At state 30 there are more wheel contacts than the state-0 override.
     assert!(node.vehicle.set_state(&before));
     node.advance(STEP).unwrap();
@@ -471,6 +503,15 @@ fn rejected_input_leaves_the_vehicle_unchanged() {
             .count()
             > given.len()
     );
+    let previous = node.vehicle.wheel_contact_inputs();
+    let mut adjusted = good;
+    adjusted.contact.effective_radius = 0.075;
+    assert!(node.vehicle.set_wheel_contacts(&[adjusted]));
+    assert!(node.advance(0.).is_err());
+    assert_eq!(node.vehicle.wheel_contact_inputs(), previous);
+    assert!(node.vehicle.set_state(&before));
+    node.advance(STEP).unwrap();
+    assert_eq!(node.vehicle.wheel_contact_inputs(), [adjusted]);
 }
 
 /// M113 has no return rollers. Check all three on each side of the Marder at its initial pose.
