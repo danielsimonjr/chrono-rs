@@ -12,6 +12,8 @@ on:
       - 'rust/tests/field_moving_frame.*'
       - 'src/tests/rust/field-moving-frame.sh'
       - 'rust/tests/field-moving-frame.csv'
+  schedule:
+    - cron: '17 10 * * 6'
   workflow_dispatch:
 
 permissions:
@@ -23,7 +25,8 @@ concurrency:
 
 jobs:
   moving:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:

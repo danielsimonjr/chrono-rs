@@ -46421,7 +46421,7 @@ export async function createVehicleModels(source) {
         // Ground force is the tire's contribution in world axes. Distances in m, times in s.
         lumpedTireSteps(name, { resolution, ground, dt, steps = 1, tireContactSurface = {}, ...options }) {
             const { type = "nodeCloud", size = 0.01, family = 13 } = tireContactSurface;
-            check(type === "nodeCloud" && Number.isFinite(size) && size > 0
+            check((type === "nodeCloud" || type === "triangleMesh") && Number.isFinite(size) && size > 0
                 && Number.isInteger(family) && family >= 0 && family < 15);
             check(Array.isArray(resolution) && resolution.length === 4
                 && resolution.every(x => Number.isInteger(x) && x > 0 && x <= 1024));
@@ -46430,7 +46430,8 @@ export async function createVehicleModels(source) {
             check(ground.lengths.every(x => x > 0));
             check(Number.isFinite(dt) && dt > 0 && Number.isInteger(steps) && steps >= 1 && steps <= 64);
             writeText(wasm, wrapperText(name, options));
-            const n = wasm.vehicle_model_lumped_steps(...resolution, size, family, ...ground.center, ...ground.lengths, dt, steps);
+            const n = wasm.vehicle_model_lumped_surface_steps(...resolution, size, family, ...ground.center,
+                ...ground.lengths, dt, steps, Number(type === "triangleMesh"));
             check(n > 0);
             const data = geometryResult(wasm, n);
             let at = 0;
