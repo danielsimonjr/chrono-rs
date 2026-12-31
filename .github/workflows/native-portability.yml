@@ -91,7 +91,7 @@ jobs:
           retention-days: 14
 
   compare:
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: native
     if: always() && !cancelled()
@@ -99,6 +99,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
           pattern: native-*
@@ -112,12 +116,19 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os != 'ubuntu-latest' && matrix.os || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Set up the pinned Rust toolchain
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$GITHUB_WORKSPACE/rust-toolchain.toml")
+          rustup toolchain install "$channel" --profile minimal --target wasm32-unknown-unknown --no-self-update
+          rustc --version
       - run: cargo build --locked --lib --release --target wasm32-unknown-unknown
       - uses: actions/upload-artifact@v4
         with:
@@ -133,12 +144,17 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         built: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os != 'ubuntu-latest' && matrix.os || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Set up Node.js
+        if: runner.os == 'Linux'
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
       - uses: actions/download-artifact@v4
         with:
           name: truck-${{ matrix.built }}
