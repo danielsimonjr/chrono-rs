@@ -78,11 +78,8 @@ pub enum MarkerRule {
     /// belt. The row holds the belt length: the speeds of the two tangent
     /// points along the belt are equal.
     ///
-    /// C++ never holds that length. `ChLinkLockLock::UpdateTime` resets
-    /// `deltaC.pos` to the motion function (zero) after
-    /// `ChLinkLockPulley::Update` sets it to minus the belt length, so the
-    /// compiled link drives the tangent points together at the recovery speed.
-    /// This rule implements the documented constraint.
+    /// Since #507 the C++ link preserves the tangent span during UpdateTime.
+    /// This rule uses the unphased belt. See [super::LinkLockPulley] for phase control.
     Pulley {
         shaft_a: Vec3,
         axis_a: Vec3,
@@ -145,6 +142,11 @@ fn spline_frame(line: LineSegment, tolerance: f64, p: Vec3) -> Option<(Vec3, [Ve
 }
 
 impl MarkerLink {
+    // ChLinkLock::GetConstraintViolation includes the mask rows, excluding unilateral stops.
+    pub(crate) fn has_clearance_stop(&self) -> bool {
+        matches!(self.rule, MarkerRule::Clearance { .. })
+    }
+
     /// Translation multipliers act in marker 2's axes. Marker 1 carries
     /// the force at its origin. Marker 2 also carries the moment about its
     /// own origin, including any separation transverse to the line.
@@ -163,6 +165,41 @@ impl MarkerLink {
             (MarkerRule::Actuator { .. }, &[x]) => {
                 let axis = (p - b.point_to_world(self.p2)).normalized();
                 (axis * x, Vec3::X * x, Vec3::ZERO)
+            }
+            (
+                MarkerRule::Clearance {
+                    marker_a, axis_b, ..
+                },
+                &[rx, ry, upper],
+            ) => {
+                let d = p - b.point_to_world(self.p2);
+                let [x, y, z] = clearance_axes(b.orientation.rotate(axis_b), d);
+                let hole = Quat::from_axes(x, y, z);
+                let delta = hole.conjugate() * (a.orientation * marker_a);
+                return Some(super::lock_marker_reactions(
+                    delta,
+                    hole.conjugate().rotate(d),
+                    Vec3::X * upper,
+                    Vec3::new(rx, ry, 0.),
+                ));
+            }
+            (MarkerRule::Gear(state), &[x]) => {
+                // The phase correction separates the markers. Transport the
+                // tooth load to marker 2 in its own frame, even after a scatter.
+                let axes = b.orientation * state.output_b?;
+                let f = Vec3::X * x;
+                let arm = axes.conjugate().rotate(p - b.point_to_world(self.p2));
+                (axes.rotate(f), f, arm)
+            }
+            (MarkerRule::Pulley { .. }, &[x]) => {
+                // Both markers are reoriented along the upper belt tangent.
+                // Their separation is parallel to the force, so there is no
+                // moment at either tangent point, even for unequal radii.
+                let force = Vec3::X * x;
+                return Some([force, -force].map(|force| Wrench {
+                    force,
+                    torque: Vec3::ZERO,
+                }));
             }
             (MarkerRule::PointSpline { line, tolerance }, &[y, z]) => {
                 let local = b.point_to_local(p);

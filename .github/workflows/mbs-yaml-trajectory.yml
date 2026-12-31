@@ -14,6 +14,13 @@ on:
       - 'rust/tests/mbs_yaml_build.*'
       - 'rust/tests/mbs-build-*'
       - 'rust/tests/mbs-yaml-build.csv'
+      - 'src/tests/rust/mbs-yaml-prelude.sh'
+      - 'src/chrono_parsers/yaml/ChParserYAML.*'
+      - 'src/chrono/assets/ChVisualSystem.cpp'
+      - 'src/chrono/input_output/ChOutput.cpp'
+      - 'src/chrono/input_output/ChUtilsYAML.cpp'
+  schedule:
+    - cron: '17 17 * * 6'
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,7 +29,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   compare:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 120
     env:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0

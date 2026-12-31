@@ -341,7 +341,15 @@ impl Joint {
                         w.f64(clearance)
                     }
                     MarkerRule::Gear(g) => {
-                        w.u8(5)?;
+                        // Tag 5 stores only the force axis. Keep its original layout
+                        // until a gear update provides both output marker frames.
+                        if let Some(output_b) = g.output_b {
+                            w.u8(8)?;
+                            w.quat(link.output_a)?;
+                            w.quat(output_b)?;
+                        } else {
+                            w.u8(5)?;
+                        }
                         let s = g.spec;
                         for v in [s.ratio, s.pressure_angle, s.helix_angle, s.phase] {
                             w.f64(v)?;
@@ -356,7 +364,9 @@ impl Joint {
                         for v in g.rotations.iter().chain(&g.radii) {
                             w.f64(*v)?;
                         }
-                        w.vec3(g.axis_b)?;
+                        if g.output_b.is_none() {
+                            w.vec3(g.axis_b)?;
+                        }
                         w.f64(g.reaction)
                     }
                 }
@@ -555,6 +565,7 @@ impl Joint {
                 let (tag, output_a) = match r.u8()? {
                     6 => (0, relative_rotation(r)?),
                     7 => (2, relative_rotation(r)?),
+                    8 => (8, relative_rotation(r)?),
                     tag => (tag, Quat::IDENTITY),
                 };
                 let rule = match tag {
@@ -604,7 +615,12 @@ impl Joint {
                         axis_b: r.vec3()?,
                         clearance: r.f64()?,
                     },
-                    5 => {
+                    5 | 8 => {
+                        let output_b = if tag == 8 {
+                            Some(relative_rotation(r)?)
+                        } else {
+                            None
+                        };
                         let [ratio, pressure_angle, helix_angle, phase] =
                             [r.f64()?, r.f64()?, r.f64()?, r.f64()?];
                         let [epicyclic, enforce_phase, automatic_phase] =
@@ -626,7 +642,11 @@ impl Joint {
                             shaft_b,
                             rotations: [r.f64()?, r.f64()?],
                             radii: [r.f64()?, r.f64()?],
-                            axis_b: r.vec3()?,
+                            axis_b: match output_b {
+                                Some(q) => q.rotate(Vec3::X).normalized(),
+                                None => r.vec3()?,
+                            },
+                            output_b,
                             reaction: r.f64()?,
                             compiled: false,
                         })

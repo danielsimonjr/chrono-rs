@@ -10,6 +10,8 @@ on:
       - 'src/tests/unit_tests/fea/utest_FEA_field_pressure.cpp'
       - 'src/tests/rust/field-pressure.sh'
       - 'rust/tests/field-pressure.csv'
+  schedule:
+    - cron: '17 11 * * 6'
   workflow_dispatch:
 
 permissions:
@@ -21,7 +23,8 @@ concurrency:
 
 jobs:
   pressure:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 140
     steps:
       - uses: actions/checkout@v4
         with:
