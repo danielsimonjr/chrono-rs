@@ -19160,7 +19160,7 @@ function setScm(wasm, id, options) {
     for (const item of bodies) {
         const { body, mesh, material } = typeof item === "number" ? { body: item } : item ?? {};
         const handle = id(body);
-        const { vertices = [], triangles = [], margin = 0 } = mesh ?? {};
+        const { vertices = [], triangles = [], margin = 0, faceRadii } = mesh ?? {};
         if (mesh !== undefined) {
             check(mesh && Array.isArray(vertices) && vertices.length >= 3);
             check(Array.isArray(triangles) && triangles.length > 0);
@@ -19168,12 +19168,20 @@ function setScm(wasm, id, options) {
             triangleCount += triangles.length;
             check(vertexCount <= limit && triangleCount <= limit);
         }
-        values.push(handle, vertices.length, triangles.length, margin, Number(material !== undefined));
+        const flags = Number(material !== undefined) + (faceRadii === undefined ? 0 : 2);
+        values.push(handle, vertices.length, triangles.length, margin, flags);
         if (material !== undefined) {
             check(material && typeof material === "object" && !Array.isArray(material));
             values.push(material.cohesion, material.frictionDegrees, material.janosi, material.areaRatio);
         }
         appendTriangles(values, vertices, triangles);
+        if (faceRadii !== undefined) {
+            check((Array.isArray(faceRadii) || ArrayBuffer.isView(faceRadii)) && faceRadii.length === triangles.length);
+            for (const radius of faceRadii) {
+                check(Number.isFinite(radius) && radius >= 0);
+                values.push(radius);
+            }
+        }
     }
     values.push(...scmSettingsData(wasm, options));
     // Heights are relative to local origin.z, with the lowest Y row first.
@@ -46419,7 +46427,7 @@ export async function createVehicleModels(source) {
         // Ground force is the tire's contribution in world axes. Distances in m, times in s.
         lumpedTireSteps(name, { resolution, ground, dt, steps = 1, tireContactSurface = {}, ...options }) {
             const { type = "nodeCloud", size = 0.01, family = 13 } = tireContactSurface;
-            check(type === "nodeCloud" && Number.isFinite(size) && size > 0
+            check((type === "nodeCloud" || type === "triangleMesh") && Number.isFinite(size) && size > 0
                 && Number.isInteger(family) && family >= 0 && family < 15);
             check(Array.isArray(resolution) && resolution.length === 4
                 && resolution.every(x => Number.isInteger(x) && x > 0 && x <= 1024));
@@ -46428,7 +46436,8 @@ export async function createVehicleModels(source) {
             check(ground.lengths.every(x => x > 0));
             check(Number.isFinite(dt) && dt > 0 && Number.isInteger(steps) && steps >= 1 && steps <= 64);
             writeText(wasm, wrapperText(name, options));
-            const n = wasm.vehicle_model_lumped_steps(...resolution, size, family, ...ground.center, ...ground.lengths, dt, steps);
+            const n = wasm.vehicle_model_lumped_surface_steps(...resolution, size, family, ...ground.center,
+                ...ground.lengths, dt, steps, Number(type === "triangleMesh"));
             check(n > 0);
             const data = geometryResult(wasm, n);
             let at = 0;

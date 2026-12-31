@@ -1504,7 +1504,40 @@ pub extern "C" fn vehicle_model_lumped_steps(
     dt: f64,
     steps: usize,
 ) -> usize {
-    use crate::{math::Vec3, tire_fea::links::ContactSettings, wheel::Side};
+    vehicle_model_lumped_surface_steps(
+        circ, bead, side, tread, size, family, cx, cy, cz, lx, ly, lz, dt, steps, 0,
+    )
+}
+
+/// As `vehicle_model_lumped_steps`, selecting node clouds (0) or swept triangles (1).
+#[no_mangle]
+pub extern "C" fn vehicle_model_lumped_surface_steps(
+    circ: usize,
+    bead: usize,
+    side: usize,
+    tread: usize,
+    size: f64,
+    family: u32,
+    cx: f64,
+    cy: f64,
+    cz: f64,
+    lx: f64,
+    ly: f64,
+    lz: f64,
+    dt: f64,
+    steps: usize,
+    surface: u32,
+) -> usize {
+    use crate::{
+        math::Vec3,
+        tire_fea::links::{ContactSettings, ContactSurfaceType},
+        wheel::Side,
+    };
+    let surface = match surface {
+        0 => ContactSurfaceType::NodeCloud,
+        1 => ContactSurfaceType::TriangleMesh,
+        _ => return 0,
+    };
     if !(1..=64).contains(&steps) || !(dt.is_finite() && dt > 0.) {
         return 0;
     }
@@ -1514,7 +1547,7 @@ pub extern "C" fn vehicle_model_lumped_steps(
             .set_tire_contact_surface_type(ContactSettings {
                 size,
                 family: family.try_into().ok()?,
-                ..Default::default()
+                surface,
             })
             .then_some(())?;
         model

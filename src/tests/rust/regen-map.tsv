@@ -149,6 +149,7 @@ system-output-weld.csv	system-output-connectors	--weld	cpp.csv
 system-output-motor.csv	system-output-motor		cpp.csv
 system-output-setpoint.csv	motor-setpoint-substeps	--output	cpp.csv
 system-items.csv	system-items		system-items.csv
+scm-face-rays.csv	scm-rays		scm-face-rays.csv
 scm-rounded-rays.csv	scm-rounded-rays		cpp.csv
 timestepper-user.csv	timestepper-user		timestepper-user.csv
 vehicle-path.csv	vehicle-path		cpp.csv
@@ -651,6 +652,8 @@ core-load-modulation.csv	core-load-modulation		cpp.csv
 core-contact-archives.txt	core-contact-archives		core-contact-archives.txt
 core-cluster-archives.txt	core-cluster-archives		core-cluster-archives.txt
 core-body-mesh.csv	core-body-mesh		cpp.csv
+# For the historical fixed-body residuals use --legacy with the C++ core from c119d7e94.
+core-hydrodynamics-legacy.csv	core-hydrodynamics	?	-
 core-hydrodynamics.csv	core-hydrodynamics		cpp.csv
 hydraulic-linearized.csv	hydraulic-linearized		cpp.csv
 hydraulic-qr.csv	hydraulic-qr		cpp.csv
@@ -923,6 +926,7 @@ parser-urdf-step.csv	parser-urdf-step		parser-urdf-step.csv
 parser-yaml.csv	parser-yaml	?	-
 parser-output.csv	parser-output		parser-output.csv
 mbs-yaml-build.csv	mbs-yaml-build	?	mbs-yaml-build.csv
+mbs-yaml-bushings.csv	mbs-yaml-bushings		mbs-yaml-bushings.csv
 mbs-yaml-binding.csv	mbs-yaml-compound		mbs-yaml-binding.csv
 mbs-yaml-compound.csv	mbs-yaml-compound		mbs-yaml-compound.csv
 mbs-yaml-obj.csv	mbs-yaml-compound		mbs-yaml-obj.csv
