@@ -58,7 +58,7 @@
 // regardless. optixModuleCreate detects the buffer format itself and is passed an explicit size,
 // so the call below is identical for either input.
     #if CUDA_VERSION >= 12000
-        #define CH_OPTIX_EMIT_OPTIXIR 1
+        #define CH_OPTIX_EMIT_OPTIXIR 0  // DIAG #965: force PTX instead of OptiX-IR
     #else
         #define CH_OPTIX_EMIT_OPTIXIR 0
     #endif
