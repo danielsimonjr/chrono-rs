@@ -116,19 +116,23 @@ ci-gate commit status is the required check on main instead.
 and on merge_group. It reads the newest run of every other workflow on the head
 commit and publishes the status ci-gate:
 
-- failure when any job concluded failure, cancelled, timed_out,
+- failure when any newest run concluded failure, cancelled, timed_out,
   action_required or startup_failure.
-- pending while any run or job on the commit has not completed.
-- success when every job completed with success, skipped or neutral, and also
-  when no path-filtered workflow ran for the change.
+- pending while any newest run on the commit has not completed.
+- success when every newest run completed with success, skipped or neutral,
+  and also when no path-filtered workflow ran for the change.
+
+The gate judges workflow runs, not individual jobs, so an evaluation normally
+costs one API call to list the runs and one to post the status. It reads jobs
+only for failed runs, at most three, to name the failing jobs.
 
 The pull request run waits two minutes for the other workflows to register and
-then polls for up to 20 minutes. Jobs on the self-hosted runners can queue for
-longer, so the gate does not hold a runner for hours. Instead, each time another
-workflow completes, the workflow_run trigger evaluates the commit again and
-updates the same status. The workflow lists those workflows by name, so a new
-workflow must be added to that list to trigger a re-evaluation. Evaluations of
-one commit run one at a time.
+then evaluates once. It does not poll. Jobs on the self-hosted runners can
+queue for hours, so instead, each time another workflow completes, the
+workflow_run trigger evaluates the commit again and updates the same status.
+The workflow lists those workflows by name, so a new workflow must be added to
+that list to trigger a re-evaluation. Evaluations of one commit run one at a
+time.
 
 Allowed-failure checks: none. No workflow marks a job continue-on-error.
 

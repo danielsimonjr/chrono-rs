@@ -6,19 +6,21 @@ name: CI gate
 # the commit status "ci-gate", which is the required check on main.
 #
 # ci-gate is a commit status, not this job's check run, because a job's check run
-# completes when the job ends and cannot stay pending afterwards. The status:
-#   failure  any job on this commit concluded failure, cancelled, timed_out,
+# completes when the job ends and cannot stay pending afterwards. The gate looks
+# at the newest run of every other workflow on the commit:
+#   failure  any newest run concluded failure, cancelled, timed_out,
 #            action_required or startup_failure
-#   pending  some run or job on this commit has not completed
-#   success  every job completed with success, skipped or neutral, or no
+#   pending  any newest run has not completed
+#   success  every newest run completed with success, skipped or neutral, or no
 #            path-filtered workflow ran for this change
-# Allowed-failure checks: none.
+# It evaluates at run level, so one evaluation normally costs one API call to
+# list the runs plus one to post the status. Jobs are read only for failed runs,
+# to name them. Allowed-failure checks: none.
 #
-# The pull_request run waits briefly for the other workflows to register, then
-# polls for up to 20 minutes. Native jobs on the self-hosted runners can queue
-# for hours, so the gate does not hold a runner that long: every time another
-# workflow completes, the workflow_run trigger evaluates the commit again and
-# updates the same status. See docs/ci-lanes.md.
+# The pull_request run waits two minutes for the other workflows to register and
+# evaluates once. It does not poll: every time another workflow completes, the
+# workflow_run trigger evaluates the commit again and updates the same status.
+# See docs/ci-lanes.md.
 
 on:
   pull_request:
@@ -98,6 +100,5 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.event.workflow_run.head_sha }}
           EVENT_NAME: ${{ github.event_name }}
           GRACE_SECONDS: "120"
-          POLL_SECONDS: "1200"
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 .github/scripts/ci-gate.py
