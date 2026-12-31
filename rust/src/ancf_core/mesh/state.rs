@@ -88,15 +88,15 @@ impl<E: Element> Mesh<E> {
         self.calls.0 = Default::default();
     }
 
-    /// The number of contact surfaces, which are node clouds (`GetNumContactSurfaces`).
+    /// The number of contact surfaces, including node clouds and triangle meshes (`GetNumContactSurfaces`).
     pub fn contact_surface_count(&self) -> usize {
-        self.contact.as_ref().map_or(0, |c| c.clouds())
+        self.contact.as_ref().map_or(0, |c| c.surface_count())
     }
 
     /// Remove the contact surfaces (`ClearContactSurfaces`); the contact settings and the boxes stay.
     pub fn clear_contact_surfaces(&mut self) {
         if let Some(c) = &mut self.contact {
-            c.clear_clouds();
+            c.clear_surfaces();
         }
     }
 
