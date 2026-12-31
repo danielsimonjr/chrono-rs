@@ -2056,6 +2056,20 @@ starts with coincident anchors 1.5 m from the base. Drive checkpoint tag
 30 stores an off-center support anchor. Legacy tag 1 uses the support center.
 
 Each System step records shaft acceleration before any speed clamping.
+The [mixed output comparison](tests/system-output-mixed.csv) exercises
+all nine component categories that ChSystem collects in one frame. It
+interleaves the motors with the links when constructing the system.
+Both ports check the output order, distinct identifiers, the two shaft
+names and 203 numeric fields per frame. After two steps, restore a
+checkpoint and reverse both motors. At 0.375 s the linear force is
+−24 N and the rotary torque is −24 N·m.
+
+The C++ generator uses sparse LU because the zero-coefficient bushing
+registers a stiffness matrix. The ports use their existing PSOR motor
+setup for these independent constraints. C++ prints 17 significant
+digits. The tests allow half a unit in the sixth significant digit
+of the ASCII export plus 10⁻¹² for numerical noise around zero.
+
 The [distance-link reference](tests/system-output-distance.csv) compares
 both local wrenches and the signed violation before and after changing
 the imposed length, both endpoints and the limit mode. As in C++, output
