@@ -5,6 +5,7 @@ Change Log
 ==========
 
 - [Unreleased (development branch)](#unreleased-development-branch)
+  - [\[Fixed\] State reset in the Chrono::FSI-SPH particle relocator](#fixed-state-reset-in-the-chronofsi-sph-particle-relocator)
   - [\[Changed\] Continuous integration lanes](#changed-continuous-integration-lanes)
   - [\[Fixed\] Clutches, brakes and freewheels with linear solvers](#fixed-clutches-brakes-and-freewheels-with-linear-solvers)
   - [\[Added\] Sparse matrices in PyChrono](#added-sparse-matrices-in-pychrono)
@@ -164,6 +165,10 @@ Change Log
 - [Release 4.0.0 (2019-02-22)](#release-400-2019-02-22)
 
 # Unreleased (development branch) 
+
+## [Fixed] State reset in the Chrono::FSI-SPH particle relocator
+
+`SphParticleRelocator` now resets the `pcEvSv` state (pressure, volumetric strain and plastic strain) of the particles it shifts or moves.
 
 ## [Changed] Continuous integration lanes
 
