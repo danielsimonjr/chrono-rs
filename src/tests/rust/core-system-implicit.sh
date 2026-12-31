@@ -31,6 +31,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/timestepper/ChTimestepperHHT.h"
 #include <cmath>
 #include <iomanip>
+#include <array>
 #include <iostream>
 #include <stdexcept>
 
@@ -63,7 +64,39 @@ static void CheckEndpoint(bool controlled, int warmup, double dt, int solves, do
     check(following, 1);
 }
 
+// One Newton correction per solve. Both the default and custom floors must allow recovery.
+static void CheckGrowth(double first, double floor, double factor, int warmup, std::array<int, 4> solves) {
+    ChSystemNSC sys;
+    sys.SetGravitationalAcceleration(VNULL);
+    auto body = chrono_types::make_shared<ChBody>();
+    body->SetMass(1);
+    body->SetPosDt({1, 0, 0});
+    sys.AddBody(body);
+    sys.SetTimestepperType(T::HHT);
+    auto hht = std::dynamic_pointer_cast<ChTimestepperHHT>(sys.GetTimestepper());
+    hht->SetMinStepSize(floor);
+    hht->SetStepIncreaseFactor(factor);
+    for (int i = 0; i < warmup; ++i)
+        sys.DoStepDynamics(first);
+    double target = warmup * first;
+    for (int expected : solves) {
+        target += 24 * first;
+        sys.DoStepDynamics(24 * first);
+        if (!(std::abs(sys.GetChTime() - target) < 1e-12 && std::abs(body->GetPos().x() - target) < 1e-12 &&
+              std::abs(body->GetPosDt().x() - 1) < 1e-12 && hht->GetNumStepSolveCalls() == expected))
+            throw std::runtime_error("HHT failed to recover from the minimum step");
+    }
+}
+
 int main() {
+    CheckGrowth(1e-10, 1e-10, 2, 5, {12, 6, 3, 3});
+    CheckGrowth(0.001, 0.001, 2, 5, {12, 6, 3, 3});
+    CheckGrowth(0.001, 0.0005, 2, 5, {12, 6, 3, 3});
+    CheckGrowth(0.001, 0.001, 1.5, 5, {16, 11, 8, 5});
+    CheckGrowth(0.001, 0.00025, 1.5, 5, {16, 11, 8, 5});
+    CheckGrowth(0.001, 0.001, 2, 4, {24, 12, 6, 3});
+    // An unchanged interval after the fifth success must preserve the streak.
+    CheckGrowth(0.001, 0.001, 2, 6, {12, 6, 3, 3});
     for (bool controlled : {false, true}) {
         CheckEndpoint(controlled, 1, 0.025, 3, 0.01);
         CheckEndpoint(controlled, 1, 0.020, 2, 0.01);

@@ -1087,7 +1087,7 @@ impl<S: Integrable> Timestepper<S> {
             self.successes = 0;
         } else if self.successes >= c.successful_steps {
             let larger = (self.h * c.increase_factor).min(dt);
-            if larger > self.h + c.min_step {
+            if larger > self.h {
                 self.h = larger;
                 self.successes = 0;
                 if self.talks() {
