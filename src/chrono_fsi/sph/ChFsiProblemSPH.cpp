@@ -552,10 +552,10 @@ int ChFsiProblemSPH::ProcessBodyMesh(ChFsiFluidSystemSPH::FsiSphBody& b, ChTrian
 void ChFsiProblemSPH::ProcessFeaMesh1D(ChFsiFluidSystemSPH::FsiSphMesh1D& m) {
     // If the mesh BCEs do not include the central marker, regenerate them. Otherwise, use existing BCEs
     std::vector<ChVector3d> bce;
-    if (m_sysSPH->m_remove_center1D) {
+    if (m.remove_center) {
         std::vector<ChVector3i> bce_ids;
         std::vector<ChVector3d> bce_coords;
-        m_sysSPH->CreateFeaMesh1DBce(m.fsi_mesh, m_sysSPH->m_pattern1D, false, bce_ids, bce_coords, bce);
+        m_sysSPH->CreateFeaMesh1DBce(m.fsi_mesh, m.pattern, false, bce_ids, bce_coords, bce);
     } else {
         bce = m.bce;
     }
