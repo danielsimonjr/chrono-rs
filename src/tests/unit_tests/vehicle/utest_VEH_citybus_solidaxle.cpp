@@ -66,11 +66,23 @@ void VerifySolidAxleInitializesAndSteps(std::shared_ptr<ChSolidAxle> susp,
 
     susp->AddVisualizationAssets(VisualizationType::PRIMITIVES);
 
-    EXPECT_GT(susp->GetMass(), 0.0);
-    const ChVector3d com = susp->GetCOMFrame().GetPos();
-    EXPECT_TRUE(std::isfinite(com.x()) && std::isfinite(com.y()) && std::isfinite(com.z()));
+    // Find the trackbar body created by ChSolidAxle::Construct and verify its
+    // inertia and visualization assets are finite and non-degenerate.
+    std::shared_ptr<ChBody> trackbar;
+    for (const auto& body : sys.GetBodies()) {
+        if (body->GetName() == susp->GetName() + "_trackBar") {
+            trackbar = body;
+            break;
+        }
+    }
+    ASSERT_NE(trackbar, nullptr);
+    EXPECT_GT(trackbar->GetMass(), 0.0);
+    EXPECT_GT(trackbar->GetInertiaXX().x(), 0.0);
+    EXPECT_GT(trackbar->GetInertiaXX().y(), 0.0);
+    EXPECT_GT(trackbar->GetInertiaXX().z(), 0.0);
+    ASSERT_NE(trackbar->GetVisualModel(), nullptr);
+    EXPECT_GT(trackbar->GetVisualModel()->GetNumShapes(), 0u);
 
-    // Check that trackbar parameters are physical and non-degenerate.
     EXPECT_GT(susp->GetTrack(), 1.5);
 
     for (int i = 0; i < 5; ++i) {
@@ -87,10 +99,16 @@ void VerifySolidAxleInitializesAndSteps(std::shared_ptr<ChSolidAxle> susp,
 
 TEST(CityBusSolidAxle, FrontIsConcreteAndInitializes) {
     auto front = chrono_types::make_shared<CityBus_SolidAxleFront>("FrontSusp");
+    EXPECT_GT(front->getTrackbarMass(), 0.0);
+    EXPECT_GT(front->getTrackbarRadius(), 0.0);
+    EXPECT_GT(front->getTrackbarInertia().x(), 0.0);
     VerifySolidAxleInitializesAndSteps(front, ChVector3d(0, 0, 0.545), true);
 }
 
 TEST(CityBusSolidAxle, RearIsConcreteAndInitializes) {
     auto rear = chrono_types::make_shared<CityBus_SolidAxleRear>("RearSusp");
+    EXPECT_GT(rear->getTrackbarMass(), 0.0);
+    EXPECT_GT(rear->getTrackbarRadius(), 0.0);
+    EXPECT_GT(rear->getTrackbarInertia().x(), 0.0);
     VerifySolidAxleInitializesAndSteps(rear, ChVector3d(-7.184, 0, 0.545), false);
 }
