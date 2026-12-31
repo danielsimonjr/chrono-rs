@@ -22,6 +22,17 @@
 
 using namespace chrono;
 
+TEST(MulticoreSolverTypeSetting, ChangeSolverTypeSelectsKrylovSolvers) {
+    ChSystemMulticoreNSC sys;
+    auto iter_solver = std::static_pointer_cast<ChIterativeSolverMulticoreNSC>(sys.GetSolver());
+
+    sys.ChangeSolverType(SolverType::CONJUGATE_GRADIENT);
+    EXPECT_NE(dynamic_cast<ChSolverMulticoreCG*>(iter_solver->solver), nullptr);
+
+    sys.ChangeSolverType(SolverType::MINIMUM_RESIDUAL);
+    EXPECT_NE(dynamic_cast<ChSolverMulticoreMinRes*>(iter_solver->solver), nullptr);
+}
+
 TEST(MulticoreSolverTypeSetting, DirectSettingSyncsActiveSolver) {
     ChSystemMulticoreNSC sys;
     auto iter_solver = std::static_pointer_cast<ChIterativeSolverMulticoreNSC>(sys.GetSolver());

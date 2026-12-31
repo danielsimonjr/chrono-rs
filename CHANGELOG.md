@@ -5,6 +5,7 @@ Change Log
 ==========
 
 - [Unreleased (development branch)](#unreleased-development-branch)
+  - [\[Fixed\] Solver type selection in Chrono::Multicore NSC](#fixed-solver-type-selection-in-chronomulticore-nsc)
   - [\[Changed\] Continuous integration lanes](#changed-continuous-integration-lanes)
   - [\[Fixed\] Clutches, brakes and freewheels with linear solvers](#fixed-clutches-brakes-and-freewheels-with-linear-solvers)
   - [\[Added\] Sparse matrices in PyChrono](#added-sparse-matrices-in-pychrono)
@@ -164,6 +165,10 @@ Change Log
 - [Release 4.0.0 (2019-02-22)](#release-400-2019-02-22)
 
 # Unreleased (development branch) 
+
+## [Fixed] Solver type selection in Chrono::Multicore NSC
+
+`ChSystemMulticoreNSC::ChangeSolverType` now creates the solver for `SolverType::CONJUGATE_GRADIENT` and `SolverType::MINIMUM_RESIDUAL`, and keeps the active solver for an unsupported type (before, it deleted the solver and created no replacement). A value set directly in `settings.solver.solver_type` now takes effect at the next step.
 
 ## [Changed] Continuous integration lanes
 
