@@ -200,3 +200,84 @@ fn coarse_ancf_requires_nsc_before_installation() {
     assert_eq!(car.installed.chassis.body, 0);
     assert_eq!(world.mesh_count(), 2);
 }
+
+#[test]
+fn band_tracks_start_at_rest_when_only_the_chassis_has_speed() {
+    use chrono_rs::{
+        coupled::Couplings, joints::Solver, physics::System, shaft::checkpoint::Train,
+        vehicle_models::tracked_sync::TrackedDrive,
+    };
+    let pose = Frame::new(
+        Vec3::new(1.5, -0.7, 0.9),
+        Quat::from_axis_angle(Vec3::Z, 0.4) * Quat::from_axis_angle(Vec3::X, 0.05),
+    );
+    let grids = [(1, 1), (2, 1), (1, 2), (2, 2), (3, 1), (4, 1)];
+    let mut count = 0;
+    for line in include_str!("track-vehicle-band-speed.csv").lines() {
+        let row: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
+        let (length, width) = grids[count / 2];
+        assert_eq!(row.len(), 19);
+        assert_eq!(row[0], length as f64);
+        assert_eq!(row[1], width as f64);
+        assert_eq!(row[2], [3.25, -1.75][count % 2]);
+        let read = |path: &str| {
+            let text = data(path)?;
+            Some(
+                text.replace(
+                    "Number Elements Length\": 3",
+                    &format!("Number Elements Length\": {length}"),
+                )
+                .replace(
+                    "Number Elements Width\": 4",
+                    &format!("Number Elements Width\": {width}"),
+                ),
+            )
+        };
+        let mut world = System::new(Vec3::ZERO);
+        world.joint_solver = Solver::Psor;
+        assert!(world.set_nsc(Some(Default::default())));
+        let mut train = Train::default();
+        let mut links = Couplings::default();
+        let car = TrackedDrive::install_json(
+            &file("BandANCF"),
+            read,
+            pose,
+            row[2],
+            (&mut world, &mut train, &mut links),
+        )
+        .unwrap();
+        let chassis = world.body(car.installed.chassis.body).unwrap();
+        let (p, v) = (chassis.position, chassis.velocity);
+        let mut values = vec![p.x, p.y, p.z, v.x, v.y, v.z];
+        assert_eq!(world.mesh_count(), 2);
+        for t in &car.installed.tracks {
+            let mut tread = 0.0_f64;
+            for &id in &t.shoes {
+                let speed = world.body(id).unwrap().velocity.norm();
+                assert!(speed.is_finite());
+                tread = tread.max(speed);
+            }
+            let mesh = world.mesh(t.ancf.as_ref().unwrap().0).unwrap();
+            let rates = mesh.state().1;
+            assert_eq!(rates.len(), 6 * mesh.node_count());
+            assert!(rates.iter().all(|v| v.is_finite()));
+            let rate = rates.into_iter().map(f64::abs).fold(0., f64::max);
+            values.extend([
+                t.shoes.len() as f64,
+                tread,
+                mesh.node_count() as f64,
+                mesh.element_count() as f64,
+                rate,
+            ]);
+        }
+        assert_eq!(values.len(), row.len() - 3);
+        for (i, (value, expected)) in values.iter().zip(&row[3..]).enumerate() {
+            assert!(
+                (value - expected).abs() <= TOLERANCE,
+                "case {count} column {i}: {value} vs {expected}"
+            );
+        }
+        count += 1;
+    }
+    assert_eq!(count, 2 * grids.len());
+}

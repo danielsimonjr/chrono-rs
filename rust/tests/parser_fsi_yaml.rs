@@ -338,7 +338,11 @@ fn wrapper_calls(p: &FsiParser) -> Vec<(String, Args)> {
         return calls;
     }
     calls.push(call(
-        "ChFsiFluidSystem::SetGravitationalAcceleration",
+        if sph {
+            "SetGravitationalAcceleration"
+        } else {
+            "ChFsiFluidSystem::SetGravitationalAcceleration"
+        },
         gravity(),
     ));
     let mut attach = gravity();
@@ -1275,6 +1279,9 @@ fn fluid_files_write_no_data() {
 /// The description of a scene with replaced texts: (file, from, to).
 fn changed(name: &str, edits: &[(&str, &str, &str)]) -> Result<FsiParser, String> {
     let read = |file: &str| {
+        if file == "scenes/./cube.obj" {
+            return Some(include_str!("parser-fsi-hull.obj").to_owned());
+        }
         let mut text = scene(file)?;
         for (_, from, to) in edits.iter().filter(|e| e.0 == file) {
             assert!(text.contains(from), "{file} has no '{from}'");
@@ -1284,6 +1291,56 @@ fn changed(name: &str, edits: &[(&str, &str, &str)]) -> Result<FsiParser, String
     };
     let text = read(name).unwrap();
     FsiParser::load(&text, &read, "scenes", &|_| true, DOCUMENTED).map_err(|e| e.to_string())
+}
+
+// Same no-frame, zero and horizontal controls as the real C++ wrapper in parser-fsi-motors.sh.
+#[test]
+fn sph_frame_retains_wrapper_gravity() {
+    let name = "neither.yaml";
+    for (base, nested) in [(-9.81, -5), (-3., -7), (-3., -3)] {
+        for amplitude in [None, Some(0.), Some(2.)] {
+            let mut simulation = format!("time_step: 1e-3\n  gravity: [0, 0, {base}]");
+            if let Some(a) = amplitude {
+                simulation.push_str(&format!(
+                    "
+  frame_acceleration:
+    direction: [1, 0, 0]
+    function:
+      type: SINE
+      amplitude: {a}
+      frequency: 0.5
+      phase: 90"
+                ));
+            }
+            let mut parser = changed(
+                name,
+                &[
+                    (name, "time_step: 1e-3", &simulation),
+                    ("sph_quiet.yaml", "0, 0, -5", &format!("0, 0, {nested}")),
+                ],
+            )
+            .unwrap();
+            let mut system = parser.create_fsi_system(&sphere).unwrap();
+            for step in 0..=2 {
+                let x = if step == 0 {
+                    0.
+                } else {
+                    system.step(1e-3).unwrap();
+                    let t = f64::from(step - 1) * 1e-3;
+                    -amplitude.unwrap_or_default() * (std::f64::consts::PI * t).cos()
+                };
+                let expected = [x, 0., base];
+                near(
+                    parser.multibody_system(system.get()).unwrap().gravity,
+                    expected,
+                );
+                let FluidRef::Sph(sph) = system.fluid_system() else {
+                    panic!("expected SPH")
+                };
+                near(sph.config().gravity, expected);
+            }
+        }
+    }
 }
 
 // The recorded gravity in scene 6 is from ChFsiSystem with a prescribed
@@ -1324,6 +1381,19 @@ fn refusals_keep_the_state() {
         let e = p.create_fsi_system(&sphere).unwrap_err().to_string();
         assert!(e.contains(reason), "{e}, expected {reason}");
     };
+    // #742. A hull cannot disappear just because a second shape supplies valid markers.
+    let hull = "        - type: HULL\n          filename: cube.obj\n";
+    let sphere_shape =
+        "        - type: SPHERE\n          location: [0, 0, 0.01]\n          radius: 0.1\n";
+    for pair in [
+        format!("{hull}{sphere_shape}"),
+        format!("{sphere_shape}{hull}"),
+    ] {
+        let parser = changed("both.yaml", &[("both.yaml", sphere_shape, &pair)]).unwrap();
+        let error = parser.description().sph_system().err().unwrap();
+        assert!(error.to_string().contains("hull"), "{error}");
+        refused("both.yaml", &[("both.yaml", sphere_shape, &pair)], "hull");
+    }
     // As the compiled parser: calls.error of these scenes.
     refused("meshes.yaml", &[], "FSI FEA meshes need an SPH fluid");
     refused(
@@ -1542,35 +1612,68 @@ fn floating_joint_output() {
 // final substep and must sample the actuator on all three MBD substeps.
 #[test]
 fn sph_motors_follow_multibody_time() {
-    let rows: Vec<Vec<f64>> = include_str!("parser-fsi-motors.csv")
+    replay_drives(include_str!("parser-fsi-motors.csv"), false);
+}
+
+#[test]
+fn sph_commands_follow_multibody_time() {
+    replay_drives(include_str!("parser-fsi-commands.csv"), true);
+}
+
+fn replay_drives(csv: &str, controlled: bool) {
+    let rows: Vec<Vec<f64>> = csv
         .lines()
         .map(|r| r.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), 18);
+    let (kinds, steps) = if controlled { (8, 5) } else { (6, 3) };
+    assert_eq!(rows.len(), kinds * steps);
     let model = "motor_model.yaml";
-    for (kind, amplitude) in ["0.0001", "0.08", "30", "0.001", "1.5", "0.2"]
+    let source = scene(model).unwrap();
+    let motors = &source[source.find("  motors:").unwrap()..];
+    for (kind, amplitude) in ["0.0001", "0.08", "30", "0.001", "1.5", "0.2", "30", "0.2"]
         .into_iter()
+        .take(kinds)
         .enumerate()
     {
-        let mut parser = changed(
-            "motor.yaml",
-            &[
-                (
-                    model,
-                    "LINEAR",
-                    if kind < 3 { "LINEAR" } else { "ROTATION" },
-                ),
+        let mut parser = if kind < 6 {
+            changed("motor.yaml", &[
+                (model, "LINEAR", if kind < 3 { "LINEAR" } else { "ROTATION" }),
                 (model, "POSITION", ["POSITION", "SPEED", "FORCE"][kind % 3]),
-                (model, "0.0001", amplitude),
-            ],
-        )
-        .unwrap();
+                if controlled { (model, "SINE", "CONTROLLER") } else { (model, "0.0001", amplitude) },
+            ])
+        } else {
+            let params = if kind==6 {
+                "FORCE\n      body: ball\n      local_load: false\n      point: [0, 0, 0]\n      local_point: true"
+            } else {
+                "TORQUE\n      body: ball\n      local_load: true"
+            };
+            changed("motor.yaml", &[(model,motors,&format!("  load_controllers:\n    - name: push\n      type: {params}\n"))])
+        }.unwrap();
         let mut system = parser.create_fsi_system(&|_| None).unwrap();
         let CoupledSystem::Sph(s) = &mut system else {
             panic!("expected SPH")
         };
         assert_eq!(s.fsi.step_sizes(), (1e-4, 1e-4));
-        for step in 0..3 {
+        s.fsi.set_compiled_quirks(controlled);
+        let before = s.fsi.clone();
+        assert_eq!(s.set_actuation("push", 0.), None);
+        assert_eq!(s.set_load("drive", Vec3::ZERO), None);
+        assert_eq!(s.set_load("push", Vec3::new(0., 0., f64::NAN)), None);
+        assert_eq!(s.set_actuation("drive", f64::INFINITY), None);
+        if !controlled {
+            assert_eq!(s.set_actuation("drive", 1.), None);
+        }
+        assert_eq!(before, s.fsi);
+        let amplitude: f64 = amplitude.parse().unwrap();
+        for step in 0..steps {
+            if controlled && step != 3 {
+                let value = [0., amplitude, -0.5 * amplitude, 0., 0.][step];
+                if kind < 6 {
+                    s.set_actuation("drive", value).unwrap();
+                } else {
+                    s.set_load("push", Vec3::new(0., 0., value)).unwrap();
+                }
+            }
             s.fsi.step(&mut s.system, s.step).unwrap();
             let b = s.system.body(s.bodies[0].1).unwrap();
             let fz = s.fsi.body_load(0).unwrap().0.z;
@@ -1582,7 +1685,7 @@ fn sph_motors_follow_multibody_time() {
                 b.angular_velocity.z,
                 fz,
             ];
-            let row = &rows[3 * kind + step];
+            let row = &rows[steps * kind + step];
             assert_eq!(&row[..2], &[kind as f64, (step + 1) as f64]);
             assert_eq!(row.len(), 8);
             for (j, x) in actual.into_iter().enumerate() {
@@ -1595,6 +1698,20 @@ fn sph_motors_follow_multibody_time() {
                 );
             }
         }
+        if kind == 6 {
+            // Immediate force in the default mode contributes an extra 100 µs of impulse.
+            let mut system = parser.create_fsi_system(&|_| None).unwrap();
+            let CoupledSystem::Sph(fresh) = &mut system else {
+                unreachable!()
+            };
+            fresh.fsi.step(&mut fresh.system, fresh.step).unwrap();
+            let mut driven = fresh.clone();
+            driven.set_load("push", Vec3::Z * amplitude).unwrap();
+            assert_ne!(driven.fsi, fresh.fsi);
+            driven.fsi.step(&mut driven.system, driven.step).unwrap();
+            let vz = driven.system.body(driven.bodies[0].1).unwrap().velocity.z;
+            assert!((vz - rows[steps * kind + 1][4] - amplitude * 1e-4 / 3.5).abs() < 1e-8);
+        }
         if kind == 3 {
             // Remove the motor joint: a staged command must fail atomically.
             assert!(s.system.remove_joint(0));
@@ -1605,10 +1722,4 @@ fn sph_motors_follow_multibody_time() {
             assert_eq!(s.system.time(), before.2);
         }
     }
-    let mut parser = changed("motor.yaml", &[(model, "SINE", "CONTROLLER")]).unwrap();
-    assert!(parser
-        .create_fsi_system(&|_| None)
-        .unwrap_err()
-        .to_string()
-        .contains("External motor"));
 }

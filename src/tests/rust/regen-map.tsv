@@ -134,9 +134,22 @@ pitman-solvers.csv	pitman-solvers		pitman-solvers.csv
 system-mesh-beam.csv	system-mesh-beam		system-mesh-beam.csv
 system-constraint-rows.csv	system-constraint-rows		system-constraint-rows.csv
 system-copy.csv	system-copy		system-copy.csv
+system-output-connectors.csv	system-output-connectors		cpp.csv
+system-output-trajectory.csv	system-output-connectors	--trajectory	cpp.csv
+system-output-spherical.csv	system-output-connectors	--spherical	cpp.csv
+system-output-revolute.csv	system-output-connectors	--revolute	cpp.csv
+system-output-universal.csv	system-output-connectors	--universal	cpp.csv
+system-output-actuator.csv	system-output-connectors	--actuator	cpp.csv
+system-output-spline.csv	system-output-connectors	--spline	cpp.csv
+system-output-pulley.csv	system-output-connectors	--pulley	cpp.csv
+system-output-gear.csv	system-output-connectors	--gear	cpp.csv
+system-output-clearance.csv	system-output-connectors	--clearance	cpp.csv
+system-output-prismatic.csv	system-output-connectors	--prismatic	cpp.csv
+system-output-weld.csv	system-output-connectors	--weld	cpp.csv
 system-output-motor.csv	system-output-motor		cpp.csv
 system-output-setpoint.csv	motor-setpoint-substeps	--output	cpp.csv
 system-items.csv	system-items		system-items.csv
+scm-face-rays.csv	scm-rays		scm-face-rays.csv
 scm-rounded-rays.csv	scm-rounded-rays		cpp.csv
 timestepper-user.csv	timestepper-user		timestepper-user.csv
 vehicle-path.csv	vehicle-path		cpp.csv
@@ -639,6 +652,8 @@ core-load-modulation.csv	core-load-modulation		cpp.csv
 core-contact-archives.txt	core-contact-archives		core-contact-archives.txt
 core-cluster-archives.txt	core-cluster-archives		core-cluster-archives.txt
 core-body-mesh.csv	core-body-mesh		cpp.csv
+# For the historical fixed-body residuals use --legacy with the C++ core from c119d7e94.
+core-hydrodynamics-legacy.csv	core-hydrodynamics	?	-
 core-hydrodynamics.csv	core-hydrodynamics		cpp.csv
 hydraulic-linearized.csv	hydraulic-linearized		cpp.csv
 hydraulic-qr.csv	hydraulic-qr		cpp.csv
@@ -680,6 +695,7 @@ link-bushing.csv	link-bushing		cpp.csv
 link-force-prismatic.csv	link-force-prismatic		cpp.csv
 link-force.csv	link-force		cpp.csv
 link-lock.csv	link-lock		cpp.csv
+link-lock-archive.csv	link-lock-archive		link-lock-archive.csv
 link-lock-law.csv	link-lock-law		cpp.csv
 link-direct.csv	link-direct		cpp.csv
 link-mate.csv	link-mate		cpp.csv
@@ -910,13 +926,20 @@ parser-urdf-step.csv	parser-urdf-step		parser-urdf-step.csv
 parser-yaml.csv	parser-yaml	?	-
 parser-output.csv	parser-output		parser-output.csv
 mbs-yaml-build.csv	mbs-yaml-build	?	mbs-yaml-build.csv
+mbs-yaml-bushings.csv	mbs-yaml-bushings		mbs-yaml-bushings.csv
+mbs-yaml-binding.csv	mbs-yaml-compound		mbs-yaml-binding.csv
+mbs-yaml-compound.csv	mbs-yaml-compound		mbs-yaml-compound.csv
+mbs-yaml-obj.csv	mbs-yaml-compound		mbs-yaml-obj.csv
+mbs-yaml-proxies.csv	mbs-yaml-compound		mbs-yaml-proxies.csv
 mbs-yaml-instances.csv	mbs-yaml-instances		mbs-yaml-instances.csv
+wheel-rig-crm.csv	wheel-rig-crm		wheel-rig-crm.csv
 wheel-rig-yaml.csv	wheel-rig-yaml		wheel-rig-yaml.csv
 vehicle-yaml-band.csv	vehicle-yaml		vehicle-yaml-band.csv
 vehicle-yaml.csv	vehicle-yaml		vehicle-yaml.csv
 mbs-yaml-kinds.csv	mbs-yaml-kinds		mbs-yaml-kinds.csv
 mbs-yaml-solvers.csv	mbs-yaml-solvers		mbs-yaml-solvers.csv
 parser-fluid-yaml.csv	parser-fluid-yaml		parser-fluid-yaml.csv
+parser-fsi-commands.csv	parser-fsi-motors		parser-fsi-commands.csv
 parser-fsi-motors.csv	parser-fsi-motors		parser-fsi-motors.csv
 parser-fsi-yaml.csv	parser-fsi-yaml		parser-fsi-yaml.csv
 rig-crm-yaml.csv	rig-crm-yaml		rig-crm-yaml.csv
@@ -1283,6 +1306,7 @@ track-rig-moving.csv	track-rig-moving		cpp.csv
 track-rig-rollers.csv	track-rig-rollers		cpp.csv
 track-rig-rotational.csv	track-rig-rotational		cpp.csv
 track-rig-throttle.csv	track-rig-throttle		cpp.csv
+track-vehicle-band-speed.csv	track-vehicle		band-speed.csv
 track-vehicle-speed.csv	track-vehicle		speed.csv
 track-vehicle.csv	track-vehicle		cpp.csv
 track-wheels.csv	track-drive	?	-

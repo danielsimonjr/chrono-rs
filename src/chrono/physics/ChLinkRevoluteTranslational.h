@@ -177,6 +177,8 @@ class ChApi ChLinkRevoluteTranslational : public ChLink {
     virtual void LoadConstraintJacobians() override;
     virtual void ConstraintsFetch_react(double factor = 1) override;
 
+    void UpdateLinkReactions();
+
   public:
     EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 };

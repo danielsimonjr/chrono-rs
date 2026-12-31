@@ -117,7 +117,7 @@ void ChFsiProblemSPH::AddRigidBody(std::shared_ptr<ChBody> body, std::shared_ptr
         cout << "Add rigid body '" << body->GetName() << "'" << endl;
 
     // Add the FSI rigid body to the underlying FSI system
-    auto fsi_body = m_sysFSI->AddRigidBody(body, geometry, check_embedded);
+    auto fsi_body = m_sysFSI->AddRigidBody(body, geometry, check_embedded, use_grid);
     m_fsi_bodies[body] = fsi_body->index;
 }
 
@@ -552,10 +552,10 @@ int ChFsiProblemSPH::ProcessBodyMesh(ChFsiFluidSystemSPH::FsiSphBody& b, ChTrian
 void ChFsiProblemSPH::ProcessFeaMesh1D(ChFsiFluidSystemSPH::FsiSphMesh1D& m) {
     // If the mesh BCEs do not include the central marker, regenerate them. Otherwise, use existing BCEs
     std::vector<ChVector3d> bce;
-    if (m_sysSPH->m_remove_center1D) {
+    if (m.remove_center) {
         std::vector<ChVector3i> bce_ids;
         std::vector<ChVector3d> bce_coords;
-        m_sysSPH->CreateFeaMesh1DBce(m.fsi_mesh, m_sysSPH->m_pattern1D, false, bce_ids, bce_coords, bce);
+        m_sysSPH->CreateFeaMesh1DBce(m.fsi_mesh, m.pattern, false, bce_ids, bce_coords, bce);
     } else {
         bce = m.bce;
     }

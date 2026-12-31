@@ -728,6 +728,8 @@ class CH_FSI_API ChFsiFluidSystemSPH : public ChFsiFluidSystem {
         std::vector<ChVector3d> bce_coords;   ///< local BCE coordinates: (u, y, z) in segment frame
         std::vector<ChVector3i> bce_ids;      ///< BCE identification (mesh ID, local segment ID, global segment ID)
         bool check_embedded;                  ///< if true, check for overlapping SPH particles
+        BcePatternMesh1D pattern;             ///< cross section selected when the mesh was registered
+        bool remove_center;                   ///< whether the stored cross section omits its center
     };
 
     /// SPH specification of a 2D FSI deformable solid surface.
@@ -745,11 +747,15 @@ class CH_FSI_API ChFsiFluidSystemSPH : public ChFsiFluidSystem {
 
     // ----------
 
+    /// SPH accepts spheres, boxes, cylinders and triangle meshes. Reject any other component of a compound body.
+    void ValidateRigidBodyGeometry(const ChBodyGeometry& geometry) const override;
+
     /// SPH solver-specific actions taken when a rigid solid is added as an FSI object.
     virtual void OnAddRigidBody(std::shared_ptr<FsiBody> fsi_body, bool check_embedded) override;
+    void OnAddRigidBody(std::shared_ptr<FsiBody> fsi_body, bool check_embedded, bool use_grid_bce);
 
     /// Create the local BCE coordinates, their body associations, and the initial global BCE positions for the given FSI rigid body.
-    void CreateRigidBodyBce(std::shared_ptr<FsiBody> fsi_body, std::vector<int>& bce_ids, std::vector<ChVector3d>& bce_coords, std::vector<ChVector3d>& bce);
+    void CreateRigidBodyBce(std::shared_ptr<FsiBody> fsi_body, bool use_grid_bce, std::vector<int>& bce_ids, std::vector<ChVector3d>& bce_coords, std::vector<ChVector3d>& bce);
 
 #ifdef CHRONO_FEA
     /// SPH solver-specific actions taken when a 1D deformable solid is added as an FSI object.

@@ -384,16 +384,41 @@ pub struct SphFsi {
     pub step: f64,
 }
 
+impl SphFsi {
+    /// Set a CONTROLLER motor by name at the current multibody time. Its setpoint and
+    /// derivatives are held until the next call, including across fractional substeps.
+    /// Unknown or prescribed motors and invalid commands return None without changing the state.
+    pub fn set_actuation(&mut self, name: &str, value: f64) -> Option<()> {
+        Rc::make_mut(&mut self.fsi.yaml_motors)
+            .iter_mut()
+            .find(|m| m.name == name)?
+            .set_actuation(value, self.system.time())
+    }
+
+    /// Set a named force or torque on the installed model, in the frame specified by
+    /// `local_load`. The value persists across exchanges until replaced.
+    pub fn set_load(&mut self, name: &str, value: Vec3) -> Option<()> {
+        if !value.is_finite() {
+            return None;
+        }
+        let c = Rc::make_mut(&mut self.fsi.yaml_loads)
+            .iter_mut()
+            .find(|c| c.name == name)?;
+        c.value = value;
+        Some(())
+    }
+}
+
 impl FsiDescription {
     /// `ChParserFsiYAML::CreateFsiSystem` for an SPH fluid with rigid bodies: the multibody
     /// model of [`super::build::Model`] under the gravity of the wrapper, the problem of
     /// [`crate::sph::problem::Problem::from_description`] with the configuration of
     /// [`crate::sph::run::Config::from_description`] (fluid gravity from the wrapper, as
-    /// `m_sysCFD->SetGravitationalAcceleration`), each body of the multibody model whose name
+    /// `problemSPH->SetGravitationalAcceleration`), each body of the multibody model whose name
     /// is an FSI body (`FindBodiesByName`) with its collision spheres, boxes and cylinders and
     /// the embedded check, and the coupling of [`crate::sph::problem::Problem::build_fsi`] with
     /// the fluid step of the SPH file. Refused: a TDPF fluid, FSI meshes,
-    /// mesh or hull collision shapes of an FSI body, and external motor or load controllers.
+    /// and mesh or hull collision shapes of an FSI body. Set external commands on the returned [`SphFsi`].
     /// Prescribed motors follow their functions at the beginning of every multibody substep.
     pub fn sph_system(&self) -> Result<SphFsi, BuildError> {
         self.sph_system_of(None)
@@ -421,19 +446,14 @@ impl FsiDescription {
                 &built
             }
         };
-        if !model.controllers.is_empty() {
-            return fluid_refusal(
-                f,
-                "external load controllers are not driven by the FSI step",
-            );
-        }
         for motor in &model.motors {
-            if super::build::sample_function(&motor.function, 0.).is_none() {
+            if motor.function != super::utils::FunctionSpec::Controller
+                && super::build::sample_function(&motor.function, 0.).is_none()
+            {
                 return super::build::refuse(
                     Part::Motor,
                     &motor.name,
-                    "FSI needs a prescribed function with a finite value and rate at t=0. \
-                     External motor controllers are unsupported",
+                    "FSI needs a prescribed function with a finite value and rate at t=0",
                 );
             }
         }
@@ -494,6 +514,7 @@ impl FsiDescription {
             .build_fsi(&mut system, &rigid, &props, config, d.time_step)
             .map_err(problem_error)?;
         s.fsi.yaml_motors = Rc::from(model.motors.as_slice());
+        s.fsi.yaml_loads = Rc::from(model.controllers.as_slice());
         // ChParserFsiYAML applies the frame after the initial fluid pressure is set.
         if let Some(frame) = &self.frame_acceleration {
             let spec = frame.function.clone();

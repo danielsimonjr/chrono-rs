@@ -11,12 +11,14 @@ set(TESTS
     utest_FSI-SPH_reproducibility
     utest_FSI-SPH_free_surface_export
     utest_FSI-SPH_rigid_bce_state
+    utest_FSI-SPH_rigid_geometry
     utest_FSI-SPH_marker_getters
 )
 
 if(CH_ENABLE_MODULE_FEA)
   list(APPEND TESTS utest_FSI-SPH_flex1D_bce_frame)
   list(APPEND TESTS utest_FSI-SPH_flex1D_node_directions)
+  list(APPEND TESTS utest_FSI-SPH_flex1D_pruning)
 endif()
 
 list(APPEND LIBS Chrono_core)

@@ -2,6 +2,8 @@
 // CHROMIUM_PATH selects the browser. HARDWARE=1 uses its default adapter
 // instead of SwiftShader. Chrome on Linux shows a WebGPU canvas only when it
 // composes the page with Vulkan too; without that its GPU process stops.
+// CHROMIUM_FLAGS adds arguments, for example the Vulkan ones of headless
+// Chrome on a GPU. HARDWARE=1 fails when WebGPU or WebGL still runs on the CPU.
 const { chromium } = require("playwright");
 const path = require("node:path");
 
@@ -11,7 +13,7 @@ module.exports = async function withPage(directory, work) {
             ...process.platform === "linux" ? ["--enable-features=Vulkan", "--use-vulkan=swiftshader"] : []];
     const browser = await chromium.launch({
         executablePath: process.env.CHROMIUM_PATH,
-        args: ["--enable-unsafe-webgpu", ...software],
+        args: ["--enable-unsafe-webgpu", ...software, ...(process.env.CHROMIUM_FLAGS ?? "").split(" ").filter(Boolean)],
     });
     try {
         const page = await browser.newPage();
@@ -22,6 +24,21 @@ module.exports = async function withPage(directory, work) {
                 contentType: file.endsWith(".wasm") ? "application/wasm" : "text/javascript" });
         });
         await page.goto("http://localhost/");
+        if (process.env.HARDWARE === "1") {
+            const gpu = await page.evaluate(async () => {
+                const adapter = await navigator.gpu?.requestAdapter();
+                const gl = document.createElement("canvas").getContext("webgl2");
+                const info = gl?.getExtension("WEBGL_debug_renderer_info");
+                return {
+                    webgpu: adapter ? [adapter.info.vendor, adapter.info.architecture, adapter.info.description].join(" ") : "none",
+                    fallback: !adapter || !!(adapter.info.isFallbackAdapter ?? adapter.isFallbackAdapter),
+                    webgl: gl ? gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) : "none",
+                };
+            });
+            console.log(`WebGPU: ${gpu.webgpu}, WebGL: ${gpu.webgl}`);
+            if (gpu.fallback || /none|swiftshader|llvmpipe|software/i.test(`${gpu.webgpu} ${gpu.webgl}`))
+                throw new Error("HARDWARE=1 requires a GPU for WebGPU and WebGL");
+        }
         return await work(page, browser);
     } finally {
         await browser.close();

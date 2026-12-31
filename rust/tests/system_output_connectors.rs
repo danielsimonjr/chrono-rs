@@ -1,0 +1,497 @@
+//! Live connector wrenches and violations from ChSystem::WriteOutput after StateScatterReactions.
+use chrono_rs::{
+    chrono_io::{
+        output::{OutputFormat, OutputMode},
+        output_database::OutputDatabase,
+    },
+    joints::{GearSpec, Joint, LineSegment},
+    math::{Frame, Quat, Vec3},
+    physics::{Body, Item, System},
+    shaft::MotorFunction,
+};
+
+fn scene() -> (System, [f64; 14]) {
+    let mut s = System::new(Vec3::ZERO);
+    for _ in 0..2 {
+        s.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    }
+    let x = [
+        -0.5, 0.25, 0., 0.5, 0.5, 0.5, 0.5, 1., -0.25, 0.5, 0.5, -0.5, -0.5, -0.5,
+    ];
+    s.state_scatter(&x, &[0.; 12], 0.).unwrap();
+    (s, x)
+}
+
+#[test]
+fn connector_reactions_follow_scattered_rows() {
+    let (mut s, mut x) = scene();
+    let p = Vec3::new(0.25, -0.5, 0.125);
+    let end = p + Vec3::Y;
+    let slide = Joint::revolute_translational_at(
+        0,
+        1,
+        p,
+        Vec3::X,
+        end + Vec3::Z * 0.5,
+        Vec3::Y,
+        Vec3::Z,
+        None,
+        s.bodies(),
+    );
+    let ball = Joint::revolute_spherical(0, 1, p, Vec3::X, end, s.bodies());
+    s.joints.extend([slide.unwrap(), ball.unwrap()]);
+    assert!(s.set_item_name(Item::Joint(0), "slide"));
+    assert!(s.set_item_name(Item::Joint(1), "ball"));
+
+    let trace = include_str!("system-output-connectors.csv");
+    assert_eq!(trace.lines().count(), 8);
+    let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
+    for (sample, line) in trace.lines().enumerate() {
+        let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
+        assert_eq!(row.len(), 37);
+        assert_eq!(row[0], sample as f64);
+        if sample == 1 {
+            x[8] += 0.125;
+            s.state_scatter(&x, &[0.; 12], 0.).unwrap();
+        }
+        s.state_scatter_reactions(&row[1..7]).unwrap();
+        // The slide marker X, Y and Z axes point along world Y, Z and X.
+        let world = |i| Vec3::new(row[i + 2], row[i], row[i + 1]);
+        for (k, load) in s.link_reaction(0).unwrap().loads.iter().enumerate() {
+            assert_eq!(load.force, world(7 + 3 * k));
+            assert_eq!(load.torque, world(13 + 3 * k));
+        }
+        let frame = s.output_components().unwrap();
+        assert_eq!(frame.joints.len(), 2);
+        for (joint, expected) in frame.joints.iter().zip([&row[7..23], &row[23..]]) {
+            let mut actual = Vec::new();
+            for v in [joint.force1, joint.force2, joint.torque1, joint.torque2] {
+                actual.extend([v.x, v.y, v.z]);
+            }
+            actual.extend(&joint.violations);
+            assert_eq!(actual, expected, "sample {sample} {}", joint.name);
+        }
+        s.write_output(sample as i32, &mut db).unwrap();
+    }
+    let text = String::from_utf8(db.finish().unwrap()).unwrap();
+    assert_eq!(text.matches("'slide'").count(), 8);
+    assert_eq!(text.matches("'ball'").count(), 8);
+}
+
+#[test]
+fn trajectory_reactions_use_current_marker_axes() {
+    let (mut s, mut x) = scene();
+    let line = LineSegment {
+        a: Vec3::new(-0.25, 0.5, 0.),
+        b: Vec3::new(0.75, 0., 0.5),
+    };
+    let law = MotorFunction::Ramp {
+        intercept: 0.8125,
+        slope: 1.,
+    };
+    let path = Joint::trajectory(
+        0,
+        1,
+        Vec3::new(0.25, -0.5, 0.125),
+        line,
+        law,
+        true,
+        s.bodies(),
+    )
+    .unwrap();
+    s.joints.push(path);
+    assert!(s.set_item_name(Item::Joint(0), "path"));
+    let trace = include_str!("system-output-trajectory.csv");
+    assert_eq!(trace.lines().count(), 6);
+    let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
+    for (sample, line) in trace.lines().enumerate() {
+        let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
+        assert_eq!(row.len(), 19);
+        assert_eq!(row[0], sample as f64);
+        if sample == 1 {
+            x[8] += 0.125;
+        }
+        if sample == 4 {
+            x[4..7].fill(-0.5);
+            x[11..14].fill(0.5);
+        }
+        s.state_scatter(&x, &[0.; 12], sample as f64 * 0.125)
+            .unwrap();
+        s.state_scatter_reactions(&row[1..4]).unwrap();
+        let frame = s.output_components().unwrap();
+        assert_eq!(frame.joints.len(), 1);
+        let j = &frame.joints[0];
+        let mut actual = Vec::new();
+        for v in [j.force1, j.force2, j.torque1, j.torque2] {
+            actual.extend([v.x, v.y, v.z]);
+        }
+        actual.extend(&j.violations);
+        assert_eq!(actual, &row[4..], "sample {sample}");
+        let loads = s.link_reaction(0).unwrap().loads;
+        for (i, (f, t)) in [(j.force1, j.torque1), (j.force2, j.torque2)]
+            .into_iter()
+            .enumerate()
+        {
+            let axes = s.bodies()[i].orientation;
+            assert_eq!(loads[i].force, axes.rotate(f));
+            assert_eq!(loads[i].torque, axes.rotate(t));
+        }
+        s.write_output(sample as i32, &mut db).unwrap();
+    }
+    let text = String::from_utf8(db.finish().unwrap()).unwrap();
+    assert_eq!(text.matches("'path'").count(), 6);
+}
+
+#[test]
+fn spherical_reactions_follow_both_markers_across_restart() {
+    check_markers(
+        "pivot",
+        3,
+        include_str!("system-output-spherical.csv"),
+        |pivot, bodies| Joint::lock_spherical(0, 1, pivot, bodies).unwrap(),
+    );
+}
+
+#[test]
+fn revolute_reactions_follow_both_markers_across_restart() {
+    use chrono_rs::math::{Frame, Quat};
+    check_markers(
+        "hinge",
+        5,
+        include_str!("system-output-revolute.csv"),
+        |pivot, bodies| {
+            let frame = Frame::new(pivot, Quat::new(0.5, -0.5, 0.5, 0.5));
+            Joint::lock_revolute(0, 1, frame, bodies).unwrap()
+        },
+    );
+}
+
+#[test]
+fn weld_reactions_follow_both_markers_across_restart() {
+    check_markers(
+        "weld",
+        6,
+        include_str!("system-output-weld.csv"),
+        |pivot, bodies| Joint::weld_at(0, 1, pivot, bodies).unwrap(),
+    );
+}
+
+#[test]
+fn universal_reactions_follow_both_markers_across_restart() {
+    use chrono_rs::math::{Frame, Quat};
+    check_markers(
+        "cardan",
+        4,
+        include_str!("system-output-universal.csv"),
+        |pivot, bodies| {
+            let mut frame = Frame {
+                position: pivot,
+                rotation: Quat::new(0., 0., 0., 0.),
+            };
+            assert!(Joint::universal_frame(0, 1, frame, bodies).is_none());
+            frame.rotation = Quat::new(1., -1., 1., 1.);
+            assert!(Joint::universal_frame(0, 0, frame, bodies).is_none());
+            Joint::universal_frame(0, 1, frame, bodies).unwrap()
+        },
+    );
+}
+
+#[test]
+fn actuator_output_follows_the_changing_line_of_action() {
+    check_markers(
+        "actuator",
+        1,
+        include_str!("system-output-actuator.csv"),
+        |_, bodies| {
+            Joint::lin_actuator(
+                0,
+                1,
+                Vec3::new(0.25, -0.5, 1.625),
+                Vec3::new(0.25, -0.125, 1.625),
+                MotorFunction::Ramp {
+                    intercept: 0.25,
+                    slope: 0.5,
+                },
+                0.125,
+                bodies,
+            )
+            .unwrap()
+        },
+    );
+}
+
+#[test]
+fn prismatic_output_transports_both_stop_loads_to_the_guide() {
+    check_markers(
+        "prismatic",
+        7,
+        include_str!("system-output-prismatic.csv"),
+        |pivot, bodies| Joint::prismatic(0, 1, pivot, Vec3::X, bodies).unwrap(),
+    );
+}
+
+#[test]
+fn clearance_output_reports_the_stop_load_and_only_the_two_mask_gaps() {
+    check_markers(
+        "clearance",
+        3,
+        include_str!("system-output-clearance.csv"),
+        |pivot, bodies| {
+            Joint::clearance(
+                0,
+                1,
+                Frame::new(pivot, Quat::IDENTITY),
+                Frame::new(Vec3::new(0.125, -0.5, -0.25), Quat::IDENTITY),
+                0.125,
+                bodies,
+            )
+            .unwrap()
+        },
+    );
+}
+
+#[test]
+fn gear_output_uses_both_contact_markers() {
+    check_markers(
+        "gear",
+        1,
+        include_str!("system-output-gear.csv"),
+        |_, bodies| {
+            Joint::lock_gear(
+                0,
+                1,
+                Frame::new(bodies[0].position, Quat::IDENTITY),
+                Frame::new(bodies[1].position, Quat::IDENTITY),
+                GearSpec {
+                    ratio: 0.5,
+                    pressure_angle: 0.2,
+                    helix_angle: -0.15,
+                    phase: 0.3,
+                    enforce_phase: true,
+                    ..GearSpec::default()
+                },
+                bodies,
+            )
+            .unwrap()
+        },
+    );
+}
+
+#[test]
+fn pulley_output_uses_the_two_upper_tangent_frames() {
+    check_markers(
+        "pulley",
+        1,
+        include_str!("system-output-pulley.csv"),
+        |_, bodies| {
+            Joint::pulley(
+                0,
+                1,
+                Vec3::new(-0.5, 0.375, 0.),
+                Vec3::new(1., 1., 1.),
+                Vec3::new(1.125, -0.25, 0.5),
+                Vec3::new(1., 1., 1.),
+                0.375,
+                0.25,
+                bodies,
+            )
+            .unwrap()
+        },
+    );
+}
+
+#[test]
+fn spline_output_uses_the_nearest_point_and_transverse_axes() {
+    check_markers(
+        "spline",
+        2,
+        include_str!("system-output-spline.csv"),
+        |pivot, bodies| {
+            Joint::point_spline(
+                0,
+                1,
+                pivot,
+                LineSegment {
+                    a: Vec3::new(-2., 0.5, 0.),
+                    b: Vec3::new(2., 0.5, 0.),
+                },
+                1e-6,
+                bodies,
+            )
+            .unwrap()
+        },
+    );
+}
+
+fn check_markers(
+    name: &str,
+    rows: usize,
+    trace: &str,
+    install: impl FnOnce(Vec3, &[Body]) -> Joint,
+) {
+    let (mut s, mut x) = scene();
+    let pivot = Vec3::new(0.25, -0.5, 0.125);
+    s.joints.push(install(pivot, s.bodies()));
+    if name == "prismatic" {
+        assert!(s.set_prismatic_limits(0, Some(-0.25), Some(0.125)));
+    }
+    assert!(s.set_item_name(Item::Joint(0), name));
+    assert_eq!(trace.lines().count(), 2 * rows + 3);
+    let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
+    for (sample, line) in trace.lines().enumerate() {
+        let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
+        let gaps = match name {
+            "prismatic" => 5,
+            "clearance" => 2,
+            _ => rows,
+        };
+        assert_eq!(row.len(), 13 + rows + gaps);
+        assert_eq!(row[0], sample as f64);
+        if sample == 1 {
+            x[8] += 0.125;
+        }
+        if sample == rows + 1 {
+            x[3..7].copy_from_slice(&[0.5, -0.5, -0.5, -0.5]);
+            x[10..14].copy_from_slice(&[0.5, 0.5, 0.5, 0.5]);
+        }
+        s.state_scatter(&x, &[0.; 12], sample as f64 * 0.125)
+            .unwrap();
+        // Once both bodies have turned, the two original local
+        // orientations cannot be recovered from the current poses.
+        if sample == rows + 2 {
+            let saved = s.checkpoint().unwrap();
+            s = System::from_checkpoint(&saved).unwrap();
+            assert_eq!(s.checkpoint().unwrap(), saved);
+            // Joint output names are application metadata outside this checkpoint.
+            assert!(s.set_item_name(Item::Joint(0), name));
+        }
+        // ChLinkUniversal's point rows use B minus A. The Rust solver
+        // stores A minus B and uses the same sign as C++ for the dot row.
+        let mut lambda = row[1..=rows].to_vec();
+        if name == "cardan" {
+            for l in &mut lambda[..3] {
+                *l = -*l;
+            }
+        }
+        s.state_scatter_reactions(&lambda).unwrap();
+        let frame = s.output_components().unwrap();
+        let j = &frame.joints[0];
+        // Dropping the inactive stop must retain the load of the active one
+        // even though the remaining upper multiplier now occupies slot 5.
+        if name == "prismatic" && (lambda[5] == 1. || lambda[6] == 1.) {
+            let lower = lambda[5] == 1.;
+            assert!(s.set_prismatic_limits(0, lower.then_some(-0.25), (!lower).then_some(0.125)));
+            lambda.remove(if lower { 6 } else { 5 });
+            s.state_scatter_reactions(&lambda).unwrap();
+            let single = s.output_components().unwrap();
+            let k = &single.joints[0];
+            assert_eq!(
+                [j.force1, j.force2, j.torque1, j.torque2],
+                [k.force1, k.force2, k.torque1, k.torque2]
+            );
+            assert_eq!(j.violations, k.violations);
+            assert!(s.set_prismatic_limits(0, Some(-0.25), Some(0.125)));
+        }
+        let mut actual = Vec::new();
+        for v in [j.force1, j.force2, j.torque1, j.torque2] {
+            actual.extend([v.x, v.y, v.z]);
+        }
+        actual.extend(&j.violations);
+        let expected = &row[rows + 1..];
+        if matches!(
+            name,
+            "actuator" | "spline" | "pulley" | "gear" | "clearance"
+        ) {
+            // C++ converts the moving marker basis through a quaternion.
+            assert_eq!(actual.len(), expected.len());
+            for (k, (x, y)) in actual.iter().zip(expected).enumerate() {
+                assert!(
+                    (x - y).abs() < 1e-13,
+                    "{name} sample {sample} field {k}: {x} vs {y}"
+                );
+            }
+        } else {
+            assert_eq!(actual, expected, "sample {sample}");
+        }
+        s.write_output(sample as i32, &mut db).unwrap();
+    }
+    let text = String::from_utf8(db.finish().unwrap()).unwrap();
+    assert_eq!(text.matches(&format!("'{name}'")).count(), 2 * rows + 3);
+}
+
+#[test]
+fn legacy_spherical_checkpoint_keeps_body_a_axes() {
+    use chrono_rs::{joints::Rotation, math::Quat};
+
+    // Both bodies have turned. Old records contain no marker A and cannot
+    // reconstruct its initial world orientation from the current pose.
+    let (mut s, _) = scene();
+    let joint = Joint::Anchored {
+        a: 0,
+        b: 1,
+        local_a: Vec3::X,
+        local_b: Vec3::Y,
+        rotation: Rotation::LockSpherical {
+            marker_a: Quat::IDENTITY,
+            marker_b: Quat::new(0.5, -0.5, 0.5, 0.5),
+        },
+    };
+    s.joints.push(joint);
+    let saved = s.checkpoint().unwrap();
+
+    // Legacy wire format: Anchored, two body indices, two local points,
+    // spherical subtag 6, then only the quaternion for marker B.
+    let mut legacy = vec![1u8];
+    legacy.extend(0u32.to_le_bytes());
+    legacy.extend(1u32.to_le_bytes());
+    legacy.extend(
+        [1f64, 0., 0., 0., 1., 0.]
+            .into_iter()
+            .flat_map(f64::to_le_bytes),
+    );
+    legacy.push(6);
+    legacy.extend([0.5, -0.5, 0.5, 0.5].into_iter().flat_map(f64::to_le_bytes));
+    assert!(saved.windows(legacy.len()).any(|record| record == legacy));
+    let restored = System::from_checkpoint(&saved).unwrap();
+    assert_eq!(restored.joints, [joint]);
+    assert_eq!(restored.checkpoint().unwrap(), saved);
+}
+
+#[test]
+fn legacy_moving_markers_preserve_their_checkpoint_layout() {
+    let mut s = System::new(Vec3::ZERO);
+    for _ in 0..2 {
+        s.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    }
+    let law = MotorFunction::Ramp {
+        intercept: 1.,
+        slope: 0.,
+    };
+    let line = LineSegment {
+        a: Vec3::ZERO,
+        b: Vec3::X,
+    };
+    s.joints
+        .push(Joint::lin_actuator(0, 1, Vec3::Y, Vec3::ZERO, law, 0.1, s.bodies()).unwrap());
+    s.joints
+        .push(Joint::point_spline(0, 1, Vec3::Y, line, 1e-6, s.bodies()).unwrap());
+    // With body A initially unrotated the stored first marker is the
+    // identity, also the convention for records written before tags 6 and 7.
+    let saved = s.checkpoint().unwrap();
+    let mut prefix = vec![12u8];
+    prefix.extend(0u32.to_le_bytes());
+    prefix.extend(1u32.to_le_bytes());
+    prefix.extend(
+        [0f64, 1., 0., 0., 0., 0.]
+            .into_iter()
+            .flat_map(f64::to_le_bytes),
+    );
+    for (mask, tag) in [(1, 0), (6, 2)] {
+        let mut record = prefix.clone();
+        record.extend([mask, tag]);
+        assert!(saved.windows(record.len()).any(|x| x == record));
+    }
+    let restored = System::from_checkpoint(&saved).unwrap();
+    assert_eq!(restored.joints, s.joints);
+    assert_eq!(restored.checkpoint().unwrap(), saved);
+}

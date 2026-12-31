@@ -214,6 +214,11 @@ void ChParserFsiYAML::CreateFsiSystem() {
     // Create and populate MBS system
     m_sysMBS = m_parserMBS->CreateSystem();
     m_sysMBS->SetGravitationalAcceleration(m_sim.gravity);
+    // Each creation owns a new system. Drop the child parser's old lookup and
+    // output lists before Populate appends to them. Depopulate would remove
+    // components from the previous simulation if the caller still holds it.
+    m_parserMBS->m_instances.clear();
+    m_parserMBS->m_output_components = {};
     m_parserMBS->Populate(*m_sysMBS);
 
     // Parse the fluid YAML files, create FSI system, and associate FSI solids
@@ -227,7 +232,8 @@ void ChParserFsiYAML::CreateFsiSystem() {
             // Cache the underlying FSI and CFD systems
             m_sysFSI = parserSPH->GetFsiSystem();
             m_sysCFD = parserSPH->GetFluidSystem();
-            m_sysCFD->SetGravitationalAcceleration(m_sim.gravity);
+            // Apply the wrapper gravity to the fluid and the FSI base used by ApplyFrameAcceleration.
+            problemSPH->SetGravitationalAcceleration(m_sim.gravity);
 
             // Create the FSI problem and attach the MBS system
             problemSPH->AttachMultibodySystem(m_sysMBS.get());

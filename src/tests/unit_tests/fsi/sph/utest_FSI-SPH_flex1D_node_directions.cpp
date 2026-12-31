@@ -27,6 +27,8 @@
 #include <cmath>
 #include <iostream>
 #include <map>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "chrono/physics/ChSystemSMC.h"
@@ -166,6 +168,16 @@ int main(int argc, char* argv[]) {
         num_div.push_back((int)std::ceil((pos0[s.y()] - pos0[s.x()]).Length() / initial_spacing));
 
     fsi.UseNodeDirections(NodeDirectionsMode::AVERAGE);
+    // Unsupported EXACT must fail before mesh registration and leave the averaged interpolation intact.
+    try {
+        fsi.UseNodeDirections(NodeDirectionsMode::EXACT);
+        std::cerr << "Expected EXACT node directions to be rejected during setup" << std::endl;
+        return 1;
+    } catch (const std::invalid_argument& e) {
+        if (std::string(e.what()).find("EXACT") == std::string::npos)
+            throw;
+    }
+
     fsi.SetBcePattern1D(BcePatternMesh1D::FULL, false);
     fsi.AddFeaMesh(mesh, false);
 
