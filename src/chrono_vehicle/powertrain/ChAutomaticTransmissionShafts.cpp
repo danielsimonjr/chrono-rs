@@ -40,7 +40,8 @@ ChAutomaticTransmissionShafts::~ChAutomaticTransmissionShafts() {
     sys->Remove(m_transmissionblock_to_body);
     sys->Remove(m_torqueconverter);
     sys->Remove(m_shaft_ingear);
-    sys->Remove(m_gears);
+    if (m_gears->GetSystem() == sys)
+        sys->Remove(m_gears);
 }
 
 // -----------------------------------------------------------------------------
@@ -111,13 +112,18 @@ void ChAutomaticTransmissionShafts::Initialize(std::shared_ptr<ChChassis> chassi
 
 // -----------------------------------------------------------------------------
 void ChAutomaticTransmissionShafts::OnGearShift() {
-    if (m_gears)
+    if (m_gears) {
         m_gears->SetTransmissionRatio(m_current_gear_ratio);
+        if (!m_gears->GetSystem() && m_torqueconverter && m_torqueconverter->GetSystem()) {
+            m_torqueconverter->GetSystem()->Add(m_gears);
+        }
+    }
 }
 
 void ChAutomaticTransmissionShafts::OnNeutralShift() {
-    if (m_gears)
-        m_gears->SetTransmissionRatio(m_current_gear_ratio);
+    if (m_gears && m_gears->GetSystem()) {
+        m_gears->GetSystem()->Remove(m_gears);
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -153,6 +159,8 @@ void ChAutomaticTransmissionShafts::Synchronize(double time,
 }
 
 double ChAutomaticTransmissionShafts::GetOutputDriveshaftTorque() const {
+    if (m_current_gear == 0 || !m_gears || !m_gears->GetSystem())
+        return 0.0;
     return m_gears->GetReaction2();
 }
 
