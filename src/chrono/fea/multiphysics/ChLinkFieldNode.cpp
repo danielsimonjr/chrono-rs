@@ -274,7 +274,7 @@ void ChLinkFieldField::Update(double time, UpdateFlags update_flags) {
 }
 
 ChVectorDynamic<> ChLinkFieldField::GetConstraintViolation() const {
-    double res = this->offset_function->GetVal(this->ChTime);
+    double res = -this->offset_function->GetVal(this->ChTime);
 
     if (this->m_field_1->IsFirstOrderField() && this->m_field_2->IsFirstOrderField()) {
         res += m_field_1->GetNodeDataPointer(m_node1)->StateDt()(0) - m_field_2->GetNodeDataPointer(m_node2)->StateDt()(0);
