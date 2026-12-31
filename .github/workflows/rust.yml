@@ -159,6 +159,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare worker-local Rust toolchain
+        if: runner.environment == 'self-hosted'
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/runner-rust.sh"
       - run: rustup target add wasm32-unknown-unknown
       - run: sh rust/package.sh --runtime
       - uses: actions/upload-artifact@v4
@@ -435,8 +438,7 @@ jobs:
       - name: Install the Mesa lavapipe adapter
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends mesa-vulkan-drivers libvulkan1
+          bash "$GITHUB_WORKSPACE/.github/scripts/install-apt.sh" --no-install-recommends mesa-vulkan-drivers libvulkan1
       - run: node shaders.mjs
       - run: cargo fmt --check
       - run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
@@ -455,6 +457,9 @@ jobs:
         working-directory: rust/net
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare worker-local Rust toolchain
+        if: runner.environment == 'self-hosted'
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/runner-rust.sh"
       - run: cargo fmt --check
       - run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
       - run: cargo clippy --locked --all-targets -- -D warnings
