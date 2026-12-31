@@ -286,7 +286,8 @@ await replayColumns(true, "models-wrapper-column-legacy.csv");
     const models = await createVehicleModels(module);
     const rows = (await readFile(new URL("models-hmmwv-coupled.csv", import.meta.url), "utf8"))
         .trim().split("\n").map(line => line.split(",").map(Number));
-    assert.equal(rows.length, 64);
+    const cases = [[[5, 1, 1, 2], "nodeCloud"], [[5, 1, 1, 2], "triangleMesh"], [[10, 1, 2, 2], "nodeCloud"]];
+    assert.equal(rows.length, 32 * cases.length);
     const run = (name, resolution, height, changes = {}) => models.lumpedTireSteps(name, {
         tire: "ancfLumped", contactMethod: "smc", compiledQuirks: true,
         tireContactSurface: { type: "nodeCloud", size: 0.01, family: 7 },
@@ -297,22 +298,23 @@ await replayColumns(true, "models-wrapper-column-legacy.csv");
         { ground: { center: [NaN, 0, 0], lengths: [1, 1, 1] } },
         { ground: { center: [0, 0, 0], lengths: [1, 0, 1] } },
         { ground: { center: [0, 0, 0], lengths: [-1, 1, 1] } },
-        { resolution: [2 ** 32 + 5, 1, 1, 2] }, { contactMethod: "nsc" }, { tireContactSurface: { type: "triangleMesh" } }])
+        { resolution: [2 ** 32 + 5, 1, 1, 2] }, { contactMethod: "nsc" }, { tireContactSurface: { type: "triangleMesh", size: 0 } },
+        { tireContactSurface: { type: "unsupported" } }])
         assert.throws(() => run("HMMWV_Reduced", [5, 1, 1, 2], 0, changes), RangeError);
-    for (const [grid, resolution] of [[5, 1, 1, 2], [10, 1, 2, 2]].entries()) {
+    for (const [grid, [resolution, type]] of cases.entries()) {
         for (const [model, name] of ["HMMWV_Reduced", "HMMWV_Full"].entries()) {
             const base = grid * 32 + model * 16;
-            checkLumpedModel(name, resolution, rows.slice(base, base + 16), run);
+            checkLumpedModel(name, resolution, type, rows.slice(base, base + 16), run);
         }
     }
 }
 
-function checkLumpedModel(name, resolution, rows, run) {
+function checkLumpedModel(name, resolution, type, rows, run) {
     const [circ, bead, side, tread] = resolution;
     const nodeCount = circ * (2 * (bead + side + tread) + 1);
     const free = [];
     for (const [hit, z] of [-0.1, 0.45].entries()) {
-        const steps = run(name, resolution, z);
+        const steps = run(name, resolution, z, { tireContactSurface: { type, size: 0.01, family: 7 } });
         assert.equal(steps.length, 2);
         for (const [step, tires] of steps.entries()) {
             assert.equal(tires.length, 4);

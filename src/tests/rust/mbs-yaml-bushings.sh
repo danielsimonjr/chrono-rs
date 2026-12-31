@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
-# Usage: bash mbs-yaml-bushings.sh BUILD OUT
-# HHT step and solver counts followed by pose, velocity and world spin of arm and tip.
+# Usage: bash mbs-yaml-bushings.sh BUILD OUT [--qr]
+# Generate the committed LU comparison, or measure factorization sensitivity with --qr.
+# Method (0 full HHT, 1 adaptive HHT, 2 implicit Euler, 3 projected Euler).
+# Step and solver counts followed by pose, velocity and world spin of arm and tip.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/mbs-yaml-prelude.sh"
 mbs_yaml_init "$@"
+case "${3:-}" in
+    "") solver=SPARSE_LU; table=mbs-yaml-bushings.csv ;;
+    --qr) solver=SPARSE_QR; table=mbs-yaml-bushings-qr.csv ;;
+    *) echo "Expected --qr or no third argument" >&2; exit 1 ;;
+esac
 cat > reference.cpp <<'CPP'
 #include "chrono_parsers/yaml/ChParserMbsYAML.h"
 #include "chrono/timestepper/ChTimestepperImplicit.h"
@@ -14,7 +21,10 @@ cat > reference.cpp <<'CPP'
 using namespace chrono;
 using namespace chrono::parsers;
 
-int main(int, char** argv) {
+int main(int argc, char** argv) {
+    if (argc != 4)
+        return 1;
+    const std::string solver = argv[3];
     std::ofstream out(argv[1]);
     out << std::setprecision(17);
     std::ifstream file(argv[2]);
@@ -26,18 +36,20 @@ int main(int, char** argv) {
         else
             (name.empty() ? head : texts[name]) += line + "\n";
     }
-    const std::vector<std::string> cases = {"bushing_lock", "bushing_revolute", "bushing_spherical", "bushing_universal", "fixed_a", "fixed_b"};
-    for (int m = 0; m < 2; ++m)
-    for (size_t c = 0; c < cases.size(); ++c)
+    const std::vector<std::string> cases = {"bushing_lock", "bushing_revolute", "bushing_spherical", "bushing_universal", "fixed_a", "fixed_b", "guided_arm"};
+    const std::vector<std::string> methods = {"HHT", "HHT", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED"};
+    // Keep the original 144 HHT rows first. The Euler cases also exercise a nonempty projection.
+    for (size_t m = 0; m < methods.size(); ++m)
+    for (size_t c = 0; c < (m < 2 ? 6 : cases.size()); ++c)
     for (int r = 0; r < 2; ++r) {
         ChParserMbsYAML parser;
         parser.LoadSimData(YAML::Load("simulation:\n  end_time: 1\n  gravity: [0.5, -1, -9.81]\n"));
         std::string toggle = m == 1 ? "true" : "false";
         parser.LoadSolverData(YAML::Load(
-            "chrono-version: 11.0\ncontact_method: NSC\nintegrator:\n  type: HHT\n  time_step: " + std::string(r ? "5e-4" : "1e-3") + "\n  max_iterations: 16"
+            "chrono-version: 11.0\ncontact_method: NSC\nintegrator:\n  type: " + methods[m] + "\n  time_step: " + std::string(r ? "5e-4" : "1e-3") + "\n  max_iterations: 16"
             "\n  rel_tolerance: 1e-6\n  abs_tolerance_states: 1e-9\n  abs_tolerance_multipliers: 1e-7\n"
             "  use_stepsize_control: " + toggle + "\n  use_modified_newton: " + toggle +
-            "\nsolver:\n  type: SPARSE_LU\n  max_iterations: 100\n"));
+            "\nsolver:\n  type: " + solver + "\n  max_iterations: 100\n"));
         parser.LoadModelData(YAML::Load(head + texts.at(cases[c])));
         auto sys = parser.CreateSystem();
         parser.Populate(*sys);
@@ -45,7 +57,7 @@ int main(int, char** argv) {
         for (int step = 1; step <= (r ? 8 : 4); ++step) {
             parser.DoStepDynamics();
             if (!it || it->GetNumTerminated())
-                throw std::runtime_error("bushing HHT failed");
+                throw std::runtime_error("bushing step failed for " + methods[m]);
             out << c << ',' << m << ',' << r << ',';
             out << step << ',' << sys->GetChTime() << ',' << it->GetNumStepIterations() << ','
                 << it->GetNumStepSetupCalls() << ',' << it->GetNumStepSolveCalls();
@@ -65,5 +77,5 @@ int main(int, char** argv) {
 }
 CPP
 mbs_yaml_build
-./reference "$out/mbs-yaml-bushings.csv" "$root/rust/tests/mbs-yaml-bushings.yaml"
-awk -F, 'NF != 34 || /nan|inf/ { exit 1 } END { if (NR != 144) exit 1 }' "$out/mbs-yaml-bushings.csv"
+./reference "$out/$table" "$root/rust/tests/mbs-yaml-bushings.yaml" "$solver"
+awk -F, 'NF != 34 || /nan|inf/ { exit 1 } END { if (NR != 312) exit 1 }' "$out/$table"
