@@ -31,6 +31,7 @@ if(CH_ENABLE_MODULE_FEA_MULTIPHYSICS)
   set(TESTS ${TESTS}
     utest_FEA_domain_deformation
     utest_FEA_field_pressure
+    utest_FEA_link_field
     utest_FEA_surface_of_model
   )
 endif()
