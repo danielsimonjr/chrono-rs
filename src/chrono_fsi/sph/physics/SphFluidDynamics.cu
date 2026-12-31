@@ -227,6 +227,10 @@ __device__ void checkActivityD(const Real3& pos,
     }
 }
 
+// Number of out-of-domain fluid markers reported by UpdateActivityD in the current call.
+// Shared by the two launches of one UpdateActivity call and reset at the start of each call.
+__device__ static unsigned int domainGuardPrintCountD = 0;
+
 __global__ void UpdateActivityD(const Real4* posRadD,
                                 Real3* velMasD,
                                 const Real3* pos_bodies_D,
@@ -301,7 +305,13 @@ __global__ void UpdateActivityD(const Real4* posRadD,
             if ((!x_periodic && (pos.x < lo.x || pos.x > hi.x)) ||  //
                 (!y_periodic && (pos.y < lo.y || pos.y > hi.y)) ||  //
                 (!z_periodic && (pos.z < lo.z || pos.z > hi.z))) {
-                printf("[UpdateActivityD] fluid index %u (%f %f %f) is more than 40h outside the domain\n", index, pos.x, pos.y, pos.z);
+                const unsigned int max_reports = 5;
+                const unsigned int report = atomicAdd(&domainGuardPrintCountD, 1u);
+                if (report < max_reports) {
+                    printf("[UpdateActivityD] fluid index %u (%f %f %f) is more than 40h outside the domain\n", index, pos.x, pos.y, pos.z);
+                } else if (report == max_reports) {
+                    printf("[UpdateActivityD] further reports of fluid markers more than 40h outside the domain are suppressed\n");
+                }
                 *error_flag = true;
             }
         }
@@ -331,6 +341,13 @@ bool SphFluidDynamics::UpdateActivity(std::shared_ptr<SphMarkerDataD> sphMarkers
     computeGridSize((uint)n, 1024, numBlocks, numThreads);
 
     gpuResetErrorFlag(m_errflagD);
+    {
+        // Static storage remains valid until the asynchronous copy completes.
+        static const unsigned int zero = 0;
+        gpuError err = gpuMemcpyToSymbolAsync(domainGuardPrintCountD, &zero, sizeof(zero));
+        if (err != gpuSuccess)
+            gpuThrowError(gpuGetErrorString(err));
+    }
 
     auto launch = [&](uint* decision) {
         UpdateActivityD<<<numBlocks, numThreads>>>(
