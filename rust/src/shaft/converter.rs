@@ -92,6 +92,21 @@ impl Converter {
     /// shaft turns at the speed that it stores, as ChShaft::GetPosDt reads it
     /// (zero unless it was given one), and can still carry a reaction torque.
     pub fn evaluate(&self, shafts: &[Shaft]) -> Option<ConverterState> {
+        self.evaluate_ordered(shafts, false)
+    }
+
+    pub(crate) fn evaluate_ordered(
+        &self,
+        shafts: &[Shaft],
+        ordered: bool,
+    ) -> Option<ConverterState> {
+        let lookup = |map: &[[f64; 2]], x: f64| {
+            if ordered {
+                super::lookup_map(map, x, true)
+            } else {
+                lookup(map, x)
+            }
+        };
         if !self.valid(shafts.len()) {
             return None;
         }

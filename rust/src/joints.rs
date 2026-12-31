@@ -370,6 +370,23 @@ impl Joint {
             return None;
         }
         let q = frame.rotation.normalized();
+        if first.assigned_basis().is_some() || second.assigned_basis().is_some() {
+            let anchor = |body: &Body| match body.assigned_basis() {
+                Some(basis) => basis.transpose() * (frame.position - body.position),
+                None => body.frame().inverse_transform_point(frame.position),
+            };
+            let (local_a, local_b) = (anchor(first), anchor(second));
+            return (local_a.is_finite() && local_b.is_finite()).then_some(Self::Anchored {
+                a,
+                b,
+                local_a,
+                local_b,
+                rotation: Rotation::LockRevolute {
+                    marker_a: first.orientation.conjugate() * q,
+                    marker_b: second.orientation.conjugate() * q,
+                },
+            });
+        }
         let rotation = Rotation::LockRevolute {
             marker_a: (first.frame().rotation.conjugate() * q).normalized(),
             marker_b: (second.frame().rotation.conjugate() * q).normalized(),
@@ -492,6 +509,8 @@ pub(crate) struct SolverSettings {
     pub bb_unscaled: bool,
     /// Gather the last accepted step's joint multipliers for the YAML solver.
     pub warm_start_joints: bool,
+    /// Assemble the marker Jacobians with the Cq-to-Cqw mapping of ChLinkLock.
+    pub full_marker_rows: bool,
     pub bb_contact: crate::physics::BbContactSettings,
     pub jacobi: crate::solver::PJacobi,
     pub chrono_psor: crate::solver::ChronoPsor,
@@ -831,9 +850,36 @@ pub(crate) fn project(
     )
 }
 
+// The mask is in the position and quaternion coordinates of ChLinkLock.
+// Retain six columns per body, including the zero translation terms of
+// angular rows, for the BB reduction and diagonal preconditioner.
+fn append_lock_rows(
+    rows: &lock::LockJacobians,
+    [(a, qa), (b, qb)]: [(usize, Quat); 2],
+    indices: &[usize],
+    dt: f64,
+    constraints: &mut Vec<Constraint>,
+) {
+    let ga = crate::mbd_matrix::gl(qa);
+    let gb = crate::mbd_matrix::gl(qb);
+    let (p, q) = (rows.rel_pos, rows.rel_rot);
+    let gap = [p.x, p.y, p.z, q.w, q.x, q.y, q.z];
+    for &src in indices {
+        let mut jac = Vec::with_capacity(12);
+        for (body, row) in [
+            (a, lock::cqw_row(&rows.cq1[src], &ga.0)),
+            (b, lock::cqw_row(&rows.cq2[src], &gb.0)),
+        ] {
+            jac.extend(row.into_iter().enumerate().map(|(k, v)| (6 * body + k, v)));
+        }
+        constraints.push(Constraint::bilateral(jac, gap[src] * dt.recip()));
+    }
+}
+
 /// The rows of an anchored joint (point rows, then the rows of its rotation) at the poses `poses`.
 fn anchored_rows(
     joint: Joint,
+    full_marker_rows: bool,
     poses: &[Body],
     dt: f64,
     constraints: &mut Vec<Constraint>,
@@ -872,6 +918,67 @@ fn anchored_rows(
         }
         _ => None,
     };
+    if full_marker_rows {
+        if let Rotation::UniversalMarkers { marker_a, marker_b } = rotation {
+            use crate::mbd_matrix::{eigen_mul, star33, Matrix33};
+            let m = |q| Matrix33::from_raw_quaternion(q).ok_or(());
+            let (qa, qb) = (first.orientation, second.orientation);
+            let (ub, va) = (
+                m(lock::cross_q(qa, marker_a))? * Vec3::X,
+                m(lock::cross_q(qb, marker_b))? * Vec3::Y,
+            );
+            let pa = eigen_mul(m(qa)?, star33(local_a)).0;
+            let pb = eigen_mul(m(qb)?, star33(local_b)).0;
+            let d = (second.position + m(qb)? * local_b) - (first.position + m(qa)? * local_a);
+            for (k, n) in [Vec3::X, Vec3::Y, Vec3::Z].into_iter().enumerate() {
+                let mut jac = row(a, -n);
+                jac.extend(
+                    pa[k]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, x)| (6 * a + 3 + i, x)),
+                );
+                jac.extend(row(b, n));
+                jac.extend(
+                    pb[k]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, x)| (6 * b + 3 + i, -x)),
+                );
+                constraints.push(Constraint::bilateral(jac, n.dot(d) * dt.recip()));
+            }
+            let sa = eigen_mul(m(qa)?, star33(m(marker_a)? * Vec3::X));
+            let sb = eigen_mul(m(qb)?, star33(m(marker_b)? * Vec3::Y));
+            let mut jac = row(a, Vec3::ZERO);
+            jac.extend(components(6 * a + 3, -(sa.transpose() * va)));
+            jac.extend(row(b, Vec3::ZERO));
+            jac.extend(components(6 * b + 3, -(sb.transpose() * ub)));
+            constraints.push(Constraint::bilateral(jac, ub.dot(va) * dt.recip()));
+            return Ok(());
+        }
+        if let Rotation::LockRevolute { marker_a, marker_b }
+        | Rotation::LockSpherical { marker_a, marker_b } = rotation
+        {
+            // The algebraically equivalent compact derivative below rounds
+            // differently. Keep the original order of the two marker transforms
+            // and the quaternion derivative projection in the coupled BB solve.
+            let (qa, qb) = (first.orientation, second.orientation);
+            let rows = lock::lock_with_basis(
+                [(local_a, marker_a), (local_b, marker_b)],
+                (first.position, qa),
+                (second.position, qb),
+                None,
+                [first.assigned_basis(), second.assigned_basis()],
+            );
+            let indices: &[usize] = if matches!(rotation, Rotation::LockRevolute { .. }) {
+                &[0, 1, 2, 4, 5]
+            } else {
+                &[0, 1, 2]
+            };
+            append_lock_rows(&rows, [(a, qa), (b, qb)], indices, dt, constraints);
+            return Ok(());
+        }
+    }
     let (axes, arm_b) = if let Some(marker_b) = marker_b {
         let basis = qb * marker_b;
         (axes.map(|n| basis.rotate(n)), rb + error)
@@ -933,7 +1040,7 @@ pub(crate) fn project_stiff(
     crate::timer::run_now(async {
         Some(
             project_phases(
-                solver, links, None, shafts, contacts, fresh, previous, bodies, dt, laps,
+                solver, links, None, shafts, contacts, fresh, previous, bodies, dt, laps, None,
             )
             .await,
         )
@@ -957,6 +1064,7 @@ pub(crate) async fn project_phases(
     bodies: &mut [Body],
     dt: f64,
     laps: &mut Laps,
+    scaled: Option<&[f64]>,
 ) -> Result<Projection, StepFailure> {
     let mut result = Projection {
         drives: vec![0.; joints.len()],
@@ -990,7 +1098,17 @@ pub(crate) async fn project_phases(
             free.extend([v.x, v.y, v.z, w.x, w.y, w.z]);
             inv.extend([1.0 / body.mass(); 3]);
             let i = body.inertia;
-            inv.extend([1.0 / i.x, 1.0 / i.y, 1.0 / i.z]);
+            if settings.full_marker_rows && (i.x * (i.y * i.z)).is_normal() {
+                let scale = (i.x * (i.y * i.z)).recip();
+                inv.extend([i.y * i.z * scale, i.z * i.x * scale, i.x * i.y * scale]);
+            } else {
+                inv.extend([1.0 / i.x, 1.0 / i.y, 1.0 / i.z]);
+            }
+        }
+    }
+    if let Some(p) = scaled {
+        for ((f, m), v) in free.iter_mut().zip(&inv).zip(p) {
+            *f = *m * *v;
         }
     }
     let mut constraints = Vec::new();
@@ -1069,7 +1187,14 @@ pub(crate) async fn project_phases(
                 ) {
                     universals.push((index, constraints.len()));
                 }
-                anchored_rows(joint, previous, dt, &mut constraints).map_err(|()| fail)?;
+                anchored_rows(
+                    joint,
+                    settings.full_marker_rows,
+                    previous,
+                    dt,
+                    &mut constraints,
+                )
+                .map_err(|()| fail)?;
                 // GetReaction1 and GetReaction2 of ChLinkLockLock, ChLinkMateFix, ChLinkLockSpherical,
                 // ChLinkMateSpherical and ChLinkLockRevolute, as world loads on both bodies.
                 if rotation.reports_multipliers() {
@@ -1230,8 +1355,14 @@ pub(crate) async fn project_phases(
             Joint::LimitedPrismatic { .. } | Joint::Prismatic { .. } => {
                 // The five lock rows use the same marker and default
                 // ChSystem recovery clamp as the axial stop rows.
-                let (basis, marker) =
-                    prismatic::append(joint, previous, dt, &mut constraints).map_err(|()| fail)?;
+                let (basis, marker) = prismatic::append(
+                    joint,
+                    previous,
+                    dt,
+                    &mut constraints,
+                    settings.full_marker_rows,
+                )
+                .map_err(|()| fail)?;
                 sliders.push((index, start, basis, Some(marker)));
                 let speed = settings.recovery_speed.unwrap_or(0.6);
                 for (i, c) in constraints[start..].iter_mut().enumerate() {
@@ -1450,18 +1581,24 @@ pub(crate) async fn project_phases(
     } else {
         // ChSolverBB solves every step of a Chrono vehicle, with or without contacts.
         let solution = if solver == Solver::ChronoBb {
-            chrono_bb(
-                (
-                    settings.bb_contact.max_iterations,
-                    !settings.bb_unscaled,
-                    history.is_some(),
-                ),
-                &inv,
-                &free,
-                rows,
-                first_contact,
-                &friction,
-            )
+            let options = (
+                settings.bb_contact.max_iterations,
+                !settings.bb_unscaled,
+                history.is_some(),
+            );
+            if settings.full_marker_rows {
+                chrono_bb_ordered(
+                    options,
+                    &inv,
+                    &free,
+                    rows,
+                    first_contact,
+                    &friction,
+                    Some(previous.len() * 6),
+                )
+            } else {
+                chrono_bb(options, &inv, &free, rows, first_contact, &friction)
+            }
         } else if coupled {
             if settings.bb_contact.record_violation {
                 result.bb_trace = Some(Default::default());
@@ -1579,7 +1716,7 @@ pub(crate) async fn project_phases(
         .zip(velocity.as_chunks::<6>().0)
         .enumerate()
     {
-        let scatter_rotation = contact_bodies.get(id).copied().unwrap_or(false)
+        let scatter_rotation = settings.full_marker_rows || contact_bodies.get(id).copied().unwrap_or(false)
             // A newly inserted spinning mesh needs the same quaternion
             // derivative as in free flight, even if other bodies collide.
             || (coupled
@@ -1600,6 +1737,9 @@ pub(crate) async fn project_phases(
             }
             if scatter_rotation {
                 contact::scatter(body, q, omega, dt);
+                if settings.full_marker_rows {
+                    body.orientation = body.raw_quaternion().ok_or(StepFailure::NotFinite)?;
+                }
             } else {
                 body.angular_velocity = q.rotate(omega);
                 body.orientation = (q * Quat::from_axis_angle(omega, angle)).normalized();
@@ -1682,7 +1822,8 @@ pub(crate) async fn project_phases(
             // ChLinkLock and ChLinkMateGeneric scatter the multipliers through the Jacobians of the Update that
             // follows the step, at the end pose, and GetFrame2Abs is at that pose too.
             let mut end = Vec::with_capacity(rows.count);
-            anchored_rows(joint, bodies, dt, &mut end).map_err(|()| StepFailure::NotFinite)?;
+            anchored_rows(joint, settings.full_marker_rows, bodies, dt, &mut end)
+                .map_err(|()| StepFailure::NotFinite)?;
             if end.len() != rows.count {
                 return Err(StepFailure::NotFinite);
             }
@@ -1783,13 +1924,34 @@ pub use AnchorReaction as UniversalReaction;
 
 // ChSolverBB as Chrono Vehicle uses it. Rolling and spinning resistance are refused:
 // ChSolverBB projects sliding friction cones only.
-fn chrono_bb(
+pub(crate) fn chrono_bb(
     (max_iterations, precondition, warm_start): (usize, bool, bool),
     inv: &[f64],
     free: &[f64],
     rows: &mut [crate::solver::Constraint],
     first_contact: usize,
     friction: &[[f64; 3]],
+) -> Result<crate::solver::Solution, crate::solver::SolveError> {
+    chrono_bb_ordered(
+        (max_iterations, precondition, warm_start),
+        inv,
+        free,
+        rows,
+        first_contact,
+        friction,
+        None,
+    )
+}
+
+// Only the rigid tracked node knows the split between body and shaft columns.
+fn chrono_bb_ordered(
+    (max_iterations, precondition, warm_start): (usize, bool, bool),
+    inv: &[f64],
+    free: &[f64],
+    rows: &mut [crate::solver::Constraint],
+    first_contact: usize,
+    friction: &[[f64; 3]],
+    rigid: Option<usize>,
 ) -> Result<crate::solver::Solution, crate::solver::SolveError> {
     use crate::solver::{Bb, BbOptions, Solution, SolveError};
     if friction.iter().any(|f| f[1] != 0. || f[2] != 0.)
@@ -1798,13 +1960,16 @@ fn chrono_bb(
         return Err(SolveError::InvalidSettings);
     }
     let sliding: Vec<f64> = friction.iter().map(|f| f[0]).collect();
-    let (solution, _) = Bb {
+    let solver = Bb {
         max_iterations,
         precondition,
         warm_start,
         ..Bb::chrono_default()
-    }
-    .solve_chrono(inv, free, rows, &sliding, BbOptions::default())?;
+    };
+    let (solution, _) = match rigid {
+        Some(n) if sliding.is_empty() => solver.solve_rigid(inv, free, rows, n)?,
+        _ => solver.solve_chrono(inv, free, rows, &sliding, BbOptions::default())?,
+    };
     Ok(Solution {
         velocity: solution.velocity,
         iterations: solution.iterations,

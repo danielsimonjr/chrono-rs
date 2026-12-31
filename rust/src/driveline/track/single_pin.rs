@@ -98,6 +98,10 @@ impl SinglePinSpec {
     /// common-radius road wheels. Inspect missing_distance before connecting
     /// the last shoe to the first.
     pub fn assemble(&self) -> Option<SinglePinLayout> {
+        self.assemble_markers(false)
+    }
+
+    pub(super) fn assemble_markers(&self, full: bool) -> Option<SinglePinLayout> {
         let s = self.sprocket;
         let i = self.idler;
         let pitch = self.pitch;
@@ -193,7 +197,14 @@ impl SinglePinSpec {
 
         // The two closing runs form the equal sides of an isosceles triangle.
         let delta = start - chain.pin;
-        let gap = delta.norm();
+        // ChTrackAssemblySinglePin computes the closing angle with
+        // ChVector3::Length. One ulp in the gap can move every closing shoe.
+        let direct = delta.norm_squared().sqrt();
+        let gap = if full && direct.is_normal() {
+            direct
+        } else {
+            delta.norm()
+        };
         let length = pitch * chain.remaining as f64;
         if !gap.is_finite() {
             return None;

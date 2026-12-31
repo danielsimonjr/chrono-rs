@@ -210,6 +210,17 @@ impl ShaftPowertrainAssembly {
         dt: f64,
         torques: ShaftTorques,
     ) -> Result<(), Error> {
+        self.advance_split(world, train, couplings, dt, torques, None)
+    }
+    pub(crate) fn advance_split(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        couplings: &mut Couplings,
+        dt: f64,
+        torques: ShaftTorques,
+        split: Option<[f64; 2]>,
+    ) -> Result<(), Error> {
         self.engine(train)
             .ok_or(Error::InvalidEngine(self.engine))?;
         self.gearbox(train)
@@ -219,7 +230,7 @@ impl ShaftPowertrainAssembly {
             converter: self.converter,
             clutch: self.clutch,
         }
-        .advance(world, train, couplings, dt, torques)
+        .advance_split(world, train, couplings, dt, torques, split)
     }
 
     /// Current gear: −1 reverse, 0 neutral, 1 and up forward.
@@ -419,6 +430,17 @@ impl Lagged {
         dt: f64,
         torques: ShaftTorques,
     ) -> Result<(), Error> {
+        self.advance_split(world, train, couplings, dt, torques, None)
+    }
+    fn advance_split(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        couplings: &mut Couplings,
+        dt: f64,
+        torques: ShaftTorques,
+        split: Option<[f64; 2]>,
+    ) -> Result<(), Error> {
         if let Some(id) = self.engine {
             if !torques.engine.is_finite() || !torques.converter.iter().all(|t| t.is_finite()) {
                 return Err(Error::InvalidEngine(id));
@@ -436,7 +458,13 @@ impl Lagged {
             engine.throttle = 0.;
             engine.torque = vec![[0., 0.]];
             engine.losses = vec![[0., 0.]];
-            loads.extend([(motor, torques.engine), (block, -torques.engine)]);
+            if let Some(pair) = split {
+                for t in pair {
+                    loads.extend([(motor, t), (block, -t)]);
+                }
+            } else {
+                loads.extend([(motor, torques.engine), (block, -torques.engine)]);
+            }
         }
         if let Some(id) = self.converter {
             let converter = trial
@@ -450,12 +478,14 @@ impl Lagged {
                 loads.push((shaft, t));
             }
         }
-        for &(shaft, t) in &loads {
-            trial
-                .shafts
-                .get_mut(shaft)
-                .ok_or(Error::InvalidShaft(shaft))?
-                .torque += t;
+        if split.is_none() {
+            for &(shaft, t) in &loads {
+                trial
+                    .shafts
+                    .get_mut(shaft)
+                    .ok_or(Error::InvalidShaft(shaft))?
+                    .torque += t;
+            }
         }
         let slipping = |t: &Train| {
             self.clutch
@@ -465,7 +495,11 @@ impl Lagged {
         let before = slipping(train);
         let mut links = couplings.clone();
         let mut bodies = world.clone();
-        links.step(&mut bodies, &mut trial, dt)?;
+        if split.is_some() {
+            links.step_impl(&mut bodies, &mut trial, dt, false, &loads)?;
+        } else {
+            links.step(&mut bodies, &mut trial, dt)?;
+        }
         if slipping(&trial) != before {
             // A change of the stick/slip decision of a linear-solver clutch
             // makes ChShaftsClutch call ChSystem::ForceUpdate: the step then

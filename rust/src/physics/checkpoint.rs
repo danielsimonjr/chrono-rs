@@ -44,6 +44,7 @@ const HERTZ_TAG: [u8; 4] = *b"HZ01";
 const SMC_TAG: [u8; 4] = *b"SM01";
 const SMC_FORCE_TAG: [u8; 4] = *b"SP01";
 const MESH_MODE_TAG: [u8; 4] = *b"MC01";
+const BOX_CYLINDER_TAG: [u8; 4] = *b"BF01";
 const MOTION_TAG: [u8; 4] = *b"MO01";
 // The bodies with collision switched off (ChBody::EnableCollision), before the mesh trees that read the switch.
 const COLLIDE_TAG: [u8; 4] = *b"CE01";
@@ -2388,6 +2389,11 @@ impl System {
             }
             w.u8(code)?;
         }
+        if self.box_cylinder_faces() {
+            for byte in BOX_CYLINDER_TAG {
+                w.u8(byte)?;
+            }
+        }
         let overrides = self
             .bodies
             .iter()
@@ -2834,6 +2840,7 @@ impl System {
             SMC_TAG,
             SMC_FORCE_TAG,
             MESH_MODE_TAG,
+            BOX_CYLINDER_TAG,
             MOTION_TAG,
             COLLIDE_TAG,
             REMOVED_TAG,
@@ -3126,6 +3133,9 @@ impl System {
                         3 => MeshContactMode::Scalar,
                         _ => return None,
                     };
+                }
+                BOX_CYLINDER_TAG => {
+                    system.set_box_cylinder_faces(true).then_some(())?;
                 }
                 MOTION_TAG => {
                     read_body_overrides(&mut r, &mut system.bodies, false, 1, Body::read_motion)?;

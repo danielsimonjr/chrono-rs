@@ -26,6 +26,9 @@ pub struct Link {
     axis_a: Vec3,
     reference_a: Vec3,
     reference_b: Vec3,
+    // A co-simulation installation retains the two local RSDA markers
+    // before any basis or quaternion normalization.
+    pub(crate) measured: Option<[Quat; 2]>,
     stiffness: f64,
     damping: f64,
     preload: f64,
@@ -141,6 +144,7 @@ impl Link {
             axis_a: qa.rotate(axis),
             reference_a: qa.rotate(reference),
             reference_b: qb.rotate(reference),
+            measured: None,
             stiffness,
             damping,
             preload: 0.,
@@ -164,6 +168,26 @@ impl Link {
         let x = qa.rotate(self.reference_a);
         let y = axis.cross(x);
         let reference = qb.rotate(self.reference_b);
+        let (axis, x, y, reference) = if let Some([one, two]) = self.measured {
+            let m = crate::mbd_matrix::Matrix33::from_raw_quaternion;
+            let [x, y, z] = m(crate::joints::lock::cross_q(
+                bodies[self.a].orientation,
+                one,
+            ))?
+            .columns();
+            (
+                z,
+                x,
+                y,
+                m(crate::joints::lock::cross_q(
+                    bodies[self.b].orientation,
+                    two,
+                ))?
+                .columns()[0],
+            )
+        } else {
+            (axis, x, y, reference)
+        };
         let (s, c) = (reference.dot(y), reference.dot(x));
         let angle = match self.convention {
             AngleConvention::Coaxial => {

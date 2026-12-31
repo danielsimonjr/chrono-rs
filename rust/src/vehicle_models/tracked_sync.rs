@@ -211,6 +211,9 @@ pub struct TrackedDrive {
     // The state after the last step: the element torques of the shaft
     // powertrain, and with the lag the loads that the next step still applies.
     last_update: Option<ShaftTorques>,
+    // The drive and loss impulses of a lagged engine must be scaled
+    // separately, even when their sum is also needed by the transmission.
+    last_pair: Option<[f64; 2]>,
     held: Vec<(usize, Vec3, Option<Vec3>)>,
 }
 
@@ -420,6 +423,7 @@ impl TrackedDrive {
             compiled_quirks: quirks,
             stepped: false,
             last_update: None,
+            last_pair: None,
             held: Vec::new(),
         })
     }
@@ -578,7 +582,20 @@ impl TrackedDrive {
         let speed = next.driveshaft_speed(&t)?;
         match &mut next.power {
             Some(TrackedPowertrain::Shafts(p)) => {
+                let engine = if w.full_marker_rows() {
+                    Some(
+                        t.engines
+                            .get(p.engine)?
+                            .evaluate_ordered(&t.shafts, true)?
+                            .torque,
+                    )
+                } else {
+                    None
+                };
                 p.synchronize(&mut t, inputs.throttle, inputs.clutch, None, speed)?;
+                if let Some(torque) = engine {
+                    t.shafts[p.motor].torque = torque;
+                }
             }
             Some(TrackedPowertrain::Simple(p)) => {
                 p.synchronize(speed, inputs.throttle, next.drive_mode)?;
@@ -663,7 +680,7 @@ impl TrackedDrive {
             let (mut w, mut t, mut l) = (start.clone(), train.clone(), links.clone());
             match (&self.power, self.last_update) {
                 (Some(TrackedPowertrain::Shafts(p)), Some(torques)) => {
-                    p.advance(&mut w, &mut t, &mut l, dt, torques)?
+                    p.advance_split(&mut w, &mut t, &mut l, dt, torques, self.last_pair)?
                 }
                 (Some(TrackedPowertrain::Mixed(p)), Some(torques)) => {
                     p.assembly.advance(&mut w, &mut t, &mut l, dt, torques)?
@@ -692,7 +709,27 @@ impl TrackedDrive {
                 (w, t, l)
             }
         };
+        self.last_pair = None;
         self.last_update = match &mut self.power {
+            Some(TrackedPowertrain::Shafts(p)) if w.full_marker_rows() => {
+                let state = t.engines[p.engine]
+                    .evaluate_ordered(&t.shafts, true)
+                    .ok_or(Error::InvalidEngine(p.engine))?;
+                self.last_pair = Some([state.drive, state.loss]);
+                let converter = match p.converter {
+                    Some(id) => {
+                        t.converters[id]
+                            .evaluate_ordered(&t.shafts, true)
+                            .ok_or(Error::InvalidConverter(id))?
+                            .torques
+                    }
+                    None => [0.; 3],
+                };
+                Some(ShaftTorques {
+                    engine: state.torque,
+                    converter,
+                })
+            }
             Some(TrackedPowertrain::Shafts(p)) => p.element_torques(&t),
             Some(TrackedPowertrain::Mixed(p)) => p.assembly.after_step(&t),
             _ => None,
