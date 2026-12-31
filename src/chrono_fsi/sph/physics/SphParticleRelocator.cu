@@ -66,6 +66,7 @@ struct shift_op {
         thrust::get<2>(a) = mR4(p.rho0, 0, p.mu0, thrust::get<2>(a).w);  // rho, pres, mu, type
         thrust::get<3>(a) = zero;                                        // tau diagonal
         thrust::get<4>(a) = zero;                                        // tau off-diagonal
+        thrust::get<5>(a) = zero;                                        // pc, ev, sv
     }
 
     Real3 s;
@@ -148,6 +149,7 @@ struct togrid_op {
         thrust::get<2>(a) = mR4(p.rho0, 0, p.mu0, thrust::get<2>(a).w);  // rho, pres, mu, type
         thrust::get<3>(a) = zero;                                        // tau diagonal
         thrust::get<4>(a) = zero;                                        // tau off-diagonal
+        thrust::get<5>(a) = zero;                                        // pc, ev, sv
 
         return t;
     }
