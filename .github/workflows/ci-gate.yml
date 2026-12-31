@@ -77,7 +77,7 @@ permissions:
 jobs:
   evaluate-ci-gate:
     name: evaluate-ci-gate
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, a10-gate]
     timeout-minutes: 30
     concurrency:
       # One evaluation at a time per commit, so a stale result cannot overwrite a newer one.
