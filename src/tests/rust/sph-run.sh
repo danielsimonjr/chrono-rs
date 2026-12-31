@@ -441,6 +441,8 @@ CPP
 sed -n '/^struct ActiveDomain {/,/^};/p' "$sph/SphDataManager.cuh"
 sed -n '/^__device__ int32_t inAABB(/,/^}/p' "$sph/SphFluidDynamics.cu"
 sed -n '/^__device__ void checkActivityD(/,/^}/p' "$sph/SphFluidDynamics.cu"
+sed -n '/^__device__ static unsigned int domainGuardPrintCountD/p' "$sph/SphFluidDynamics.cu"
+echo 'static unsigned int atomicAdd(unsigned int* address, unsigned int value) { unsigned int old = *address; *address += value; return old; }'
 sed -n '/^__global__ void UpdateActivityD(/,/^}/p' "$sph/SphFluidDynamics.cu"
 sed -n '/^static void TransformAABB(/,/^}/p' "$sph/SphDataManager.cu"
 for k in fillActiveListD calcHashD findCellStartEndD OriginalToSortedD reorderDataD neighborSearchNum neighborSearchID; do
