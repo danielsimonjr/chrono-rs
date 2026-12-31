@@ -143,6 +143,8 @@ const flat = c => [...c.pos, ...c.rot];
 let at = 0;
 for (let c = 0; c <= 35; c++) {
     const link = await makeCase(c);
+    // Only the four angle-set cases still use the historical finite differences.
+    link.setCompiledQuirks(c >= 30 && c <= 33);
     const s = link.state();
     const rows = [[0, [s.constraints, s.bilateral, s.unilateral, ...flat(s.relM), ...flat(s.relMDt), ...flat(s.relMDt2),
         s.relAngle, ...s.relAxis, ...s.relAngleAxis, ...s.relativeAngVel, ...s.relativeAngAcc, s.distance,
@@ -270,6 +272,51 @@ for (const name of ANGLE_SETS) {
     full.setCompiledQuirks(false);
     assert.deepEqual(full.loads(one).reactionForce, [-1, 0, 0]);
     assert.throws(() => full.setCompiledQuirks(1), RangeError);
+}
+
+// The previous C++ output for the nine reactions changed by #792, #793 and #794.
+{
+    const old = (await readFile(new URL("link-lock-archive.csv", import.meta.url), "utf8"))
+        .trim().split("\n").map(line => line.split(",").map(Number));
+    assert.deepEqual(old.map(row => row[1]), [16, 17, 23, 24, 25, 26, 27, 28, 29]);
+    for (const [kind, c, ...reference] of old) {
+        assert.equal(kind, 3);
+        const link = await makeCase(c);
+        link.setCompiledQuirks(true);
+        const loads = link.loads(multipliers(link.state().constraints), { cCqL: 0.5, cF: 1.5 });
+        const actual = [...loads.reactionForce, ...loads.reactionTorque, ...loads.residualCqL, ...loads.residualF];
+        assert.equal(actual.length, reference.length);
+        actual.forEach((v, i) => assert.ok(Math.abs(v - reference[i]) <= TOL, `historical case ${c} column ${i}`));
+    }
+}
+
+// Free-joint stop rows act through marker 1, even when no mask row is active.
+for (const [axis, name] of ["x", "y", "z"].entries()) {
+    for (const sign of [-1, 1]) {
+        const link = await createLinkLock(module, { type: "free" });
+        const rest = { position: [0, 0, 0], rotation: [1, 0, 0, 0] };
+        link.setBodies(rest, rest);
+        link.initialize(rest);
+        link.setLimit(name, "active", true);
+        link.setLimit(name, "min", -0.125);
+        link.setLimit(name, "max", 0.125);
+        const p = [0.25, 0.375, 0.5];
+        p[axis] = sign * 0.125;
+        link.setBodies({ ...rest, position: p }, rest);
+        link.update(0);
+        const l = sign > 0 ? [0, 8] : [8, 0];
+        const loads = link.loads(l, { cCqL: 1 });
+        assert.deepEqual(loads.multipliers, l);
+        const f = [0, 0, 0];
+        f[axis] = sign * 8;
+        const t = [p[1]*f[2] - p[2]*f[1], p[2]*f[0] - p[0]*f[2], p[0]*f[1] - p[1]*f[0]];
+        const expected = [...f, ...t];
+        const actual = [...loads.reactionForce, ...loads.reactionTorque];
+        for (let i = 0; i < 6; ++i) {
+            assert.ok(Math.abs(actual[i] - expected[i]) <= 1e-12);
+            assert.ok(Math.abs(loads.residualCqL[6 + i] - expected[i]) <= 1e-12);
+        }
+    }
 }
 
 // The most rows of one joint: seven lock rows and a lower and an upper row for each of six limits.
