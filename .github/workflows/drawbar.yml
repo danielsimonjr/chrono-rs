@@ -9,6 +9,8 @@ on:
       - 'rust/tests/vehicle-cosim-dbp*.csv'
       - 'rust/tests/vehicle_cosim_dbp.rs'
       - 'rust/tests/vehicle_cosim.mjs'
+  schedule:
+    - cron: '17 6 * * 6'
   workflow_dispatch:
 
 permissions:
@@ -19,7 +21,8 @@ concurrency:
 
 jobs:
   replay:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 145
     steps:
       - uses: actions/checkout@v4
         with:
