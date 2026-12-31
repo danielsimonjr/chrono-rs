@@ -197,7 +197,16 @@ fn read_soil_map(r: &mut Reader<'_>, nodes: usize, count: usize) -> Option<SoilM
 
 fn read_mesh(r: &mut Reader<'_>) -> Option<Mesh> {
     let margin = r.f64()?;
-    let count = r.count(3 * 8)?;
+    let mut count = r.count(3 * 8)?;
+    // A zero vertex count was invalid in older archives. It introduces
+    // a regular mesh followed by one radius per triangle.
+    let per_face = count == 0;
+    if per_face {
+        if margin < 0. {
+            return None;
+        }
+        count = r.count(3 * 8)?;
+    }
     if !(3..=MAX_NODES).contains(&count) {
         return None;
     }
@@ -206,7 +215,7 @@ fn read_mesh(r: &mut Reader<'_>) -> Option<Mesh> {
     for _ in 0..count {
         vertices.push(r.vec3()?);
     }
-    let count = r.count(3 * 4)?;
+    let count = r.count(if per_face { 3 * 4 + 8 } else { 3 * 4 })?;
     if !(1..=MAX_NODES).contains(&count) {
         return None;
     }
@@ -219,7 +228,16 @@ fn read_mesh(r: &mut Reader<'_>) -> Option<Mesh> {
         let envelope = r.f64()?;
         return Mesh::new(vertices, triangles, -margin)?.with_envelope(envelope);
     }
-    Mesh::new(vertices, triangles, margin)
+    let mesh = Mesh::new(vertices, triangles, margin)?;
+    if per_face {
+        let mut radii = Vec::new();
+        radii.try_reserve_exact(count).ok()?;
+        for _ in 0..count {
+            radii.push(r.f64()?);
+        }
+        return mesh.with_face_radii(radii);
+    }
+    Some(mesh)
 }
 
 impl Grid {
@@ -396,6 +414,9 @@ impl Grid {
                 // A negative margin is the radius of a rounded mesh, whose envelope follows the triangles.
                 let sign = if mesh.is_rounded() { -1. } else { 1. };
                 w.f64(sign * mesh.margin())?;
+                if mesh.face_radii().is_some() {
+                    w.usize(0)?;
+                }
                 w.usize(mesh.vertices().len())?;
                 for &vertex in mesh.vertices() {
                     w.vec3(vertex)?;
@@ -405,6 +426,11 @@ impl Grid {
                     w.usize(a)?;
                     w.usize(b)?;
                     w.usize(c)?;
+                }
+                if let Some(radii) = mesh.face_radii() {
+                    for &radius in radii {
+                        w.f64(radius)?;
+                    }
                 }
                 if let Some(envelope) = mesh.envelope() {
                     w.f64(envelope)?;

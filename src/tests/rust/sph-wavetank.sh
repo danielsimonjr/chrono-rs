@@ -61,7 +61,13 @@ sed -n '/^struct Node {/,/^using FsiMesh2D/p' "$tmp/bce.h"
 {
 sed -n '/unique_ptr<Params> m_paramsH/,/^};/p' "$tmp/bce.h" | sed '$d'
 cat <<'CPP'
-    struct FsiSphMesh1D { std::shared_ptr<FsiMesh1D> fsi_mesh; std::vector<ChVector3d> bce; bool check_embedded; };
+    struct FsiSphMesh1D {
+        std::shared_ptr<FsiMesh1D> fsi_mesh;
+        std::vector<ChVector3d> bce;
+        bool check_embedded;
+        BcePatternMesh1D pattern;
+        bool remove_center;
+    };
     struct FsiSphMesh2D { std::shared_ptr<FsiMesh2D> fsi_mesh; std::vector<ChVector3d> bce; bool check_embedded; };
     std::vector<FsiSphMesh1D> m_meshes1D;
     std::vector<FsiSphMesh2D> m_meshes2D;
@@ -437,7 +443,7 @@ int main(int, char** argv) {
             }
             s.m_pattern1D = BcePatternMesh1D(k.pattern);
             s.m_remove_center1D = k.rc;
-            ChFsiFluidSystemSPH::FsiSphMesh1D b{m, {}, k.check};
+            ChFsiFluidSystemSPH::FsiSphMesh1D b{m, {}, k.check, s.m_pattern1D, s.m_remove_center1D};
             s.CreateFeaMesh1DBce(m, s.m_pattern1D, k.rc, ids, coords, b.bce);
             s.m_meshes1D.push_back(b);
         } else {
