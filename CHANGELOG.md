@@ -168,7 +168,7 @@ Change Log
 
 ## [Fixed] State reset in the Chrono::FSI-SPH particle relocator
 
-`SphParticleRelocator` now resets the `pcEvSv` state (pressure, volumetric strain and plastic strain) of the particles it shifts or moves.
+`SphParticleRelocator` now resets the `pcEvSv` state (compressive pressure, volumetric strain rate and specific volume) of the particles it shifts or moves.
 
 ## [Changed] Continuous integration lanes
 
