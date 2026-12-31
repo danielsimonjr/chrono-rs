@@ -257,8 +257,10 @@ double ChShaftsDriveline4WD::GetSpindleTorque(int axle, VehicleSide side) const 
 void ChShaftsDriveline4WD::Disconnect() {
     m_front_differential->SetDisabled(true);
     m_rear_differential->SetDisabled(true);
+    m_central_differential->SetDisabled(true);
     m_front_clutch->SetDisabled(true);
     m_rear_clutch->SetDisabled(true);
+    m_central_clutch->SetDisabled(true);
 }
 
 }  // end namespace vehicle
