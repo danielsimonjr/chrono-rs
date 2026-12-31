@@ -19,7 +19,46 @@ using namespace chrono;
 #define xstr(s) str(s)
 #define str(s) #s
 
+static bool MatchesSolverType(const ChSolverMulticore* solver, SolverType type) {
+    if (!solver)
+        return false;
+    switch (type) {
+        case SolverType::APGD:
+            return dynamic_cast<const ChSolverMulticoreAPGD*>(solver) != nullptr;
+        case SolverType::APGDREF:
+            return dynamic_cast<const ChSolverMulticoreAPGDREF*>(solver) != nullptr;
+        case SolverType::BB:
+            return dynamic_cast<const ChSolverMulticoreBB*>(solver) != nullptr;
+        case SolverType::SPGQP:
+            return dynamic_cast<const ChSolverMulticoreSPGQP*>(solver) != nullptr;
+        case SolverType::JACOBI:
+            return dynamic_cast<const ChSolverMulticoreJacobi*>(solver) != nullptr;
+        case SolverType::GAUSS_SEIDEL:
+            return dynamic_cast<const ChSolverMulticoreGS*>(solver) != nullptr;
+        case SolverType::CONJUGATE_GRADIENT:
+            return dynamic_cast<const ChSolverMulticoreCG*>(solver) != nullptr;
+        case SolverType::MINIMUM_RESIDUAL:
+            return dynamic_cast<const ChSolverMulticoreMinRes*>(solver) != nullptr;
+        default:
+            return true;
+    }
+}
+
 void ChIterativeSolverMulticoreNSC::RunTimeStep() {
+    // Synchronize the active solver instance if settings.solver.solver_type was modified directly.
+    const SolverType requested_solver = data_manager->settings.solver.solver_type;
+    if (!MatchesSolverType(solver, requested_solver)) {
+        if (requested_solver == SolverType::CONJUGATE_GRADIENT) {
+            delete this->solver;
+            this->solver = new ChSolverMulticoreCG();
+        } else if (requested_solver == SolverType::MINIMUM_RESIDUAL) {
+            delete this->solver;
+            this->solver = new ChSolverMulticoreMinRes();
+        } else {
+            ChangeSolverType(requested_solver);
+        }
+    }
+
     // Compute the offsets and number of constrains depending on the solver mode
     const auto num_rigid_contacts = data_manager->cd_data ? data_manager->cd_data->num_rigid_contacts : 0;
 
