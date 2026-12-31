@@ -78,7 +78,7 @@ permissions:
 jobs:
   evaluate-ci-gate:
     name: evaluate-ci-gate
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || fromJSON('["self-hosted","a10-gate"]') }}
     timeout-minutes: 30
     concurrency:
       # One evaluation at a time per commit, so a stale result cannot overwrite a newer one.
