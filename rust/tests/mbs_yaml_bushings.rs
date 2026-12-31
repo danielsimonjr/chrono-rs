@@ -1,4 +1,4 @@
-//! Elastic YAML bushings in ChParserMbsYAML::Populate and the direct HHT solve (#582).
+//! Elastic YAML bushings in ChParserMbsYAML::Populate and direct HHT and Euler solves (#582).
 use chrono_rs::mbs_yaml::{BuildError, Model, Part};
 use std::collections::BTreeMap;
 
@@ -18,17 +18,26 @@ fn build(case: usize, solver: &str) -> Result<Model, BuildError> {
 }
 
 #[test]
-fn hht_bushing_blocks_match_cpp() {
+fn direct_bushing_blocks_match_cpp() {
     let mut rows = include_str!("mbs-yaml-bushings.csv").lines();
-    for modified in 0..2 {
-        for case in 0..6 {
+    let methods = ["HHT", "HHT", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED"];
+    for (mode, method) in methods.iter().enumerate() {
+        let count = if mode < 2 { 6 } else { 7 };
+        for case in 0..count {
             for r in 0..2 {
                 let settings = SOLVER
-                    .replace("false", if modified == 1 { "true" } else { "false" })
+                    .replace("HHT", method)
+                    .replace("false", if mode == 1 { "true" } else { "false" })
                     .replace("1e-3", if r == 1 { "5e-4" } else { "1e-3" });
                 let mut model = build(case, &settings).unwrap();
+                // Build with the corrected, unperturbed bushing load. During
+                // the step ChLinkLock reuses the last setup Jacobian for CqᵀL.
+                // The build-time compatibility switch would also enable
+                // the archived velocity perturbation from before 62ea45934.
+                model.compiled_quirks = true;
+                assert!(!model.system().bushing(0).unwrap().compiled_quirks);
+                assert_eq!(model.system().timestepper_type().name(), *method);
                 assert_eq!(model.system().bodies().len(), 3);
-                assert!(model.system().bushing(0).is_some());
                 for step in 1..=(4 << r) {
                     let row: Vec<f64> = rows
                         .next()
@@ -41,13 +50,7 @@ fn hht_bushing_blocks_match_cpp() {
                     let sys = model.system();
                     assert_eq!(
                         row[..5],
-                        [
-                            case as f64,
-                            modified as f64,
-                            r as f64,
-                            step as f64,
-                            sys.time()
-                        ]
+                        [case as f64, mode as f64, r as f64, step as f64, sys.time()]
                     );
                     assert_eq!(
                         row[5..8],
@@ -70,9 +73,19 @@ fn hht_bushing_blocks_match_cpp() {
                         .enumerate()
                         {
                             let expected = row[8 + 13 * id + k];
+                            // The 1e-8 Jacobian differences affect the single projected
+                            // velocity solve more than the iterated Euler corrections.
+                            let bound = match (mode, k) {
+                                (2, 10..=12) => 5e-12,
+                                (3, 0..=2) => 2.5e-11,
+                                (3, 3..=6) => 6e-11,
+                                (3, 7..=9) => 1.2e-8,
+                                (3, 10..=12) => 7e-8,
+                                _ => 1e-12,
+                            };
                             assert!(
-                                (value - expected).abs() <= 1e-12,
-                                "case {case} step {step} body {id} field {k}: {value} vs {expected}"
+                                (value - expected).abs() <= bound,
+                                "{method} case {case} step {step} body {id} field {k}: {value} vs {expected}"
                             );
                         }
                     }
@@ -85,17 +98,20 @@ fn hht_bushing_blocks_match_cpp() {
 
 #[test]
 fn failed_bushing_step_restores_state() {
-    for settings in [
-        SOLVER.replace("SPARSE_LU", "PSOR"),
-        SOLVER.replace("HHT", "EULER_IMPLICIT"),
-        SOLVER.replace("HHT", "EULER_IMPLICIT_PROJECTED"),
-    ] {
+    for method in ["HHT", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED"] {
+        let settings = SOLVER.replace("HHT", method).replace("SPARSE_LU", "PSOR");
         assert_eq!(build(0, &settings).unwrap_err().part, Part::Integrator);
     }
-    let mut model = build(0, &SOLVER.replace("iterations: 16", "iterations: 1")).unwrap();
-    let state = model.system().state_gather().unwrap();
-    let acc = model.system().state_gather_acceleration().unwrap();
-    assert_eq!(model.try_step().unwrap_err().part, Part::Integrator);
-    assert_eq!(model.system().state_gather().unwrap(), state);
-    assert_eq!(model.system().state_gather_acceleration().unwrap(), acc);
+    for method in ["HHT", "EULER_IMPLICIT"] {
+        let settings = SOLVER
+            .replace("HHT", method)
+            .replace("iterations: 16", "iterations: 1");
+        let mut model = build(0, &settings).unwrap();
+        let state = model.system().state_gather().unwrap();
+        let acc = model.system().state_gather_acceleration().unwrap();
+        assert_eq!(model.try_step().unwrap_err().part, Part::Integrator);
+        assert_eq!(model.system().time(), 0.);
+        assert_eq!(model.system().state_gather().unwrap(), state);
+        assert_eq!(model.system().state_gather_acceleration().unwrap(), acc);
+    }
 }
