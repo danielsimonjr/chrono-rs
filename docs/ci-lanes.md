@@ -16,6 +16,40 @@ A pull request that changes only prose starts only the docs lane. A pull request
 - `.txt` files are not prose. The tests read many of them, for example `rust/tests/*.txt` and `data/robot/robosimian/actuation/*.txt`.
 - `rust/PARITY.md` and `rust/audits/` are tracking tables. Only `rust/check-parity.mjs` reads them, and the docs lane runs that script.
 
+## Runner placement
+
+Light jobs run on GitHub-hosted runners (#1115). On Linux, these runners use `ubuntu-latest`, which is currently Ubuntu 26.04. The moved jobs set up the pinned Rust toolchain and the other tools that they need.
+
+| Workflow | GitHub-hosted jobs | Runner |
+|---|---|---|
+| `docs.yml` | `docs` | `ubuntu-latest` |
+| `rust.yml` | `lint`, `portable`, `bindings`, `wasm`, `package`, `browser` | `ubuntu-latest` |
+| `rust.yml` | `gpu` on Windows and macOS | `windows-latest`, `macos-latest` |
+| `dem-contact.yml` | `dem-host` | `ubuntu-latest` |
+| `gps-routes.yml` | `routes` | `ubuntu-latest` |
+| `multicore-math.yml` | `backends` | `ubuntu-latest` |
+| `native-portability.yml` | `compare`, `wasm-build`, `wasm-truck` | `ubuntu-latest`; Windows matrix entries use `windows-latest` |
+| `steering.yml` | `wasm`, `high-sweep-control` (manual only) | `ubuntu-latest` |
+| `native-portability.yml`, `steering.yml` | `native` on Windows | `windows-latest` |
+
+Native, Vulkan, CUDA, net and runtime jobs stay on the NVIDIA A10 self-hosted runners. So do the other workflows that build the C++ Chrono core or its larger modules.
+
+| Workflow | A10 jobs |
+|---|---|
+| `rust.yml` | `native`, `gpu` (Linux, Vulkan), `net`, `runtime` |
+| `cuda.yml` | `cuda` |
+| `gpu-vulkan.yml` | `vulkan` |
+| `gpu-webgpu.yml` | `webgpu` |
+| `vulkan-lifecycle.yml` | `lavapipe` |
+| `native-cache.yml` | `measure` |
+| `native-portability.yml` | `native` on Linux |
+| `steering.yml` | `native` on Linux, `relocation` |
+| Other CPU workflows | `apgd.yml`, `brake-release.yml`, `contact-segments.yml`, `contact-state.yml`, `cosim.yml`, `drawbar.yml`, `fea-beams.yml`, `fea-tires.yml`, `feda-settings.yml`, `field-moving-frame.yml`, `field-pressure.yml`, `field-thermal-shared.yml`, `link-limits.yml`, `load-assembly.yml`, `mbs-instances.yml`, `mbs-yaml-trajectory.yml`, `modal-damping.yml`, `output-schema.yml`, `pac02.yml`, `psor-mass.yml`, `scm-rays.yml`, `sensor-dynamics.yml`, `sparse-lu.yml`, `system-mesh.yml`, `tire-exchange.yml`, `wheel-rack.yml`, `yaml-sessions.yml` |
+
+The A10 CPU jobs use the runner label in the repository variable `CI_RUNNER` (`evo-x2`), or `ubuntu-latest` when that variable is not set. Pull requests from forks use `ubuntu-latest` for these jobs. The three GPU workflows use `[self-hosted, linux, cuda]`.
+
+Native and golden jobs are moving to an Ubuntu 24.04 container on the A10 runners. The pull request for that change is still in progress, so the current workflows do not use that container yet.
+
 ## Workflows
 
 Limits are in minutes for each job. The YAML file holds the full path list.
