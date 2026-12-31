@@ -109,12 +109,22 @@ jobs:
   # Manual dispatch additionally captures both controls and their extrema.
   wasm:
     if: github.event_name == 'workflow_dispatch'
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Set up the pinned Rust toolchain
+        shell: bash
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$GITHUB_WORKSPACE/rust-toolchain.toml")
+          rustup toolchain install "$channel" --profile minimal --target wasm32-unknown-unknown --no-self-update
+          rustc --version
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
       - name: Record paired WebAssembly measurements
         shell: bash
         run: |
@@ -131,7 +141,7 @@ jobs:
 
   high-sweep-control:
     if: github.event_name == 'workflow_dispatch'
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
       matrix:
@@ -140,6 +150,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Set up the pinned Rust toolchain
+        shell: bash
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$GITHUB_WORKSPACE/rust-toolchain.toml")
+          rustup toolchain install "$channel" --profile minimal --target wasm32-unknown-unknown --no-self-update
+          rustc --version
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
       - name: Compare the isolated 16384-sweep control with the ordinary limits
         run: bash src/tests/rust/wheeled-high-sweep.sh "${{ matrix.target }}"
 
