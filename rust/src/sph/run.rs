@@ -2588,16 +2588,24 @@ mod tests {
 
         // Periodic axes keep their existing handling (exceeds_domain_margin ignores periodic axes;
         // calcHashD still checks active periodic markers > 40h outside and wraps in-margin ones).
-        let mut p_grid = Grids::new(Grid::Cartesian, 0.05, 2).unwrap();
-        p_grid
-            .construct_box(Vec3::new(0.3, 0.3, 0.2), Vec3::ZERO, 0)
-            .unwrap();
         let mut p_cfg = config();
+        p_cfg.integrator = Integrator::Euler;
+        p_cfg.shifting = None;
+        p_cfg.gravity = Vec3::ZERO;
         p_cfg.periodic = [true, false, false];
         p_cfg.domain_min = Vec3::new(-0.3, -0.3, -0.3);
         p_cfg.domain_max = Vec3::new(0.3, 0.3, 0.3);
-        let (mut periodic_sys, _) =
-            System::from_problem(&mut p_grid, p_cfg, &props(), &[]).unwrap();
+        let base_particle = Particle {
+            position: Vec3::new(0.3 + 0.5 * p_cfg.h, 0., 0.),
+            velocity: Vec3::ZERO,
+            density: 1000.,
+            pressure: 0.,
+            viscosity: 1e-3,
+            tau_diag: Vec3::ZERO,
+            tau_off: Vec3::ZERO,
+            consolidation_pressure: 0.,
+        };
+        let mut periodic_sys = System::new(p_cfg, &[base_particle], &[]).unwrap();
         let p_marker = dynamics::Marker {
             position: Vec3::new(1e3, 0., 0.),
             velocity: Vec3::ZERO,
@@ -2614,11 +2622,6 @@ mod tests {
             &p_domain,
             periodic_sys.config.h
         ));
-        periodic_sys.state.position[0] = Vec3::new(
-            periodic_sys.config.domain_max.x + 0.5 * periodic_sys.config.h,
-            0.,
-            0.,
-        );
         periodic_sys.step(1e-4).unwrap();
         assert!(
             periodic_sys.state.position[0].x >= periodic_sys.config.domain_min.x
