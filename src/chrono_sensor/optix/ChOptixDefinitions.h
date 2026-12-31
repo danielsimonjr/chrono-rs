@@ -305,7 +305,7 @@ struct MaterialParameters {      // pad to align 16 (swig doesn't support explic
     float phi;
     float theta_p;
 
-    float3 pad;  // padding to ensure 16 byte alignment
+    float absorption_coefficient, scattering_coefficient, pad;  // volumetric coefficients + 16-byte alignment
 };
 
 /// Parameters associated with the entire OptiX scene.
