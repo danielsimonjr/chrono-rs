@@ -240,7 +240,7 @@ impl VehicleModel {
     }
 
     /// Install four stock 40/1/2/2 lumped ANCF4 tires on HMMWV_Reduced or HMMWV_Full.
-    /// Requires SMC node clouds and the fixed box of [Self::initialize_ancf4_tires].
+    /// Requires SMC node clouds or swept triangles and the fixed box of [Self::initialize_ancf4_tires].
     /// Each independent mesh is limited to 400 single-layer shells and 441 nodes.
     /// Meshes cannot be enlarged, edited or joined to one another. The ordinary
     /// matrix and factor limits still apply when stepping.
@@ -251,10 +251,9 @@ impl VehicleModel {
     ) -> Result<(ModelVehicle, [CoupledTire; 4]), ModelError> {
         if !matches!(self.name(), "HMMWV_Reduced" | "HMMWV_Full")
             || self.options.tire != TireKind::Ancf4Lumped
-            || self.tire_surface.surface != crate::tire_fea::links::ContactSurfaceType::NodeCloud
         {
             return Err(ModelError::Unsupported(
-                "stock lumped tires require HMMWV ANCF4 lumped node clouds",
+                "stock assembly requires an HMMWV with lumped ANCF4 tires",
             ));
         }
         self.coupled_tires(files, None, ground, Shell::Ancf4)

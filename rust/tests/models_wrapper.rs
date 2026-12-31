@@ -32,6 +32,7 @@ use chrono_rs::{
     physics::{contact_material::ContactMethod, Body, System},
     shaft::checkpoint::Train,
     terrain::{DiscMethod, Terrain},
+    tire_fea::links::ContactSurfaceType as Surface,
     vehicle_core::DriverCommands,
     vehicle_models::{
         self,
@@ -1108,22 +1109,42 @@ fn hmmwv_stock_front_axle() {
 
 #[test]
 fn hmmwv_stock_lumped_step() {
-    stock_lumped_step("HMMWV_Reduced", include_str!("models-hmmwv-stock-step.csv"));
+    stock_lumped_step(
+        "HMMWV_Reduced",
+        Surface::NodeCloud,
+        include_str!("models-hmmwv-stock-step.csv"),
+    );
 }
 
 #[test]
 fn hmmwv_full_stock_lumped_step() {
     stock_lumped_step(
         "HMMWV_Full",
+        Surface::NodeCloud,
         include_str!("models-hmmwv-full-stock-step.csv"),
     );
 }
 
-fn stock_lumped_step(name: &str, rows: &str) {
-    use chrono_rs::{
-        fea::step::Mesh,
-        tire_fea::links::{ContactSettings, ContactSurfaceType},
-    };
+#[test]
+fn hmmwv_stock_triangles() {
+    stock_lumped_step(
+        "HMMWV_Reduced",
+        Surface::TriangleMesh,
+        include_str!("models-hmmwv-stock-triangles.csv"),
+    );
+}
+
+#[test]
+fn hmmwv_full_stock_triangles() {
+    stock_lumped_step(
+        "HMMWV_Full",
+        Surface::TriangleMesh,
+        include_str!("models-hmmwv-full-stock-triangles.csv"),
+    );
+}
+
+fn stock_lumped_step(name: &str, surface: Surface, rows: &str) {
+    use chrono_rs::{fea::step::Mesh, tire_fea::links::ContactSettings};
     let mut model = VehicleModel::new(name).unwrap();
     model.set_contact_method(ContactMethod::Smc);
     model.set_tire_type(TireKind::Ancf4Lumped);
@@ -1135,12 +1156,13 @@ fn stock_lumped_step(name: &str, rows: &str) {
         )
     };
     assert!(model.set_tire_contact_surface_type(ContactSettings {
-        surface: ContactSurfaceType::TriangleMesh,
+        surface,
         family: 7,
-        ..Default::default()
+        size: 0.
     }));
     assert!(install(&model).is_err());
     assert!(model.set_tire_contact_surface_type(ContactSettings {
+        surface,
         family: 7,
         ..Default::default()
     }));
