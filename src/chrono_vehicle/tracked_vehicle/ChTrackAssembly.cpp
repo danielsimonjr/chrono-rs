@@ -267,11 +267,15 @@ std::vector<std::shared_ptr<ChBody>> ChTrackAssembly::GetBodyList() const {
     {
         auto b = m_idler->GetBodyList();
         bodies.insert(bodies.end(), b.begin(), b.end());
+        auto w = m_idler->GetIdlerWheel()->GetBodyList();
+        bodies.insert(bodies.end(), w.begin(), w.end());
     }
 
     for (auto& suspension : m_suspensions) {
         auto b = suspension->GetBodyList();
         bodies.insert(bodies.end(), b.begin(), b.end());
+        auto w = suspension->GetRoadWheel()->GetBodyList();
+        bodies.insert(bodies.end(), w.begin(), w.end());
     }
 
     for (auto& roller : m_rollers) {
