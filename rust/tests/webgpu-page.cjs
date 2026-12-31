@@ -26,7 +26,13 @@ module.exports = async function withPage(directory, work) {
         await page.goto("http://localhost/");
         if (process.env.HARDWARE === "1") {
             const gpu = await page.evaluate(async () => {
-                const adapter = await navigator.gpu?.requestAdapter();
+                // Headless Chrome with Vulkan can return null on the first requestAdapter()
+                // while the GPU process finishes starting; retry briefly before failing.
+                let adapter = null;
+                for (let attempt = 0; attempt < 10 && !adapter; attempt++) {
+                    if (attempt) await new Promise(resolve => setTimeout(resolve, 100));
+                    adapter = await navigator.gpu?.requestAdapter();
+                }
                 const gl = document.createElement("canvas").getContext("webgl2");
                 const info = gl?.getExtension("WEBGL_debug_renderer_info");
                 return {

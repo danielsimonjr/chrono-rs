@@ -44,3 +44,30 @@ TEST(DoublePin, JoinedConnectorInertia) {
     EXPECT_EQ(count, vehicle.GetNumTrackShoes(LEFT) + vehicle.GetNumTrackShoes(RIGHT));
     EXPECT_GT(count, 0u);
 }
+
+TEST(TrackedInertia, IndependentOfWorldFrame) {
+    SetChronoDataPath(CH_TRACK_DATA);
+    SetVehicleDataPath(std::string(CH_TRACK_DATA) + "vehicle/");
+    const auto file = GetVehicleDataFile("M113/vehicle/M113_Vehicle_SinglePin.json");
+    TrackedVehicle original(file, ChContactMethod::SMC);
+    TrackedVehicle moved(file, ChContactMethod::SMC);
+    original.Initialize(ChCoordsys<>(VNULL, QUNIT));
+    moved.Initialize(ChCoordsys<>(ChVector3d(3, -5, 2), QuatFromAngleZ(CH_PI_2)));
+
+    // Both the track and vehicle COM frames use axes parallel to their reference frame.
+    // Translating and rotating the same assembly must leave all local moments unchanged.
+    auto compare = [](const auto& a, const auto& b) {
+        EXPECT_GT(a.GetMass(), 1.0);
+        EXPECT_DOUBLE_EQ(a.GetMass(), b.GetMass());
+        EXPECT_TRUE(b.GetCOMFrame().GetRotMat().isIdentity(1e-13));
+        EXPECT_LT((b.GetCOMFrame().GetPos() - a.GetCOMFrame().GetPos()).Length(), 1e-10);
+        EXPECT_GT(a.GetInertia().diagonal().minCoeff(), 0);
+        EXPECT_GT(b.GetInertia().diagonal().minCoeff(), 0);
+        EXPECT_LT((a.GetInertia() - b.GetInertia()).cwiseAbs().maxCoeff(), 1e-7);
+    };
+    for (auto side : {LEFT, RIGHT}) {
+        SCOPED_TRACE(side);
+        compare(*original.GetTrackAssembly(side), *moved.GetTrackAssembly(side));
+    }
+    compare(original, moved);
+}
