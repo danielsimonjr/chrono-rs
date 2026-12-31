@@ -8,6 +8,8 @@ on:
       - 'src/tests/rust/brake-release.sh'
       - 'rust/tests/brake-release.csv'
       - 'rust/tests/brake_release.*'
+  schedule:
+    - cron: '17 1 * * 6'
   workflow_dispatch:
 
 permissions:
@@ -20,6 +22,7 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 140
     steps:
       - uses: actions/checkout@v4
         with:

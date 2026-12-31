@@ -9,6 +9,9 @@ on:
       - 'src/tests/rust/tire-checkpoint-exchange.sh'
       - 'src/chrono_vehicle/wheeled_vehicle/tire/ChDeformableTire.*'
       - 'rust/tests/vehicle_cosim_flexible_tire.mjs'
+      - 'rust/package.sh'
+  schedule:
+    - cron: '17 5 * * 0'
   workflow_dispatch:
 
 permissions:
@@ -21,6 +24,7 @@ concurrency:
 jobs:
   exchange:
     runs-on: ubuntu-latest
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
         with:

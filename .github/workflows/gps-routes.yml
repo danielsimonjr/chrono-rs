@@ -7,6 +7,10 @@ on:
       - 'src/chrono_synchrono/utils/SynGPSTools.*'
       - 'src/tests/rust/synchrono-gps.sh'
       - 'rust/tests/synchrono-gps.csv'
+      - 'src/chrono_vehicle/ChTerrain.cpp'
+      - 'src/chrono_vehicle/ChWorldFrame.cpp'
+  schedule:
+    - cron: '17 13 * * 6'
   workflow_dispatch:
 
 permissions:
@@ -19,6 +23,7 @@ concurrency:
 jobs:
   routes:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:

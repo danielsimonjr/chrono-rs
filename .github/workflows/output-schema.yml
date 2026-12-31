@@ -21,6 +21,8 @@ on:
       - 'rust/web/chrono.mjs'
       - 'rust/tests/output-hdf5*'
       - 'rust/tests/output_hdf5.*'
+  schedule:
+    - cron: '17 21 * * 6'
   workflow_dispatch:
 
 permissions:
@@ -33,6 +35,7 @@ concurrency:
 jobs:
   output:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:

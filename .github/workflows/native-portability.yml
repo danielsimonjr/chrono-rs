@@ -44,6 +44,9 @@ on:
       - 'rust/tests/external_dynamics.rs'
       - 'rust/tests/output_hdf5.rs'
       - 'rust/src/chrono_io/output*.rs'
+      - 'rust/tests/models_truck_wrappers.mjs'
+  schedule:
+    - cron: '17 20 * * 6'
   workflow_dispatch:
     inputs:
       full:
@@ -70,8 +73,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    # Windows is diagnostic while the known discrepancies in #364 are being resolved.
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    timeout-minutes: ${{ inputs.full && 300 || 180 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -90,6 +92,7 @@ jobs:
 
   compare:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: native
     if: always() && !cancelled()
     steps:
@@ -101,7 +104,6 @@ jobs:
           pattern: native-*
           path: results
       - name: Compare executable exits and test results by target and name
-        continue-on-error: true
         run: python -B rust/ci/portability.py compare results/native-{ubuntu,windows}-latest/native.json
 
   wasm-build:
@@ -111,6 +113,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -131,6 +134,7 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         built: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:

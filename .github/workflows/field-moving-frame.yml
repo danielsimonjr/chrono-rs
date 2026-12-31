@@ -12,6 +12,8 @@ on:
       - 'rust/tests/field_moving_frame.*'
       - 'src/tests/rust/field-moving-frame.sh'
       - 'rust/tests/field-moving-frame.csv'
+  schedule:
+    - cron: '17 10 * * 6'
   workflow_dispatch:
 
 permissions:
@@ -24,6 +26,7 @@ concurrency:
 jobs:
   moving:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
