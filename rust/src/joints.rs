@@ -224,7 +224,7 @@ fn pair(a: usize, b: usize, bodies: &[Body]) -> Option<(&Body, &Body)> {
 }
 
 /// Common representation of center and off-center distance links.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct DistanceData {
     pub bodies: [usize; 2],
     pub local: [Vec3; 2],

@@ -9,6 +9,15 @@ use crate::{
     math::{Frame, Quat, Vec3},
 };
 
+/// The last accepted output stays unchanged across edits until the next update.
+/// Keep the edited geometry to reject a stale entry if a caller replaces a joint.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct DistanceOutput {
+    current: DistanceData,
+    pub(super) gap: f64,
+    pub(super) tension: f64,
+}
+
 mod descriptor;
 mod link;
 pub use link::DistanceLink;

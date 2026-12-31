@@ -221,6 +221,7 @@ impl System {
             }
         }
         self.multipliers = multipliers;
+        self.edited_distance_output.clear();
         self.distance_reactions = distances;
         self.link_reactions = links;
         self.reactions = drives;
