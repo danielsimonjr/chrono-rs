@@ -10,6 +10,8 @@ on:
       - 'rust/tests/models_feda_wrapper.*'
       - 'rust/tests/models-feda-rolling.csv'
       - 'rust/tests/models_two_axle.*'
+  schedule:
+    - cron: '17 9 * * 6'
   workflow_dispatch:
 
 permissions:
@@ -21,6 +23,7 @@ concurrency:
 jobs:
   feda:
     runs-on: ubuntu-latest
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with:

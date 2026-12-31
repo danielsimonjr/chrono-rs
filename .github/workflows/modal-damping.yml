@@ -6,6 +6,8 @@ on:
       - 'src/chrono_modal/**'
       - 'src/tests/rust/modal-cms*.sh'
       - 'rust/tests/modal-cms*.csv'
+  schedule:
+    - cron: '17 18 * * 6'
   workflow_dispatch:
 
 permissions:
@@ -18,6 +20,7 @@ concurrency:
 jobs:
   modal:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:

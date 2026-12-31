@@ -7,6 +7,8 @@ on:
       - 'src/chrono_vehicle/terrain/gpu/**'
       - 'src/tests/rust/scm-rays*'
       - 'rust/tests/scm-face-rays.csv'
+  schedule:
+    - cron: '17 0 * * 0'
   workflow_dispatch:
 
 permissions:
@@ -19,6 +21,7 @@ concurrency:
 jobs:
   scm:
     runs-on: ubuntu-latest
+    timeout-minutes: 140
     steps:
       - uses: actions/checkout@v4
         with:

@@ -10,6 +10,13 @@ on:
       - 'src/tests/rust/mbs-yaml-prelude.sh'
       - 'src/tests/rust/mbs-yaml-node-pair.sh'
       - 'rust/tests/mbs-yaml-node-pair.*'
+      - 'src/chrono_parsers/yaml/ChParserYAML.*'
+      - 'src/chrono/assets/ChVisualShapeFEA.cpp'
+      - 'src/chrono/assets/ChVisualSystem.cpp'
+      - 'src/chrono/input_output/ChOutput.cpp'
+      - 'src/chrono/input_output/ChUtilsYAML.cpp'
+  schedule:
+    - cron: '17 16 * * 6'
   workflow_dispatch:
 
 permissions:
@@ -22,6 +29,7 @@ concurrency:
 jobs:
   model-instances:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:

@@ -31,6 +31,15 @@ on:
       - 'rust/tests/mbs-yaml-integrators.csv'
       - 'rust/tests/mbs-yaml-joint-wrenches.csv'
       - 'rust/tests/mbs-yaml-kinds-models.yaml'
+      - 'rust/tests/core-factory*.csv'
+      - 'rust/tests/core-rebind*.csv'
+      - 'src/chrono_parsers/yaml/ChParserYAML.*'
+      - 'src/chrono/assets/ChVisualShapeFEA.cpp'
+      - 'src/chrono/assets/ChVisualSystem.cpp'
+      - 'src/chrono/input_output/ChOutput.cpp'
+      - 'src/chrono/input_output/ChUtilsYAML.cpp'
+  schedule:
+    - cron: '17 23 * * 6'
   workflow_dispatch:
 
 permissions:
@@ -43,6 +52,7 @@ concurrency:
 jobs:
   psor:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:

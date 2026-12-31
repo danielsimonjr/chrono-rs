@@ -26,6 +26,8 @@ on:
       - 'rust/tests/solid_tire.*'
       - 'rust/src/tire_fea.rs'
       - 'rust/src/tire_fea/**'
+  schedule:
+    - cron: '17 8 * * 6'
   workflow_dispatch:
 
 permissions:
@@ -38,6 +40,7 @@ concurrency:
 jobs:
   tires:
     runs-on: ubuntu-latest
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with:

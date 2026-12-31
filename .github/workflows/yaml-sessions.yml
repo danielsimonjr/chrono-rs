@@ -10,6 +10,11 @@ on:
       - 'src/chrono_parsers/yaml/ChParserSphYAML.*'
       - 'src/tests/rust/fsi-standin.sh'
       - 'src/tests/unit_tests/parsers/utest_PARSERS_yaml_sessions.cpp'
+      - 'src/chrono_parsers/yaml/ChParserCfdYAML.*'
+      - 'src/chrono_parsers/yaml/ChParserMbsYAML.*'
+      - 'src/chrono_parsers/yaml/ChParserTdpfYAML.*'
+  schedule:
+    - cron: '17 8 * * 0'
   workflow_dispatch:
 
 permissions:
@@ -22,6 +27,7 @@ concurrency:
 jobs:
   parser-sessions:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
