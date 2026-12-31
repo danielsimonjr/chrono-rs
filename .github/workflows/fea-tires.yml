@@ -15,7 +15,8 @@ on:
       - 'src/chrono_vehicle/wheeled_vehicle/wheel/**'
       - 'data/vehicle/**/tire/**'
       - 'data/vehicle/**/wheel/**'
-      - 'src/tests/unit_tests/vehicle/CMakeLists.txt'
+      # src/tests/unit_tests/vehicle/CMakeLists.txt is shared by every vehicle unit test, so it is not a trigger.
+      # The weekly schedule and manual runs still build the tire tests through it.
       - 'src/tests/unit_tests/vehicle/utest_VEH_fea_tires.cpp'
       - 'src/tests/rust/tire-fea.sh'
       - 'src/tests/rust/tire-fea-links.sh'
