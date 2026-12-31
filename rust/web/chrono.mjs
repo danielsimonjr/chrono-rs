@@ -2810,15 +2810,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     let output;
     const stateApi = coupled ? {} : rigidStateApi(wasm, counts);
     return {
+        // ChSystem::WriteOutput. One database per system, with the same options as createOutput.
+        // A new openOutput replaces the database. finishOutput returns the current text or bytes.
+        openOutput(options = {}) { output = outputApi(wasm, options); },
+        writeOutput(frame) {
+            check(output && int32(frame));
+            return !!wasm.system_write_output(frame);
+        },
+        finishOutput() { check(output); return output.finish(); },
         ...(coupled ? {} : {
-            // ChSystem::WriteOutput. One database per system, with the same options as createOutput.
-            // A new openOutput replaces the database. finishOutput returns the current text or bytes.
-            openOutput(options = {}) { output = outputApi(wasm, options); },
-            writeOutput(frame) {
-                check(output && int32(frame));
-                return !!wasm.system_write_output(frame);
-            },
-            finishOutput() { check(output); return output.finish(); },
             reset,
             step(dt) {
                 hooked(this, () => {

@@ -96,6 +96,7 @@ impl System {
             .try_reserve(1)
             .map_err(|_| Error::ConstraintFailure)?;
         let id = self.joints.len();
+        self.edited_distance_output.remove(&id);
         self.joints.push(data.joint());
         Ok(id)
     }
@@ -136,8 +137,37 @@ impl System {
         self.insert_distance(self.distance_data(id)?)
     }
 
+    pub(in crate::physics) fn pending_distance_output(
+        &self,
+        id: usize,
+    ) -> Option<super::DistanceOutput> {
+        let saved = *self.edited_distance_output.get(&id)?;
+        (saved.current == self.joints.get(id)?.distance_data()?).then_some(saved)
+    }
+
     fn edit_distance(&mut self, id: usize, data: DistanceData) -> Result<(), Error> {
         self.distance_geometry(data)?;
+        // Live geometry and the next solve use the new settings. WriteOutput still
+        // reports the previous gap and local tension, even after several edits.
+        let previous = self
+            .pending_distance_output(id)
+            .map(|s| (s.gap, s.tension))
+            .or_else(|| {
+                let gap = self.distance_link(id).ok()?.gap;
+                Some((gap, self.distance_reaction(id).unwrap_or(0.)))
+            });
+        if let Some((gap, tension)) = previous {
+            self.edited_distance_output.insert(
+                id,
+                super::DistanceOutput {
+                    current: data,
+                    gap,
+                    tension,
+                },
+            );
+        } else {
+            self.edited_distance_output.remove(&id);
+        }
         self.joints[id] = data.joint();
         // Last accepted force snapshots refer to the old geometry or mode.
         self.distance_reactions.retain(|(joint, _)| *joint != id);

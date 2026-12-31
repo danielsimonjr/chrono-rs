@@ -28,6 +28,8 @@ pub(crate) struct HeldLoads {
     /// The scale of each load at the update: a function that changes afterwards acts from the next update on.
     scales: Vec<Option<f64>>,
     bushings: Vec<Bushing>,
+    /// Keep the law and the unwrapped turn count from the same update as the bodies.
+    pub torsion: Vec<crate::links::Link>,
     /// The second derivative of the quaternion of each body, which `ChFrameMoving` keeps between the scatters.
     rates: Vec<Quat>,
 }
@@ -118,6 +120,7 @@ impl System {
             loads: self.loads.clone(),
             scales: load_scales(&self.loads, &self.load_functions, self.time()),
             bushings: self.bushings.clone(),
+            torsion: self.torsion.clone(),
             rates,
         })
     }
