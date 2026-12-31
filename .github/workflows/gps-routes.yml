@@ -22,12 +22,22 @@ concurrency:
 
 jobs:
   routes:
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Set up the host C++ compiler
+        run: |
+          if ! command -v c++ >/dev/null || ! command -v cmake >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends build-essential cmake
+          fi
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
       - name: Configure Chrono headers
         run: |
           sudo apt-get update
