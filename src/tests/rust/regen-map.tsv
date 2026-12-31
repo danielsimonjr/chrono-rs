@@ -134,6 +134,7 @@ pitman-solvers.csv	pitman-solvers		pitman-solvers.csv
 system-mesh-beam.csv	system-mesh-beam		system-mesh-beam.csv
 system-constraint-rows.csv	system-constraint-rows		system-constraint-rows.csv
 system-copy.csv	system-copy		system-copy.csv
+system-output-mixed.csv	system-output-mixed		cpp.csv
 system-output-coils.csv	system-output-coils		cpp.csv
 system-output-bushing.csv	system-output-bushing		cpp.csv
 system-output-connectors.csv	system-output-connectors		cpp.csv
@@ -149,7 +150,11 @@ system-output-clearance.csv	system-output-connectors	--clearance	cpp.csv
 system-output-prismatic.csv	system-output-connectors	--prismatic	cpp.csv
 system-output-weld.csv	system-output-connectors	--weld	cpp.csv
 system-output-motor.csv	system-output-motor		cpp.csv
+system-output-distance.csv	system-output-distance		cpp.csv
+system-output-shaft-clutch.csv	system-output-shafts	--clutch	cpp.csv
+system-output-shaft-freewheel.csv	system-output-shafts	--freewheel	cpp.csv
 system-output-shaft-loads.csv	system-output-shaft-loads		cpp.csv
+system-output-shaft-motor.csv	system-output-shafts	--motor	cpp.csv
 system-output-shaft-spring.csv	system-output-shafts	--torsion	cpp.csv
 system-output-setpoint.csv	motor-setpoint-substeps	--output	cpp.csv
 system-items.csv	system-items		system-items.csv

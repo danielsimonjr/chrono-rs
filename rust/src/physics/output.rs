@@ -56,11 +56,24 @@ impl System {
                         let g = train.phased_gear_state(i)?;
                         (g.shafts, g.reactions)
                     }
-                    Link::DrivenMotor(_) => (train.driven_motor_state(i)?.shafts, [r, -r]),
+                    Link::DrivenMotor(_) => {
+                        // ChShaftsMotorLoad samples the command at output time.
+                        // The train retains the torque applied at step start.
+                        let motor = train.driven_motor_state(i)?;
+                        (motor.shafts, motor.reactions)
+                    }
                     Link::Gear { a, b, ratio } => ([a, b], [ratio * r, -r]),
                     Link::TorsionLoad { a, b, .. } => {
                         let torque = self.shaft_spring_output(i)?;
                         ([a, b], [torque, -torque])
+                    }
+                    Link::Motor {
+                        mode: crate::shaft::MotorMode::Torque,
+                        ..
+                    } => {
+                        // A new command can precede the first or next solve.
+                        let motor = train.torque_state(i)?;
+                        (motor.shafts, motor.reactions)
                     }
                     Link::Motor { a, b, .. }
                     | Link::Freewheel { a, b, .. }
@@ -252,6 +265,10 @@ impl System {
                         }
                         _ => None,
                     };
+                    let distance = self.pending_distance_output(i);
+                    if let Some(sample) = distance {
+                        gaps[i][0] = sample.gap;
+                    }
                     let part = |k: usize| {
                         if let Some(forces) = rack {
                             return [forces[k], Vec3::ZERO];
@@ -259,7 +276,10 @@ impl System {
                         if let Some(w) = local_reactions.or(connector) {
                             return [w[k].force, w[k].torque];
                         }
-                        if let Some(tension) = self.distance_reaction(i) {
+                        if let Some(tension) = distance
+                            .map(|sample| sample.tension)
+                            .or_else(|| self.distance_reaction(i))
+                        {
                             // Each local X axis points towards the opposite anchor.
                             return [Vec3::X * tension, Vec3::ZERO];
                         }

@@ -368,6 +368,7 @@ impl System {
         self.contact_stats = None;
         self.reactions.clear();
         self.multipliers.clear();
+        self.edited_distance_output.clear();
         self.distance_reactions.clear();
         self.prismatic_reactions.clear();
         self.universal_reactions.clear();
