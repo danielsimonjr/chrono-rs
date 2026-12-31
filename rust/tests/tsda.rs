@@ -162,3 +162,29 @@ fn invalid_laws_and_anchors_do_not_consume_ids_or_mutate_the_system() {
     assert_eq!(saved, s.checkpoint().unwrap());
     assert_eq!(s.add_tsda(0, 1, Vec3::ZERO, Vec3::ZERO, law()).unwrap(), 1);
 }
+
+#[test]
+fn mapped_json_stops_apply_at_both_offset_anchors() {
+    let law = ForceLaw::from_json(r#"{"Preload":7,"Deformation":[0,1],"Map Data":[[-1,0,0],[1,0,0]],"Minimum Length":0.4,"Maximum Length":0.6}"#).unwrap();
+    for (length, force) in [
+        (0.39, 1007.),
+        (0.4, 7.),
+        (0.5, 7.),
+        (0.6, 7.),
+        (0.61, -993.),
+    ] {
+        let mut world = scene(length);
+        let id = world.add_tsda(0, 1, Vec3::Y, Vec3::Y, law.clone()).unwrap();
+        close(world.spring_state(id).unwrap().force, force);
+        let mut restored = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+        close(restored.spring_state(id).unwrap().force, force);
+        let dt = 0.001;
+        restored.step(dt).unwrap();
+        let a = restored.body(0).unwrap();
+        let b = restored.body(1).unwrap();
+        close(a.velocity.x, -force * dt / 4.);
+        close(b.velocity.x, force * dt / 2.);
+        close(a.angular_velocity.z, force * dt);
+        close(b.angular_velocity.z, -force * dt);
+    }
+}

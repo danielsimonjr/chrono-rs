@@ -11,6 +11,7 @@ set(TESTS
     utest_CH_coords
     utest_CH_linalg
     utest_CH_math
+    utest_CH_mapped_spring
     utest_CH_solid_inertia
     utest_CH_mesh_normals
     utest_CH_visual_mesh

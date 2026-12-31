@@ -246,11 +246,7 @@ impl ForceFunctor {
     /// arrays.
     pub fn evaluate(&self, _time: f64, rest_length: f64, length: f64, vel: f64) -> Option<f64> {
         let force = self.law.force_from(rest_length, length, vel);
-        let stops = match self.kind {
-            ForceFunctorKind::MapSpringDamper => 0.,
-            _ => self.evaluate_stops(length),
-        };
-        let total = force + stops;
+        let total = force + self.evaluate_stops(length);
         (rest_length.is_finite() && total.is_finite()).then_some(total)
     }
 
@@ -385,7 +381,7 @@ impl ForceFunctor {
                 *part = Response::Linear(0.);
             }
         }
-        if self.kind != ForceFunctorKind::MapSpringDamper && self.stops.is_some() {
+        if self.stops.is_some() {
             law.stops = self.stops;
             law.stop_curves = Some(self.curves.clone());
         }

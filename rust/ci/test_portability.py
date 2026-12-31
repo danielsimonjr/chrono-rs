@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -42,6 +43,39 @@ class Portability(unittest.TestCase):
                     self.assertIn("tests/one.rs::visible_failure", report)
             finally:
                 os.chdir(here)
+
+    def test_compare_exit_when_both_cargo_runs_succeed(self):
+        # A missing test or a new skip can leave both Cargo exit statuses at zero.
+        names = dict.fromkeys(portability.reports(), "ok")
+        targets = dict.fromkeys((name.split("::", 1)[0] for name in names), "ok")
+        good = {"sha": "abc", "rustc": "rustc 1.100.0", "full": False, "status": 0,
+                "errors": [], "targets": targets, "tests": names}
+        with tempfile.TemporaryDirectory() as root:
+            left, right = (Path(root) / host for host in ("linux.json", "windows.json"))
+            left.write_text(json.dumps(good), encoding="utf-8")
+            # Keep simulated comparisons out of the actual Actions summary.
+            env = os.environ.copy()
+            env.pop("GITHUB_STEP_SUMMARY", None)
+
+            def compare(tests):
+                right.write_text(json.dumps({**good, "tests": tests}), encoding="utf-8")
+                return subprocess.run(
+                    [sys.executable, "-B", portability.__file__, "compare", left, right],
+                    capture_output=True, encoding="utf-8", env=env,
+                )
+
+            same = compare(names)
+            self.assertEqual(same.returncode, 0, same.stderr)
+            name = next(iter(names))
+            for state in ("ignored", "missing"):
+                changed = names.copy()
+                if state == "missing":
+                    del changed[name]
+                else:
+                    changed[name] = state
+                result = compare(changed)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(f"{name} ok / {state}", result.stdout)
 
     def test_windows_paths_and_truncation(self):
         lines = [
