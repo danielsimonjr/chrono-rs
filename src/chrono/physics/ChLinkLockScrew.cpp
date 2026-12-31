@@ -35,9 +35,24 @@ ChLinkLockScrew::ChLinkLockScrew(const ChLinkLockScrew& other) : ChLinkLock(othe
     tau = other.tau;
 }
 
+namespace {
+
+// Only active rows are packed into the solver matrices and multipliers.
+// The intermediate lock matrices always use the original X, Y, Z order.
+int AxialRow(ChLinkMaskLF& mask) {
+    if (!mask.Constr_Z().IsActive())
+        return -1;
+    return int(mask.Constr_X().IsActive()) + int(mask.Constr_Y().IsActive());
+}
+
+}  // namespace
+
 void ChLinkLockScrew::UpdateState() {
     // First, compute everything as it were a normal "revolute" joint, on z axis...
     ChLinkLock::UpdateState();
+    const int row = AxialRow(mask);
+    if (row < 0)
+        return;
 
     // Then, MODIFY the Z part of equations, such that the Z = 0  becomes Z = tau * alpha
     double scr_C, scr_C_dt, scr_C_dtdt;
@@ -110,14 +125,37 @@ void ChLinkLockScrew::UpdateState() {
         scr_Cq2.block(0, 3, 1, 4) = coeffa * Cq2_temp.block(6, 3, 1, 4);
     }
 
-    Cq1.block(2, 0, 1, 7) = Cq1_temp.block(2, 0, 1, 7) + scr_Cq1;
-    Cq2.block(2, 0, 1, 7) = Cq2_temp.block(2, 0, 1, 7) + scr_Cq2;
+    Cq1.block(row, 0, 1, 7) = Cq1_temp.block(2, 0, 1, 7) + scr_Cq1;
+    Cq2.block(row, 0, 1, 7) = Cq2_temp.block(2, 0, 1, 7) + scr_Cq2;
 
-    Q_c(2) = scr_Qc;
-    C(2) = scr_C;
-    C_dt(2) = scr_C_dt;
-    C_dtdt(2) = scr_C_dtdt;
-    Ct(2) = scr_Ct;
+    Q_c(row) = scr_Qc;
+    C(row) = scr_C;
+    C_dt(row) = scr_C_dt;
+    C_dtdt(row) = scr_C_dtdt;
+    Ct(row) = scr_Ct;
+}
+
+void ChLinkLockScrew::IntStateScatterReactions(const unsigned int off_L, const ChVectorDynamic<>& L) {
+    ChLinkLock::IntStateScatterReactions(off_L, L);
+    AddThreadTorque();
+}
+
+void ChLinkLockScrew::ConstraintsFetch_react(double factor) {
+    ChLinkLock::ConstraintsFetch_react(factor);
+    AddThreadTorque();
+}
+
+void ChLinkLockScrew::AddThreadTorque() {
+    const int row = AxialRow(mask);
+    if (row < 0)
+        return;
+
+    // The base class already includes the arm of the axial force. Isolate
+    // the twist derivative added by UpdateState, including any marker tilt.
+    const auto twist = Cq2.block<1, 4>(row, 3) - Cq2_temp.block<1, 4>(2, 3);
+    const ChGlMatrix34<> gl(m_body2->GetRot());
+    const ChVector3d couple(0.25 * react(row) * gl * twist.transpose());
+    react_torque += marker2->GetRotMat().transpose() * couple;
 }
 
 void ChLinkLockScrew::ArchiveOut(ChArchiveOut& archive_out) {

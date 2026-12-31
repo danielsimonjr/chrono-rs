@@ -467,6 +467,15 @@ pub extern "C" fn link_lock_rows() -> usize {
     })
 }
 
+/// Force and torque on marker 1 in its local axes after scattering the reactions.
+#[no_mangle]
+pub extern "C" fn link_lock_reaction1() -> usize {
+    LOCK.with_borrow(|(link, _)| {
+        let (f, t) = link.reaction1();
+        publish(&[f.x, f.y, f.z, t.x, t.y, t.z])
+    })
+}
+
 /// Take the multipliers of every row (the constraint count, at most 19: seven lock rows and two for each of six limits) from the shared buffer, scatter them
 /// (`IntStateScatterReactions`) and write, for each row, `IntLoadConstraint_C` with `c_c` unclamped, with `c_clamp`
 /// clamped at `recovery_clamp`, and `IntLoadConstraint_Ct` with `c_ct` (0 for a limit row); then `GetReaction2`

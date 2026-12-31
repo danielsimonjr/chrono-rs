@@ -18,7 +18,7 @@ measure inventory status and cannot be converted to a completion percentage.
 ### Measured parity
 
 <!-- progress:start -->
-**Declaration coverage is 99.97%** (28,123 of 28,132 applicable entries).
+**Declaration coverage is 99.97%** (28,126 of 28,135 applicable entries).
 Rust covers **99.99%** of its applicable items and JavaScript covers **99.99%**.
 The audit has 9 open and 5,611 inapplicable entries.
 [Rust references](audits/README.md#rust-references) include 2 module-only and 0 mixed entries. Each declaration counts once.
@@ -283,12 +283,12 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 9 | 5611 | 28123 | 99.97% |
-| Rust items | 4 | 5616 | 28123 | 99.99% |
-| JavaScript items | 4 | 5647 | 28092 | 99.99% |
-| Tests | 9 | 5643 | 28091 | 99.97% |
+| Entries | 9 | 5611 | 28126 | 99.97% |
+| Rust items | 4 | 5616 | 28126 | 99.99% |
+| JavaScript items | 4 | 5647 | 28095 | 99.99% |
+| Tests | 9 | 5643 | 28094 | 99.97% |
 
-The 1607 audits have 33743 entries.
+The 1607 audits have 33746 entries.
 Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1. Embedded library folder audits: 1.
 <!-- audits:end -->
 
@@ -1659,7 +1659,8 @@ adjustment. These comparisons used CPU Cycles in Blender 4.3.2.
 | [link-rsda](tests/link-rsda.csv) | 204 × 11/51/67/146 | ChLinkRSDA between two turning bodies in 6 cases of 25 updates through several full turns of both signs: the linear law and a torque functor, stiff and not, one frame, frames on the bodies and in world axes, a fixed body, a disabled link: every getter, the frames, the internal state, the residual, dQ/dx, dQ/dv and LoadKRMMatrices; and three quarter turns whose compiled angle is not a number | [Rust](tests/link_rsda.rs) · [Wasm](tests/link_rsda.mjs) | [Generator](../src/tests/rust/link-rsda.sh) |
 | [link-lock](tests/link-lock.csv) | 466 × 7/17/23/32/34/54 | ChLinkLock::Update of every lock type and of ChLinkLockLock with motion functions and angle sets, force and limit terms of each degree of freedom (each limit below, in both cushions and above), a locked E0 row, a FREE joint with limits, markers at one pose, SetDisabled and ChangeType on two moving bodies, and Lock(true) and Lock(false) of the 13 subclasses: relative coordinates, residuals, Jacobians, Ct, Qc, accumulated loads and the solver terms. Includes the stop moment (#792), FREE limit rows (#793) and every active quaternion multiplier (#794) | [Rust](tests/link_lock.rs) · [Wasm](tests/link_lock.mjs) | [Generator](../src/tests/rust/link-lock.sh) |
 | [link-lock-archive](tests/link-lock-archive.csv) | 9 × 32 | Nine reaction and generalized load records from C++ `e97a5df48` before the linear stop moment, empty mask Jacobian and scalar quaternion fixes. Replayed with compiled quirks. | [Rust](tests/link_lock.rs) · [Wasm](tests/link_lock.mjs) | [Generator](../src/tests/rust/link-lock-archive.sh) |
-| [link-lock-screw](tests/link-lock-screw.csv) | 108 × 163 | ChLinkLockScrew with both signs of the lead and both quaternion branches. Check position, speed, acceleration, Ct, Qc and the two position and velocity Jacobians on all five rows, including the corrected curvature in #808. | [Rust](tests/link_lock_screw.rs) · [Wasm](tests/link_lock_screw.mjs) | [Generator](../src/tests/rust/link-lock-screw.sh) |
+| [link-lock-screw](tests/link-lock-screw.csv) | 108 × 163 | ChLinkLockScrew with both signs of the lead and both quaternion branches. Check position, speed, acceleration, Ct, Qc and the two position and velocity Jacobians on all five rows, including the corrected curvature in #808. Recheck 18 offset states with each of the eight X/Y/Z masks after disabling and re-enabling the joint (#817). | [Rust](tests/link_lock_screw.rs) · [Wasm](tests/link_lock_screw.mjs) | [Generator](../src/tests/rust/link-lock-screw.sh) |
+| [link-lock-screw-loads](tests/link-lock-screw-loads.csv) | 60 × 52 | ChLinkLockScrew reaction wrenches on both markers and generalized loads on both bodies for both lead signs. Centered joints and tilted, offset markers carry axial, mixed and released loads. Absolute tolerance 1e−12. Includes the thread couple from #812. Separate controls for #817 isolate the axial and tilt multipliers and check release for every X/Y/Z mask. | [Rust](tests/link_lock_screw.rs) · [Wasm](tests/link_lock_screw.mjs) | [Generator](../src/tests/rust/link-lock-screw.sh) |
 | [link-lock-law](tests/link-lock-law.csv) | 273 × 26/122/135/170/178 | Historical C++ `47d2a9b0d1` with the case 2 HeldPulley control preserving the belt length and refreshing geometry on all five nonvisual steps (#507) for ChLinkLockPulley, ChLinkLockGear, ChLinkLockClearance and ChLinkLockBrake as standalone joints in 13 cases of 20 updates: belts with an enforced phase, the belt length held and lost, a limit; spur, internal and bevel gears with rigid and compliant teeth; a pin with friction and with a locked X row; a brake torque and a brake force, also disabled: every getter, residual, Jacobian, solver term and the values of the C++ checkpoint | [Rust](tests/link_lock_law.rs) · [Wasm](tests/link_lock_law.mjs) | [Generator](../src/tests/rust/link-lock-law.sh) |
 | [link-direct](tests/link-direct.csv) | 109 × 14/20/114/144/159 | ChLinkRevolute, ChLinkRevoluteSpherical, ChLinkRevoluteTranslational and ChLinkUniversal as standalone joints: each form of Initialize, then eight poses of two turned bodies, the last with the joint disabled: counts, link frames, points and directions, the imposed and the current distance, the reactions on both bodies, and the violation, Jacobian and solver terms of each row. Includes a blank ChLinkDistance and the historical zero reactions of ChLinkRevoluteTranslational before #729 | [Rust](tests/link_direct.rs) · [Wasm](tests/link_direct.mjs) | [Generator](../src/tests/rust/link-direct.sh) |
 | [link-mate-archive](tests/link-mate-archive.csv) | 36 × 56/73/313 | Four historical ChLinkMotionImposed cases with the pre-#671 reaction arm. Replay with the standalone mate’s compiled quirks enabled. | [Rust](tests/link_mate.rs) · [Wasm](tests/link_mate.mjs) | [Generator](../src/tests/rust/link-mate-archive.sh) |

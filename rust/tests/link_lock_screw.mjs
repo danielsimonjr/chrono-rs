@@ -40,6 +40,20 @@ for (const [sample, v] of table.entries()) {
             peak = Math.max(peak, error);
         });
     }
+    // #817: exercise every translational subset on each offset motion. Keep
+    // both tilt rows and finish by restoring the full five-row mask.
+    if (sample % 6 === 5) {
+        for (let bits = 0; bits < 8; ++bits) {
+            const xyz = [1, 2, 4].map(bit => Boolean(bits & bit));
+            link.buildLinkMask([...xyz, false, true, true, false]);
+            link.setDisabled(true);
+            link.update(0);
+            assert.deepEqual(link.rows(), []);
+            link.setDisabled(false);
+            link.update(0);
+            assert.deepEqual(link.rows(), rows.filter((_, i) => i >= 3 || xyz[i]));
+        }
+    }
 }
 console.log("108 screw samples, peak error", peak);
 
@@ -75,3 +89,61 @@ const axial = copy.rows();
 assert.equal(axial.length, 1);
 assert.deepEqual(axial[0].cqw1.map(x => x + 0), [1, 0, 0, -0.125, 0, -1]);
 assert.deepEqual(axial[0].cqw2.map(x => x + 0), [-1, 0, 0, 0.125, 0, 1]);
+
+const loads = (await readFile(new URL("link-lock-screw-loads.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+const screw = await createLinkLockScrew(source);
+assert.equal(loads.length, 60);
+let wrenchPeak = 0;
+for (const [sample, v] of loads.entries()) {
+    assert.equal(v.length, 52);
+    assert.equal(v[0], sample);
+    const pose = i => ({ position: v.slice(i, i + 3), rotation: v.slice(i + 3, i + 7) });
+    if (sample % 15 === 0) {
+        screw.setTransmissionRatio(v[1]);
+        screw.setBodies(fixed, fixed);
+        screw.initialize(pose(2));
+    }
+    screw.setBodies(pose(9), pose(16));
+    screw.update(0);
+    for (let repeat = 0; repeat < 2; ++repeat) {
+        const out = screw.loads(v.slice(23, 28));
+        const first = screw.reaction1();
+        const actual = [...first.force, ...first.torque, ...out.reactionForce, ...out.reactionTorque, ...out.residualCqL];
+        assert.equal(actual.length, 24);
+        actual.forEach((x, j) => {
+            const y = v[28 + j];
+            const diff = Math.abs(x - y);
+            assert.ok(diff <= 1e-12, `${sample} field ${j}: ${x} vs ${y}`);
+            wrenchPeak = Math.max(wrenchPeak, diff);
+        });
+    }
+}
+console.log("60 screw reaction samples, peak error", wrenchPeak);
+
+// Isolate the axial and tilt rows, then release all loads. With no Z row
+// the two remaining tilt multipliers must never produce a screw couple.
+screw.setBodies(fixed, fixed);
+screw.initialize(fixed);
+for (const tau of [-0.1, 0.1]) {
+    screw.setTransmissionRatio(tau);
+    for (let bits = 7; bits >= 0; --bits) {
+        const xyz = [1, 2, 4].map(bit => Boolean(bits & bit));
+        screw.buildLinkMask([...xyz, false, true, true, false]);
+        screw.update(0);
+        const [x, y, z] = xyz;
+        const axial = z ? 20 : 0;
+        for (const [fz, rx, ry] of [[axial, 0, 0], [0, 20, 0], [0, 0, 20], [0, 0, 0]]) {
+            const l = Array(Number(x) + Number(y)).fill(0);
+            if (z) l.push(fz);
+            l.push(rx, ry);
+            const out = screw.loads(l);
+            const first = screw.reaction1();
+            const expected = [0, 0, -fz, -rx / 2, -ry / 2, tau * fz].map(n => n + 0);
+            assert.deepEqual([...out.reactionForce, ...out.reactionTorque].map(x => x + 0), expected);
+            assert.deepEqual([...first.force, ...first.torque].map(x => -x + 0), expected);
+            const scaled = screw.loads(l.map(n => 0.5 * n), { cCqL: 2 });
+            assert.deepEqual(scaled.residualCqL.slice(6).map(n => n + 0), expected);
+        }
+    }
+}

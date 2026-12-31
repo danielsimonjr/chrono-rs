@@ -1,6 +1,7 @@
 //! Standalone ChLinkLockScrew. Extend the revolute lock by coupling its Z row to twist.
 use super::{cqw_row, gl, LinkLock, LockBodyState, LockType};
 use crate::archive::{Reader, Writer};
+use crate::math::Vec3;
 use std::f64::consts::{PI, TAU};
 
 /// Marker 1 advances along marker 2's Z axis by one signed thread per turn.
@@ -109,12 +110,17 @@ impl LinkLockScrew {
                 s.c_dtdt[row] = s.rel_m_dtdt.pos.z + curvature + a * s.rel_m_dtdt.component(i);
                 // Ct is zero for fixed markers. Qc moves the known curvature to the right side.
                 s.qc[row] = s.qc_temp[2] + a * s.qc_temp[i] - curvature;
+                // Retain just the twist part for reaction reporting. The base lock
+                // already accounts for the axial force acting at marker 1.
+                let gl2 = gl(body2.rotation);
+                let twist = cqw_row(&s.cq2_temp[i], &gl2);
+                l.axial_couple = Vec3::new(twist[3], twist[4], twist[5]) * a;
                 for j in 3..7 {
                     s.cq1[row][j] += a * s.cq1_temp[i][j];
                     s.cq2[row][j] += a * s.cq2_temp[i][j];
                 }
                 s.cqw1[row] = cqw_row(&s.cq1[row], &gl(body1.rotation));
-                s.cqw2[row] = cqw_row(&s.cq2[row], &gl(body2.rotation));
+                s.cqw2[row] = cqw_row(&s.cq2[row], &gl2);
             },
         )
     }

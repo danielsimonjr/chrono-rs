@@ -36320,6 +36320,11 @@ function lockObject(wasm) {
                     cq2: Array.from(r.slice(12, 19)), cqw1: Array.from(r.slice(19, 25)), cqw2: Array.from(r.slice(25, 31)) };
             });
         },
+        // Wrench on marker 1 at its own origin, in its local axes, after loads().
+        reaction1() {
+            const v = geometryResult(wasm, wasm.link_lock_reaction1());
+            return { force: Array.from(v.slice(0, 3)), torque: Array.from(v.slice(3, 6)) };
+        },
         // Multipliers of every row; the factors of IntLoadConstraint_C, the clamp, IntLoadConstraint_Ct,
         // IntLoadResidual_CqL and IntLoadResidual_F.
         loads(multipliers, { c = 1, cClamp = 1, recoveryClamp = 0.1, cCt = 1, cCqL = 1, cF = 1 } = {}) {
