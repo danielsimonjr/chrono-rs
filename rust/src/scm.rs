@@ -769,7 +769,7 @@ impl Grid {
                 mesh::rasterize_surface(
                     mesh.vertices(),
                     mesh.faces(),
-                    0.,
+                    |_| 0.,
                     self.local_pose(body.collision_frame()),
                     self,
                     &mut remaining,

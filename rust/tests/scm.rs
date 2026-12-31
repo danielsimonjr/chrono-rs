@@ -319,3 +319,78 @@ fn ray_tie_keeps_the_first_candidate_even_when_a_later_face_hits() {
         near(cell.level, if closer { -0.145 } else { -0.11 });
     }
 }
+
+#[test]
+fn face_radii_follow_the_winning_cpp_ray_after_restore() {
+    let mut counts = [0; 2];
+    for line in include_str!("scm-face-rays.csv").lines() {
+        let [bits, x0, z0, r0, x1, z1, r1, margin, x, slot, expected]: [f64; 11] = line
+            .split(',')
+            .map(|v| v.parse().unwrap())
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        assert!(matches!(bits, 32. | 64.));
+        counts[usize::from(bits == 64.)] += 1;
+        let vertices = [(x0, z0), (x1, z1)]
+            .into_iter()
+            .flat_map(|(x, z)| {
+                [
+                    Vec3::new(x - 0.5, -0.5, z),
+                    Vec3::new(x + 0.5, -0.5, z),
+                    Vec3::new(x, 0.5, z),
+                ]
+            })
+            .collect();
+        let mesh = Mesh::new(vertices, vec![[0, 1, 2], [3, 4, 5]], margin)
+            .unwrap()
+            .with_face_radii(vec![r0, r1])
+            .unwrap();
+        assert_eq!(mesh.face_radii(), Some([r0, r1].as_slice()));
+        let mut system = System::default();
+        let mut body = Body::new(1., Vec3::ZERO).unwrap();
+        body.fixed = true;
+        system.add_body(body);
+        let mut grid = Grid::new(x * Vec3::X, 1, 1, 0.1, soil()).unwrap();
+        grid.add_body(0, Some(mesh), None).unwrap();
+        assert!(system.set_scm(Some(grid)));
+        let saved = system.checkpoint().unwrap();
+        let mut restored = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(saved, restored.checkpoint().unwrap());
+        for world in [&mut system, &mut restored] {
+            world.step(0.01).unwrap();
+            let cell = world.scm().unwrap().node(0, 0).unwrap();
+            assert_eq!(cell.body, (slot == 0.).then_some(0));
+            let tolerance = if bits == 32. { 2e-9 } else { 1e-14 };
+            assert!(
+                (cell.level - expected).abs() < tolerance,
+                "{line} gave {}",
+                cell.level
+            );
+        }
+    }
+    assert_eq!(counts, [12, 12]);
+}
+
+#[test]
+fn face_radii_require_a_plain_mesh_and_one_finite_sum_per_face() {
+    for radii in [
+        vec![],
+        vec![0., 0.],
+        vec![-1.],
+        vec![f64::NAN],
+        vec![f64::INFINITY],
+    ] {
+        assert!(pad(0.01).with_face_radii(radii).is_none());
+    }
+    assert!(pad(f64::MAX).with_face_radii(vec![f64::MAX]).is_none());
+    let flat = pad(0.);
+    let rounded = Mesh::rounded(
+        flat.vertices().to_vec(),
+        flat.triangles().to_vec(),
+        0.01,
+        0.,
+    )
+    .unwrap();
+    assert!(rounded.with_face_radii(vec![0.]).is_none());
+}

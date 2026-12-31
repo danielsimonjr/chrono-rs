@@ -28,6 +28,7 @@
 
 #include "chrono/physics/ChSystemNSC.h"
 #include "chrono/physics/ChBody.h"
+#include "chrono/physics/ChBodyAuxRef.h"
 #include "chrono/physics/ChLoadHydrodynamics.h"
 
 using namespace chrono;
@@ -136,4 +137,106 @@ TEST(ChLoadHydrodynamics, set_barzilaiborwein) {
 // PSOR does not support systems with KRM blocks (the mechanism used by ChLoadHydrodynamics) and must throw.
 TEST(ChLoadHydrodynamics, psor_not_supported) {
     ASSERT_THROW(RunTest(ChSolver::Type::PSOR, UpdateMethod::UPDATE), std::runtime_error);
+}
+
+// An inactive body has no segment in the system vectors. Its stored offset may coincide with a dry body.
+TEST(ChLoadHydrodynamics, inactive_body_leaves_dry_residual_unchanged) {
+    ChSystemNSC sys;
+    auto dry = chrono_types::make_shared<ChBody>();
+    auto wet = chrono_types::make_shared<ChBodyAuxRef>();
+    sys.AddBody(dry);
+    sys.AddBody(wet);
+    wet->SetFixed(true);
+    wet->SetFrameRefToCOM(ChFramed(ChVector3d(1, 0, 0)));
+    wet->SetAngVelParent(ChVector3d(0, 0, 2));
+    sys.Setup();
+    ASSERT_EQ(sys.GetNumCoordsVelLevel(), 6u);
+
+    ChBodyAddedMassBlocks blocks = {{wet, AddedMassBlock(3, 1)}};
+    ChLoadHydrodynamics hydro(blocks);
+    ChVectorDynamic<> w = ChVectorDynamic<>::Zero(6);
+    w(0) = 1;
+    const ChVectorDynamic<> initial = ChVectorDynamic<>::Constant(6, 7);
+    ChVectorDynamic<> r = initial;
+    hydro.IntLoadResidual_Mv(0, r, w, 1);
+    EXPECT_EQ(r, initial);
+    r = initial;
+    hydro.IntLoadResidual_F(0, r, 1);
+    EXPECT_EQ(r, initial);
+}
+
+// Keep both the column and the row of the active body in the declared block order.
+TEST(ChLoadHydrodynamics, inactive_coupled_block) {
+    for (bool sleeping : {false, true}) {
+        for (bool inactive_first : {false, true}) {
+            SCOPED_TRACE(::testing::Message() << "sleeping=" << sleeping << " inactive_first=" << inactive_first);
+            ChSystemNSC sys;
+            auto support = chrono_types::make_shared<ChBody>();
+            auto free_body = chrono_types::make_shared<ChBody>();
+            sys.AddBody(support);
+            sys.AddBody(free_body);
+            if (sleeping)
+                support->SetSleeping(true);
+            else
+                support->SetFixed(true);
+            sys.Setup();
+            ASSERT_FALSE(support->IsActive());
+            ASSERT_EQ(sys.GetNumCoordsVelLevel(), 6u);
+            ChMatrixDynamic<> first(6, 12);
+            ChMatrixDynamic<> second(6, 12);
+            first << AddedMassBlock(3, 3), AddedMassBlock(1, 1);
+            second << AddedMassBlock(1, 1), AddedMassBlock(5, 5);
+            ChBodyAddedMassBlocks blocks = {{inactive_first ? support : free_body, first},
+                                            {inactive_first ? free_body : support, second}};
+            ChLoadHydrodynamics hydro(blocks);
+            ChVectorDynamic<> w = ChVectorDynamic<>::LinSpaced(6, 1, 6);
+            ChVectorDynamic<> r = ChVectorDynamic<>::Ones(6);
+            hydro.IntLoadResidual_Mv(0, r, w, 0.5);
+            const double coefficient = inactive_first ? 5 : 3;
+            for (int i = 0; i < 6; ++i)
+                EXPECT_DOUBLE_EQ(r(i), 1 + 0.5 * coefficient * w(i));
+        }
+    }
+}
+
+// A spin stored on a fixed support must not excite the active participant through a cross block.
+TEST(ChLoadHydrodynamics, inactive_centripetal_source) {
+    ChSystemNSC sys;
+    auto support = chrono_types::make_shared<ChBodyAuxRef>();
+    auto moving = chrono_types::make_shared<ChBody>();
+    support->SetFixed(true);
+    support->SetFrameRefToCOM(ChFramed(ChVector3d(1, 0, 0)));
+    support->SetAngVelParent(ChVector3d(0, 0, 2));
+    sys.AddBody(support);
+    sys.AddBody(moving);
+    sys.Setup();
+
+    ChMatrixDynamic<> first(6, 12);
+    ChMatrixDynamic<> second(6, 12);
+    first << AddedMassBlock(3, 3), AddedMassBlock(0.5, 0.5);
+    second << AddedMassBlock(0.5, 0.5), AddedMassBlock(5, 5);
+    ChBodyAddedMassBlocks blocks = {{support, first}, {moving, second}};
+    ChLoadHydrodynamics hydro(blocks);
+    ChVectorDynamic<> r = ChVectorDynamic<>::Zero(6);
+    hydro.IntLoadResidual_F(0, r, 1);
+    EXPECT_TRUE(r.isZero(0));
+
+    support->SetFixed(false);
+    sys.Setup();
+    r.setZero(12);
+    hydro.IntLoadResidual_F(0, r, 1);
+    EXPECT_DOUBLE_EQ(r(support->GetOffset_w()), 12);
+    EXPECT_DOUBLE_EQ(r(moving->GetOffset_w()), 2);
+}
+
+TEST(ChLoadHydrodynamics, no_active_coordinates) {
+    auto body = chrono_types::make_shared<ChBody>();
+    body->SetFixed(true);
+    ChBodyAddedMassBlocks blocks = {{body, AddedMassBlock(3, 1)}};
+    ChLoadHydrodynamics hydro(blocks);
+    ChVectorDynamic<> w(0);
+    ChVectorDynamic<> r(0);
+    hydro.IntLoadResidual_Mv(0, r, w, 1);
+    hydro.IntLoadResidual_F(0, r, 1);
+    EXPECT_EQ(r.size(), 0);
 }
