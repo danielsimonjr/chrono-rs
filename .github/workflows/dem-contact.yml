@@ -22,12 +22,18 @@ concurrency:
   cancel-in-progress: true
 jobs:
   dem-host:
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Set up the host C++ compiler
+        run: |
+          if ! command -v c++ >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends build-essential
+          fi
       - name: Check sphere contacts, ownership and both frictionless force blocks on the host
         run: |
           bash src/tests/rust/dem-contact-check.sh - "$RUNNER_TEMP/contacts"
