@@ -73,11 +73,36 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os != 'ubuntu-latest' && matrix.os || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    # Run inside Ubuntu 24.04 (glibc 2.39), the same libc as GitHub-hosted runners. The A10 host is
+    # Ubuntu 22.04 (glibc 2.35), whose libm makes the HMMWV golden tests drift from the C++ references.
+    # The image is built on the A10 from .github/ci/ubuntu-24.04/Dockerfile and served by a registry on
+    # localhost:5000 there. Fork pull requests run on GitHub-hosted runners, which already use 24.04.
+    container:
+      image: ${{ matrix.os == 'ubuntu-latest' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'localhost:5000/chrono-ci:24.04' || null }}
+      # Same uid/gid as the runner account and its chronobuild group, so the shared ccache stays group-writable.
+      options: --user 1001:1002
+      volumes:
+        - /var/cache/chrono-ccache:/var/cache/chrono-ccache
+      env:
+        CCACHE_DIR: /var/cache/chrono-ccache
+        CCACHE_MAXSIZE: 50G
+      # Cap threads per job, matching the a10-cpu runner .env files, so one test binary cannot take most of the A10.
+        CARGO_BUILD_JOBS: 5
+        RAYON_NUM_THREADS: 5
+        OMP_NUM_THREADS: 5
+        CMAKE_BUILD_PARALLEL_LEVEL: 5
     timeout-minutes: ${{ inputs.full && 300 || 180 }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Show the container libc and ccache statistics
+        if: runner.os == 'Linux' && runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          ldd --version | head -1
+          rustc --version
+          ccache --show-stats || true
       - name: Exercise the report parser and failure path in an isolated crate
         run: python -B rust/ci/test_portability.py
       - name: Run native tests and retain Cargo exit status
@@ -91,7 +116,7 @@ jobs:
           retention-days: 14
 
   compare:
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: native
     if: always() && !cancelled()
@@ -99,6 +124,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
           pattern: native-*
@@ -112,12 +141,19 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os != 'ubuntu-latest' && matrix.os || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Set up the pinned Rust toolchain
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$GITHUB_WORKSPACE/rust-toolchain.toml")
+          rustup toolchain install "$channel" --profile minimal --target wasm32-unknown-unknown --no-self-update
+          rustc --version
       - run: cargo build --locked --lib --release --target wasm32-unknown-unknown
       - uses: actions/upload-artifact@v4
         with:
@@ -133,12 +169,17 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         built: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os != 'ubuntu-latest' && matrix.os || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Set up Node.js
+        if: runner.os == 'Linux'
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
       - uses: actions/download-artifact@v4
         with:
           name: truck-${{ matrix.built }}
