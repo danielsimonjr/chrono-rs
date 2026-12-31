@@ -40,7 +40,7 @@ namespace {
 class DummyCityBusVehicle : public ChWheeledVehicle {
   public:
     explicit DummyCityBusVehicle(ChSystem* sys) : ChWheeledVehicle("DummyCityBus", sys) {}
-    int GetNumberAxles() const override { return 0; }
+    unsigned int GetNumberAxles() const override { return 0; }
     double GetWheelbase() const override { return 7.184; }
     double GetMinTurningRadius() const override { return 12.0; }
     double GetMaxSteeringAngle() const override { return 0.5; }
