@@ -55,3 +55,7 @@ set_tests_properties(utest_VEH_scm_gpu_fallback_nodevice PROPERTIES
 if(TARGET Chrono_vehicle_cosim)
     build_utests(YES "utest_VEH_cosim_obstacle" "vehicle" "Chrono_vehicle_cosim")
 endif()
+
+if(TARGET ChronoModels_vehicle)
+    build_utests(YES "utest_VEH_uazbus_sae_shackle_mass" "vehicle" "${LIBS};ChronoModels_vehicle")
+endif()
