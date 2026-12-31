@@ -764,8 +764,13 @@ modal-cms-system.csv	modal-cms-system		modal-cms-system.csv
 modal-cms-links.csv	modal-cms-system	--links	modal-cms-links.csv
 modal-slew.csv	modal-slew		cpp.csv
 models-drivelines.csv	models-drivelines		drivelines.csv
+models-hmmwv-axles.csv	models-hmmwv-coupled	--axles	models-hmmwv-axles.csv
 models-hmmwv-coupled.csv	models-hmmwv-coupled		models-hmmwv-coupled.csv
+models-hmmwv-full-stock-step.csv	models-hmmwv-coupled	--full-step	models-hmmwv-full-stock-step.csv
+models-hmmwv-full-stock-triangles.csv	models-hmmwv-coupled	--full-triangles	models-hmmwv-full-stock-triangles.csv
 models-hmmwv-stock.csv	models-hmmwv-coupled	--stock	models-hmmwv-stock.csv
+models-hmmwv-stock-step.csv	models-hmmwv-coupled	--stock-step	models-hmmwv-stock-step.csv
+models-hmmwv-stock-triangles.csv	models-hmmwv-coupled	--stock-triangles	models-hmmwv-stock-triangles.csv
 models-hmmwv-surfaces.csv	models-hmmwv-surfaces		models-hmmwv-surfaces.csv
 models-leafsprings-forces.csv	models-leafsprings		leafsprings-forces.csv
 models-leafsprings.csv	models-leafsprings		leafsprings.csv

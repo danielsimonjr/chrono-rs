@@ -81,14 +81,14 @@ impl VehicleModel {
         let mut links = Couplings::default();
         let car =
             self.initialize_components((&mut world, &mut train, &mut links), files, None, true)?;
-        self.mount_deformable_tires(&world, &car, &spec)
+        self.mount_deformable_tires(&world, &car, [&spec; 2])
     }
 
     fn mount_deformable_tires(
         &self,
         world: &System,
         car: &WheeledVehicle,
-        spec: &TireSpec,
+        specs: [&TireSpec; 2],
     ) -> Result<[MountedTire; 4], ModelError> {
         let options = TireOptions {
             contact: Some(self.tire_surface),
@@ -103,7 +103,7 @@ impl VehicleModel {
                 angular_velocity: spindle.angular_velocity,
             };
             // Both HMMWV classes have single wheels centered on the spindle.
-            let assembly = spec
+            let assembly = specs[axle]
                 .assemble(&frame, 0., &options, self.compiled_quirks)
                 .map_err(|_| ModelError::Invalid)?;
             Ok::<_, ModelError>(MountedTire {
@@ -236,10 +236,42 @@ impl VehicleModel {
         resolution: [usize; 4],
         ground: (Vec3, Vec3),
     ) -> Result<(ModelVehicle, [CoupledTire; 4]), ModelError> {
+        self.initialize_lumped_tires_by_axle(files, [resolution; 2], ground)
+    }
+
+    /// Install four stock 40/1/2/2 lumped ANCF4 tires on HMMWV_Reduced or HMMWV_Full.
+    /// Requires SMC node clouds or swept triangles and the fixed box of [Self::initialize_ancf4_tires].
+    /// Each independent mesh is limited to 400 single-layer shells and 441 nodes.
+    /// Meshes cannot be enlarged, edited or joined to one another. The ordinary
+    /// matrix and factor limits still apply when stepping.
+    pub fn initialize_stock_lumped_tires(
+        &self,
+        files: &dyn Fn(&str) -> Option<String>,
+        ground: (Vec3, Vec3),
+    ) -> Result<(ModelVehicle, [CoupledTire; 4]), ModelError> {
+        if !matches!(self.name(), "HMMWV_Reduced" | "HMMWV_Full")
+            || self.options.tire != TireKind::Ancf4Lumped
+        {
+            return Err(ModelError::Unsupported(
+                "stock assembly requires an HMMWV with lumped ANCF4 tires",
+            ));
+        }
+        self.coupled_tires(files, None, ground, Shell::Ancf4)
+    }
+
+    /// Select the lumped ANCF4 tire grid separately on the front and rear axles.
+    /// Resolution order and ground follow [Self::initialize_ancf4_tires]. The
+    /// 1024-element limit applies to the four tires together.
+    pub fn initialize_lumped_tires_by_axle(
+        &self,
+        files: &dyn Fn(&str) -> Option<String>,
+        resolutions: [[usize; 4]; 2],
+        ground: (Vec3, Vec3),
+    ) -> Result<(ModelVehicle, [CoupledTire; 4]), ModelError> {
         if self.options.tire != TireKind::Ancf4Lumped {
             return Err(ModelError::NoTireClass);
         }
-        self.initialize_ancf4_tires(files, resolution, ground)
+        self.coupled_tires(files, Some(resolutions), ground, Shell::Ancf4)
     }
 
     /// Install four pressure-loaded HMMWV ANCF4 tires (layered or lumped) with point and
@@ -258,7 +290,7 @@ impl VehicleModel {
         resolution: [usize; 4],
         ground: (Vec3, Vec3),
     ) -> Result<(ModelVehicle, [CoupledTire; 4]), ModelError> {
-        self.coupled_tires(files, resolution, ground, Shell::Ancf4)
+        self.coupled_tires(files, Some([resolution; 2]), ground, Shell::Ancf4)
     }
 
     /// Install four pressure-loaded HMMWV Reissner tires. Each rotation node
@@ -271,17 +303,17 @@ impl VehicleModel {
         resolution: [usize; 4],
         ground: (Vec3, Vec3),
     ) -> Result<(ModelVehicle, [CoupledTire; 4]), ModelError> {
-        self.coupled_tires(files, resolution, ground, Shell::Reissner)
+        self.coupled_tires(files, Some([resolution; 2]), ground, Shell::Reissner)
     }
 
     fn coupled_tires(
         &self,
         files: &dyn Fn(&str) -> Option<String>,
-        [circ, bead, side, tread]: [usize; 4],
+        resolutions: Option<[[usize; 4]; 2]>,
         ground: (Vec3, Vec3),
         shell: Shell,
     ) -> Result<(ModelVehicle, [CoupledTire; 4]), ModelError> {
-        let mut spec = self
+        let spec = self
             .deformable_spec()
             .filter(|spec| spec.shell == shell)
             .ok_or(ModelError::NoTireClass)?;
@@ -291,20 +323,28 @@ impl VehicleModel {
         if self.tire_surface.size <= 0. {
             return Err(ModelError::Invalid);
         }
-        // Four tires, two symmetric halves across the width. Check each
-        // dimension before multiplying, including on 32-bit targets.
+        // Two tires per axle, two symmetric halves per tire. Bound each
+        // dimension before multiplication, including on 32-bit targets.
         const PORTABLE_ELEMENTS: usize = 1024;
-        if circ < 3
-            || [circ, bead, side, tread]
-                .iter()
-                .any(|n| !(1..=PORTABLE_ELEMENTS).contains(n))
-            || 8 * circ * (bead + side + tread) > PORTABLE_ELEMENTS
+        let mut total = 0;
+        let mut specs = [spec.clone(), spec];
+        for (spec, [circ, bead, side, tread]) in
+            specs.iter_mut().zip(resolutions.into_iter().flatten())
         {
-            return Err(ModelError::Invalid);
+            if circ < 3
+                || [circ, bead, side, tread]
+                    .iter()
+                    .any(|n| !(1..=PORTABLE_ELEMENTS).contains(n))
+            {
+                return Err(ModelError::Invalid);
+            }
+            total += 4 * circ * (bead + side + tread);
+            if total > PORTABLE_ELEMENTS {
+                return Err(ModelError::Invalid);
+            }
+            spec.set_divisions(circ, bead, side, tread)
+                .map_err(|_| ModelError::Invalid)?;
         }
-        // Retain the selected carcass, pressure and SMC material.
-        spec.set_divisions(circ, bead, side, tread)
-            .map_err(|_| ModelError::Invalid)?;
         let mut world = System::new(-9.81 * Vec3::Z);
         let smc = Default::default();
         if !world.set_smc(Some(smc)) {
@@ -327,7 +367,7 @@ impl VehicleModel {
                 ..world.compiled_quirks()
             });
         }
-        let tires = self.mount_deformable_tires(&world, &vehicle, &spec)?;
+        let tires = self.mount_deformable_tires(&world, &vehicle, specs.each_ref())?;
         let mut installed = Vec::new();
         let hubs = vehicle.axles().flat_map(|a| a.spindles());
         for (hub, tire) in hubs.zip(tires) {
@@ -338,7 +378,12 @@ impl VehicleModel {
             // Replay the compiled Euler damping convention only when requested.
             mesh.set_compiled_quirks(self.compiled_quirks);
             let ground_node = self.install_tire_contact(&mut mesh, &mut assembly, ground)?;
-            let mesh = world.add_mesh(mesh).ok_or(ModelError::Invalid)?;
+            let mesh = if resolutions.is_none() {
+                world.add_shell_component(mesh)
+            } else {
+                world.add_mesh(mesh)
+            }
+            .ok_or(ModelError::Invalid)?;
             for c in assembly.rim {
                 if c.fixed {
                     let link = world

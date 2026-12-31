@@ -12,6 +12,10 @@ pub use direct::{DirectSolution, DirectSolver, FactorReport};
 pub use order::minimum_degree_order;
 mod solve;
 
+/// Entry budget shared by the WebAssembly joined solver and the first
+/// factorization attempt on native targets.
+pub(crate) const JOINED_PORTABLE_ENTRIES: usize = 1 << 21;
+
 /// Threshold of the diagonal pivot of [CsrMatrix::factor_lu_ordered]: the
 /// diagonal entry stays the pivot while its magnitude is at least this
 /// fraction of the largest candidate of its column, which keeps the
@@ -195,10 +199,28 @@ impl CsrMatrix {
         }
     }
 
-    /// Keep the ordinary order when it fits. For separate finite element components
+    /// Keep the ordinary order when it fits the portable budget. For separate finite element components
     /// coupled through rigid bodies, off-diagonal pivots can connect one component
     /// to the next, producing much more fill than the symbolic estimate.
     pub(crate) fn factor_lu_joined(
+        &self,
+        mesh: std::ops::Range<usize>,
+        max_entries: usize,
+    ) -> Result<SparseLu, LinearError> {
+        // A large native budget can otherwise admit orders of magnitude
+        // more fill before trying the connected-component order.
+        if max_entries > JOINED_PORTABLE_ENTRIES
+            && !mesh.is_empty()
+            && self.values.len() <= JOINED_PORTABLE_ENTRIES
+        {
+            if let Ok(lu) = self.joined_with_limit(mesh.clone(), JOINED_PORTABLE_ENTRIES) {
+                return Ok(lu);
+            }
+        }
+        self.joined_with_limit(mesh, max_entries)
+    }
+
+    fn joined_with_limit(
         &self,
         mesh: std::ops::Range<usize>,
         max_entries: usize,
@@ -240,9 +262,6 @@ impl CsrMatrix {
             return Err(LinearError::StorageLimit);
         }
 
-        // Place each component immediately before its attachment rows. Use
-        // minimum degree within each group, then the original order for the
-        // remaining rigid system. The pivot test and factor budget are unchanged.
         let entries = (0..n).flat_map(|i| {
             self.columns[self.offsets[i]..self.offsets[i + 1]]
                 .iter()
@@ -250,6 +269,46 @@ impl CsrMatrix {
         });
         let (mut position, _) = order::order_and_fill(n, entries, &self.deferred_rows())?;
         let mut sequence: Vec<_> = (0..n).collect();
+        // Pair each attachment equation with its strongest still unused
+        // mesh coordinate. Swapping their rows makes the two Jacobian
+        // entries candidate diagonal pivots. Eliminating the pair together
+        // avoids pivoting through the shared rigid body into other meshes.
+        let mut partner: Vec<_> = (0..n).collect();
+        let mut pairs = 0;
+        for (i, &component) in group.iter().enumerate().skip(mesh.end) {
+            if component == n {
+                continue;
+            }
+            let best = (self.offsets[i]..self.offsets[i + 1])
+                .filter(|&k| {
+                    let j = self.columns[k];
+                    mesh.contains(&j) && partner[j] == j && self.values[k] != 0.
+                })
+                .max_by(|&a, &b| self.values[a].abs().total_cmp(&self.values[b].abs()));
+            if let Some(k) = best {
+                partner.swap(i, self.columns[k]);
+                pairs += 1;
+            }
+        }
+        if pairs > 0 && pairs < mesh.len() {
+            sequence.sort_unstable_by_key(|&i| {
+                if group[i] == n {
+                    return (n, false, i, false);
+                }
+                let j = partner[i];
+                (group[i], i == j, position[i.min(j)], i < mesh.end)
+            });
+            let mut paired = vec![0; n];
+            for (k, &i) in sequence.iter().enumerate() {
+                paired[i] = k;
+            }
+            if let Ok(lu) = self.factor_permuted((paired, 0), max_entries, Some(&partner)) {
+                return Ok(lu);
+            }
+        }
+
+        // Keep the original fallback when pairing is unavailable or fails:
+        // minimum degree within each mesh, then its constraints, rigid last.
         sequence.sort_unstable_by_key(|&i| {
             if group[i] == n {
                 (n, false, i)
@@ -270,18 +329,34 @@ impl CsrMatrix {
         (position, fill): (Vec<usize>, usize),
         max_entries: usize,
     ) -> Result<SparseLu, LinearError> {
+        self.factor_permuted((position, fill), max_entries, None)
+    }
+
+    fn factor_permuted(
+        &self,
+        (position, fill): (Vec<usize>, usize),
+        max_entries: usize,
+        partner: Option<&[usize]>,
+    ) -> Result<SparseLu, LinearError> {
         let n = position.len();
         let mut order = vec![0; n];
         for (i, &k) in position.iter().enumerate() {
             order[k] = i;
         }
-        let permuted = left::Compressed::columns_of(self, Some(&position))?;
+        let permuted = left::Compressed::columns_with_rows(self, Some(&position), partner)?;
         let pivoting = left::Pivoting {
             tolerance: 0.,
             diagonal: Some(ORDERED_PIVOT_THRESHOLD),
         };
         let mut lu = left::factor_left(&permuted, max_entries, fill, pivoting, None)?
             .ok_or(LinearError::NumericalBreakdown)?;
+        if let Some(rows) = partner {
+            // Compose numerical pivots with the original row swaps in
+            // reordered coordinates. Both solve directions now see A.
+            for row in &mut lu.permutation {
+                *row = position[rows[order[*row]]];
+            }
+        }
         lu.order = order;
         Ok(lu)
     }
@@ -339,5 +414,60 @@ mod tests {
             a.factor_lu_joined(2..6, cap - 1),
             Err(LinearError::StorageLimit)
         ));
+    }
+
+    #[test]
+    fn attachment_pivots_recover_forward_and_transpose_coordinates() {
+        // Two three-coordinate strips attached at both ends. Their asymmetric
+        // off-diagonals distinguish forward and transposed solves.
+        let matrix = |k: f64| {
+            let mut entries = vec![(0, 0, 1.), (1, 1, 1.)];
+            for start in [2, 5] {
+                for i in start..start + 3 {
+                    entries.push((i, i, 2. * k));
+                    if i > start {
+                        entries.extend([(i, i - 1, -k), (i - 1, i, -0.5 * k)]);
+                    }
+                }
+            }
+            for (row, node, body) in [(8, 2, 0), (9, 4, 1), (10, 5, 1), (11, 7, 0)] {
+                entries.extend([
+                    (row, node, 1.),
+                    (node, row, 1.),
+                    (body, row, -1.),
+                    (row, body, -1.),
+                ]);
+            }
+            CsrMatrix::from_triplets(12, entries).unwrap()
+        };
+        assert!(matrix(0.).factor_lu_joined(2..8, 64).is_err());
+        let cap = 46;
+        for k in [1., 1e-10] {
+            let a = matrix(k);
+            assert!(matches!(
+                a.factor_lu_ordered(cap),
+                Err(LinearError::StorageLimit)
+            ));
+            let factors = a.factor_lu_joined(2..8, cap).unwrap();
+            assert!(factors.stored_entries() <= cap);
+            for x in [[1.; 12], std::array::from_fn(|i| i as f64 - 5.)] {
+                let mut b = [0.; 12];
+                let mut bt = [0.; 12];
+                for i in 0..12 {
+                    for (j, &value) in x.iter().enumerate() {
+                        b[i] += a.entry(i, j) * value;
+                        bt[i] += a.entry(j, i) * value;
+                    }
+                }
+                for solution in [
+                    factors.solve(&b).unwrap(),
+                    factors.solve_transpose(&bt).unwrap(),
+                ] {
+                    for (value, expected) in solution.iter().zip(x) {
+                        assert!((value - expected).abs() < 1e-12);
+                    }
+                }
+            }
+        }
     }
 }

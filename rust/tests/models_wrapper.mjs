@@ -395,3 +395,57 @@ function checkShellModel(name, resolution, type, rows, run, filtered = false) {
         }
     }
 }
+
+// One raised-box step with coarse rears, then two with both axles at stock resolution.
+{
+    const models = await createVehicleModels(module);
+    const stock = [40, 1, 2, 2];
+    const options = {
+        dt: 1e-5, steps: 1, compiledQuirks: true,
+        tire: "ancfLumped", contactMethod: "smc", tireContactSurface: { family: 7 },
+        ground: { center: [-1, 0, 0.45], lengths: [10, 10, 0.2] },
+    };
+    const run = rearResolution => models.lumpedTireSteps("HMMWV_Reduced", {
+        ...options, resolution: stock, rearResolution,
+    });
+    assert.throws(() => run(stock), RangeError);
+    assert.throws(() => run([4294967301, 1, 1, 2]), RangeError);
+    const stockRun = changes => models.stockLumpedTireSteps("HMMWV_Reduced", { ...options, ...changes });
+    for (const changes of [{ resolution: stock }, { rearResolution: stock }, { tire: "ancf" },
+        { tireContactSurface: { type: "triangleMesh", size: 0 } }]) {
+        assert.throws(() => stockRun(changes), RangeError);
+    }
+    for (const [name, rear, file, type = "nodeCloud"] of [
+        ["HMMWV_Reduced", 45, "models-hmmwv-axles.csv"],
+        ["HMMWV_Reduced", 440, "models-hmmwv-stock-step.csv"],
+        ["HMMWV_Full", 440, "models-hmmwv-full-stock-step.csv"],
+        ["HMMWV_Reduced", 440, "models-hmmwv-stock-triangles.csv", "triangleMesh"],
+        ["HMMWV_Full", 440, "models-hmmwv-full-stock-triangles.csv", "triangleMesh"],
+    ]) {
+        const rows = (await readFile(new URL(file, import.meta.url), "utf8"))
+            .trim().split("\n").map(line => line.split(",").map(Number));
+        const steps = rear === 45 ? 1 : 2;
+        assert.equal(rows.length, 4 * steps);
+        const states = rear === 45 ? run([5, 1, 1, 2]) : models.stockLumpedTireSteps(name, {
+            ...options, steps, tireContactSurface: { type, family: 7 },
+        });
+        assert.equal(states.length, steps);
+        for (const [step, tires] of states.entries()) {
+            assert.deepEqual(tires.map(t => t.nodes.length), [440, 440, rear, rear]);
+            const force = tires.reduce((sum, t) => sum + t.groundForce[2], 0);
+            const count = tires.reduce((sum, t) => sum + t.contacts, 0);
+            for (const [i, { hub, nodes }] of tires.entries()) {
+                const row = rows[4 * step + i];
+                const lowest = nodes.reduce((idx, node, n) => node.position[2] < nodes[idx].position[2] ? n : idx, 0);
+                assert.equal(row.length, 21);
+                assert.deepEqual(row.slice(0, 5), [1, step + 1, i, lowest, count]);
+                const actual = [force, ...hub.position, ...hub.velocity, ...nodes[0].velocity,
+                    ...nodes[lowest].position, ...nodes[lowest].velocity];
+                for (const [j, x] of actual.entries()) {
+                    const bound = j === 0 ? 1e-3 : j <= 3 || (j >= 10 && j <= 12) ? 1e-10 : 1e-7;
+                    assert.ok(Math.abs(x - row[5 + j]) < bound, `${name} ${type} step ${step + 1} wheel ${i} field ${j}: ${x} vs ${row[5 + j]}`);
+                }
+            }
+        }
+    }
+}

@@ -1641,8 +1641,83 @@ pub extern "C" fn vehicle_model_filtered_tire_steps(
     )
 }
 
+/// Front and rear lumped grid sizes. Prefix the usual tire records with
+/// the number of nodes per front tire and per rear tire, respectively.
+#[no_mangle]
+pub extern "C" fn vehicle_model_lumped_axle_steps(
+    circ: usize,
+    bead: usize,
+    side: usize,
+    tread: usize,
+    rear_circ: usize,
+    rear_bead: usize,
+    rear_side: usize,
+    rear_tread: usize,
+    size: f64,
+    family: u32,
+    cx: f64,
+    cy: f64,
+    cz: f64,
+    lx: f64,
+    ly: f64,
+    lz: f64,
+    dt: f64,
+    steps: usize,
+    surface: u32,
+    excluded: i32,
+) -> usize {
+    let excluded = match excluded {
+        -1 => None,
+        0..=14 => Some(excluded as u8),
+        _ => return 0,
+    };
+    coupled_tire_steps(
+        TireClass::LumpedAxles([rear_circ, rear_bead, rear_side, rear_tread]),
+        [circ, bead, side, tread],
+        (size, family, surface),
+        ([cx, cy, cz], [lx, ly, lz]),
+        excluded,
+        dt,
+        steps,
+    )
+}
+
+/// Four unmodified HMMWV lumped tires on a fixed ground box.
+#[no_mangle]
+pub extern "C" fn vehicle_model_stock_lumped_steps(
+    size: f64,
+    family: u32,
+    cx: f64,
+    cy: f64,
+    cz: f64,
+    lx: f64,
+    ly: f64,
+    lz: f64,
+    dt: f64,
+    steps: usize,
+    surface: u32,
+    excluded: i32,
+) -> usize {
+    let excluded = match excluded {
+        -1 => None,
+        0..=14 => Some(excluded as u8),
+        _ => return 0,
+    };
+    coupled_tire_steps(
+        TireClass::StockLumped,
+        [40, 1, 2, 2],
+        (size, family, surface),
+        ([cx, cy, cz], [lx, ly, lz]),
+        excluded,
+        dt,
+        steps,
+    )
+}
+
 enum TireClass {
+    StockLumped,
     Lumped,
+    LumpedAxles([usize; 4]),
     Ancf4,
     Reissner,
 }
@@ -1726,7 +1801,11 @@ fn coupled_tire_steps(
         let load = |file: &str| files.get(file).map(|t| (*t).to_owned());
         let ground = (Vec3::new(cx, cy, cz), Vec3::new(lx, ly, lz));
         match class {
+            TireClass::StockLumped => model.initialize_stock_lumped_tires(&load, ground),
             TireClass::Lumped => model.initialize_lumped_tires(&load, resolution, ground),
+            TireClass::LumpedAxles(rear) => {
+                model.initialize_lumped_tires_by_axle(&load, [resolution, rear], ground)
+            }
             TireClass::Ancf4 => model.initialize_ancf4_tires(&load, resolution, ground),
             TireClass::Reissner => model.initialize_reissner_tires(&load, resolution, ground),
         }
@@ -1735,7 +1814,12 @@ fn coupled_tire_steps(
     let Some((mut m, tires)) = installed else {
         return 0;
     };
-    contact_output(steps * 4 * (10 + 6 * tires[0].ground_node), |out| {
+    let split = matches!(class, TireClass::LumpedAxles(_));
+    let stride = tires.iter().map(|t| 10 + 6 * t.ground_node).sum::<usize>();
+    contact_output(steps * stride + if split { 2 } else { 0 }, |out| {
+        if split {
+            out.extend([tires[0].ground_node as f64, tires[2].ground_node as f64]);
+        }
         for _ in 0..steps {
             m.synchronize(&Default::default())?;
             m.advance(dt)?;
