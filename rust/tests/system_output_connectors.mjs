@@ -65,8 +65,13 @@ function checkJoint(text, sample, name, expected) {
     // The C++ generator records 17 digits. Public ASCII output writes six.
     if (name === "gear" || name === "clearance" || name === "screw") expected = expected.map(x => Number(x.toPrecision(6)));
     const tolerance = ["spline", "actuator", "pulley", "gear", "clearance"].includes(name) ? 1e-13 : 0;
-    for (const [i, value] of actual.entries())
-        assert.ok(Math.abs(value - expected[i]) <= tolerance, `sample ${sample} ${name} field ${i}: ${value} vs ${expected[i]}`);
+    for (const [i, value] of actual.entries()) {
+        // Rotating a tilted screw load back to the marker can leave roundoff
+        // on a zero component. Keep the aligned frames and nonzero loads exact.
+        const nearZero = name === "screw" && sample >= 13 && Math.abs(expected[i]) < 1e-13;
+        const limit = nearZero ? 1e-13 : tolerance;
+        assert.ok(Math.abs(value - expected[i]) <= limit, `sample ${sample} ${name} field ${i}: ${value} vs ${expected[i]}`);
+    }
 }
 
 const path = await createSystem(wasm, [0, 0, 0]);
@@ -209,7 +214,7 @@ async function checkMarkers(file, name, rows, install) {
 
 // Each handedness uses the compact solver inputs recovered from C++ Cq^T L.
 const screws = (await readFile(new URL("system-output-screw.csv", import.meta.url), "utf8")).trim().split("\n");
-assert.equal(screws.length, 26);
+assert.equal(screws.length, 50);
 for (const [hand, lead] of [Math.PI / 4, -Math.PI / 4].entries()) {
     const world = await createSystem(wasm, [0, 0, 0]);
     world.addBody({});
@@ -219,7 +224,7 @@ for (const [hand, lead] of [Math.PI / 4, -Math.PI / 4].entries()) {
     world.addScrew(0, 1, pivot, axis, lead);
     const item = { kind: "joint", index: 0 };
     world.setItemName(item, "screw");
-    for (const [sample, line] of screws.slice(hand * 13, hand * 13 + 13).entries()) {
+    for (const [sample, line] of screws.slice(hand * 25, hand * 25 + 25).entries()) {
         const row = line.split(",").map(Number);
         assert.equal(row.length, 24);
         assert.deepEqual(row.slice(0, 2), [sample, lead]);
@@ -228,8 +233,17 @@ for (const [hand, lead] of [Math.PI / 4, -Math.PI / 4].entries()) {
             coords.splice(3, 4, 0.5, -0.5, -0.5, -0.5);
             coords.splice(10, 4, 0, 0, -1, 0);
         }
+        if (sample >= 13) {
+            const tilted = [
+                [-0.5, -0.5, -0.5, -0.5],
+                [-0.5, -0.5, 0.5, -0.5],
+                [-0.8, -0.4, -0.4, -0.2],
+                [0.8, -0.4, -0.4, -0.2],
+            ];
+            coords.splice(10, 4, ...tilted[Math.floor((sample - 13) / 3)]);
+        }
         world.stateScatter(coords, v, sample * 0.125);
-        if (sample === 6) {
+        if (sample === 6 || sample === 16) {
             world.restore(world.checkpoint());
             world.setItemName(item, "screw");
         }
@@ -277,7 +291,8 @@ for (const [kind, n] of [2, 1, 4, 3, 4, 4].entries()) {
     }
     const item = { kind: "joint", index: 0 };
     world.setItemName(item, "slide");
-    for (let sample = 0; sample < 2 * n + 3; ++sample) {
+    const last = (kind < 2 ? 2 : 4) * (n + 1);
+    for (let sample = 0; sample <= last; ++sample) {
         const row = slideTable[slideRow++];
         assert.equal(row.length, 23);
         assert.deepEqual(row.slice(0, 3), [kind, sample, n]);
@@ -287,8 +302,10 @@ for (const [kind, n] of [2, 1, 4, 3, 4, 4].entries()) {
             coords.splice(10, 4, 0, 0, -1, 0);
         }
         if (sample === 2 * n + 2) coords.splice(10, 4, 0.5, 0.5, 0.5, 0.5);
+        if (sample === 3 * n + 3) coords.splice(10, 4, 0.5, -0.5, 0.5, 0.5);
+        if (sample === 4 * n + 4) coords.splice(10, 4, 0, 1, 0, 0);
         world.stateScatter(coords, v, sample * 0.125);
-        if (sample === n + 1) {
+        if (sample === n + 1 || sample === 3 * n + 3) {
             const saved = world.checkpoint();
             world.restore(saved);
             assert.deepEqual(world.checkpoint(), saved);
@@ -315,14 +332,27 @@ for (const [kind, n] of [3, 5, 4].entries()) {
     if (kind === 1) world.addRevolute(0, 1, pivot, [0, 0, 1]);
     if (kind === 2) world.addUniversal(0, 1, pivot, [1, 0, 0], [0, 1, 0]);
     let coords = initial.slice();
-    for (let sample = 0; sample < n + 4; ++sample) {
+    const samples = [11, 27, 8][kind];
+    for (let sample = 0; sample < samples; ++sample) {
         const row = compact[compactRow++];
         assert.equal(row.length, 25);
         assert.deepEqual(row.slice(0, 3), [kind, sample, n]);
         if (sample === 1) coords = [0.125, -1.25, 0.875, -0.5, 0.5, 0.5, 0.5, 0.625, 0.25, 0.375, 1, 0, 0, 0];
         if (sample === n + 2) coords[8] += 0.125;
+        if (sample === n + 4) coords.splice(7, 3, 0.875, 0.125, 0.75);
+        if (sample === n + 5) coords.splice(7, 3, 0.375, 0.375, 0);
+        if (sample === n + 6) coords.splice(7, 3, 0.625, 0.25, 0.75);
+        if (kind === 1) {
+            if (sample === 13) coords.splice(10, 4, 0.5, 0.5, 0.5, 0.5);
+            if (sample === 17 || sample === 26) coords.splice(10, 4, 0.5, -0.5, -0.5, -0.5);
+            if (sample === 21) {
+                coords.splice(3, 4, 0.5, 0.5, 0.5, 0.5);
+                coords.splice(10, 4, 0.8, 0, 0.6, 0);
+            }
+            if (sample === 25) coords.splice(10, 4, -0.5, -0.5, -0.5, 0.5);
+        }
         world.stateScatter(coords, v, sample * 0.125);
-        if (sample === 1) world.restore(world.checkpoint());
+        if (sample === 1 || (kind === 1 && sample === 21)) world.restore(world.checkpoint());
         world.setItemName({ kind: "joint", index: 0 }, "compact");
         world.stateScatterReactions(row.slice(3, 3 + n));
         world.openOutput({ format: "ascii" });
@@ -331,12 +361,24 @@ for (const [kind, n] of [3, 5, 4].entries()) {
         assert.equal(actual.length, 12 + n);
         for (const [i, value] of actual.entries()) {
             const cpp = row[8 + i];
-            if (kind < 2 && sample === n + 2 && i === 9) {
-                // At separation only the rotating C++ point rows have the extra lever on B.
-                assert.deepEqual([value + 0, cpp], [0, 0.125]);
-            } else {
-                assert.equal(value + 0, cpp + 0);
-            }
+            // The live ASCII stream prints six significant digits. Compact
+            // tilt uses radians, unlike the two quaternion components in C++.
+            const tilted = kind === 1 && sample >= 13;
+            const expected = tilted ? Number(cpp.toPrecision(6)) : cpp;
+            const tolerance = tilted && sample >= 21 && sample <= 24 ? 1e-13 : 0;
+            assert.ok(Math.abs(value - expected) <= tolerance,
+                `kind ${kind}, sample ${sample}, field ${i}: ${value} vs ${expected}`);
+        }
+        if (kind === 1 && sample === 13) {
+            // Body B's local Z is world X after the first tilt.
+            const residual = world.loadResidualCqL(Array(12).fill(0), row.slice(3, 3 + n), 1);
+            assert.equal(residual[11] + 0, 0);
+            assert.equal(actual[9], 0.25);
+        }
+        if (kind < 2 && sample === n + 2) {
+            const residual = world.loadResidualCqL(Array(12).fill(0), row.slice(3, 3 + n), 1);
+            assert.deepEqual(Array.from(residual.slice(9)), [0.75, -0.375, 0]);
+            assert.equal(actual[9], 0.125);
         }
     }
 }

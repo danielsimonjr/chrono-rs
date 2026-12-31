@@ -43,7 +43,8 @@ bool run(int kind, int n) {
     sys.Setup();
     if (sys.GetNumConstraints() != n)
         return false;
-    for (int sample = 0; sample < n + 4; ++sample) {
+    const int samples = n + (kind == 1 ? 22 : kind == 2 ? 4 : 8);
+    for (int sample = 0; sample < samples; ++sample) {
         if (sample == 1) {
             // Turn both bodies about the common pivot. World Z becomes X.
             ChQuaterniond turn(0.5, 0.5, 0.5, 0.5);
@@ -54,17 +55,48 @@ bool run(int kind, int n) {
         }
         if (sample == n + 2)
             b->SetPos(b->GetPos() + ChVector3d(0, 0.125, 0));
+        // Reverse an oblique separation under the same combined load, then
+        // put the offset along the force to check that its moment vanishes.
+        if (sample == n + 4)
+            b->SetPos({0.875, 0.125, 0.75});
+        if (sample == n + 5)
+            b->SetPos({0.375, 0.375, 0});
+        if (sample == n + 6)
+            b->SetPos({0.625, 0.25, 0.75});
+        const int tilt = sample - (n + 8);
+        if (kind == 1 && tilt >= 0) {
+            // Separate turns map the two hinge axes to X and Y, X and Z,
+            // then Z and (0.28, 0, -0.96). Finish with opposed axes and reset.
+            if (tilt == 0)
+                b->SetRot({0.5, 0.5, 0.5, 0.5});
+            if (tilt == 4)
+                b->SetRot({0.5, -0.5, -0.5, -0.5});
+            if (tilt == 8) {
+                a->SetRot({0.5, 0.5, 0.5, 0.5});
+                b->SetRot({0.8, 0, 0.6, 0});
+            }
+            if (tilt == 12)
+                b->SetRot({-0.5, -0.5, -0.5, 0.5});
+            if (tilt == 13)
+                b->SetRot({0.5, -0.5, -0.5, -0.5});
+        }
         sys.Update(UpdateFlags::UPDATE_ALL);
         ChVectorDynamic<> l(n);
         l.setZero();
-        if (sample < 2) {
+        if (sample < 2 || sample == n + 4 || sample == n + 5) {
             const double combined[] = {2, -3, 5, -7, 4};
             for (int i = 0; i < n; ++i)
                 l(i) = combined[i];
         } else if (sample < n + 2)
             l(sample - 2) = 1;
-        else if (sample == n + 2)
+        else if (sample == n + 2 || sample == n + 6)
             l(kind == 2 ? 2 : 1) = 1;
+        if (kind == 1 && tilt >= 0 && tilt < 12) {
+            if (tilt % 4 == 0 || tilt % 4 == 1)
+                l(3 + tilt % 4) = 1;
+            if (tilt % 4 == 2)
+                l << 2, -3, 5, -7, 4;
+        }
         sys.StateScatterReactions(l);
         std::stringstream text;
         text << std::setprecision(17);
@@ -79,14 +111,24 @@ bool run(int kind, int n) {
         sys.LoadResidual_CqL(r, l, 1.);
         std::cout << kind << ',' << sample << ',' << n << ',' << r(0) << ',' << r(1) << ',' << r(2);
         const auto frame = link->GetFrame2Abs();
+        ChVector3d compact_tilt;
         if (kind == 1) {
-            const auto z = frame.TransformDirectionLocalToParent(VECT_Z);
+            // The compact solver takes its transverse directions from A.
+            const auto z = link->GetFrame1Abs().TransformDirectionLocalToParent(VECT_Z);
+            const auto other = frame.TransformDirectionLocalToParent(VECT_Z);
             const auto u = Vcross(z, std::abs(z.x()) < 0.8 ? VECT_X : VECT_Y).GetNormalized();
             auto t = b->TransformDirectionLocalToParent({r(9), r(10), r(11)});
             // At separation keep the pure hinge couple separate from the
             // extra lever of the rotating point rows, absent in the compact solver.
             t -= Vcross(link->GetFrame1Abs().GetPos() - b->GetPos(), ChVector3d(r(6), r(7), r(8)));
-            std::cout << ',' << Vdot(t, u) << ',' << Vdot(t, Vcross(z, u));
+            const auto v = Vcross(z, u);
+            std::cout << ',' << Vdot(t, u) << ',' << Vdot(t, v);
+            // Compact violations are a rotation vector in radians. Check
+            // its magnitude against both marker quaternion rows below.
+            const auto cross = Vcross(z, other);
+            double angle = std::atan2(cross.Length(), Vdot(z, other));
+            const auto axis = cross.Length() > 0 ? cross.GetNormalized() : u;
+            compact_tilt = {angle * Vdot(axis, u), angle * Vdot(axis, v), 0};
         } else {
             std::cout << ',' << (kind == 2 ? l(3) : 0.) << ",0";
         }
@@ -110,6 +152,13 @@ bool run(int kind, int n) {
             return false;
         ChVector3d gap(x, y, z);
         print(kind == 2 ? gap : frame.TransformDirectionLocalToParent(gap));
+        if (kind == 1 && tilt >= 0) {
+            double e1, e2;
+            if (!(text >> e1 >> e2) || std::abs(std::hypot(e1, e2) - std::sin(0.5 * compact_tilt.Length())) > 1e-12)
+                return false;
+            std::cout << ',' << compact_tilt.x() << ',' << compact_tilt.y() << '\n';
+            continue;
+        }
         for (int i = 3; i < 5; ++i) {
             double gap = 0;
             if (i < n && !(text >> gap))

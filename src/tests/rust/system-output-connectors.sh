@@ -22,7 +22,7 @@
 # --prismatic: five alignment rows and both travel stops. The guide is marker 2.
 # --slider: no travel stops. Include the five equivalent multipliers at the
 # slider mass center, obtained from the C++ constraint Jacobian.
-# --screw: two leads, each with 13 samples. After sample and thread,
+# --screw: two leads, each with 25 samples. After sample and thread,
 # five equivalent compact rows from Cq^T L, marker loads and five gaps.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
@@ -101,6 +101,7 @@ int main(int argc, char** argv) {
     b->SetRot({0.5, -0.5, -0.5, -0.5});
     sys.AddBody(a);
     sys.AddBody(b);
+    const auto nut_mount = a->GetRot().GetConjugate() * b->GetRot();
     const auto nut_arm = b->TransformPointParentToLocal({0.25, -0.5, 0.125});
     if (revolute) {
         auto link = chrono_types::make_shared<ChLinkLockRevolute>();
@@ -206,7 +207,7 @@ int main(int argc, char** argv) {
     sys.Setup();
     std::cout << std::setprecision(17);
     const int rows = prismatic ? 7 : !single || weld ? 6 : (revolute || slider || screw) ? 5 : universal ? 4 : spline ? 2 : (actuator || pulley || gear) ? 1 : 3;
-    const int samples = repeat_rows ? 2 * rows + 3 : trajectory ? 6 : 8;
+    const int samples = screw ? 25 : repeat_rows ? 2 * rows + 3 : trajectory ? 6 : 8;
     for (int sample = 0; sample < samples; ++sample) {
         if (single) {
             sys.SetChTime(sample * 0.125);
@@ -219,12 +220,24 @@ int main(int argc, char** argv) {
                     b->SetRot({0.5, 0.5, 0.5, 0.5});
             }
         }
+        if (screw && sample >= 13) {
+            // Tilt the moving marker off the thread axis, testing both signs
+            // of the inverse cosine and inverse sine branches under load and on release.
+            const ChQuaterniond tilt[] = {{0.5, 0.5, 0.5, 0.5}, {0.5, 0.5, 0.5, -0.5},
+                                          {0.8, 0.2, 0.4, 0.4}, {-0.8, 0.2, 0.4, 0.4}};
+            b->SetRot(a->GetRot() * tilt[(sample - 13) / 3] * nut_mount);
+        }
         if (sample == 1)
             b->SetPos({1, -0.125, 0.5});
         sys.Update(gear && sample ? UpdateFlags::UPDATE_ALL_NO_VISUAL : UpdateFlags::UPDATE_ALL);
         ChVectorDynamic<> L(rows);
         L.setZero();
-        if (!sample || (single && sample == rows + 1)) {
+        if (screw && sample >= 12) {
+            if (sample % 3 == 1)
+                L(2) = 2;
+            if (sample % 3 == 2)
+                L << 2, -3, 5, -7, -4;
+        } else if (!sample || (single && sample == rows + 1)) {
             if (actuator || pulley || gear)
                 L(0) = -4;
             else if (spline)
@@ -279,6 +292,17 @@ int main(int argc, char** argv) {
             if (screw) {
                 const auto arm = b->TransformDirectionLocalToParent(nut_arm);
                 moment -= Vcross(arm, force);
+                // At tilt, the compact axial row also contributes to both transverse
+                // moments. Remove its projected-twist derivative before solving for
+                // the two pure alignment inputs. Expected wrenches below come only
+                // from ChSystem::WriteOutput.
+                if (sample >= 13) {
+                    const auto q = a->GetRot().GetConjugate() * b->GetRot() * nut_mount.GetConjugate();
+                    const auto w = q.e0(), z = q.e3();
+                    const ChVector3d grad(w * q.e2() + z * q.e1(), z * q.e2() - w * q.e1(), 0);
+                    moment += a->TransformDirectionLocalToParent(grad) *
+                              (Vdot(force, axis) * lead / (CH_2PI * (w * w + z * z)));
+                }
                 std::cout << ',' << Vdot(moment, u) << ',' << Vdot(moment, v) << ',' << Vdot(force, axis);
             } else {
                 std::cout << ',' << moment.x() << ',' << moment.y() << ',' << moment.z();

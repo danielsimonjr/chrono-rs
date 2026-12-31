@@ -51,7 +51,9 @@ bool run(int kind, bool plane, bool tilt) {
     const int n = (plane ? 1 : 2) + (tilt ? 2 : 0);
     if (sys.GetNumConstraints() != n)
         return false;
-    for (int sample = 0; sample < 2 * n + 3; ++sample) {
+    // Repeat each load at two tilts, then unload with the axes opposed.
+    const int last = (tilt ? 4 : 2) * (n + 1);
+    for (int sample = 0; sample <= last; ++sample) {
         if (sample == 1)
             b->SetPos({1, -0.125, 0.5});
         if (sample == n + 1) {
@@ -61,13 +63,17 @@ bool run(int kind, bool plane, bool tilt) {
         }
         if (sample == 2 * n + 2)
             b->SetRot({0.5, 0.5, 0.5, 0.5});  // unload with a finite tilt
+        if (sample == 3 * n + 3)
+            b->SetRot({0.5, -0.5, 0.5, 0.5});
+        if (sample == 4 * n + 4)
+            b->SetRot({0, 1, 0, 0});
         sys.Update(UpdateFlags::UPDATE_ALL);
         ChVectorDynamic<> l(n);
         l.setZero();
         const int phase = sample % (n + 1);
         if (phase)
             l(phase - 1) = 1.;
-        else if (sample < 2 * n + 2) {
+        else if (sample != 2 * n + 2 && sample != last) {
             const double combined[] = {2, -3, 5, -7};
             for (int i = 0; i < n; ++i)
                 l(i) = combined[i];

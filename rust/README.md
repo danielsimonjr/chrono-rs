@@ -2070,9 +2070,14 @@ order. The guide uses the direction supplied at assembly as X for a line
 and Z for the other three joints. Its remaining axes follow the default
 `Basis3` convention in body A. The moving marker starts aligned with it.
 Output uses the C++ lock mask to select the translation and quaternion
-gaps. As with screw joints, the loads use the solver Jacobians. The
-cylindrical and planar comparisons apply loads with parallel axes and
-check the tilt gaps separately on release.
+gaps. The slide loads use the solver Jacobians. With tilted cylindrical,
+planar or revolute-prismatic markers, the two compact angular rows give
+the moments transverse to guide Z. Output uses the two quaternion tilt
+rows of the C++ lock to recover the axial moment. It applies equal and
+opposite corrections in the marker frames. At opposed axes, the transverse
+moments cannot determine that axial moment. Output keeps the compact
+loads when the squared projection `w² + z²` of the relative quaternion
+is at most machine epsilon. The solver rows are unchanged.
 
 Rust callers constructing `Joint::Slide` literals must now specify
 `marker_b`, the optional orientation of the moving marker in B's axes.
@@ -2097,14 +2102,18 @@ restore with `marker_b: None`, retaining the solver gaps and zero marker
 loads because the original twist is unknown.
 
 [Screw joints](tests/system-output-screw.csv) report the nut as marker 1
-and the guide as marker 2. Each wrench uses the solver Jacobian at the
-current pose and the stored multipliers, shifted to its attachment. The
-axial force adds a couple proportional to the signed travel per radian.
-Output lists the two transverse gaps, nearest-thread gap and the X and Y
-components of the relative marker quaternion. Both lead signs are checked
-against C++ with parallel axes, offset pivots and a half-turn. A relative
-tilt still uses the solver's projected twist, which can differ from
-ChLinkLockScrew's single-component inverse angle away from alignment.
+and the guide as marker 2. Output lists two transverse gaps, the
+nearest-thread gap and the X and Y components of the relative marker
+quaternion. At tilt, output uses the same inverse sine or cosine as
+`ChLinkLockScrew` to measure the thread angle. The solver continues to
+use the projected twist for integration.
+
+Output retains the transverse moments about the nut from the compact
+rows. The two alignment constraints and the axial load determine the
+remaining couple. Both markers receive the correction in their own
+axes. The C++ comparison covers both lead signs, a half-turn, four
+tilted orientations, a displaced pivot and a checkpoint restart.
+
 [Spherical locks](tests/system-output-spherical.csv) store both marker
 orientations for reaction output. Marker B still sets the axes for the three
 point constraints. Rust code constructing `Rotation::LockSpherical` literals
@@ -2121,11 +2130,18 @@ of the line. Other joints without a stored pair still use world axes.
 [Compact spherical, revolute and universal joints](tests/system-output-compact.csv)
 report the forces and moments at each anchor in world axes after a step
 or reaction scatter. The universal joint transfers the opposite wrench
-from B to A, including the lever between separated anchors. Compact
-spherical and revolute rows instead apply forces at each body's own
-anchor. With a transverse 0.125 m separation, a 1 N load on a rotating
-lock row produces an additional 0.125 N·m moment on B. The compact world
-rows produce no such moment. Compact hinge tilt remains in radians.
+from B to A, including the lever between separated anchors. For spherical
+and revolute joints, output transfers the opposite wrench from A to B
+as in ChLinkLock. A transverse offset of 0.125 m under a 1 N force adds
+0.125 N·m to the reported moment on B. An offset along the force adds
+no moment. The compact solver still applies each force at its own anchor.
+When two hinge axes tilt apart, the pure couple is perpendicular to
+their sum in ChLinkLock. Output retains the two transverse solver
+components and recovers the axial component on the first hinge axis.
+At opposed axes the transverse components cannot determine the axial
+couple, so output keeps the solver couple. This changes only the two
+reported moments. The compact Jacobian, generalized forces and tilt
+gaps in radians are unchanged.
 Use `addLockSpherical` or `addLockRevolute` for the rotating marker rows.
 
 Rack coordinate output still needs a C++ comparison. See
