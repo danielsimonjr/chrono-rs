@@ -204,7 +204,7 @@ impl Body {
     /// Remove every contact surface with its contacts and forces; the boxes and the settings stay.
     pub fn clear_contact_surfaces(&mut self) {
         if let Some(contacts) = &mut self.contact.contacts {
-            contacts.clear_clouds();
+            contacts.clear_surfaces();
         }
         self.contact.forces.clear();
     }
@@ -246,7 +246,7 @@ impl Body {
     /// The number of contact surfaces.
     pub fn num_contact_surfaces(&self) -> usize {
         let contacts = self.contact.contacts.as_ref();
-        contacts.map_or(0, Contacts::clouds)
+        contacts.map_or(0, Contacts::surface_count)
     }
 
     /// The surface `cloud` as a ChContactSurfaceNodeCloud with the nodes at the current state and at their offsets in the

@@ -1,0 +1,47 @@
+name: Vulkan GPU tests
+# Runs on the self-hosted NVIDIA runner, with the same gate as cuda.yml. See docs/ci-lanes.md for the packages.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/gpu-vulkan.yml'
+      - 'src/tests/vulkan/**'
+      - 'src/chrono_sensor/**'
+      - '!src/chrono_sensor/optix/**'
+      - '!src/chrono_sensor/cuda/**'
+      - '!src/chrono_sensor/metal/**'
+      - 'src/tests/unit_tests/sensor/**'
+      - 'src/chrono_vsg/**'
+      - 'src/demos/vsg/demo_VSG_wave.cpp'
+      - 'src/tests/rust/vsg-offscreen.*'
+      - 'rust/tests/vsg-buffers.csv'
+      - 'rust/tests/vsg-offscreen.csv'
+      - 'rust/tests/vsg-perspective.csv'
+      - 'rust/tests/vsg-wave-pixels.csv'
+      - '!**.md'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gpu-vulkan-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  vulkan:
+    if: vars.CUDA_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, linux, cuda]
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Render the sensor and VulkanSceneGraph tests on the GPU
+        run: bash src/tests/vulkan/run.sh . "$RUNNER_TEMP/vulkan-build" "$RUNNER_TEMP/vulkan-results"
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vulkan-results-${{ github.run_id }}
+          path: ${{ runner.temp }}/vulkan-results
+      - name: Delete the build
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/vulkan-build"
