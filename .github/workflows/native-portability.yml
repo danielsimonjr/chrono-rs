@@ -86,6 +86,11 @@ jobs:
       env:
         CCACHE_DIR: /var/cache/chrono-ccache
         CCACHE_MAXSIZE: 50G
+      # Cap threads per job, matching the a10-cpu runner .env files, so one test binary cannot take most of the A10.
+        CARGO_BUILD_JOBS: 5
+        RAYON_NUM_THREADS: 5
+        OMP_NUM_THREADS: 5
+        CMAKE_BUILD_PARALLEL_LEVEL: 5
     timeout-minutes: ${{ inputs.full && 300 || 180 }}
     steps:
       - uses: actions/checkout@v4
