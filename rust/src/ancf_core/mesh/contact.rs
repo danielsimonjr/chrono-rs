@@ -81,6 +81,15 @@ struct ContactBox {
 }
 
 impl<E: super::Element> super::Mesh<E> {
+    /// Evaluate the same SMC forces as at the start of a step, without
+    /// assembling a structural system or advancing any nodes.
+    pub(crate) fn evaluate_tire_contacts(&mut self, dt: f64) -> Result<(), Error> {
+        let contact = self.contact.as_mut().ok_or(Error::InvalidInput)?;
+        let evaluation = contact.evaluate(&self.nodes, dt)?;
+        contact.commit(evaluation);
+        Ok(())
+    }
+
     // Resolve the isolated ground/tire pair once at installation. Use the
     // normal box validation even when filtering prevents registration.
     pub(crate) fn add_tire_ground(

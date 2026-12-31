@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 
 /// Most stored entries of the factors of the system.
 const MAX_FACTOR_ENTRIES: usize = if cfg!(target_arch = "wasm32") {
-    1 << 21
+    crate::linear::JOINED_PORTABLE_ENTRIES
 } else {
     1 << 27
 };

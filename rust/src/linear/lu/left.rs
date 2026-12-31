@@ -23,6 +23,17 @@ impl Compressed {
         a: &CsrMatrix,
         position: Option<&[usize]>,
     ) -> Result<Self, LinearError> {
+        Self::columns_with_rows(a, position, None)
+    }
+
+    /// As columns_of, but exchange rows before the symmetric reordering.
+    /// Iterating in the final order keeps the row indices sorted without
+    /// materializing another CSR matrix.
+    pub(super) fn columns_with_rows(
+        a: &CsrMatrix,
+        position: Option<&[usize]>,
+        rows_before: Option<&[usize]>,
+    ) -> Result<Self, LinearError> {
         let n = a.offsets.len() - 1;
         let place = |i: usize| position.map_or(i, |p| p[i]);
         let mut offsets = vec![0usize; n + 1];
@@ -34,7 +45,7 @@ impl Compressed {
         }
         let mut order = vec![0; n];
         for i in 0..n {
-            order[place(i)] = i;
+            order[place(i)] = rows_before.map_or(i, |rows| rows[i]);
         }
         let mut rows = vec![0usize; a.values.len()];
         let mut values = vec![0.; a.values.len()];
