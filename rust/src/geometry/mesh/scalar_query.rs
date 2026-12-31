@@ -256,7 +256,15 @@ impl Primitive {
         margins: [f64; 2],
         manifold: &mut ContactManifold,
     ) -> Option<Vec<Contact>> {
-        self.scalar_direct_in(other, frames, [None; 2], envelopes, margins, manifold)
+        Self::scalar_direct_in(
+            [self, other],
+            frames,
+            [None; 2],
+            envelopes,
+            margins,
+            false,
+            manifold,
+        )
     }
 
     // The same for collision objects in the poses `frames`, each with its
@@ -264,12 +272,12 @@ impl Primitive {
     // manifold keeps its points in the axes of the objects
     // (cbtManifoldResult::addContactPoint).
     pub(crate) fn scalar_direct_in(
-        self,
-        other: Self,
+        [first, other]: [Self; 2],
         frames: [Frame; 2],
         children: [Option<Frame>; 2],
         envelopes: [f64; 2],
         margins: [f64; 2],
+        box_cylinder_faces: bool,
         manifold: &mut ContactManifold,
     ) -> Option<Vec<Contact>> {
         if envelopes
@@ -281,7 +289,7 @@ impl Primitive {
         }
         let [ea, eb] = envelopes.map(|x| x as f32);
         let [ma, mb] = margins.map(|x| x as f32);
-        let (left, left_margin) = self.scalar_core(ea, ma)?;
+        let (left, left_margin) = first.scalar_core(ea, ma)?;
         let (right, right_margin) = other.scalar_core(eb, mb)?;
         let cores = [left, right];
         let full = [left_margin, right_margin];
@@ -334,7 +342,14 @@ impl Primitive {
         }
         // Insert against stored depths before refreshing the old slots.
         let candidates = if detect {
-            convex_witnesses(cores, transforms, full, threshold, &mut next)?
+            convex_witnesses(
+                cores,
+                transforms,
+                full,
+                threshold,
+                box_cylinder_faces,
+                &mut next,
+            )?
         } else {
             Vec::new()
         };
@@ -352,7 +367,7 @@ impl Primitive {
             )?;
         }
         let mut contacts = Vec::new();
-        let report_margin = self.report_margin(ma) + other.report_margin(mb);
+        let report_margin = first.report_margin(ma) + other.report_margin(mb);
         for (n, hit) in next.report_pair(a, b, f64::from(threshold), report_margin)? {
             let normal = -n * n.norm_squared().sqrt().recip();
             contacts.push(Contact {
@@ -388,8 +403,14 @@ pub(super) fn convex_witnesses(
     transforms: [Transform; 2],
     full: [f32; 2],
     threshold: f32,
+    box_cylinder_faces: bool,
     manifold: &mut ContactManifold,
 ) -> Option<Vec<ScalarContact>> {
+    if box_cylinder_faces {
+        if let Some(hit) = crate::geometry::box_cylinder::cylinder_face(cores, transforms, full) {
+            return Some(vec![hit]);
+        }
+    }
     Some(match cores {
         [Core::Box(ha), Core::Box(hb)] => {
             crate::geometry::box_detector::detect(transforms, [ha, hb], full)?
