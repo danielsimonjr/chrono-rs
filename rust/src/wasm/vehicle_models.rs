@@ -1682,7 +1682,7 @@ pub extern "C" fn vehicle_model_lumped_axle_steps(
     )
 }
 
-/// Four unmodified Reduced lumped tires on a fixed ground box.
+/// Four unmodified HMMWV lumped tires on a fixed ground box.
 #[no_mangle]
 pub extern "C" fn vehicle_model_stock_lumped_steps(
     size: f64,
