@@ -420,8 +420,8 @@ void ChTrackAssembly::SaveCheckpoint(ChCheckpoint& database) const {
     m_idler->SaveCheckpoint(database);
 
     for (const auto& suspension : m_suspensions) {
+        // ChTrackSuspension::SaveCheckpoint already saves its road wheel.
         suspension->SaveCheckpoint(database);
-        suspension->GetRoadWheel()->SaveCheckpoint(database);
     }
 
     for (const auto roller : m_rollers) {
