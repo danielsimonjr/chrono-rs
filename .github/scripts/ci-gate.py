@@ -41,6 +41,7 @@ BAD = {"failure", "cancelled", "timed_out", "action_required", "startup_failure"
 OK = {"success", "skipped", "neutral"}
 MAX_RUN_PAGES = 2
 MAX_DESCRIBED_FAILURES = 3
+EMPTY_RECHECKS = int(os.environ.get("EMPTY_RECHECKS", "3"))
 CALLS = 0
 
 
@@ -146,6 +147,15 @@ def main():
         # no polling loop: every later workflow_run completion re-evaluates.
         time.sleep(GRACE)
     state, failed, waiting, passed = evaluate()
+    if EVENT in ("pull_request", "merge_group") and not (failed or waiting or passed):
+        # The runs listing can lag behind run creation: on fourJS #1992 the first
+        # evaluation saw none of the three runs created two minutes earlier.
+        # Re-list a few times before treating "no runs" as success.
+        for _ in range(EMPTY_RECHECKS):
+            time.sleep(60)
+            state, failed, waiting, passed = evaluate()
+            if failed or waiting or passed:
+                break
     if state == "failure":
         desc = f"{len(failed)} failed: " + ", ".join(failed)
     elif state == "pending":
