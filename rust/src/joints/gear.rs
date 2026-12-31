@@ -66,6 +66,8 @@ pub struct GearState {
     pub(super) radii: [f64; 2],
     /// X axis of marker 2 in the axes of B.
     pub(super) axis_b: Vec3,
+    /// Body-local rotation of marker 2. Older system records kept only its X axis.
+    pub(super) output_b: Option<Quat>,
     /// `react_force.x` of the last step, in N: the update at the end of a step still sees the one before.
     pub(super) reaction: f64,
     /// The markers hold the phase correction of [crate::physics::CompiledQuirks::gear_phase].
@@ -100,14 +102,15 @@ impl GearState {
         b: usize,
         bodies: &[Body],
         compiled: bool,
-    ) -> Option<(Vec3, Vec3)> {
+    ) -> Option<(Frame, Vec3)> {
         let (first, second) = pair(a, b, bodies)?;
         let mut next = *self;
         let [m1, m2] = next.place(first.frame(), second.frame(), compiled)?;
         next.compiled = compiled;
+        next.output_b = Some(m2.rotation);
         next.axis_b = m2.rotation.rotate(Vec3::X).normalized();
         *self = next;
-        Some((m1.position, m2.position))
+        Some((m1, m2.position))
     }
 
     /// `ChLinkLockGear::Update` with VISUAL_ASSETS at the body frames `frame_a` and `frame_b`: marker 1 in the axes of
@@ -243,9 +246,9 @@ pub(super) fn unwrap(old: f64, md: Vec3) -> f64 {
     }
 }
 
-/// The rotation of pulley or gear 1 (rad) that corrects the phase error `error`: the way that is shorter, within an eighth of
-/// a turn. The compiled ChLinkLockGear::Update and ChLinkLockPulley::Update mean the same range of half a turn to each
-/// side, but take a turn off an error above π only, so an error below -π turns the wheel the long way.
+/// Phase correction of pulley or gear 1 in radians, limited to an eighth of a turn.
+/// The historical C++ updates before #507 (pulley) and #780 (gear) subtracted at most
+/// one turn and did not wrap errors below -pi.
 pub(super) fn phase_correction(error: f64, compiled: bool) -> f64 {
     let turns = (error / TAU - 0.5).ceil();
     let turns = if compiled { turns.clamp(0., 1.) } else { turns };
@@ -299,18 +302,19 @@ impl Joint {
             rotations: [0.; 2],
             radii: [0.; 2],
             axis_b: Vec3::X,
+            output_b: None,
             reaction: 0.,
             compiled: false,
         };
         if !state.valid() {
             return None;
         }
-        let (p1, p2) = state.update(a, b, bodies, false)?;
+        let (m1, p2) = state.update(a, b, bodies, false)?;
         let link = MarkerLink {
-            output_a: Quat::IDENTITY,
+            output_a: m1.rotation,
             a,
             b,
-            p1,
+            p1: m1.position,
             p2,
             mask: [true, false, false],
             rule: MarkerRule::Gear(state),
@@ -376,9 +380,10 @@ impl Joint {
         let MarkerRule::Gear(mut state) = link.rule else {
             return Some(());
         };
-        let (p1, p2) = state.update(link.a, link.b, bodies, compiled)?;
+        let (m1, p2) = state.update(link.a, link.b, bodies, compiled)?;
         finish(&mut state);
-        link.p1 = p1;
+        link.output_a = m1.rotation;
+        link.p1 = m1.position;
         link.p2 = p2;
         link.rule = MarkerRule::Gear(state);
         Some(())

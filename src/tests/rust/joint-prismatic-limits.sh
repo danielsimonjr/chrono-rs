@@ -60,6 +60,9 @@ void run(int scene) {
     if (scene==0) limit.constr_lower.SetActive(false);
     if (scene==1) limit.constr_upper.SetActive(false);
     sys.AddLink(joint);
+    // A transverse displacement at the upper stop gives the axial load a
+    // lever arm about the guide. The slider anchor stays at its mass center.
+    if (scene==5) slider->SetPos({.125,0,1./64});
     // The fifth trial transfers the entire applied force through a
     // ChShaftBodyTranslation, including reversal following a stop.
     auto shaft = chrono_types::make_shared<ChShaft>();
@@ -118,7 +121,7 @@ void run(int scene) {
 
 int main() {
     std::cout << std::setprecision(17);
-    for (int scene=0;scene<5;++scene) run(scene);
+    for (int scene=0;scene<6;++scene) run(scene);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \

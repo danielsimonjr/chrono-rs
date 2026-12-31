@@ -69,8 +69,8 @@ enum Elevation<'a> {
 
 // Header: origin (or mesh center), spacing and the eight soil_step parameters.
 // Optional terrain geometry precedes all bodies. Each body supplies its ID,
-// mesh sizes, margin and material flag, then the optional four material
-// parameters followed by local vertices and triangle indices.
+// mesh sizes, margin and flags, then the optional four material
+// parameters, local vertices, triangle indices and optional face radii.
 // An optional -1 marker and reference frame (XYZ, WXYZ) follow the bodies.
 // Optional bulldozing uses -2 followed by angle, flow, iterations, propagations.
 // Optional active domains use -3, a count of 1 to 1024, then for each the
@@ -102,10 +102,13 @@ fn grid(mut data: &[f64], count: usize, elevation: Elevation<'_>) -> Option<Grid
         }
     };
     for _ in 0..count {
-        let [id, nv, nt, margin, override_material] = take(&mut data)?;
-        let material = match override_material {
-            0. => None,
-            1. => {
+        // Bit 0 retains the original material flag. Bit 1 means one
+        // swept radius per triangle follows the connectivity.
+        let [id, nv, nt, margin, flags] = take(&mut data)?;
+        let per_face = matches!(flags, 2. | 3.);
+        let material = match flags {
+            0. | 2. => None,
+            1. | 3. => {
                 let [cohesion, friction_deg, janosi, area_ratio] = take(&mut data)?;
                 Some(Material {
                     cohesion,
@@ -117,10 +120,17 @@ fn grid(mut data: &[f64], count: usize, elevation: Elevation<'_>) -> Option<Grid
             _ => return None,
         };
         let shape = match (index(nv)?, index(nt)?) {
-            (0, 0) if margin == 0. => None,
+            (0, 0) if margin == 0. && !per_face => None,
             (nv, nt) => {
                 let shape = read_geometry(&mut data, nv, nt, 262_144)?;
-                Some(Mesh::new(shape.vertices, shape.triangles, margin)?)
+                let mesh = Mesh::new(shape.vertices, shape.triangles, margin)?;
+                Some(if per_face {
+                    let (radii, rest) = data.split_at_checked(nt)?;
+                    data = rest;
+                    mesh.with_face_radii(radii.to_vec())?
+                } else {
+                    mesh
+                })
             }
         };
         grid.add_body(index(id)?, shape, material)?;

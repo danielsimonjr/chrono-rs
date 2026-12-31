@@ -4,7 +4,8 @@
 # rust/tests/parser-fsi-scenes.txt. Requires shared Chrono_core, Chrono_vehicle
 # (for the image loader), yaml-cpp and Thrust headers. Runs SPH kernels on the host.
 # Fields: motor kind (linear position, speed, force then rotation angle, speed,
-# torque), step, time, ball Z and Z speed, quaternion Z, angular speed Z and
+# torque, then external force and torque for the controller replay), step, time,
+# ball Z and Z speed, quaternion Z, angular speed Z and
 # vertical SPH force on the ball. All quantities are in SI units.
 set -euo pipefail
 build=$(realpath "${1:?Provide the shared Chrono build directory}")
@@ -25,7 +26,7 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include "chrono_parsers/yaml/ChParserFsiYAML.h"
 #include "chrono_fsi/sph/ChFsiFluidSystemSPH.h"
 
-int main(int, char** argv) {
+int main(int argc, char** argv) {
     std::cout.setstate(std::ios_base::failbit);
     chrono::parsers::ChParserFsiYAML parser("./motor.yaml");
     parser.CreateFsiSystem();
@@ -50,9 +51,20 @@ int main(int, char** argv) {
         return 0;
     }
     auto ball = parser.GetMbsParser().FindBodiesByName("ball").at(0);
-    for (int i = 1; i <= 3; ++i) {
+    const int kind = std::atoi(argv[1]);
+    const bool controlled = argc > 2;
+    const double amplitude = controlled ? std::atof(argv[2]) : 0;
+    for (int i = 1; i <= (controlled ? 5 : 3); ++i) {
+        // Leave the fourth command untouched to exercise held values and rates.
+        if (controlled && i != 4) {
+            const double value = i == 2 ? amplitude : i == 3 ? -0.5 * amplitude : 0;
+            if (kind < 6)
+                parser.GetMbsParser().ApplyMotorControllerActuations({{"drive", value}});
+            else
+                parser.GetMbsParser().ApplyLoadControllerLoads({{"push", {0, 0, value}}});
+        }
         fsi->DoStepDynamics(parser.GetTimestep());
-        std::printf("%d,%d,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n", std::atoi(argv[1]), i,
+        std::printf("%d,%d,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n", kind, i,
                     parser.GetMultibodySystem()->GetChTime(), ball->GetPos().z(), ball->GetPosDt().z(),
                     ball->GetRot().e3(), ball->GetAngVelParent().z(), fsi->GetFsiBodyForce(0).z());
     }
@@ -115,3 +127,22 @@ for k in {0..5}; do
     OMP_NUM_THREADS=1 ./actual "$k"
 done | grep -E '^[0-5],' > "$out/parser-fsi-motors.csv"
 test "$(wc -l < "$out/parser-fsi-motors.csv")" = 18
+
+# Controller commands are applied to the installed multibody instance before
+# each outer step. The two free-body cases use a force and a torque.
+amplitudes+=(30 0.2)
+for k in {0..7}; do
+    if (( k < 6 )); then
+        sed -e "s/LINEAR/${types[k/3]}/" -e "s/POSITION/${modes[k%3]}/" -e 's/SINE/CONTROLLER/' base.yaml > motor_model.yaml
+    else
+        sed '/^  motors:/,$d' base.yaml > motor_model.yaml
+        printf '  load_controllers:\n    - name: push\n' >> motor_model.yaml
+        if (( k == 6 )); then
+            printf '      type: FORCE\n      body: ball\n      local_load: false\n      point: [0, 0, 0]\n      local_point: true\n' >> motor_model.yaml
+        else
+            printf '      type: TORQUE\n      body: ball\n      local_load: true\n' >> motor_model.yaml
+        fi
+    fi
+    OMP_NUM_THREADS=1 ./actual "$k" "${amplitudes[k]}"
+done | grep -E '^[0-7],' > "$out/parser-fsi-commands.csv"
+awk -F, 'NF != 8 || /nan|inf/ {exit 1} END {if (NR != 40) exit 1}' "$out/parser-fsi-commands.csv"

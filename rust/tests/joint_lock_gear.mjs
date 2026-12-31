@@ -7,9 +7,14 @@ import { createSystem } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
-const rows = (await readFile(new URL("joint-lock-gear.csv", import.meta.url), "utf8")).trim().split("\n")
-    .map(l => l.split(",").map(Number));
-assert.equal(rows.length, 880);
+async function loadRows(file, count) {
+    const rows = (await readFile(new URL(file, import.meta.url), "utf8")).trim().split("\n")
+        .map(l => l.split(",").map(Number));
+    assert.equal(rows.length, count);
+    return rows;
+}
+const rows = await loadRows("joint-lock-gear.csv", 880);
+const archive = await loadRows("joint-lock-gear-archive.csv", 80);
 const id = [1, 0, 0, 0], yTurn = a => [Math.cos(a / 2), 0, Math.sin(a / 2), 0];
 const scenes = [
     { x2: [0.6, 0, 0], rot2: id, shaft1: [0, 0, 0.05], w1: 1,
@@ -26,9 +31,9 @@ const scenes = [
     { x2: [0.6, 0, 0], rot2: id, shaft1: [0, 0, 0], w1: 0, gear: { ratio: 1, pressureAngle: 0.25, enforcePhase: true, phase: -1.2 } },
     { x2: [0.5, 0, -0.1], rot2: yTurn(0.32), shaft1: [0, 0, 0], w1: 0.3, gear: { ratio: 0.8, pressureAngle: 0.2 } },
     { x2: [0.5, 0, 0], rot2: yTurn(0.24), shaft1: [0, 0, 0], w1: 0.3, gear: { ratio: 0.8, pressureAngle: 0.2 } },
-    // The error starts below -pi, where the compiled update turns the long way.
+    // Before #780 a phase error below -pi made the gear turn the long way.
     { x2: [0.6, 0, 0], rot2: id, shaft1: [0, 0, 0], w1: 0,
-      gear: { ratio: 1, pressureAngle: 0.25, enforcePhase: true, phase: 2 * Math.PI - 0.5 }, quirks: { gearPhase: true } },
+      gear: { ratio: 1, pressureAngle: 0.25, enforcePhase: true, phase: 2 * Math.PI - 0.5 } },
 ];
 const rotate = (q, v) => {
     const [w, x, y, z] = q, [a, b, c] = v;
@@ -37,7 +42,8 @@ const rotate = (q, v) => {
 };
 const sign = (q, ref) => q.reduce((d, v, i) => d + v * ref[i], 0) < 0 ? q.map(v => -v) : q;
 let worst = [0, 0];
-for (const [k, s] of scenes.entries()) {
+for (const [k, legacy] of [...scenes.map((_, k) => [k, false]), [10, true]]) {
+    const s = scenes[k];
     const world = await createSystem(module, [0, 0, 0]);
     world.setNsc();
     world.setJointSolver("chrono-psor");
@@ -59,9 +65,12 @@ for (const [k, s] of scenes.entries()) {
     assert.throws(() => world.addLockGear(b1, b2, { ...definition, ratio: 1, epicyclic: true }), RangeError);
     const gear = world.addLockGear(b1, b2, definition);
     assert.equal(gear, 2);
-    world.setCompiledQuirks(s.quirks ?? {});
+    if (legacy) world.setCompiledQuirks({ gearPhase: true });
     assert.throws(() => world.gearReport(0), RangeError);
-    for (const v of rows.filter(r => r[0] === k)) {
+    const samples = legacy ? archive : rows.slice(80 * k, 80 * (k + 1));
+    for (const [step, v] of samples.entries()) {
+        assert.equal(v.length, 35);
+        assert.deepEqual(v.slice(0, 2), [k, step + 1]);
         world.applyTorque(b1, [0, 0, v[1] <= 40 ? 2 : -3]);
         world.step(1e-3);
         const r = world.gearReport(gear);
@@ -94,4 +103,4 @@ for (const phase of [2 * Math.PI - 0.5, -0.5]) for (const gearPhase of [false, t
 }
 const apart = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
 assert.ok(apart(marker[0], marker[2]) < 1e-12 && apart(marker[1], marker[3]) > 0.1 && apart(marker[2], marker[3]) === 0);
-console.log(`joint-lock-gear: ${rows.length} samples, largest error ${worst[0]} (multiplier ${worst[1]})`);
+console.log(`joint-lock-gear: ${rows.length} current and ${archive.length} historical samples, largest error ${worst[0]} (multiplier ${worst[1]})`);
