@@ -106,6 +106,40 @@ A time limit is about two times the 90th percentile of the recent runs, with a m
 
 GitHub can disable scheduled workflows in a fork. Check the Actions tab after the merge.
 
+## Required check: ci-gate
+
+Every pull request workflow in this repository is path-filtered, so no single
+job runs on every pull request and none can be required by name. The
+ci-gate commit status is the required check on main instead.
+
+.github/workflows/ci-gate.yml runs on every pull request, with no path filter,
+and on merge_group. It reads the newest run of every other workflow on the head
+commit and publishes the status ci-gate:
+
+- failure when any job concluded failure, cancelled, timed_out,
+  action_required or startup_failure.
+- pending while any run or job on the commit has not completed.
+- success when every job completed with success, skipped or neutral, and also
+  when no path-filtered workflow ran for the change.
+
+The pull request run waits two minutes for the other workflows to register and
+then polls for up to 20 minutes. Jobs on the self-hosted runners can queue for
+longer, so the gate does not hold a runner for hours. Instead, each time another
+workflow completes, the workflow_run trigger evaluates the commit again and
+updates the same status. The workflow lists those workflows by name, so a new
+workflow must be added to that list to trigger a re-evaluation. Evaluations of
+one commit run one at a time.
+
+Allowed-failure checks: none. No workflow marks a job continue-on-error.
+
+The status is written with the workflow token, which is read-only for pull
+requests from forks. A fork pull request therefore gets no ci-gate status until
+a maintainer re-runs it; there are no fork pull requests today.
+
+An open pull request whose checks finished before this gate reached main has no
+ci-gate status until something re-evaluates it: a new push, merging main into
+the branch, or a re-run of one of its workflows.
+
 ## Force a full run
 
 Each workflow has a `workflow_dispatch` trigger, which ignores the path filter. To start all workflows on a branch:
