@@ -14,32 +14,8 @@ pub(super) fn reactions(
     rows: &[Constraint],
     dt: f64,
 ) -> Result<[super::AnchorReaction; 2], ()> {
-    let Joint::Anchored {
-        a,
-        b,
-        local_a,
-        local_b,
-        rotation: Rotation::Universal { axis_a, axis_b },
-    } = joint
-    else {
-        return super::universal_markers::reactions(joint, bodies, rows, dt);
-    };
-    let first = &bodies[a];
-    let second = &bodies[b];
-    let pa = first.frame().transform_point(local_a);
-    let pb = second.frame().transform_point(local_b);
-    // Point rows use A - B. ChLinkUniversal evaluates the dot-constraint
-    // couple with the updated axes, including the sine of their angle.
     let force = Vec3::new(rows[0].lambda, rows[1].lambda, rows[2].lambda) / dt;
-    let x = first.direction_to_world(axis_a.normalized());
-    let y = second.direction_to_world(axis_b.normalized());
-    let couple = x.cross(y) * (rows[3].lambda / dt);
-    // ChLink::GetReaction1 shifts the opposite of GetReaction2 from B's
-    // anchor to A's. The two anchors can differ by the integration error.
-    Ok([
-        super::AnchorReaction::new(pa, first.position, force, couple + (pb - pa).cross(force))?,
-        super::AnchorReaction::new(pb, second.position, -force, -couple)?,
-    ])
+    joint.universal_marker_loads(bodies, force, rows[3].lambda / dt)
 }
 
 fn unit(axis: Vec3) -> Option<Vec3> {
