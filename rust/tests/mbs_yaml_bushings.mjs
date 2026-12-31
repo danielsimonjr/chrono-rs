@@ -1,0 +1,61 @@
+// HHT and both Euler methods with SPARSE_LU for elastic YAML bushings. See mbs_yaml_bushings.rs.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { parseMbsYaml } from "../web/chrono.mjs";
+
+const source = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const read = path => readFile(new URL(path, import.meta.url), "utf8");
+const scene = "chrono-version: 11.0\ntype: MBS\nmodel: model\nsolver: solver\n" +
+    "simulation:\n  end_time: 1\n  gravity: [0.5, -1, -9.81]\n";
+const [head, ...parts] = (await read("mbs-yaml-bushings.yaml")).split(/^# case /m);
+const settings = await read("mbs-yaml-bushing-solver.yaml");
+const rows = (await read("mbs-yaml-bushings.csv")).trim().split("\n").map(line => line.split(",").map(Number));
+const load = (i, solver) => parseMbsYaml(source, scene, {
+    model: head + parts[i].slice(parts[i].indexOf("\n") + 1), solver,
+});
+let index = 0;
+const methods = ["HHT", "HHT", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED"];
+for (const [mode, method] of methods.entries()) {
+    const count = mode < 2 ? 6 : 7;
+    // Position, quaternion, velocity and spin. See the C++ solver cross-check.
+    const bounds = mode === 3 ? [2.5e-11, 6e-11, 1.2e-8, 7e-8] : [1e-12, 1e-12, 1e-12, mode === 2 ? 5e-12 : 1e-12];
+    for (let i = 0; i < count; ++i) {
+        for (const r of [0, 1]) {
+            const solver = settings.replace("HHT", method).replaceAll("false", String(mode === 1)).replace("1e-3", r ? "5e-4" : "1e-3");
+            const sim = await load(i, solver);
+            // Keep current bushing loads at build time and use the last
+            // ChLinkLock setup for the reaction residual during the step.
+            sim.setCompiledQuirks(true);
+            assert.equal(sim.integrator().type, method);
+            for (let step = 1; step <= (4 << r); ++step) {
+                const row = rows[index++];
+                const state = sim.step();
+                assert.equal(row.length, 34);
+                assert.equal(state.bodies.length, 3);
+                assert.deepEqual(row.slice(0, 5), [i, mode, r, step, state.time]);
+                assert.deepEqual(sim.integrator().counts, { iterations: row[5], setups: row[6], solves: row[7] });
+                for (const [id, b] of state.bodies.slice(1).entries()) {
+                    const values = [...b.position, ...b.rotation, ...b.velocity, ...b.angularVelocity];
+                    values.forEach((v, k) => {
+                        const bound = bounds[k < 3 ? 0 : k < 7 ? 1 : k < 10 ? 2 : 3];
+                        assert.ok(Math.abs(v - row[8 + 13 * id + k]) <= bound,
+                            `row ${index}, body ${id}, field ${k}`);
+                    });
+                }
+            }
+        }
+    }
+}
+assert.equal(index, rows.length);
+for (const method of new Set(methods)) {
+    const psor = settings.replace("HHT", method).replace("SPARSE_LU", "PSOR");
+    await assert.rejects(load(0, psor), new RegExp(method));
+}
+for (const method of ["HHT", "EULER_IMPLICIT"]) {
+    const limited = await load(0, settings.replace("HHT", method).replace("iterations: 16", "iterations: 1"));
+    const before = limited.state();
+    assert.throws(() => limited.step(), new RegExp(method));
+    assert.deepEqual(limited.state(), before);
+}
+console.log("mbs_yaml_bushings:", index, "C++ HHT and Euler samples");

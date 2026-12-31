@@ -161,3 +161,38 @@ for (const closer of [false, true]) {
     assert.equal(node.body, closer ? second : first);
     near(node.level, closer ? -0.145 : -0.11);
 }
+
+// The C++ kernel compares raw heights first and offsets only the winner.
+const twoFaces = await readFile(new URL("scm-face-rays.csv", import.meta.url), "utf8");
+const cases = [0, 0];
+for (const line of twoFaces.trim().split(/\r?\n/)) {
+    const [bits, x0, z0, r0, x1, z1, r1, margin, x, slot, expected] = line.split(",").map(Number);
+    assert.ok(bits === 32 || bits === 64);
+    cases[Number(bits === 64)]++;
+    const sim = await createSystem(module);
+    const body = sim.addBody({ fixed: true });
+    const vertices = [[x0, z0], [x1, z1]].flatMap(([x, z]) =>
+        [[x - 0.5, -0.5, z], [x + 0.5, -0.5, z], [x, 0.5, z]]);
+    const collider = { vertices, triangles: [[0, 1, 2], [3, 4, 5]], margin };
+    const install = faceRadii => sim.setScm({ columns: 1, rows: 1, spacing: 0.1,
+        origin: [x, 0, 0], soil, bodies: [{ body, mesh: { ...collider, faceRadii },
+            material: bits === 32 ? material : undefined }] });
+    install(bits === 32 ? [r0, r1] : new Float64Array([r0, r1]));
+    const saved = sim.checkpoint();
+    for (const restore of [false, true]) {
+        if (restore) {
+            sim.restore(saved);
+            assert.deepEqual(sim.checkpoint(), saved);
+        }
+        sim.step(0.01);
+        const cell = sim.scmNode(0, 0);
+        assert.equal(cell.body, slot === 0 ? body : null);
+        assert.ok(Math.abs(cell.level - expected) < (bits === 32 ? 2e-9 : 1e-14), line + " gave " + cell.level);
+    }
+    const after = sim.checkpoint();
+    for (const invalid of [null, [], [0], [0, 0, 0], [-1, 0], [0, Infinity], [NaN, 0]]) {
+        assert.throws(() => install(invalid), RangeError);
+        assert.deepEqual(sim.checkpoint(), after);
+    }
+}
+assert.deepEqual(cases, [12, 12]);

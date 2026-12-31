@@ -9,7 +9,10 @@
 use crate::{
     fea::contact::surface::ContactSurface,
     functions::ScalarFunction,
-    mbs_yaml::{build::BuiltMotor, fsi::NodeDirections},
+    mbs_yaml::{
+        build::{BuiltController, BuiltMotor},
+        fsi::NodeDirections,
+    },
     timer::Timer,
 };
 use crate::{
@@ -140,7 +143,9 @@ impl FluidPhase for run::System {
     }
 
     fn use_node_directions(&mut self, mode: NodeDirections) -> bool {
-        run::System::use_node_directions(self, mode)
+        // The coupled interface does not transfer FEA slopes. Only a standalone
+        // SPH run can receive explicit directions from its caller.
+        mode != NodeDirections::Exact && run::System::use_node_directions(self, mode)
     }
 
     fn load_mesh_states(&mut self, meshes_1d: &[FsiMeshState], meshes_2d: &[FsiMeshState]) -> bool {
@@ -397,8 +402,10 @@ pub struct FsiSystem<F: FluidPhase = run::System> {
     nodes: Vec<NodeState>,
     /// The position and angle motors of `system` that follow a function of time.
     motors: Vec<FunctionMotor>,
-    /// Prescribed actuations of the associated YAML model, sampled on the MBD clock.
+    /// Motor commands of the associated YAML model, sampled on the MBD clock.
     pub(crate) yaml_motors: Rc<[BuiltMotor]>,
+    /// Held force and torque commands of the associated YAML model.
+    pub(crate) yaml_loads: Rc<[BuiltController]>,
     scheme: CouplingScheme,
     step_cfd: f64,
     step_mbd: f64,
@@ -432,6 +439,7 @@ impl<F: FluidPhase + PartialEq> PartialEq for FsiSystem<F> {
             && self.nodes == o.nodes
             && self.motors == o.motors
             && self.yaml_motors == o.yaml_motors
+            && self.yaml_loads == o.yaml_loads
             && self.scheme == o.scheme
             && self.step_cfd == o.step_cfd
             && self.step_mbd == o.step_mbd
@@ -502,6 +510,7 @@ impl<F: FluidPhase> FsiSystem<F> {
             nodes: Vec::new(),
             motors: Vec::new(),
             yaml_motors: Rc::default(),
+            yaml_loads: Rc::default(),
             scheme: CouplingScheme::Concurrent,
             step_cfd,
             step_mbd: step_cfd,
@@ -612,6 +621,8 @@ impl<F: FluidPhase> FsiSystem<F> {
     /// (ChBody.cpp:550), and `ChSystem::SetGravitationalAcceleration` does not refresh it. With
     /// the quirk the built-in sub-steps reproduce that delay; an [MbdAdvance] callback steps the
     /// system itself and is not affected.
+    /// For YAML controllers the option also replays the cached load and position setpoint
+    /// on the first substep after a change, as in the multibody parser.
     /// The option also keeps the defects of the [interface].
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
@@ -818,7 +829,8 @@ impl<F: FluidPhase> FsiSystem<F> {
     }
 
     /// `UseNodeDirections` (default [NodeDirections::None]); the fluid takes the solid states with
-    /// the new directions. Fails, unchanged, for a mesh whose element directions cancel at a node.
+    /// the new directions. Fails, unchanged, if element directions cancel at a node
+    /// or if the coupled SPH solver is asked to use [NodeDirections::Exact].
     pub fn use_node_directions(
         &mut self,
         system: &System,
@@ -1004,6 +1016,15 @@ impl<F: FluidPhase> StagedStep<F> {
     /// Run the next sub-step or exchange. False once the coupling step is complete. An error ends
     /// the step; drop it, the systems of [FsiSystem::begin_step] are unchanged.
     pub fn advance(&mut self) -> Result<bool, Error> {
+        self.advance_with(&mut |world, h| world.step(h).map_err(Error::Rigid))
+    }
+
+    /// As advance, but let the owner of a separate shaft train advance it together
+    /// with the staged bodies at each MBS substep. The owner stages the train too.
+    pub(crate) fn advance_with(
+        &mut self,
+        solve: &mut dyn FnMut(&mut System, f64) -> Result<(), Error>,
+    ) -> Result<bool, Error> {
         if let Some((stage, start, h)) = self.open.take() {
             let seconds = self.work.elapsed(start);
             match stage {
@@ -1015,7 +1036,7 @@ impl<F: FluidPhase> StagedStep<F> {
         while let Some((&stage, rest)) = self.stages.split_first() {
             let start = match stage {
                 Stage::Cfd | Stage::Mbs => {
-                    if let Some(open) = self.substep(stage)? {
+                    if let Some(open) = self.substep(stage, solve)? {
                         self.open = Some(open);
                         return Ok(true);
                     }
@@ -1045,20 +1066,40 @@ impl<F: FluidPhase> StagedStep<F> {
 
     // One pass of the loop of AdvanceCFD or AdvanceMBS, or the callback of AdvanceMBS; None at the
     // end of the phase.
-    fn substep(&mut self, stage: Stage) -> Result<Option<(Stage, u64, f64)>, Error> {
+    fn substep(
+        &mut self,
+        stage: Stage,
+        solve: &mut dyn FnMut(&mut System, f64) -> Result<(), Error>,
+    ) -> Result<Option<(Stage, u64, f64)>, Error> {
         const MIN_STEP: f64 = 1e-6;
         let work = &mut self.work;
         if self.t >= self.step {
             return Ok(None);
         }
         let motors = &work.motors;
-        let command = |system: &mut System| {
+        let mut command = |system: &mut System| {
             let done = motors.iter().all(|m| m.command(system))
                 && work
                     .yaml_motors
                     .iter()
-                    .all(|m| m.drive(system, work.compiled_quirks).is_some());
-            done.then_some(()).ok_or(Error::InvalidInput)
+                    .all(|m| m.drive(system, work.compiled_quirks).is_some())
+                && work
+                    .yaml_loads
+                    .iter()
+                    .all(|c| c.drive(system, work.compiled_quirks).is_some());
+            if !done {
+                return Err(Error::InvalidInput);
+            }
+            // History belongs to the trial. Failed steps discard it with the staged system.
+            if work.compiled_quirks {
+                for motor in Rc::make_mut(&mut work.yaml_motors) {
+                    motor.remember();
+                }
+                for load in Rc::make_mut(&mut work.yaml_loads) {
+                    load.remember();
+                }
+            }
+            Ok(())
         };
         if let (Stage::Mbs, Some(advance)) = (stage, &work.mbd) {
             command(&mut self.system)?;
@@ -1095,7 +1136,7 @@ impl<F: FluidPhase> StagedStep<F> {
             }
             command(&mut self.system)?;
             start = work.now();
-            self.system.step(h).map_err(Error::Rigid)?;
+            solve(&mut self.system, h)?;
             self.system.gravity = gravity;
             work.cached_gravity = Some(gravity);
         }

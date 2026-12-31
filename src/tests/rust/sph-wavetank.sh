@@ -4,7 +4,7 @@
 # the REAL member functions out of src/chrono_fsi/sph/ChFsiProblemSPH.cpp and ChFsiFluidSystemSPH.cpp with sed and
 # compiles them unchanged inside the stand-in classes of sph-problem-prelude.sh and sph-bce-prelude.sh:
 #   ChFsiProblemWavetank (its declaration, constructor, SetProfile, ConstructWaveTank, Initialize),
-#   ChFsiProblemSPH::AddRigidBody (geometry), AddRigidBodyMesh's body, IsFsiSolid, GetNumBCE, Initialize with ProcessBody,
+#   ChFsiProblemSPH::AddRigidBody (geometry and explicit points), sphere, box and cylinder helpers, AddRigidBodyMesh's body, IsFsiSolid, GetNumBCE, Initialize with ProcessBody,
 #   ProcessBodyMesh, ProcessFeaMesh1D and ProcessFeaMesh2D, SaveInitialMarkers,
 #   ChFsiProblemCartesian::Construct from files, ChFsiFluidSystemSPH::CreateRigidBodyBce, CreateFeaMesh1DBce,
 #   CreateFeaMesh2DBce and the point generators.
@@ -68,13 +68,18 @@ cat <<'CPP'
     BcePatternMesh1D m_pattern1D = BcePatternMesh1D::FULL;
     BcePatternMesh2D m_pattern2D = BcePatternMesh2D::CENTERED;
     bool m_remove_center1D = false, m_remove_center2D = false;
-    void CreateRigidBodyBce(std::shared_ptr<FsiBody> fsi_body, std::vector<int>& bce_ids, std::vector<ChVector3d>& bce_coords, std::vector<ChVector3d>& bce);
+    bool m_is_initialized = false;
+    unsigned int m_num_rigid_bodies = 0;
+    std::vector<ChAABB> m_ad_body;
+    void OnAddRigidBody(std::shared_ptr<FsiBody>, bool);
+    void OnAddRigidBody(std::shared_ptr<FsiBody>, bool, bool);
+    void CreateRigidBodyBce(std::shared_ptr<FsiBody>, bool, std::vector<int>&, std::vector<ChVector3d>&, std::vector<ChVector3d>&);
 CPP
 } > "$tmp/members.h"
 {
 echo 'namespace chrono { namespace fsi { namespace sph {'
-sed -n '/^void GetOrthogonalAxes(/,$p' "$tmp/bce.h"
-sed -n '/^void ChFsiFluidSystemSPH::CreateRigidBodyBce(/,/^}/p' "$fluid"
+sed -n '/^void GetOrthogonalAxes(/,/^void ChFsiFluidSystemSPH::AddFeaMesh1DBce(/{ /^void ChFsiFluidSystemSPH::AddFeaMesh1DBce(/!p; }' "$tmp/bce.h"
+sed -n '/^void ChFsiFluidSystemSPH::OnAddRigidBody(/,/^}/p; /^void ChFsiFluidSystemSPH::CreateRigidBodyBce(/,/^}/p' "$fluid"
 echo '}}}'
 } > "$tmp/points.h"
 # The members of ChFsiProblemSPH that this file adds.
@@ -82,31 +87,37 @@ cat > "$tmp/problem.h" <<'CPP'
     int ProcessBodyMesh(ChFsiFluidSystemSPH::FsiSphBody& b, ChTriangleMeshConnected trimesh, const ChVector3d& interior_point);
     void ProcessFeaMesh1D(ChFsiFluidSystemSPH::FsiSphMesh1D& m);
     void ProcessFeaMesh2D(ChFsiFluidSystemSPH::FsiSphMesh2D& m);
-    void AddRigidBody(std::shared_ptr<ChBody> body, std::shared_ptr<utils::ChBodyGeometry> geometry, bool check_embedded, bool use_grid = true);
+
     bool IsFsiSolid(std::shared_ptr<ChBody> body);
     size_t GetNumBCE(std::shared_ptr<ChBody> body) const;
     void SaveInitialMarkers(const std::string& out_dir) const;
     std::unordered_map<std::shared_ptr<ChBody>, size_t> m_fsi_bodies;
 CPP
-# ChFsiSystemSPH::AddRigidBody with the bookkeeping of ChFsiInterface and ChFsiFluidSystemSPH::OnAddFsiBody.
+sed -n '/^    void AddRigidBody[(]/p; /^    void AddRigidBodySphere(/p; /^    void AddRigidBodyCylinderX(/p; /^    void AddRigidBodyBox(/p' "${problem%.cpp}.h" >> "$tmp/problem.h"
+# Replace only the FSI interface bookkeeping. Exercise the SPH registration and marker callbacks themselves.
 cat > "$tmp/system.h" <<'CPP'
-struct ChFsiSystemSPH {
-    std::shared_ptr<ChFsiFluidSystemSPH> fluid;
+using utils::ChBodyGeometry;
+struct ChFsiSystem {
+    std::shared_ptr<ChFsiFluidSystemSPH> m_sysSPH;
     void Initialize() {}
-    std::shared_ptr<FsiBody> AddRigidBody(std::shared_ptr<ChBody> body, std::shared_ptr<utils::ChBodyGeometry> geometry, bool check_embedded) {
+    std::shared_ptr<FsiBody> RegisterRigidBody(std::shared_ptr<ChBody> body, std::shared_ptr<ChBodyGeometry> geometry, bool) {
         auto f = std::make_shared<FsiBody>();
         f->body = body;
         f->geometry = geometry;
-        f->index = fluid->m_bodies.size();
-        ChFsiFluidSystemSPH::FsiSphBody b;
-        b.fsi_body = f;
-        b.check_embedded = check_embedded;
-        fluid->CreateRigidBodyBce(f, b.bce_ids, b.bce_coords, b.bce);
-        fluid->m_bodies.push_back(b);
+        f->index = m_sysSPH->m_bodies.size();
+        return f;
+    }
+    std::shared_ptr<FsiBody> AddRigidBody(std::shared_ptr<ChBody> body, std::shared_ptr<ChBodyGeometry> geometry, bool check) {
+        auto f = RegisterRigidBody(body, geometry, check);
+        m_sysSPH->OnAddRigidBody(f, check);
         return f;
     }
 };
+struct ChFsiSystemSPH : ChFsiSystem {
+    using ChFsiSystem::AddRigidBody;
 CPP
+sed -n '/^    std::shared_ptr<FsiBody> AddRigidBody(/p' "$(dirname "$fluid")/ChFsiSystemSPH.h" >> "$tmp/system.h"
+echo '};' >> "$tmp/system.h"
 awk -v dir="$tmp" '
 function put(f,   l) { while ((getline l < (dir "/" f)) > 0) print l }
 /^#undef CHRONO_FEA/ { print "#define CHRONO_FEA"; next }
@@ -131,13 +142,18 @@ cat <<'CPP'
 #include "chrono/physics/ChLinkMotorRotationAngle.h"
 #include "chrono/physics/ChSystemNSC.h"
 #include "chrono/solver/ChDirectSolverLS.h"
+#include "chrono/utils/ChUtils.h"
 #include "prelude.h"
 #include "points.h"
 namespace chrono { namespace fsi { namespace sph {
 CPP
 sed -n '/^class CH_FSI_API ChFsiProblemWavetank /,/^};/p; /^class CH_FSI_API WaveTank/,/^};/p' "$root/src/chrono_fsi/sph/ChFsiProblemSPH.h" | sed 's/CH_FSI_API //; s/^  private:/  public:/'
 sed -n '/^static const std::vector<ChVector3i> nbr3D{/,/^\/\/ -----/p' "$problem" | grep -v '^#ifdef CHRONO_FEA\|^#endif'
-sed -n '/^void ChFsiProblemSPH::AddRigidBody(std::shared_ptr<ChBody> body, std::shared_ptr<utils::ChBodyGeometry> geometry/,/^}/p
+sed -n '/^std::shared_ptr<FsiBody> ChFsiSystemSPH::AddRigidBody(/,/^}/p' "$(dirname "$fluid")/ChFsiSystemSPH.cpp"
+sed -n '/^void ChFsiProblemSPH::AddRigidBody(/,/^}/p
+/^void ChFsiProblemSPH::AddRigidBodySphere(/,/^}/p
+/^void ChFsiProblemSPH::AddRigidBodyCylinderX(/,/^}/p
+/^void ChFsiProblemSPH::AddRigidBodyBox(/,/^}/p
 /^bool ChFsiProblemSPH::IsFsiSolid(std::shared_ptr<ChBody> body)/,/^}/p
 /^size_t ChFsiProblemSPH::GetNumBCE(/,/^}/p
 /^void ChFsiProblemSPH::SaveInitialMarkers(/,/^}/p
@@ -214,7 +230,7 @@ struct Run {
         p.m_sysSPH->layers = layers;
         p.m_sysSPH->m_paramsH->d0 = p.m_spacing;
         p.m_sysSPH->m_paramsH->num_bce_layers = layers;
-        p.m_sysFSI->fluid = p.m_sysSPH;
+        p.m_sysFSI->m_sysSPH = p.m_sysSPH;
         rowv(1, c, {double(dynamic_cast<ChFsiProblemCylindrical*>(&p) != nullptr), p.m_spacing, double(layers)});
         old = std::cout.rdbuf(printed.rdbuf());
     }
@@ -306,7 +322,11 @@ static void tank(int c, double d0, int layers, const Tank& t, std::array<double,
         rowv(5, c, r);
     }
 }
+CPP
+cat "$here/sph-grid-bce.hpp"
+cat <<'CPP'
 int main(int, char** argv) {
+    check_body_sampling();
     csv.open(argv[1]);
     csv << std::setprecision(17);
     folder = argv[2];

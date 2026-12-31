@@ -27,6 +27,49 @@ impl Joint {
         }
     }
 
+    /// ChLinkLockPrismatic takes the slider as marker 1, the guide as marker 2.
+    /// This form uses the five lock rows and one or both Z limits.
+    pub(crate) fn limited_prismatic_output(
+        self,
+        bodies: &[Body],
+        lambda: &[f64],
+    ) -> Option<[super::Wrench; 2]> {
+        let Self::LimitedPrismatic {
+            a,
+            b,
+            local_a,
+            local_b,
+            axis_a,
+            relative,
+            min,
+            max,
+        } = self
+        else {
+            return None;
+        };
+        let &[x, y, rx, ry, rz, ref stops @ ..] = lambda else {
+            return None;
+        };
+        let axial = match (min, max, stops) {
+            (Some(_), Some(_), [lower, upper]) => upper - lower,
+            (Some(_), None, [lower]) => -lower,
+            (None, Some(_), [upper]) => *upper,
+            _ => return None,
+        };
+        let (guide, slider) = pair(a, b, bodies)?;
+        let marker = Basis3::from_axis_z(axis_a, None)?.quaternion();
+        let basis = guide.orientation * marker;
+        let delta =
+            basis.conjugate() * (slider.orientation * (relative.normalized().conjugate() * marker));
+        let arm = slider.point_to_world(local_b) - guide.point_to_world(local_a);
+        Some(super::lock_marker_reactions(
+            delta,
+            basis.conjugate().rotate(arm),
+            Vec3::new(-x, -y, axial),
+            Vec3::new(rx, ry, rz),
+        ))
+    }
+
     pub(super) fn stops(self) -> Option<[Option<f64>; 2]> {
         match self {
             Self::Prismatic { .. } => Some([None, None]),
@@ -152,7 +195,7 @@ pub(super) fn stop_force(joint: Joint, bodies: &[Body], stops: &[Constraint], dt
 /// marker. Chrono recomputes Cqw2 after StateScatter, so the reported
 /// wrench uses the accepted rotations rather than the incoming ones.
 pub(super) fn moment(basis: Quat, relative: Quat, lambda: Vec3) -> Vec3 {
-    basis.rotate((relative.w * lambda + relative.vector().cross(lambda)) * 0.5)
+    basis.rotate(super::lock_rotation_gradient(relative, lambda))
 }
 
 pub(super) fn append(

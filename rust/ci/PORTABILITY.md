@@ -2,7 +2,7 @@
 
 [Issue #364](https://github.com/danielsimonjr/chrono-rs/issues/364) recorded 38 failures in 26 native programs at `71b49d42d3`. The [historical table](windows-reports.tsv) maps these tests, the later [vehicle reports](https://github.com/danielsimonjr/chrono-rs/issues/364#issuecomment-8090549763), [granular rig](https://github.com/danielsimonjr/chrono-rs/issues/364#issuecomment-8096898882) and [YAML cases](https://github.com/danielsimonjr/chrono-rs/issues/364#issuecomment-8109345102) to today's names. It includes both differential-lock replays and all five partitions of the converged sync replay. The earlier steering run is now bounded by the onset of steering. Historical observations identify where to look. Only the two logs from the same run establish current differences.
 
-The [diagnostic workflow](../../.github/workflows/native-portability.yml) runs the library tests and the [affected integration programs](windows-reports.tsv) on both hosts. Dispatch with `full` enabled to run `cargo test --locked --no-fail-fast` on both and build the truck wrapper's Wasm module on each host. Each module is replayed on both runners, separating effects of the build host and the execution host. The Wasm jobs report separately from the native table.
+The [portability workflow](../../.github/workflows/native-portability.yml) runs the library tests and the [affected integration programs](windows-reports.tsv) on both hosts. Dispatch with `full` enabled to run `cargo test --locked --no-fail-fast` on both and build the truck wrapper's Wasm module on each host. Each module is replayed on both runners, separating effects of the build host and the execution host. The Wasm jobs report separately from the native table.
 
 To reproduce the focused run locally, execute these commands on each host using the checked-in toolchain. Use different output directories for the two machines.
 
@@ -17,7 +17,7 @@ Add `--full` to the second command to collect the entire native suite. Set `GITH
 python -B rust/ci/portability.py compare native-ubuntu-latest/native.json native-windows-latest/native.json
 ```
 
-The runner preserves Cargo's exit code. The comparison fails for missing targets or tests, differing outcomes, a failed executable or a historical regression that was skipped. The isolated self-test exercises a deliberately failing Cargo project and confirms the next executable still runs. Windows and the comparison remain diagnostic until both full suites pass on one revision.
+The runner preserves Cargo's exit code. The comparison fails for missing targets or tests, differing outcomes, a failed executable or a historical regression that was skipped. The isolated self-test exercises a deliberately failing Cargo project and confirms the next executable still runs. A failure on either host or in the comparison fails the workflow. Both runners still attempt to upload their reports after failure. See the [per-test history and cross-host truck results](WINDOWS-REPLAYS.md).
 
 ## Reading the evidence
 

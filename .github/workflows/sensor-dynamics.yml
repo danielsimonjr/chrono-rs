@@ -10,6 +10,8 @@ on:
       - 'src/chrono_sensor/ChDynamicsManager.*'
       - 'src/tests/rust/sensor-dynamics*'
       - 'rust/tests/sensor-dynamics.csv'
+  schedule:
+    - cron: '17 1 * * 0'
   workflow_dispatch:
 
 permissions:
@@ -22,6 +24,7 @@ concurrency:
 jobs:
   sensors:
     runs-on: ubuntu-latest
+    timeout-minutes: 140
     steps:
       - uses: actions/checkout@v4
         with:

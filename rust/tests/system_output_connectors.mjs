@@ -1,0 +1,180 @@
+// Compare gear and clearance values at ASCII precision. Other targets fit six significant digits up to roundoff.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createSystem } from "../web/chrono.mjs";
+
+const wasm = await readFile(process.argv[2]);
+const s = await createSystem(wasm, [0, 0, 0]);
+s.addBody({});
+s.addBody({});
+const initial = [-0.5, 0.25, 0, 0.5, 0.5, 0.5, 0.5, 1, -0.25, 0.5, 0.5, -0.5, -0.5, -0.5];
+const x = initial.slice();
+const v = Array(12).fill(0);
+s.stateScatter(x, v, 0);
+const pivot = [0.25, -0.5, 0.125], axis = [1, 0, 0];
+const slide = s.addRevoluteTranslational(0, 1, {
+    pivot, axis, point: [0.25, 0.5, 0.625], directionX: [0, 1, 0], directionY: [0, 0, 1],
+});
+const ball = s.addRevoluteSpherical(0, 1, pivot, axis, [0.25, 0.5, 0.125]);
+s.setItemName({ kind: "joint", index: slide }, "slide");
+s.setItemName({ kind: "joint", index: ball }, "ball");
+
+const csv = await readFile(new URL("system-output-connectors.csv", import.meta.url), "utf8");
+const trace = csv.trimEnd().split("\n");
+assert.equal(trace.length, 8);
+for (const [sample, line] of trace.entries()) {
+    const row = line.split(",").map(Number);
+    assert.equal(row.length, 37);
+    assert.equal(row[0], sample);
+    if (sample === 1) {
+        x[8] += 0.125;
+        s.stateScatter(x, v, 0);
+    }
+    s.stateScatterReactions(row.slice(1, 7));
+    // Link loads use world axes, while the two output records use link axes.
+    const world = i => [row[i + 2], row[i], row[i + 1]];
+    const loads = s.linkReactions(slide);
+    assert.equal(loads.length, 2);
+    loads.forEach(({ force, torque }, k) => {
+        for (const [load, i] of [[force, 7], [torque, 13]]) {
+            const expected = world(i + 3 * k);
+            assert.ok(load.every((v, j) => v === expected[j]));
+        }
+    });
+    s.openOutput({ format: "ascii" });
+    assert.equal(s.writeOutput(sample), true);
+    const text = s.finishOutput();
+    for (const [name, expected] of [["slide", row.slice(7, 23)], ["ball", row.slice(23)]]) {
+        checkJoint(text, sample, name, expected);
+    }
+}
+
+function checkJoint(text, sample, name, expected) {
+    const joint = text.split(`'${name}'`)[1];
+    const actual = [];
+    for (const label of ["REACTION FORCE 1/2:", "REACTION TORQUE 1/2:", "VIOLATIONS:"]) {
+        const values = joint.split(label)[1].split("\n")[0];
+        actual.push(...values.trim().split(/\s+/).filter(v => v !== "|").map(Number));
+    }
+    assert.equal(actual.length, expected.length);
+    // The C++ generator records 17 digits. Public ASCII output writes six.
+    if (name === "gear" || name === "clearance") expected = expected.map(x => Number(x.toPrecision(6)));
+    const tolerance = ["spline", "actuator", "pulley", "gear", "clearance"].includes(name) ? 1e-13 : 0;
+    for (const [i, value] of actual.entries())
+        assert.ok(Math.abs(value - expected[i]) <= tolerance, `sample ${sample} ${name} field ${i}: ${value} vs ${expected[i]}`);
+}
+
+const path = await createSystem(wasm, [0, 0, 0]);
+path.addBody({});
+path.addBody({});
+const pose = initial.slice();
+path.stateScatter(pose, v, 0);
+const law = { kind: "ramp", intercept: 0.8125, slope: 1 };
+const index = path.addTrajectory(0, 1, pivot, [[-0.25, 0.5, 0], [0.75, 0, 0.5]], law, true);
+path.setItemName({ kind: "joint", index }, "path");
+const trajectory = await readFile(new URL("system-output-trajectory.csv", import.meta.url), "utf8");
+const samples = trajectory.trimEnd().split("\n");
+assert.equal(samples.length, 6);
+for (const [sample, line] of samples.entries()) {
+    const row = line.split(",").map(Number);
+    assert.equal(row.length, 19);
+    assert.equal(row[0], sample);
+    if (sample === 1) pose[8] += 0.125;
+    if (sample === 4) {
+        pose.fill(-0.5, 4, 7);
+        pose.fill(0.5, 11, 14);
+    }
+    path.stateScatter(pose, v, sample * 0.125);
+    path.stateScatterReactions(row.slice(1, 4));
+    path.openOutput({ format: "ascii" });
+    assert.equal(path.writeOutput(sample), true);
+    checkJoint(path.finishOutput(), sample, "path", row.slice(4));
+}
+
+// Exercise each independent row on both sides of a change of orientation.
+await checkMarkers("system-output-spherical.csv", "pivot", 3, world => world.addLockSpherical(0, 1, pivot));
+await checkMarkers("system-output-revolute.csv", "hinge", 5,
+    world => world.addLockRevolute(0, 1, pivot, [0.5, -0.5, 0.5, 0.5]));
+await checkMarkers("system-output-weld.csv", "weld", 6, world => world.addWeld(0, 1, pivot));
+
+await checkMarkers("system-output-universal.csv", "cardan", 4, world => {
+    assert.throws(() => world.addUniversalFrame(0, 1, pivot, [0, 0, 0, 0]), RangeError);
+    assert.throws(() => world.addUniversalFrame(0, 0, pivot, [1, 0, 0, 0]), RangeError);
+    return world.addUniversalFrame(0, 1, pivot, [1, -1, 1, 1]);
+});
+
+await checkMarkers("system-output-actuator.csv", "actuator", 1,
+    world => world.addLinActuator(0, 1, [0.25, -0.5, 1.625], [0.25, -0.125, 1.625],
+        { kind: "ramp", intercept: 0.25, slope: 0.5 }, 0.125));
+await checkMarkers("system-output-prismatic.csv", "prismatic", 7, world => {
+    const handle = world.addPrismatic(0, 1, pivot, [1, 0, 0]);
+    world.setPrismaticLimits(handle, { min: -0.25, max: 0.125 });
+    return handle;
+});
+await checkMarkers("system-output-clearance.csv", "clearance", 3,
+    world => world.addClearance(0, 1, { position: pivot, rotation: [1, 0, 0, 0] },
+        { position: [0.125, -0.5, -0.25], rotation: [1, 0, 0, 0] }, 0.125));
+await checkMarkers("system-output-gear.csv", "gear", 1,
+    world => world.addLockGear(0, 1, {
+        shaftA: { position: [-0.5, 0.25, 0], rotation: [1, 0, 0, 0] },
+        shaftB: { position: [1, -0.25, 0.5], rotation: [1, 0, 0, 0] },
+        ratio: 0.5, pressureAngle: 0.2, helixAngle: -0.15, phase: 0.3, enforcePhase: true
+    }));
+await checkMarkers("system-output-pulley.csv", "pulley", 1,
+    world => world.addPulley(0, 1, {
+        pointA: [-0.5, 0.375, 0], axisA: [1, 1, 1], radiusA: 0.375,
+        pointB: [1.125, -0.25, 0.5], axisB: [1, 1, 1], radiusB: 0.25
+    }));
+await checkMarkers("system-output-spline.csv", "spline", 2,
+    world => world.addPointSpline(0, 1, pivot, [[-2, 0.5, 0], [2, 0.5, 0]]));
+
+async function checkMarkers(file, name, rows, install) {
+    const world = await createSystem(wasm, [0, 0, 0]);
+    world.addBody({});
+    world.addBody({});
+    const coords = initial.slice();
+    world.stateScatter(coords, v, 0);
+    const item = { kind: "joint", index: install(world) };
+    world.setItemName(item, name);
+    const csv = await readFile(new URL(file, import.meta.url), "utf8");
+    const trace = csv.trimEnd().split("\n");
+    assert.equal(trace.length, 2 * rows + 3);
+    for (const [sample, line] of trace.entries()) {
+        const row = line.split(",").map(Number);
+        const gaps = name === "prismatic" ? 5 : name === "clearance" ? 2 : rows;
+        assert.equal(row.length, 13 + rows + gaps);
+        assert.equal(row[0], sample);
+        if (sample === 1) coords[8] += 0.125;
+        if (sample === rows + 1) {
+            coords.splice(3, 4, 0.5, -0.5, -0.5, -0.5);
+            coords.splice(10, 4, 0.5, 0.5, 0.5, 0.5);
+        }
+        world.stateScatter(coords, v, sample * 0.125);
+        if (sample === rows + 2) {
+            const checkpoint = world.checkpoint();
+            world.restore(checkpoint);
+            assert.deepEqual(world.checkpoint(), checkpoint);
+            // Restore the output label separately from the numerical state.
+            world.setItemName(item, name);
+        }
+        const lambda = row.slice(1, rows + 1);
+        // Only the three point rows of ChLinkUniversal change sign in the solver.
+        if (name === "cardan") {
+            for (let i = 0; i < 3; ++i) lambda[i] = -lambda[i];
+        }
+        world.stateScatterReactions(lambda);
+        world.openOutput({ format: "ascii" });
+        assert.equal(world.writeOutput(sample), true);
+        checkJoint(world.finishOutput(), sample, name, row.slice(rows + 1));
+        if (name === "prismatic" && (lambda[5] === 1 || lambda[6] === 1)) {
+            const lower = lambda[5] === 1;
+            world.setPrismaticLimits(item.index, lower ? { min: -0.25 } : { max: 0.125 });
+            lambda.splice(lower ? 6 : 5, 1);
+            world.stateScatterReactions(lambda);
+            world.openOutput({ format: "ascii" });
+            assert.equal(world.writeOutput(sample), true);
+            checkJoint(world.finishOutput(), sample, name, row.slice(rows + 1));
+            world.setPrismaticLimits(item.index, { min: -0.25, max: 0.125 });
+        }
+    }
+}

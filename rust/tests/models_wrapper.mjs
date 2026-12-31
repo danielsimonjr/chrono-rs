@@ -260,7 +260,14 @@ await replayColumns(true, "models-wrapper-column-legacy.csv");
             assert.ok(tire.pressure > 0 && tire.rim.every(index => index < tire.nodes.length));
         }
     }
-    for (const invalid of [{ type: "invalid" }, { type: "nodeCloud", family: 16 }, { type: "triangleMesh", size: -1 }])
+    for (const family of [0, 14]) {
+        const tires = models.initializeDeformableTires("HMMWV_Reduced", {
+            tire: "ancfLumped", contactMethod: "smc", tireContactSurface: { type: "nodeCloud", family },
+        });
+        assert.deepEqual(tires.map(t => t.contact.family), Array(4).fill(family));
+    }
+    for (const invalid of [{ type: "invalid" }, { type: "triangleMesh", size: -1 },
+        ...[-1, 15, 16].map(family => ({ type: "nodeCloud", family }))])
         assert.throws(() => models.initializeDeformableTires("HMMWV_Full",
             { tire: "ancf", contactMethod: "smc", tireContactSurface: invalid }), RangeError);
     assert.throws(() => models.initializeDeformableTires("HMMWV_Full", { tire: "ancf" }), RangeError);

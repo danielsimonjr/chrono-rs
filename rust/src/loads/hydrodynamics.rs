@@ -24,14 +24,14 @@ pub struct HydrodynamicLoad {
     /// The blocks and their axes (`SetBodyAddedMassBlocks`, `UpdateBodyAddedMassBlocks`, `SetAddedMassFrame`).
     pub mass: AddedMass,
     /// Off (the default): an inactive body does not move. It has no rows, and neither its velocity nor its centripetal
-    /// acceleration loads the other bodies. On: as compiled, `IntLoadResidual_F` and `IntLoadResidual_Mv` read and
-    /// load the offset of every body (ChLoadHydrodynamics.cpp:266-311), and an inactive body has offset 0
+    /// acceleration loads the other bodies. On: as in C++ before #835, `IntLoadResidual_F` and `IntLoadResidual_Mv` read and
+    /// load the offset of every body, and an inactive body has offset 0
     /// (ChAssembly.cpp:691-699), the rows of the first active body.
     pub compiled_quirks: bool,
 }
 
 impl HydrodynamicLoad {
-    /// `ChLoadHydrodynamics(body_blocks)` without the compiled behaviour.
+    /// `ChLoadHydrodynamics(body_blocks)` with the current C++ residual convention.
     pub fn new(mass: AddedMass) -> Self {
         Self {
             mass,
@@ -280,7 +280,7 @@ impl System {
     }
 
     /// `GetOffset_w` of each body; None for an inactive one.
-    pub(super) fn velocity_offsets(&self) -> Vec<Option<usize>> {
+    pub(crate) fn velocity_offsets(&self) -> Vec<Option<usize>> {
         let mut next = 0;
         self.bodies()
             .iter()
