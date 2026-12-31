@@ -15,16 +15,34 @@
 #include "gtest/gtest.h"
 #include "chrono/core/ChDataPath.h"
 #include "chrono/physics/ChMassProperties.h"
-#include "chrono/physics/ChSystemNSC.h"
+#include "chrono/physics/ChSystem.h"
 #include "chrono_vehicle/ChVehicleDataPath.h"
-#include "chrono_vehicle/chassis/RigidChassis.h"
 #include "chrono_vehicle/wheeled_vehicle/suspension/PushPipeAxle.h"
 #include "chrono_vehicle/wheeled_vehicle/suspension/ToeBarPushPipeAxle.h"
+#include "chrono_vehicle/wheeled_vehicle/vehicle/WheeledVehicle.h"
 
 using namespace chrono;
 using namespace chrono::vehicle;
 
 namespace {
+
+class ExposedToeBarPushPipeAxle final : public ToeBarPushPipeAxle {
+  public:
+    explicit ExposedToeBarPushPipeAxle(const std::string& filename) : ToeBarPushPipeAxle(filename) {}
+    void ComputeInertia() {
+        InitializeInertiaProperties();
+        UpdateInertiaProperties();
+    }
+};
+
+class ExposedPushPipeAxle final : public PushPipeAxle {
+  public:
+    explicit ExposedPushPipeAxle(const std::string& filename) : PushPipeAxle(filename) {}
+    void ComputeInertia() {
+        InitializeInertiaProperties();
+        UpdateInertiaProperties();
+    }
+};
 
 void CheckSuspensionInertiaMatchesBodies(const ChSystem& sys, const ChSuspension& susp) {
     const std::string prefix = susp.GetName() + "_";
@@ -69,20 +87,21 @@ TEST(PushPipeAxle, MassAndInertiaIncludePanhardRodAndTubeInertia) {
     SetChronoDataPath(CH_TRACK_DATA);
     SetVehicleDataPath(std::string(CH_TRACK_DATA) + "vehicle/");
 
-    ChSystemNSC sys;
-    auto chassis = chrono_types::make_shared<RigidChassis>(GetVehicleDataFile("uaz/chassis/UAZBUS_Chassis.json"));
-    chassis->Initialize(&sys, ChCoordsys<>(ChVector3d(1.0, -0.5, 0.4), QuatFromAngleZ(0.25)), 0.0);
+    WheeledVehicle vehicle(GetVehicleDataFile("uaz/vehicle/UAZBUS_VehicleT.json"), ChContactMethod::NSC);
+    vehicle.Initialize(ChCoordsys<>(ChVector3d(1.0, -0.5, 0.4), QuatFromAngleZ(0.25)));
 
-    auto front = chrono_types::make_shared<ToeBarPushPipeAxle>(
+    auto front = chrono_types::make_shared<ExposedToeBarPushPipeAxle>(
         GetVehicleDataFile("uaz/suspension/UAZBUS_FrontPushPipeAxle.json"));
-    front->Initialize(chassis, nullptr, nullptr, ChVector3d(1.15, 0.0, 0.0), 0.0, 0.0);
-    front->UpdateInertiaProperties();
+    front->SetName("TestFrontPushPipe");
+    front->Initialize(vehicle.GetChassis(), nullptr, nullptr, ChVector3d(1.15, 0.0, 0.0), 0.0, 0.0);
+    front->ComputeInertia();
 
     auto rear =
-        chrono_types::make_shared<PushPipeAxle>(GetVehicleDataFile("uaz/suspension/UAZBUS_RearPushPipeAxle.json"));
-    rear->Initialize(chassis, nullptr, nullptr, ChVector3d(-1.15, 0.0, 0.0), 0.0, 0.0);
-    rear->UpdateInertiaProperties();
+        chrono_types::make_shared<ExposedPushPipeAxle>(GetVehicleDataFile("uaz/suspension/UAZBUS_RearPushPipeAxle.json"));
+    rear->SetName("TestRearPushPipe");
+    rear->Initialize(vehicle.GetChassis(), nullptr, nullptr, ChVector3d(-1.15, 0.0, 0.0), 0.0, 0.0);
+    rear->ComputeInertia();
 
-    CheckSuspensionInertiaMatchesBodies(sys, *front);
-    CheckSuspensionInertiaMatchesBodies(sys, *rear);
+    CheckSuspensionInertiaMatchesBodies(*vehicle.GetSystem(), *front);
+    CheckSuspensionInertiaMatchesBodies(*vehicle.GetSystem(), *rear);
 }
