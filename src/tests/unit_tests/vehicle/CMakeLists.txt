@@ -11,7 +11,7 @@ set(TESTS
 )
 
 if(CH_ENABLE_MODULE_FEA)
-    list(APPEND TESTS utest_VEH_fea_tires utest_VEH_ancf_teardown)
+    list(APPEND TESTS utest_VEH_fea_tires utest_VEH_ancf_teardown utest_VEH_ancf_shoe_inertia_tension)
 endif()
 
 set(UTILS
