@@ -69,6 +69,7 @@ on:
       - "Vulkan device lifecycle"
       - "Wheel rig steering rack tests"
       - "YAML session and SPH settings tests"
+      - "workflow-lint"
     types: [completed]
 
 permissions:
