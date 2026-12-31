@@ -67,7 +67,12 @@ function compare(a, b) {
                 const context = flat.getContext("2d");
                 if (options.canvas) {
                     renderer.render(settings);
-                    context.drawImage(surface, 0, 0);
+                    // Read the canvas via lossless PNG: headless Chrome on Linux Vulkan
+                    // draws zeros for direct 2D drawImage(webgpuCanvas).
+                    const image = new Image();
+                    image.src = surface.toDataURL();
+                    await image.decode();
+                    context.drawImage(image, 0, 0);
                     shown = Array.from(context.getImageData(0, 0, width, height).data);
                 }
                 if (png) {
