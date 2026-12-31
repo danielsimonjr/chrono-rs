@@ -1,0 +1,16 @@
+name: CI gate failure demo
+
+# Throwaway workflow for the ci-gate failure-path demonstration. Not for merging.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  fail-demo:
+    name: fail-demo
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: exit 1
