@@ -114,6 +114,12 @@ impl System {
                 }
                 Item::Joint(i) => {
                     let joint = self.joints.get(i)?;
+                    if matches!(joint, Joint::Marker(link) if link.has_clearance_stop()) {
+                        gaps[i].truncate(2);
+                    }
+                    if matches!(joint, Joint::LimitedPrismatic { .. }) {
+                        gaps[i].truncate(5);
+                    }
                     let reaction = self.link_reaction(i);
                     let motor = match joint {
                         Joint::RotationSpeed(link) => Some((
@@ -166,6 +172,11 @@ impl System {
                     let projected =
                         self.timestepper_type() == crate::timestepper::Type::EulerImplicitProjected;
                     let local_reactions = match (joint, &reaction) {
+                        (Joint::LimitedPrismatic { .. }, _) => self
+                            .multipliers
+                            .get(i)
+                            .and_then(|m| m.of_step())
+                            .and_then(|values| joint.limited_prismatic_output(bodies, values)),
                         (Joint::Marker(link), Some(r)) => {
                             link.output_reactions(bodies, &r.multipliers)
                         }

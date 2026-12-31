@@ -12,7 +12,7 @@
 # to -45 degrees); 6 spur gears whose rotation 1 starts just below +pi and crosses it; 7 spur gears with an enforced
 # phase whose error starts above 45 degrees (clamped); 8 bevel gears whose shafts meet at 18.3 degrees (cosine 0.949,
 # below the 0.96 that separates bevel from spur gears); 9 spur gears with shafts at 13.8 degrees (cosine 0.971);
-# 10 spur gears with an enforced phase whose error starts below -pi: the update takes a turn off above pi only.
+# 10 spur gears with an enforced phase whose error starts below -pi: the update wraps to +0.5 rad before limiting the correction.
 # Headerless cpp.csv, one row per step: scene, step, time, a1, a2, r1, r2, marker 1 position[3], marker 2 position[3],
 # marker 2 rotation[wxyz], shaft 1 position in body 1[3], then for body 1 and body 2: rotation[wxyz] and world
 # angular velocity[3]; then the multiplier of the gear row.
@@ -131,6 +131,6 @@ int main() {
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
-    -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
+    -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
 "$tmp/reference" > "$out/cpp.csv"

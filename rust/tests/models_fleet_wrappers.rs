@@ -698,70 +698,88 @@ fn counts(variant: usize, without: Option<Choice>) -> [usize; 2] {
     [m.world.bodies().len(), m.train.shafts.len()]
 }
 
-/// A replay without an option of its variant leaves the bounds, so that each option reaches the vehicle; the other
-/// brake type and the simple-map powertrain change the shafts of the vehicle.
-#[test]
-fn each_option_is_needed() {
+fn needed(variant: usize, option: Choice) {
+    let missed = windows(variant, Some(option));
+    let left = (0..WINDOWS).any(|k| exceeds(k, variant, &missed[k]));
+    assert!(left, "{} without {option:?}", name(variant));
+}
+
+/// Omitting an option must change the replay, or change the shaft counts
+/// for the other brake type and the simple-map powertrain.
+fn check_wrapper_options(i: usize) {
     use Choice::*;
-    let needed = |variant: usize, option: Choice| {
-        let missed = windows(variant, Some(option));
-        let left = (0..WINDOWS).any(|k| exceeds(k, variant, &missed[k]));
-        assert!(left, "{} without {option:?}", name(variant));
-    };
-    needed(41, Motor);
-    needed(42, TireStep);
-    needed(43, Envelope);
-    for (i, name) in NAMES.iter().enumerate() {
-        let (defaults, options) = (2 * i, 2 * i + 1);
-        needed(defaults, TireStep);
-        needed(options, Drag);
-        if *name != "Sedan" {
-            needed(options, Envelope);
-        }
-        // The Gator has the simple driveline without a clutch and CityBus no LockAxleDifferential.
-        if !matches!(*name, "Gator" | "CityBus") {
-            needed(options, AxleLock);
-        }
-        // Both axle differentials of the other shaft drivelines turn the rear axle at one speed.
-        if name.starts_with("mrole") {
-            needed(options, CentralLock);
-        }
-        // BMW_E90, Cherokee, U401 and Duro build shaft brakes for both types; those ignore the flag.
-        match *name {
-            "Sedan" | "Gator" | "CityBus" | "LMTV" | "mrole_Full" => needed(defaults, BrakeLocking),
-            "G500" | "UAZBUS" => needed(options, BrakeLocking),
-            "mrole_Reduced" => {
-                needed(defaults, BrakeLocking);
-                needed(options, BrakeLocking);
-            }
-            _ => {}
-        }
-        let all = counts(options, None);
-        let brakes = [
-            "Sedan",
-            "G500",
-            "Gator",
-            "CityBus",
-            "UAZBUS",
-            "LMTV",
-            "mrole_Full",
-        ];
-        assert_eq!(counts(options, Some(Brake)) != all, brakes.contains(name));
-        let powered = name.starts_with("mrole") || *name == "LMTV";
-        assert_eq!(counts(options, Some(SimpleMap)) != all, powered);
+    let name = &NAMES[i];
+    let (defaults, options) = (2 * i, 2 * i + 1);
+    needed(defaults, TireStep);
+    needed(options, Drag);
+    if *name != "Sedan" {
+        needed(options, Envelope);
     }
+    // The Gator has the simple driveline without a clutch and CityBus no LockAxleDifferential.
+    if !matches!(*name, "Gator" | "CityBus") {
+        needed(options, AxleLock);
+    }
+    // Both axle differentials of the other shaft drivelines turn the rear axle at one speed.
+    if name.starts_with("mrole") {
+        needed(options, CentralLock);
+    }
+    // BMW_E90, Cherokee, U401 and Duro build shaft brakes for both types; those ignore the flag.
+    match *name {
+        "Sedan" | "Gator" | "CityBus" | "LMTV" | "mrole_Full" => needed(defaults, BrakeLocking),
+        "G500" | "UAZBUS" => needed(options, BrakeLocking),
+        "mrole_Reduced" => {
+            needed(defaults, BrakeLocking);
+            needed(options, BrakeLocking);
+        }
+        _ => {}
+    }
+    let all = counts(options, None);
+    let brakes = [
+        "Sedan",
+        "G500",
+        "Gator",
+        "CityBus",
+        "UAZBUS",
+        "LMTV",
+        "mrole_Full",
+    ];
+    assert_eq!(counts(options, Some(Brake)) != all, brakes.contains(name));
+    let powered = name.starts_with("mrole") || *name == "LMTV";
+    assert_eq!(counts(options, Some(SimpleMap)) != all, powered);
+}
+
+#[test]
+fn each_option_is_needed_artcar_and_kraz() {
+    needed(41, Choice::Motor);
+    needed(42, Choice::TireStep);
+    needed(43, Choice::Envelope);
+}
+
+#[test]
+fn each_option_is_needed_central_clutches() {
     // The hang-on clutch of the 6WD and the front group clutch of the 8WD driveline are not the other central clutches.
     for variant in [33, 34] {
-        needed(variant, CentralLock);
+        needed(variant, Choice::CentralLock);
     }
-    // MTV with leaf springs and with the walking beam axles.
-    for defaults in [37, 39] {
-        needed(defaults, TireStep);
-        needed(defaults, BrakeLocking);
-        for option in [Drag, Envelope, AxleLock] {
-            needed(defaults + 1, option);
-        }
+}
+
+fn check_mtv_options(defaults: usize) {
+    use Choice::*;
+    needed(defaults, TireStep);
+    needed(defaults, BrakeLocking);
+    for option in [Drag, Envelope, AxleLock] {
+        needed(defaults + 1, option);
     }
+}
+
+#[test]
+fn each_option_is_needed_mtv_leaf_springs() {
+    check_mtv_options(37);
+}
+
+#[test]
+fn each_option_is_needed_mtv_walking_beam() {
+    check_mtv_options(39);
 }
 
 /// The drive type and the rear suspension select the shafts, the clutches and the bodies of the vehicle: a wrapper
@@ -791,16 +809,29 @@ fn each_setting_changes_the_vehicle() {
 }
 
 macro_rules! replays {
-    ($($defaults:ident $options:ident $wrapper:literal)*) => {$(
-        #[test]
-        fn $defaults() {
-            replay(2 * $wrapper);
+    ($($defaults:ident $options:ident $wrapper:literal)*) => {
+        // Let libtest schedule the negative controls per wrapper. Use the
+        // same variant indices as their positive replays and keep the
+        // each_option_is_needed filter for the whole group.
+        mod each_option_is_needed {
+            $(
+                #[test]
+                fn $options() {
+                    super::check_wrapper_options($wrapper);
+                }
+            )*
         }
-        #[test]
-        fn $options() {
-            replay(2 * $wrapper + 1);
-        }
-    )*};
+        $(
+            #[test]
+            fn $defaults() {
+                replay(2 * $wrapper);
+            }
+            #[test]
+            fn $options() {
+                replay(2 * $wrapper + 1);
+            }
+        )*
+    };
     ($($test:ident = $variant:literal)*) => {$(
         #[test]
         fn $test() {
