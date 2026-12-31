@@ -105,13 +105,19 @@ impl Joint {
         let (fa, fb) = (first.frame(), second.frame());
         let local_a = fa.inverse_transform_point(point);
         let local_b = fb.inverse_transform_point(point);
+        // Keep the initial mounting angle around the hinge. The two Z axes
+        // alone cannot reconstruct marker 1 after the bodies have moved.
+        let slide_a = fa.rotation.conjugate().rotate(slide);
+        let hinge_a = fa.rotation.conjugate().rotate(hinge);
+        let guide = Basis3::from_axis_z(hinge_a, Some(slide_a))?.quaternion();
         (local_a.is_finite() && local_b.is_finite()).then_some(Self::RevolutePrismatic {
             a,
             b,
             local_a,
             local_b,
-            slide_a: fa.rotation.conjugate().rotate(slide),
-            hinge_a: fa.rotation.conjugate().rotate(hinge),
+            slide_a,
+            hinge_a,
+            marker_b: Some(fb.rotation.conjugate() * (fa.rotation * guide)),
             hinge_b: fb.rotation.conjugate().rotate(hinge),
         })
     }
@@ -167,6 +173,7 @@ pub(super) fn append(
             slide_a,
             hinge_a,
             hinge_b,
+            ..
         } => {
             if [slide_a, hinge_a, hinge_b]
                 .iter()

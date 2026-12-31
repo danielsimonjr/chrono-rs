@@ -4,10 +4,37 @@ use crate::{
     basis::Basis3,
     chrono_io::{output::*, output_database::OutputDatabase},
     joints::{Joint, LockType, Rotation},
-    math::{Frame, Vec3, Wrench},
+    math::{Frame, Quat, Vec3, Wrench},
     mbs_yaml::output::body_state,
     shaft::Link,
 };
+
+/// ChLinkLockScrew::UpdateState uses a single quaternion component for
+/// the axial row. Return its nearest-thread gap and the projection of
+/// its angular derivative on the direction free of the two tilt rows.
+fn screw_output_terms(q: Quat, travel: f64, lead: f64) -> Option<(f64, f64)> {
+    use std::f64::consts::{PI, TAU};
+
+    let pitch = lead / TAU;
+    // Match the literal branch threshold and quadrant choices in Chrono.
+    #[allow(clippy::approx_constant)]
+    let (half, projected) = if q.w.abs() < 0.707 {
+        let angle = q.w.acos();
+        let half = if q.z < 0. { -angle } else { angle };
+        (half, q.z.abs() / (1. - q.w * q.w).sqrt())
+    } else {
+        let angle = q.z.asin();
+        let half = if q.w < 0. { PI - angle } else { angle };
+        (half, q.w.abs() / (1. - q.z * q.z).sqrt())
+    };
+    let mut gap = travel - 2. * pitch * half;
+    gap -= lead * (gap / lead).floor();
+    let shifted = gap - lead * (gap / lead).ceil();
+    if shifted.abs() < gap.abs() {
+        gap = shifted;
+    }
+    gap.is_finite().then_some((gap, -pitch * projected))
+}
 
 impl System {
     /// Apply the compact solver's Cq^T multipliers before shifting the moment
@@ -55,22 +82,34 @@ impl System {
                     kind,
                 )
             }
+            Joint::RevolutePrismatic {
+                local_a,
+                local_b,
+                slide_a,
+                hinge_a,
+                marker_b: Some(marker),
+                ..
+            } => {
+                let guide = Basis3::from_axis_z(hinge_a, Some(slide_a))?.quaternion();
+                (
+                    Frame::new(local_a, guide),
+                    Frame::new(local_b, marker),
+                    LockType::RevolutePrismatic,
+                )
+            }
             _ => return None,
         };
         let delta = (guide * guide_local).inverse() * (moving * moving_local);
         let p = delta.position;
         let q = delta.rotation;
         let mut coords = [p.x, p.y, p.z, q.w, q.x, q.y, q.z];
-        if let Joint::Screw { lead, .. } = joint {
-            // Screw uses the revolute mask with travel replaced by the thread gap.
-            // Its solver row comes last. At a half-turn C++ retains the lead sign.
-            let axial = rows.get(4)?.gap;
-            coords[2] = if axial == -0.5 * lead.abs() {
-                0.5 * lead
-            } else {
-                axial
-            };
-        }
+        let screw_projection = if let Joint::Screw { lead, .. } = joint {
+            let (gap, projection) = screw_output_terms(q, p.z, lead)?;
+            coords[2] = gap;
+            Some(projection)
+        } else {
+            None
+        };
         let violations = coords
             .into_iter()
             .zip(kind.lock_mask())
@@ -100,10 +139,36 @@ impl System {
                 torque: Vec3::new(rx, ry, rz),
             })
         };
-        Some((
-            [load(1, moving, moving_local), load(0, guide, guide_local)],
-            violations,
-        ))
+        let mut nut = load(1, moving, moving_local);
+        let mut support = load(0, guide, guide_local);
+        let projected_moment = match kind {
+            LockType::Cylindrical | LockType::PlanePlane | LockType::RevolutePrismatic => Some(0.),
+            _ => screw_projection.map(|projection| projection * lambda[4]),
+        };
+        if let Some(projected) = projected_moment {
+            // In guide axes, the two C++ tilt rows are proportional to
+            // (w,z,-y) and (-z,w,x). Their cross product n cancels both
+            // multipliers. Only a screw has an additional angular term.
+            // Keep the compact transverse moments and recover the missing
+            // axial couple from the projection onto n.
+            let n = Vec3::new(
+                q.w * q.y + q.z * q.x,
+                q.z * q.y - q.w * q.x,
+                q.w * q.w + q.z * q.z,
+            );
+            // Opposed guide axes lose both transverse projections. Keep
+            // the compact loads when the axial couple is indeterminate.
+            if screw_projection.is_none() && n.z <= f64::EPSILON {
+                return Some(([nut, support], violations));
+            }
+            let correction = (projected - n.dot(q.rotate(nut.torque))) / n.z;
+            if !correction.is_finite() {
+                return None;
+            }
+            support.torque.z -= correction;
+            nut.torque += q.conjugate().rotate(Vec3::Z * correction);
+        }
+        Some(([nut, support], violations))
     }
 
     /// Snapshot live components in assembly order. Links, shaft couples and bushings take an object ID
@@ -111,7 +176,9 @@ impl System {
     /// (see [super::ConstraintRow]); reactions use marker axes when stored, the inward X axes of a rod,
     /// the moving frames of revolute-spherical and revolute-translational joints,
     /// or the guide and moving markers of mounted slides, sliders and screws (with gaps in lock order),
-    /// and otherwise world axes at the anchors. System steps retain shaft accelerations.
+    /// and otherwise world axes at the anchors. Compact spherical and revolute output
+    /// transfers the opposite wrench from the first anchor to the second as in ChLinkLock.
+    /// System steps retain shaft accelerations.
     /// RotationSpeed, Drive::rotation and angular steering report the measured multi-turn angle.
     /// Steering torque uses the updated frame projection. Linear drives use the stored relative coordinate.
     /// A rack actuator is a joint with a signed distance violation and marker-frame forces.
@@ -184,6 +251,10 @@ impl System {
                     self.joints[i],
                     Joint::Screw { .. }
                         | Joint::Slide {
+                            marker_b: Some(_),
+                            ..
+                        }
+                        | Joint::RevolutePrismatic {
                             marker_b: Some(_),
                             ..
                         }
@@ -280,7 +351,12 @@ impl System {
                         _ => None,
                     };
                     let local_reactions = match (joint, &reaction) {
-                        (Joint::Screw { .. } | Joint::Slide { .. }, _) => guides.remove(&i),
+                        (
+                            Joint::Screw { .. }
+                            | Joint::Slide { .. }
+                            | Joint::RevolutePrismatic { .. },
+                            _,
+                        ) => guides.remove(&i),
                         (Joint::Prismatic { .. } | Joint::LimitedPrismatic { .. }, _) => {
                             let (loads, violations) = joint.prismatic_output(
                                 bodies,
@@ -331,7 +407,8 @@ impl System {
                         (
                             None,
                             Joint::Anchored {
-                                rotation: Rotation::UniversalMarkers { .. },
+                                rotation:
+                                    Rotation::UniversalMarkers { .. } | Rotation::Universal { .. },
                                 ..
                             },
                             Some(&[x, y, z, dot]),
@@ -340,6 +417,17 @@ impl System {
                                 .universal_marker_loads(bodies, Vec3::new(x, y, z), dot)
                                 .ok()?,
                         ),
+                        (
+                            None,
+                            Joint::Anchored {
+                                rotation:
+                                    Rotation::Free | Rotation::Hinge { .. } | Rotation::Locked(_),
+                                ..
+                            },
+                            Some(lambda),
+                        ) if !lambda.is_empty() => {
+                            Some(joint.compact_output_loads(bodies, lambda)?)
+                        }
                         (loads, _, _) => loads,
                     };
                     let connector = match joint {
