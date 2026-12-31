@@ -250,8 +250,8 @@ void ChTrackAssembly::SetOutput(bool state) {
         suspension->SetOutput(state);
     for (auto roller : m_rollers)
         roller->SetOutput(state);
-    if (GetNumTrackShoes() > 0)
-        GetTrackShoe(0)->SetOutput(state);
+    for (size_t i = 0; i < GetNumTrackShoes(); ++i)
+        GetTrackShoe(i)->SetOutput(state);
 }
 
 // -----------------------------------------------------------------------------
