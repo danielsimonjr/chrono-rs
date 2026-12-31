@@ -8,6 +8,7 @@ set(TESTS
     utest_VEH_scm_backend
     utest_VEH_scm
     utest_VEH_scm_gpu_fallback
+    utest_VEH_max_steering_angle
 )
 
 if(CH_ENABLE_MODULE_FEA)
