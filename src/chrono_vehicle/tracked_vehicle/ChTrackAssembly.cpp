@@ -154,11 +154,14 @@ void ChTrackAssembly::UpdateInertiaProperties() {
     for (size_t i = 0; i < GetNumTrackShoes(); ++i)
         GetTrackShoe(i)->AddInertiaProperties(com, inertia);
 
-    m_com.SetPos(GetTransform().TransformPointParentToLocal(com / GetMass()));
-    m_com.SetRot(GetTransform().GetRot());
+    const double mass = GetMass();
+    com /= mass;
+    m_com.SetPos(GetTransform().TransformPointParentToLocal(com));
+    m_com.SetRot(QUNIT);
 
+    // Shift from the global origin to the center of mass, then express the tensor in the reference axes.
     const ChMatrix33<>& A = GetTransform().GetRotMat();
-    m_inertia = A.transpose() * (inertia - CompositeInertia::InertiaShiftMatrix(com)) * A;
+    m_inertia = A.transpose() * (inertia - mass * CompositeInertia::InertiaShiftMatrix(com)) * A;
 }
 
 // -----------------------------------------------------------------------------
@@ -424,8 +427,8 @@ void ChTrackAssembly::SaveCheckpoint(ChCheckpoint& database) const {
     m_idler->SaveCheckpoint(database);
 
     for (const auto& suspension : m_suspensions) {
+        // ChTrackSuspension::SaveCheckpoint already saves its road wheel.
         suspension->SaveCheckpoint(database);
-        suspension->GetRoadWheel()->SaveCheckpoint(database);
     }
 
     for (const auto roller : m_rollers) {
