@@ -62,9 +62,17 @@ GLSL
 for stage in vert frag; do
     glslangValidator -V "$out/flat.$stage" -o "$out/$stage.spv"
 done
+# Vulkan headers: a custom VULKAN_INCLUDE is added as a system include. The default system location
+# /usr/include must not be passed with -isystem: that puts it ahead of the C++ library directories, so
+# libstdc++'s #include_next <stdlib.h> from <cstdlib> fails with "stdlib.h: No such file or directory".
+vulkan_include=()
+case "${VULKAN_INCLUDE:-}" in
+    "" | /usr/include | /usr/include/ | /usr/local/include | /usr/local/include/) ;;
+    *) vulkan_include=(-isystem "$VULKAN_INCLUDE") ;;
+esac
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" -I"$out" \
-    -I"$VSG_SOURCE/include" -I"$VSG_BUILD/include" -isystem "${VULKAN_INCLUDE:-/usr/include}" \
+    -I"$VSG_SOURCE/include" -I"$VSG_BUILD/include" "${vulkan_include[@]}" \
     "$(dirname "$0")/vsg-offscreen.cpp" -L"$build/lib" -L"$VSG_BUILD/lib" \
     -Wl,-rpath,"$build/lib:$VSG_BUILD/lib" -lChrono_core -lvsg "${VULKAN_LIBRARY:--lvulkan}" -o "$out/probe"
 (cd "$out" && ./probe)
