@@ -82,9 +82,34 @@ jobs:
           path: chrono-rust-src.tar.gz
   native:
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    # Run inside Ubuntu 24.04 (glibc 2.39), the same libc as GitHub-hosted runners. The A10 host is
+    # Ubuntu 22.04 (glibc 2.35), whose libm makes the HMMWV golden tests drift from the C++ references.
+    # The image is built on the A10 from .github/ci/ubuntu-24.04/Dockerfile and served by a registry on
+    # localhost:5000 there. Fork pull requests run on GitHub-hosted runners, which already use 24.04.
+    container:
+      image: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'localhost:5000/chrono-ci:24.04' || null }}
+      # Same uid/gid as the runner account and its chronobuild group, so the shared ccache stays group-writable.
+      options: --user 1001:1002
+      volumes:
+        - /var/cache/chrono-ccache:/var/cache/chrono-ccache
+      env:
+        CCACHE_DIR: /var/cache/chrono-ccache
+        CCACHE_MAXSIZE: 50G
+      # Cap threads per job, matching the a10-cpu runner .env files, so one test binary cannot take most of the A10.
+        CARGO_BUILD_JOBS: 5
+        RAYON_NUM_THREADS: 5
+        OMP_NUM_THREADS: 5
+        CMAKE_BUILD_PARALLEL_LEVEL: 5
     timeout-minutes: 290
     steps:
       - uses: actions/checkout@v4
+      - name: Show the container libc and ccache statistics
+        if: runner.os == 'Linux' && runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          ldd --version | head -1
+          rustc --version
+          ccache --show-stats || true
       - name: Run all native tests
         run: node rust/check-cargo.mjs test --locked --no-fail-fast
       - name: Measure native build size
