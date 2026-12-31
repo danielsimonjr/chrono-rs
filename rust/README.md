@@ -7589,10 +7589,10 @@ the chassis flag and the flags of the other side. `in_contact`,
 `sprocket_resistive_torque` and the collected `rows` follow the C++ class: a
 contact with a positive distance or a zero force is ignored, the stored force and
 torque act on body B whether the part is body A or body B, and the wheel and
-roller flags select nothing. `sprocket_resistive_torque` is the torque on the
-sprocket: the force and torque change sign where the sprocket is body A. The C++
-code adds them unchanged, so its sum depends on the body order;
-`compiled_quirks` keeps it. A shoe index past the chain monitors no shoe, and a
+roller flags select nothing. `sprocket_resistive_torque` is the torque on the sprocket: the force and torque
+change sign where the sprocket is body A, matching current C++ (#945). Pre-#945
+C++ added them unchanged, so its sum depended on the body order;
+`compiled_quirks` keeps that historical behavior. A shoe index past the chain monitors no shoe, and a
 side without a sprocket has no torque; Chrono reads a null pointer in both cases.
 Monitored parts must be distinct bodies.
 
