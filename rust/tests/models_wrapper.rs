@@ -32,6 +32,7 @@ use chrono_rs::{
     physics::{contact_material::ContactMethod, Body, System},
     shaft::checkpoint::Train,
     terrain::{DiscMethod, Terrain},
+    tire_fea::links::ContactSurfaceType as Surface,
     vehicle_core::DriverCommands,
     vehicle_models::{
         self,
@@ -759,6 +760,19 @@ fn hmmwv_lumped_tires_validate_configuration() {
             .initialize_lumped_tires(&|_| None, resolution, invalid)
             .is_err());
     }
+    // Excluding the default family must not bypass validation of a box
+    // whose thickness underflows in the collision representation.
+    let original = model;
+    assert!(model.set_tire_ground_exclusion(Some(13)));
+    assert!(model
+        .initialize_lumped_tires(
+            &|_| None,
+            resolution,
+            (Vec3::ZERO, Vec3::new(1., 1., f64::MIN_POSITIVE))
+        )
+        .is_err());
+    assert!(model.set_tire_ground_exclusion(None));
+    assert_eq!(model, original);
     for divisions in [[40, 1, 2, 2], [usize::MAX, 1, 1, 2], [5, 0, 1, 2]] {
         assert!(model
             .initialize_lumped_tires(&|_| None, divisions, ground(0.))
@@ -837,7 +851,18 @@ fn coupled_shell_replay(reissner: bool) {
                 .into_iter()
                 .zip(pair.as_chunks::<16>().0)
             {
-                check_shell_model(name, tire, resolution, surface, block);
+                check_shell_model(name, tire, resolution, surface, block, false);
+                // Replay one small grid for each API with a raised, filtered box.
+                if resolution[0] == 5
+                    && ((surface == NodeCloud
+                        && tire == TireKind::Ancf4Lumped
+                        && name == "HMMWV_Reduced")
+                        || (surface == TriangleMesh
+                            && tire != TireKind::Ancf4Lumped
+                            && name == "HMMWV_Full"))
+                {
+                    check_shell_model(name, tire, resolution, surface, block, true);
+                }
             }
         }
     }
@@ -849,6 +874,7 @@ fn check_shell_model(
     resolution: [usize; 4],
     surface: chrono_rs::tire_fea::links::ContactSurfaceType,
     rows: &[Vec<f64>],
+    filtered: bool,
 ) {
     use chrono_rs::tire_fea::links::ContactSettings;
     let [circ, bead, side, tread] = resolution;
@@ -865,7 +891,12 @@ fn check_shell_model(
         ..Default::default()
     }));
     let mut free = [[0.; 2]; 8];
-    for (hit, z) in [-0.1, 0.45].into_iter().enumerate() {
+    for (hit, mut z) in [-0.1, 0.45].into_iter().enumerate() {
+        if filtered {
+            z = 0.45;
+            assert!(model.set_tire_ground_exclusion(Some(if hit == 0 { 7 } else { 0 })));
+            assert!(!model.set_tire_ground_exclusion(Some(15)));
+        }
         let (mut m, tires) = match tire {
             TireKind::Ancf4Lumped => {
                 model.initialize_lumped_tires(&|_| None, resolution, ground(z))
@@ -918,11 +949,7 @@ fn check_shell_model(
                 } else {
                     assert_eq!(mesh.contact_surface(0).unwrap().0.len(), nodes);
                 }
-                let lowest = (0..nodes)
-                    .min_by(|&a, &b| {
-                        mesh.node(a).unwrap().0[2].total_cmp(&mesh.node(b).unwrap().0[2])
-                    })
-                    .unwrap();
+                let (lowest, actual) = shell_state(&m, t, i, fz);
                 assert_eq!(
                     &row[..5],
                     &[
@@ -933,22 +960,6 @@ fn check_shell_model(
                         count as f64
                     ]
                 );
-                let hub = m
-                    .vehicle
-                    .spindle(
-                        &m.world,
-                        i / 2,
-                        if i % 2 == 0 { Side::Left } else { Side::Right },
-                    )
-                    .unwrap();
-                let p = hub.frame.position;
-                let v = hub.velocity;
-                let rim = mesh.node(0).unwrap().1;
-                let (point, speed) = mesh.node(lowest).unwrap();
-                let actual = [
-                    fz, p.x, p.y, p.z, v.x, v.y, v.z, rim[0], rim[1], rim[2], point[0], point[1],
-                    point[2], speed[0], speed[1], speed[2],
-                ];
                 for (j, x) in actual.into_iter().enumerate() {
                     let bound = match j {
                         0 => 1e-3,
@@ -970,6 +981,254 @@ fn check_shell_model(
                         assert!((error - free[index][j]).abs() < 1e-8);
                     }
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn hmmwv_stock_contacts() {
+    use chrono_rs::tire_fea::links::{ContactSettings, ContactSurfaceType};
+    let rows = include_str!("models-hmmwv-stock.csv");
+    assert_eq!(rows.lines().count(), 24);
+    for (index, line) in rows.lines().enumerate() {
+        let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
+        let [class, full, triangles, raised] = [index / 8, index / 4 % 2, index / 2 % 2, index % 2];
+        assert_eq!(row.len(), 8);
+        assert_eq!(row[..4], [class, full, triangles, raised].map(|i| i as f64));
+        let mut model = VehicleModel::new(["HMMWV_Reduced", "HMMWV_Full"][full]).unwrap();
+        model.set_tire_type([TireKind::Ancf4Lumped, TireKind::Ancf, TireKind::Reissner][class]);
+        model.set_contact_method(ContactMethod::Smc);
+        model.set_compiled_quirks(true);
+        assert!(model.set_tire_contact_surface_type(ContactSettings {
+            family: 7,
+            surface: [
+                ContactSurfaceType::NodeCloud,
+                ContactSurfaceType::TriangleMesh
+            ][triangles],
+            ..Default::default()
+        }));
+        let ground = (
+            Vec3::new(-1., 0., [-0.1, 0.45][raised]),
+            Vec3::new(10., 10., 0.2),
+        );
+        let result = model.initial_tire_contacts(&|_| None, ground).unwrap();
+        assert!(result.iter().all(|t| (t.contacts > 0) == (raised == 1)));
+        assert_eq!(
+            result.iter().map(|t| t.contacts).sum::<usize>() as f64,
+            row[4]
+        );
+        for axis in 0..3 {
+            let total = result.iter().map(|t| t.ground_force[axis]).sum::<f64>();
+            assert!(
+                (total - row[5 + axis]).abs() < 1e-3,
+                "case {index} axis {axis}: {total} vs {}",
+                row[5 + axis]
+            );
+        }
+        if index == 1 {
+            assert!(model.set_tire_ground_exclusion(Some(7)));
+            let filtered = model.initial_tire_contacts(&|_| None, ground).unwrap();
+            assert!(filtered
+                .iter()
+                .all(|t| t.contacts == 0 && t.ground_force == [0.; 3]));
+            assert!(model
+                .initial_tire_contacts(&|_| None, (ground.0, Vec3::ZERO))
+                .is_err());
+        }
+    }
+}
+
+fn shell_state(
+    m: &ModelVehicle,
+    t: &chrono_rs::vehicle_models::wrapper::CoupledTire,
+    i: usize,
+    fz: f64,
+) -> (usize, [f64; 16]) {
+    let mesh = m.world.mesh(t.mesh).unwrap();
+    let nodes = t.ground_node;
+    let lowest = (0..nodes)
+        .min_by(|&a, &b| mesh.node(a).unwrap().0[2].total_cmp(&mesh.node(b).unwrap().0[2]))
+        .unwrap();
+    let hub = m
+        .vehicle
+        .spindle(
+            &m.world,
+            i / 2,
+            if i.is_multiple_of(2) {
+                Side::Left
+            } else {
+                Side::Right
+            },
+        )
+        .unwrap();
+    let p = hub.frame.position;
+    let v = hub.velocity;
+    let rim = mesh.node(0).unwrap().1;
+    let (point, speed) = mesh.node(lowest).unwrap();
+    let actual = [
+        fz, p.x, p.y, p.z, v.x, v.y, v.z, rim[0], rim[1], rim[2], point[0], point[1], point[2],
+        speed[0], speed[1], speed[2],
+    ];
+
+    (lowest, actual)
+}
+
+#[test]
+fn hmmwv_stock_front_axle() {
+    use chrono_rs::tire_fea::links::ContactSettings;
+    let mut model = VehicleModel::new("HMMWV_Reduced").unwrap();
+    model.set_contact_method(ContactMethod::Smc);
+    model.set_tire_type(TireKind::Ancf4Lumped);
+    model.set_compiled_quirks(true);
+    assert!(model.set_tire_contact_surface_type(ContactSettings {
+        family: 7,
+        ..Default::default()
+    }));
+    let stock = [40, 1, 2, 2];
+    let coarse = [5, 1, 1, 2];
+    let build = |pair| {
+        model.initialize_lumped_tires_by_axle(
+            &|_| None,
+            pair,
+            (Vec3::new(-1., 0., 0.45), Vec3::new(10., 10., 0.2)),
+        )
+    };
+    assert!(build([stock, stock]).is_err());
+    assert!(build([coarse, [usize::MAX, 1, 1, 2]]).is_err());
+    let (m, tires) = build([stock, coarse]).unwrap();
+    assert_eq!(m.world.mesh_link_count(), 360);
+    compare_lumped_steps(
+        m,
+        tires,
+        (45, 40),
+        1,
+        include_str!("models-hmmwv-axles.csv"),
+    );
+}
+
+#[test]
+fn hmmwv_stock_lumped_step() {
+    stock_lumped_step(
+        "HMMWV_Reduced",
+        Surface::NodeCloud,
+        include_str!("models-hmmwv-stock-step.csv"),
+    );
+}
+
+#[test]
+fn hmmwv_full_stock_lumped_step() {
+    stock_lumped_step(
+        "HMMWV_Full",
+        Surface::NodeCloud,
+        include_str!("models-hmmwv-full-stock-step.csv"),
+    );
+}
+
+#[test]
+fn hmmwv_stock_triangles() {
+    stock_lumped_step(
+        "HMMWV_Reduced",
+        Surface::TriangleMesh,
+        include_str!("models-hmmwv-stock-triangles.csv"),
+    );
+}
+
+#[test]
+fn hmmwv_full_stock_triangles() {
+    stock_lumped_step(
+        "HMMWV_Full",
+        Surface::TriangleMesh,
+        include_str!("models-hmmwv-full-stock-triangles.csv"),
+    );
+}
+
+fn stock_lumped_step(name: &str, surface: Surface, rows: &str) {
+    use chrono_rs::{fea::step::Mesh, tire_fea::links::ContactSettings};
+    let mut model = VehicleModel::new(name).unwrap();
+    model.set_contact_method(ContactMethod::Smc);
+    model.set_tire_type(TireKind::Ancf4Lumped);
+    model.set_compiled_quirks(true);
+    let install = |model: &VehicleModel| {
+        model.initialize_stock_lumped_tires(
+            &|_| None,
+            (Vec3::new(-1., 0., 0.45), Vec3::new(10., 10., 0.2)),
+        )
+    };
+    assert!(model.set_tire_contact_surface_type(ContactSettings {
+        surface,
+        family: 7,
+        size: 0.
+    }));
+    assert!(install(&model).is_err());
+    assert!(model.set_tire_contact_surface_type(ContactSettings {
+        surface,
+        family: 7,
+        ..Default::default()
+    }));
+    let (mut m, tires) = install(&model).unwrap();
+    assert!(m
+        .world
+        .add_mesh(Mesh::new_mixed([0.; 3]).unwrap())
+        .is_none());
+    assert!(m.world.mesh_mut(0).is_none());
+    assert!(m.world.add_mesh_node_link((0, 0), (1, 0)).is_none());
+    assert!(m.world.checkpoint().is_none());
+    assert!(m.world.save_checkpoint().is_err());
+    assert_eq!((m.world.mesh_count(), m.world.mesh_link_count()), (4, 640));
+    compare_lumped_steps(m, tires, (440, 400), 2, rows);
+}
+
+fn compare_lumped_steps(
+    mut m: ModelVehicle,
+    tires: [chrono_rs::vehicle_models::wrapper::CoupledTire; 4],
+    rear: (usize, usize),
+    steps: usize,
+    rows: &str,
+) {
+    let rows: Vec<_> = rows.lines().collect();
+    assert_eq!(rows.len(), 4 * steps);
+    for (step, lines) in rows.as_chunks::<4>().0.iter().enumerate() {
+        m.synchronize(&DriverCommands::default()).unwrap();
+        m.advance(1e-5).unwrap();
+        let count: usize = tires
+            .iter()
+            .map(|t| m.world.mesh(t.mesh).unwrap().contacts().len())
+            .sum();
+        let fz: f64 = tires
+            .iter()
+            .map(|t| {
+                m.world
+                    .mesh(t.mesh)
+                    .unwrap()
+                    .contact_force(t.ground_node)
+                    .unwrap()
+                    .0[2]
+            })
+            .sum();
+        for (i, (t, line)) in tires.iter().zip(lines).enumerate() {
+            let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
+            assert_eq!(row.len(), 21);
+            assert_eq!(
+                (t.ground_node, m.world.mesh(t.mesh).unwrap().element_count()),
+                [(440, 400), rear][i / 2]
+            );
+            let (lowest, actual) = shell_state(&m, t, i, fz);
+            assert_eq!(
+                row[..5],
+                [1., (step + 1) as f64, i as f64, lowest as f64, count as f64]
+            );
+            for (j, x) in actual.into_iter().enumerate() {
+                let bound = match j {
+                    0 => 1e-3,
+                    1..=3 | 10..=12 => 1e-10,
+                    _ => 1e-7,
+                };
+                assert!(
+                    (x - row[5 + j]).abs() < bound,
+                    "stock step={step} wheel={i} field={j}: {x} vs {}",
+                    row[5 + j]
+                );
             }
         }
     }

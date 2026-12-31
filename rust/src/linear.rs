@@ -11,6 +11,7 @@ mod complex;
 mod iterative_ls;
 mod krylov;
 mod lu;
+pub(crate) use lu::JOINED_PORTABLE_ENTRIES;
 mod ordered;
 mod qr;
 pub use complex::ComplexLu;

@@ -1563,6 +1563,7 @@ pub extern "C" fn vehicle_model_ancf4_steps(
         [circ, bead, side, tread],
         (size, family, surface),
         ([cx, cy, cz], [lx, ly, lz]),
+        None,
         dt,
         steps,
     )
@@ -1592,15 +1593,193 @@ pub extern "C" fn vehicle_model_reissner_steps(
         [circ, bead, side, tread],
         (size, family, surface),
         ([cx, cy, cz], [lx, ly, lz]),
+        None,
+        dt,
+        steps,
+    )
+}
+
+/// A coupled run with one family excluded on the fixed box. Keep the
+/// original exports for callers without a ground filter.
+#[no_mangle]
+pub extern "C" fn vehicle_model_filtered_tire_steps(
+    circ: usize,
+    bead: usize,
+    side: usize,
+    tread: usize,
+    size: f64,
+    family: u32,
+    cx: f64,
+    cy: f64,
+    cz: f64,
+    lx: f64,
+    ly: f64,
+    lz: f64,
+    dt: f64,
+    steps: usize,
+    surface: u32,
+    class: u32,
+    excluded: u32,
+) -> usize {
+    let class = match class {
+        0 => TireClass::Lumped,
+        1 => TireClass::Ancf4,
+        2 => TireClass::Reissner,
+        _ => return 0,
+    };
+    let Ok(family_on_box) = u8::try_from(excluded) else {
+        return 0;
+    };
+    coupled_tire_steps(
+        class,
+        [circ, bead, side, tread],
+        (size, family, surface),
+        ([cx, cy, cz], [lx, ly, lz]),
+        Some(family_on_box),
+        dt,
+        steps,
+    )
+}
+
+/// Front and rear lumped grid sizes. Prefix the usual tire records with
+/// the number of nodes per front tire and per rear tire, respectively.
+#[no_mangle]
+pub extern "C" fn vehicle_model_lumped_axle_steps(
+    circ: usize,
+    bead: usize,
+    side: usize,
+    tread: usize,
+    rear_circ: usize,
+    rear_bead: usize,
+    rear_side: usize,
+    rear_tread: usize,
+    size: f64,
+    family: u32,
+    cx: f64,
+    cy: f64,
+    cz: f64,
+    lx: f64,
+    ly: f64,
+    lz: f64,
+    dt: f64,
+    steps: usize,
+    surface: u32,
+    excluded: i32,
+) -> usize {
+    let excluded = match excluded {
+        -1 => None,
+        0..=14 => Some(excluded as u8),
+        _ => return 0,
+    };
+    coupled_tire_steps(
+        TireClass::LumpedAxles([rear_circ, rear_bead, rear_side, rear_tread]),
+        [circ, bead, side, tread],
+        (size, family, surface),
+        ([cx, cy, cz], [lx, ly, lz]),
+        excluded,
+        dt,
+        steps,
+    )
+}
+
+/// Four unmodified HMMWV lumped tires on a fixed ground box.
+#[no_mangle]
+pub extern "C" fn vehicle_model_stock_lumped_steps(
+    size: f64,
+    family: u32,
+    cx: f64,
+    cy: f64,
+    cz: f64,
+    lx: f64,
+    ly: f64,
+    lz: f64,
+    dt: f64,
+    steps: usize,
+    surface: u32,
+    excluded: i32,
+) -> usize {
+    let excluded = match excluded {
+        -1 => None,
+        0..=14 => Some(excluded as u8),
+        _ => return 0,
+    };
+    coupled_tire_steps(
+        TireClass::StockLumped,
+        [40, 1, 2, 2],
+        (size, family, surface),
+        ([cx, cy, cz], [lx, ly, lz]),
+        excluded,
         dt,
         steps,
     )
 }
 
 enum TireClass {
+    StockLumped,
     Lumped,
+    LumpedAxles([usize; 4]),
     Ancf4,
     Reissner,
+}
+
+fn configure_tire_box(
+    model: &mut crate::vehicle_models::wrapper::VehicleModel,
+    (size, family, surface): (f64, u32, u32),
+    excluded: Option<u8>,
+) -> Option<()> {
+    use crate::tire_fea::links::{ContactSettings, ContactSurfaceType};
+    let surface = match surface {
+        0 => ContactSurfaceType::NodeCloud,
+        1 => ContactSurfaceType::TriangleMesh,
+        _ => return None,
+    };
+    model
+        .set_tire_contact_surface_type(ContactSettings {
+            size,
+            family: family.try_into().ok()?,
+            surface,
+        })
+        .then_some(())?;
+    model.set_tire_ground_exclusion(excluded).then_some(())
+}
+
+/// Initial stock SMC contacts without stepping. DATA per wheel: count and
+/// force on the box in world axes. Exclusion -1 permits all families.
+#[no_mangle]
+pub extern "C" fn vehicle_model_initial_tire_contacts(
+    size: f64,
+    family: u32,
+    surface: u32,
+    excluded: i32,
+    cx: f64,
+    cy: f64,
+    cz: f64,
+    lx: f64,
+    ly: f64,
+    lz: f64,
+) -> usize {
+    use crate::math::Vec3;
+    let result = INPUT.with_borrow(|bytes| {
+        let (mut model, files) = read_model_files(std::str::from_utf8(bytes).ok()?)?;
+        let excluded = if excluded == -1 {
+            None
+        } else {
+            Some(excluded.try_into().ok()?)
+        };
+        configure_tire_box(&mut model, (size, family, surface), excluded)?;
+        let load = |file: &str| files.get(file).map(|t| (*t).to_owned());
+        model
+            .initial_tire_contacts(&load, (Vec3::new(cx, cy, cz), Vec3::new(lx, ly, lz)))
+            .ok()
+    });
+    let Some(tires) = result else { return 0 };
+    contact_output(16, |out| {
+        for tire in tires {
+            out.push(tire.contacts as f64);
+            out.extend(tire.ground_force);
+        }
+        Some(())
+    })
 }
 
 fn coupled_tire_steps(
@@ -1608,35 +1787,25 @@ fn coupled_tire_steps(
     resolution: [usize; 4],
     (size, family, surface): (f64, u32, u32),
     ([cx, cy, cz], [lx, ly, lz]): ([f64; 3], [f64; 3]),
+    excluded: Option<u8>,
     dt: f64,
     steps: usize,
 ) -> usize {
-    use crate::{
-        math::Vec3,
-        tire_fea::links::{ContactSettings, ContactSurfaceType},
-        wheel::Side,
-    };
-    let surface = match surface {
-        0 => ContactSurfaceType::NodeCloud,
-        1 => ContactSurfaceType::TriangleMesh,
-        _ => return 0,
-    };
+    use crate::{math::Vec3, wheel::Side};
     if !(1..=64).contains(&steps) || !(dt.is_finite() && dt > 0.) {
         return 0;
     }
     let installed = INPUT.with_borrow(|bytes| {
         let (mut model, files) = read_model_files(std::str::from_utf8(bytes).ok()?)?;
-        model
-            .set_tire_contact_surface_type(ContactSettings {
-                size,
-                family: family.try_into().ok()?,
-                surface,
-            })
-            .then_some(())?;
+        configure_tire_box(&mut model, (size, family, surface), excluded)?;
         let load = |file: &str| files.get(file).map(|t| (*t).to_owned());
         let ground = (Vec3::new(cx, cy, cz), Vec3::new(lx, ly, lz));
         match class {
+            TireClass::StockLumped => model.initialize_stock_lumped_tires(&load, ground),
             TireClass::Lumped => model.initialize_lumped_tires(&load, resolution, ground),
+            TireClass::LumpedAxles(rear) => {
+                model.initialize_lumped_tires_by_axle(&load, [resolution, rear], ground)
+            }
             TireClass::Ancf4 => model.initialize_ancf4_tires(&load, resolution, ground),
             TireClass::Reissner => model.initialize_reissner_tires(&load, resolution, ground),
         }
@@ -1645,7 +1814,12 @@ fn coupled_tire_steps(
     let Some((mut m, tires)) = installed else {
         return 0;
     };
-    contact_output(steps * 4 * (10 + 6 * tires[0].ground_node), |out| {
+    let split = matches!(class, TireClass::LumpedAxles(_));
+    let stride = tires.iter().map(|t| 10 + 6 * t.ground_node).sum::<usize>();
+    contact_output(steps * stride + if split { 2 } else { 0 }, |out| {
+        if split {
+            out.extend([tires[0].ground_node as f64, tires[2].ground_node as f64]);
+        }
         for _ in 0..steps {
             m.synchronize(&Default::default())?;
             m.advance(dt)?;

@@ -80,6 +80,33 @@ struct ContactBox {
     material: ContactMaterial,
 }
 
+impl<E: super::Element> super::Mesh<E> {
+    /// Evaluate the same SMC forces as at the start of a step, without
+    /// assembling a structural system or advancing any nodes.
+    pub(crate) fn evaluate_tire_contacts(&mut self, dt: f64) -> Result<(), Error> {
+        let contact = self.contact.as_mut().ok_or(Error::InvalidInput)?;
+        let evaluation = contact.evaluate(&self.nodes, dt)?;
+        contact.commit(evaluation);
+        Ok(())
+    }
+
+    // Resolve the isolated ground/tire pair once at installation. Use the
+    // normal box validation even when filtering prevents registration.
+    pub(crate) fn add_tire_ground(
+        &mut self,
+        node: usize,
+        lengths: [f64; 3],
+        enabled: bool,
+    ) -> Result<(), Error> {
+        let contact = self.contact.as_mut().ok_or(Error::InvalidInput)?;
+        let ground = contact.make_box(&self.nodes, node, lengths, ContactMaterial::default())?;
+        if enabled {
+            contact.boxes.push(ground);
+        }
+        Ok(())
+    }
+}
+
 /// One contact of the last step, reported from the surface side as `ChContactContainer::ReportAllContacts` gives
 /// it: the witness point on the surface and on the box (m), the unit normal from the surface to the box, the
 /// signed distance (m, negative in penetration), the effective radius (m) and the force on the box in world axes
@@ -250,6 +277,18 @@ impl Contacts {
         lengths: [f64; 3],
         material: ContactMaterial,
     ) -> Result<usize, Error> {
+        let shape = self.make_box(nodes, node, lengths, material)?;
+        self.boxes.push(shape);
+        Ok(self.boxes.len() - 1)
+    }
+
+    fn make_box(
+        &self,
+        nodes: &[MeshNode],
+        node: usize,
+        lengths: [f64; 3],
+        material: ContactMaterial,
+    ) -> Result<ContactBox, Error> {
         let shape = Cuboid::new(Vec3::new(lengths[0], lengths[1], lengths[2]));
         let rotates = nodes.get(node).is_some_and(|n| n.rotates);
         match shape {
@@ -259,12 +298,11 @@ impl Contacts {
                     && lengths.iter().all(|&l| (l as f32).is_normal())
                     && material.valid() =>
             {
-                self.boxes.push(ContactBox {
+                Ok(ContactBox {
                     node,
                     shape,
                     material,
-                });
-                Ok(self.boxes.len() - 1)
+                })
             }
             _ => Err(Error::InvalidInput),
         }
