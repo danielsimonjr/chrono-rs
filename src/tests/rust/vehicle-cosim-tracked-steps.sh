@@ -15,15 +15,18 @@
 # must match the archive. The alternate CSV and pre-projection normals are separate outputs.
 # --box-cylinder runs four isolated #621 replays with identical step 0, changing
 # only body 89 orientation (rotate2) and enabling the test query from step 1 (face).
-# --box-cylinder-sweep additionally checks child identities and idler wrenches in
+# --box-cylinder-sweep uses the actual dispatcher flag from step 1. It checks child identities and idler wrenches in
 # those four cases and seven signed perturbations. I rows carry the manifold
 # child indices and the witness pair on bodies 89 and 123 at label 1.
 # Q gives body 89 orientation immediately before synchronizing label 1.
-# Both options need a shared build with ELF symbol interposition. The sweep needs Python 3.8+.
+# Only --box-cylinder needs ELF symbol interposition. The sweep needs Python 3.8+.
 # --mixed runs the same four steps with each mixed pair of stock M113 powertrain components.
 # --json runs four steps of the three-file constructor, without the guide-pin displacement,
 # in OUT/vehicle-cosim-tracked-json.csv. The companion vehicle-cosim-tracked-output.csv records the
 # R rows with time and reference position from results.dat and the time from each frame file after Advance.
+# --json-inertia and --json-inertia-legacy reproduce those four advances and write only
+# vehicle-cosim-tracked-inertia[-legacy].csv: I, state n, mass, COM xyz and rotation e0..e3, inertia (row-major).
+# Use --json-inertia-legacy only with a Chrono build predating the tracked inertia correction (#370).
 # The other options below describe the class replay.
 # BUILD as for vehicle-cosim-tracked.sh. Steps the two compiled nodes of that script on the terrain:
 # ChVehicleCosimTrackedVehicleNode (ChSystemSMC, ChSolverBB with 100 iterations) with the class M113_Vehicle_SinglePin and
@@ -52,6 +55,12 @@ set -euo pipefail
 build=$(realpath "${1:?Provide a Chrono build directory with Chrono_vehicle_cosim}")
 mkdir -p "${2:?Provide output directory}"
 out=$(realpath "$2")
+# Both inertia fixtures use the same single-pin setup as the four-step JSON replay.
+inertia=
+if [[ ${3:-} == --json-inertia || ${3:-} == --json-inertia-legacy ]]; then
+    inertia=${3#--json-}
+    set -- "$1" "$2" --json
+fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
@@ -60,18 +69,13 @@ trap 'rm -rf -- "$tmp"' EXIT
 
 cat >"$tmp/tracked.cpp" <<'CPP'
 #include <mpi.h>
-#ifdef CH_BOX_CYLINDER_REFERENCE
+#if defined(CH_BOX_CYLINDER_REFERENCE) || defined(CH_BOX_CYLINDER_SWEEP)
 #include "chrono/collision/bullet/ChCollisionSystemBullet.h"
 #include "BulletCollision/CollisionDispatch/cbtCollisionDispatcher.h"
 #include "BulletCollision/CollisionDispatch/cbtCollisionWorld.h"
 #endif
 #ifdef CH_BOX_CYLINDER_SWEEP
-#include "chrono/collision/bullet/ChCollisionSystemBullet.h"
 #include "chrono/collision/bullet/ChCollisionModelBullet.h"
-#include "chrono/collision/bullet/BulletCollision/CollisionDispatch/cbtCollisionWorld.h"
-#endif
-#ifdef CH_BOX_CYLINDER_TEST
-void EnableBoxCylinderFace(bool);
 #endif
 #include <algorithm>
 #include <array>
@@ -90,6 +94,21 @@ void EnableBoxCylinderFace(bool);
 #include "chrono_models/vehicle/m113/powertrain/M113_EngineShafts.h"
 using namespace chrono;
 using namespace chrono::vehicle;
+
+#if defined(CH_BOX_CYLINDER_REFERENCE) || defined(CH_BOX_CYLINDER_SWEEP)
+static void ConfigureFaceQuery(ChVehicleCosimTrackedVehicleNode& car, bool enabled) {
+    auto system = car.GetVehicle()->GetSystem()->GetCollisionSystem();
+    auto world = dynamic_cast<ChCollisionSystemBullet&>(*system).GetBulletCollisionWorld();
+    auto& dispatcher = dynamic_cast<cbtCollisionDispatcher&>(*world->getDispatcher());
+    int flags = dispatcher.getDispatcherFlags();
+    if (flags & cbtCollisionDispatcher::CD_BOX_CYLINDER_FACE)
+        throw std::runtime_error("Unexpected face query in default dispatcher");
+    if (enabled)
+        dispatcher.setDispatcherFlags(flags | cbtCollisionDispatcher::CD_BOX_CYLINDER_FACE);
+}
+#elif defined(CH_BOX_CYLINDER_TEST)
+void EnableBoxCylinderFace(bool);
+#endif
 
 static FILE* csv = nullptr;
 
@@ -224,6 +243,16 @@ static void idler_points(ChSystem& sys) {
 #endif
 
 static void state(ChTrackedVehicle& v, int n) {
+#ifdef CH_TRACKED_INERTIA
+    std::fprintf(csv, "I,%d,%.17g", n, v.GetMass());
+    put(v.GetCOMFrame().GetPos());
+    const auto qcom = v.GetCOMFrame().GetRot();
+    std::fprintf(csv, ",%.17g,%.17g,%.17g,%.17g", qcom.e0(), qcom.e1(), qcom.e2(), qcom.e3());
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c)
+            std::fprintf(csv, ",%.17g", v.GetInertia()(r, c));
+    std::fprintf(csv, "\n");
+#endif
     auto sys = v.GetSystem();
     int i = 0;
     for (auto& b : sys->GetBodies()) {
@@ -282,16 +311,8 @@ int main(int argc, char** argv) {
         selected = sys->GetSolver();
     }
 #ifdef CH_BOX_CYLINDER_REFERENCE
-    if (car) {
-        auto system = car->GetVehicle()->GetSystem()->GetCollisionSystem();
-        auto world = dynamic_cast<ChCollisionSystemBullet&>(*system).GetBulletCollisionWorld();
-        auto& dispatcher = dynamic_cast<cbtCollisionDispatcher&>(*world->getDispatcher());
-        int flags = dispatcher.getDispatcherFlags();
-        if (flags & cbtCollisionDispatcher::CD_BOX_CYLINDER_FACE)
-            throw std::runtime_error("Unexpected face query in default dispatcher");
-        if (argc == 10 && std::string(argv[9]) == "face")
-            dispatcher.setDispatcherFlags(flags | cbtCollisionDispatcher::CD_BOX_CYLINDER_FACE);
-    }
+    if (car)
+        ConfigureFaceQuery(*car, argc == 10 && std::string(argv[9]) == "face");
 #endif
     node->SetVerbose(false);
     node->SetStepSize(step);
@@ -351,7 +372,11 @@ int main(int argc, char** argv) {
 #ifdef CH_BOX_CYLINDER_TEST
         if (car && is == 1) {
             // Keep the archived step-1 pose and manifold before changing either setting.
+#ifdef CH_BOX_CYLINDER_SWEEP
+            ConfigureFaceQuery(*car, move_at != 0);
+#else
             EnableBoxCylinderFace(move_at != 0);
+#endif
             if (move == 2) {
                 auto wheel = car->GetVehicle()->GetSystem()->GetBodies().at(89);
                 auto q = wheel->GetRot();
@@ -431,7 +456,9 @@ if [[ ${3:-} == --json || ${3:-} == --mixed || ${3:-} == --rollers || ${3:-} == 
     steps=4
     name=json
     callback=()
-    if [[ $3 == --json ]]; then
+    if [[ -n $inertia ]]; then
+        callback=(-DCH_TRACKED_INERTIA)
+    elif [[ $3 == --json ]]; then
         callback=(-DCH_TRACKED_OUTPUT)
     fi
     if [[ $3 == --rollers ]]; then
@@ -478,6 +505,19 @@ if [[ ${3:-} == --json || ${3:-} == --mixed || ${3:-} == --rollers || ${3:-} == 
         (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" "$steps" "$tmp/caller" "$root/data" "$tmp/vdata" 0 "$height" 0 \
             "$vehicle" "${power}Engine${type}.json" "${power}AutomaticTransmission${type}.json" caller > "$tmp/caller.log")
         cmp "$tmp/json.csv" "$tmp/caller.csv"
+    fi
+    if [[ -n $inertia ]]; then
+        # Reject the other build before replacing any fixture. This M113 has
+        # three negative diagonal entries only with the legacy COM shift.
+        sign=1
+        if [[ $inertia == inertia-legacy ]]; then sign=-1; fi
+        awk -F, -v sign="$sign" '$1 == "I" {
+                if (NF != 19 || $2 != i+0 || $11*sign <= 0 || $15*sign <= 0 || $19*sign <= 0) exit 1
+                print; ++i
+            }
+            END { if (i != 5) exit 1 }' "$tmp/json.csv" > "$tmp/inertia.csv"
+        cp "$tmp/inertia.csv" "$out/vehicle-cosim-tracked-$inertia.csv"
+        exit 0
     fi
     if [[ $3 == --json ]]; then
         # Keep the original numeric tokens and exclude only the four wall-clock timers.
@@ -528,9 +568,13 @@ if [[ ${3:-} == --wheel-inputs || ${3:-} == --box-cylinder-reference ]]; then
     exit 0
 fi
 if [[ ${3:-} == --box-cylinder || ${3:-} == --box-cylinder-sweep ]]; then
-    if [[ $3 == --box-cylinder-sweep ]]; then flags+=(-DCH_BOX_CYLINDER_SWEEP); fi
     here=$(dirname "$(realpath "$0")")
-    mpicxx "${flags[@]}" -DCH_BOX_CYLINDER_TEST -rdynamic "$tmp/tracked.cpp" "$here/box-cylinder-query.cpp" \
+    if [[ $3 == --box-cylinder-sweep ]]; then
+        query_args=(-DCH_BOX_CYLINDER_SWEEP)
+    else
+        query_args=(-rdynamic "$here/box-cylinder-query.cpp")
+    fi
+    mpicxx "${flags[@]}" -DCH_BOX_CYLINDER_TEST "$tmp/tracked.cpp" "${query_args[@]}" \
         "$obj"/*.o -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_core -o "$tmp/probe"
     for query in legacy face; do
         on=0
@@ -542,7 +586,7 @@ if [[ ${3:-} == --box-cylinder || ${3:-} == --box-cylinder-sweep ]]; then
             cp "$tmp/$name.csv" "$out/$name.csv"
         done
     done
-    # Detect an unavailable interposition path. On the original #621 build the
+    # Detect an inactive face query. On the original #621 build the
     # two legacy depths differed by 0.412 mm and the force vectors by 238.88 N.
     # The face diagnostic gave identical depths and 26 contacts at label 2.
     awk -F, '
@@ -559,7 +603,7 @@ if [[ ${3:-} == --box-cylinder || ${3:-} == --box-cylinder-sweep ]]; then
             if (FILENAME ~ /face-rotate2.csv$/) {
                 error=sqrt(($15-fx)^2+($16-fy)^2+($17-fz)^2)
                 if (($14-d)^2 > 1e-14 || error > 1e-5) {
-                    print "Face replay diverged. Check shared-library symbol interposition."
+                    print "Face replay diverged. Check that the selected face query is active."
                     exit 1
                 }
             }
