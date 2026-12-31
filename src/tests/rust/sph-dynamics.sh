@@ -29,6 +29,8 @@ sed -n '/^struct ActiveDomain {/,/^};/p' "$sph/SphDataManager.cuh"
 echo 'struct { size_t numFsiBodies, numFsiNodes1D, numFsiNodes2D, numAllMarkers; } countersD;'
 sed -n '/^__device__ int32_t inAABB(/,/^}/p' "$sph/SphFluidDynamics.cu"
 sed -n '/^__device__ void checkActivityD(/,/^}/p' "$sph/SphFluidDynamics.cu"
+sed -n '/^__device__ static unsigned int domainGuardPrintCountD/p' "$sph/SphFluidDynamics.cu"
+echo 'static unsigned int atomicAdd(unsigned int* address, unsigned int value) { unsigned int old = *address; *address += value; return old; }'
 sed -n '/^__global__ void UpdateActivityD(/,/^}/p' "$sph/SphFluidDynamics.cu"
 for f in PositionEulerStep PositionMidpointStep VelocityEulerStep DensityEulerStep TauEulerStep; do
     sed -n "/^__device__ void $f(/,/^}/p" "$sph/SphFluidDynamics.cu"

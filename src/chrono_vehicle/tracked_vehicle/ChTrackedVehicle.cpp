@@ -340,14 +340,14 @@ void ChTrackedVehicle::UpdateInertiaProperties() {
     m_tracks[1]->AddInertiaProperties(com, inertia);
 
     // 3. Express vehicle COM frame relative to vehicle reference frame
-    m_com.SetPos(GetTransform().TransformPointParentToLocal(com / GetMass()));
-    m_com.SetRot(GetTransform().GetRot());
+    const double mass = GetMass();
+    com /= mass;
+    m_com.SetPos(GetTransform().TransformPointParentToLocal(com));
+    m_com.SetRot(QUNIT);
 
-    // 4. Express inertia relative to vehicle COM frame
-    //    Notes: - vehicle COM frame aligned with vehicle frame
-    //           - 'com' still scaled by total mass here
+    // Shift from the global origin to the center of mass, then express the tensor in the reference axes.
     const ChMatrix33<>& A = GetTransform().GetRotMat();
-    m_inertia = A.transpose() * (inertia - CompositeInertia::InertiaShiftMatrix(com)) * A;
+    m_inertia = A.transpose() * (inertia - mass * CompositeInertia::InertiaShiftMatrix(com)) * A;
 }
 
 // -----------------------------------------------------------------------------
