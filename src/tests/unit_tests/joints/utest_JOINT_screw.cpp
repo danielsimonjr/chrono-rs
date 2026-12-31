@@ -160,4 +160,99 @@ TEST(ScrewReaction, RotatedAndOffset) {
         CheckReactions(tau, true);
 }
 
+TEST(ScrewRows, ActiveTranslations) {
+    // Keep an ordinary five-row screw on the same bodies as a reference.
+    for (int disabled = 0; disabled < 8; ++disabled) {
+        ChSystemNSC sys;
+        auto a = chrono_types::make_shared<ChBody>();
+        auto b = chrono_types::make_shared<ChBody>();
+        sys.AddBody(a);
+        sys.AddBody(b);
+        auto link = chrono_types::make_shared<ChLinkLockScrew>();
+        auto full = chrono_types::make_shared<ChLinkLockScrew>();
+        for (int i = 0; i < 3; ++i)
+            if (disabled & (1 << i))
+                link->GetMask().GetConstraint(i).SetDisabled(true);
+        for (auto& joint : {link, full}) {
+            joint->Initialize(a, b, ChFramed());
+            sys.AddLink(joint);
+        }
+        sys.Setup();
+        for (double tau : {-0.1, 0.1}) {
+            link->SetTransmissionRatio(tau);
+            full->SetTransmissionRatio(tau);
+            for (double angle : {0.8, 2.2}) {
+                SCOPED_TRACE(::testing::Message() << "disabled " << disabled << ", angle " << angle << ", tau " << tau);
+                a->SetPos({0, 0, tau * angle + 0.01});
+                a->SetRot(QuatFromAngleZ(angle));
+                a->SetPosDt({0.1, -0.2, 0.3});
+                a->SetPosDt2({0.4, 0.5, 0.6});
+                a->SetAngVelLocal({0.3, 0.4, 2});
+                a->SetAngAccLocal({-0.2, 0.5, 0.7});
+                sys.Update(0., UpdateFlags::UPDATE_ALL);
+                sys.DescriptorPrepareInject();
+                sys.LoadConstraintJacobians();
+                auto& rows = sys.GetSystemDescriptor()->GetConstraints();
+                const int count = 5 - (disabled & 1) - ((disabled >> 1) & 1) - ((disabled >> 2) & 1);
+                ASSERT_EQ(rows.size(), count + 5u);
+                ASSERT_EQ(link->GetConstraintViolation().size(), count);
+                int axial = -1;
+                int row = 0;
+                for (int i = 0; i < 5; ++i) {
+                    if (disabled & (1 << i))
+                        continue;
+                    EXPECT_NEAR(link->GetConstraintViolation()(row), full->GetConstraintViolation()(i), tol);
+                    EXPECT_NEAR(link->GetConstraintViolationDt()(row), full->GetConstraintViolationDt()(i), tol);
+                    EXPECT_NEAR(link->GetConstraintViolationDt2()(row), full->GetConstraintViolationDt2()(i), tol);
+                    EXPECT_NEAR(link->GetCt()(row), full->GetCt()(i), tol);
+                    EXPECT_NEAR(link->GetQc()(row), full->GetQc()(i), tol);
+                    EXPECT_TRUE(link->GetCq1().row(row).isApprox(full->GetCq1().row(i), tol));
+                    EXPECT_TRUE(link->GetCq2().row(row).isApprox(full->GetCq2().row(i), tol));
+                    EXPECT_TRUE(link->GetCqw1().row(row).isApprox(full->GetCqw1().row(i), tol));
+                    EXPECT_TRUE(link->GetCqw2().row(row).isApprox(full->GetCqw2().row(i), tol));
+                    if (i == 2) {
+                        axial = row;
+                        EXPECT_NEAR(link->GetConstraintViolation()(row), 0.01, tol);
+                        EXPECT_NEAR(link->GetCqw1()(row, 2), 1, tol);
+                        EXPECT_NEAR(link->GetCqw1()(row, 5), -tau, tol);
+                    }
+                    ++row;
+                }
+                // Load Z if present, then each tilt independently, then release.
+                for (int active : {axial, count - 2, count - 1, -1}) {
+                    ChVectorDynamic<> lambda(count + 5), residual(12);
+                    lambda.setZero();
+                    if (active >= 0)
+                        lambda(active) = 20;
+                    residual.setZero();
+                    sys.LoadResidual_CqL(residual, lambda, 1.);
+                    auto check = [&]() {
+                        const auto guide = link->GetReaction2();
+                        const double load = active >= 0 && active == axial ? 20 : 0;
+                        EXPECT_NEAR(guide.force.z(), -load, tol);
+                        EXPECT_NEAR(guide.torque.z(), tau * load, tol);
+                        for (int i = 0; i < 3; ++i) {
+                            EXPECT_NEAR(guide.force[i], residual(6 + i), tol);
+                            EXPECT_NEAR(guide.torque[i], residual(9 + i), tol);
+                        }
+                    };
+                    sys.StateScatterReactions(lambda);
+                    check();
+                    for (int i = 0; i < count; ++i)
+                        rows[i]->SetLagrangeMultiplier(lambda(i) / 2);
+                    static_cast<ChPhysicsItem&>(*link).ConstraintsFetch_react(2.);
+                    check();
+                }
+            }
+        }
+        full->SetDisabled(true);
+        sys.Update(0., UpdateFlags::UPDATE_ALL);
+        full->SetDisabled(false);
+        sys.Update(0., UpdateFlags::UPDATE_ALL);
+        ASSERT_EQ(full->GetConstraintViolation().size(), 5);
+        EXPECT_NEAR(full->GetConstraintViolation()(2), 0.01, tol);
+        EXPECT_NEAR(full->GetCqw1()(2, 5), -0.1, tol);
+    }
+}
+
 }  // namespace
