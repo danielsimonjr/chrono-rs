@@ -8,6 +8,9 @@
 //! torques with the row at the end of the window.
 //!
 //! [WheeledVehicle::restart_from]: chrono_rs::wheeled::WheeledVehicle::restart_from
+#[path = "common/ci_thread_limit.rs"]
+mod ci_thread_limit;
+
 use chrono_rs::{
     coupled::Couplings,
     joints::Solver,
@@ -630,6 +633,13 @@ fn windows(variant: usize, without: Option<Choice>) -> [Errors; WINDOWS] {
         }
     }
     let mut out = [[0.; 6]; WINDOWS];
+    if ci_thread_limit::limited() {
+        // Under a CI thread limit, the windows run one after another on this thread.
+        for (k, out) in out.iter_mut().enumerate() {
+            *out = window(base.clone(), &maps, &r, k);
+        }
+        return out;
+    }
     std::thread::scope(|scope| {
         for (k, out) in out.iter_mut().enumerate() {
             let (base, maps, r) = (base.clone(), &maps, &r);
@@ -675,21 +685,70 @@ fn the_recovery_of_locked_differentials_on_one_axle_follows_the_compiled_solver(
     let names: Vec<_> = shared.iter().map(|(v, _)| name(*v)).collect();
     let wrappers = ["G500", "U401", "UAZBUS", "UAZBUS_SAE", "LMTV", "U401"];
     assert_eq!(names, wrappers);
+    if ci_thread_limit::limited() {
+        // Under a CI thread limit, the variants run one after another on this thread.
+        for (variant, m) in shared {
+            check_recovery(variant, m);
+        }
+        return;
+    }
     std::thread::scope(|scope| {
-        for (variant, mut m) in shared {
-            scope.spawn(move || {
-                for id in shared_differentials(&m) {
-                    assert!(m.train.set_phase_correction(id, true));
-                }
-                m.world.joint_solver = Solver::ChronoBb;
-                let r = reference(variant);
-                let maps = Maps::new(&m, &r);
-                let e = window(m, &maps, &r, 0);
-                println!("{variant} {} with recovery: [{}]", name(variant), show(&e));
-                assert!(e[4] < 1e-6, "{}: {}", name(variant), show(&e));
-            });
+        for (variant, m) in shared {
+            scope.spawn(move || check_recovery(variant, m));
         }
     });
+}
+
+/// One variant of the recovery check above.
+fn check_recovery(variant: usize, mut m: ModelVehicle) {
+    for id in shared_differentials(&m) {
+        assert!(m.train.set_phase_correction(id, true));
+    }
+    m.world.joint_solver = Solver::ChronoBb;
+    let r = reference(variant);
+    let maps = Maps::new(&m, &r);
+    let e = window(m, &maps, &r, 0);
+    println!("{variant} {} with recovery: [{}]", name(variant), show(&e));
+    assert!(e[4] < 1e-6, "{}: {}", name(variant), show(&e));
+}
+
+/// Under a CI thread limit (RAYON_NUM_THREADS or OMP_NUM_THREADS, as the native CI containers set them, or
+/// RUST_TEST_THREADS), this binary has at most that many test threads plus the main thread. Without a limit, libtest
+/// uses the available parallelism and the windows run on threads of their own.
+#[test]
+fn the_ci_thread_limit_bounds_the_threads_of_this_binary() {
+    let threads = || -> Option<usize> {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        let line = status.lines().find(|l| l.starts_with("Threads:"))?;
+        line["Threads:".len()..].trim().parse().ok()
+    };
+    // Sample while the other tests of this binary run.
+    let mut peak = 0;
+    for _ in 0..40 {
+        peak = peak.max(threads().unwrap_or(0));
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    match ci_thread_limit::limit() {
+        Some(limit) => {
+            println!("thread limit {limit}, peak threads {peak}");
+            if let Some(applied) = std::env::var("RUST_TEST_THREADS")
+                .ok()
+                .and_then(|v| v.trim().parse::<usize>().ok())
+            {
+                assert!(
+                    applied <= limit,
+                    "RUST_TEST_THREADS={applied} exceeds the limit {limit}"
+                );
+            }
+            if cfg!(target_os = "linux") {
+                assert!(
+                    peak <= limit + 1,
+                    "{peak} threads exceed the limit {limit} plus the main thread"
+                );
+            }
+        }
+        None => println!("no thread limit, peak threads {peak}"),
+    }
 }
 
 /// The number of bodies and shafts that the wrapper of a variant builds without one of its options.

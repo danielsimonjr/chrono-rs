@@ -21,6 +21,9 @@
 //! - over the whole run: x and y 1.5e-3 m, z 3e-5 m, rotation 3.5e-4, speed
 //!   2.5e-3 m/s, spindle omegas 0.03 rad/s, engine speed 0.012 rad/s (measured:
 //!   7.5e-4, 1.2e-5, 1.6e-4, 1.2e-3, 0.013, 5.7e-3).
+#[path = "common/ci_thread_limit.rs"]
+mod ci_thread_limit;
+
 #[path = "support/pitman.rs"]
 mod pitman;
 
