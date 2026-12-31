@@ -12,17 +12,101 @@
 // Authors: Alessandro Tasora,
 // =============================================================================
 
+#include <mutex>
+#include <unordered_map>
+
 #include "chrono/core/ChRandom.h"
 #include "chrono/physics/ChBody.h"
 #include "chrono/physics/ChSystem.h"
 
 #include "chrono_peridynamics/ChPeridynamics.h"
 #include "chrono_peridynamics/ChMatterPeridynamics.h"
+#include "chrono_peridynamics/ChMatterPeriBB.h"
+#include "chrono_peridynamics/ChMatterPeriBBimplicit.h"
+#include "chrono_peridynamics/ChMatterPeriLinearElastic.h"
+#include "chrono_peridynamics/ChMatterPeriSprings.h"
 
 namespace chrono {
 
 using namespace fea;
 using namespace peridynamics;
+
+namespace {
+
+bool HasIntactBondInMatter(ChMatterPeriBase* mat, ChNodePeri* a, ChNodePeri* b) {
+    if (a > b)
+        std::swap(a, b);
+    const std::pair<ChNodePeri*, ChNodePeri*> key(a, b);
+
+    if (auto* bb = dynamic_cast<ChMatterPeriBB*>(mat)) {
+        auto it = bb->GetMapOfBonds().find(key);
+        return it != bb->GetMapOfBonds().end() && !it->second.broken;
+    }
+    if (auto* bbi = dynamic_cast<ChMatterPeriBBimplicit*>(mat)) {
+        auto it = bbi->GetMapOfBonds().find(key);
+        return it != bbi->GetMapOfBonds().end() &&
+               it->second.state != ChMatterDataPerBondBBimplicit::bond_state::BROKEN;
+    }
+    if (auto* le = dynamic_cast<ChMatterPeriLinearElastic*>(mat)) {
+        auto it = le->GetMapOfBonds().find(key);
+        return it != le->GetMapOfBonds().end() && !it->second.broken;
+    }
+    if (auto* sb = dynamic_cast<ChMatterPeriSpringsBreakable*>(mat)) {
+        auto it = sb->GetMapOfBonds().find(key);
+        return it != sb->GetMapOfBonds().end() && !it->second.broken;
+    }
+    if (auto* sp = dynamic_cast<ChMatterPeriSprings*>(mat)) {
+        return sp->GetMapOfBonds().find(key) != sp->GetMapOfBonds().end();
+    }
+    return false;
+}
+
+class PeriIntactBondFilter : public ChCollisionSystem::BroadphaseCallback {
+  public:
+    PeriIntactBondFilter(ChPeridynamics* peri, std::shared_ptr<ChCollisionSystem::BroadphaseCallback> next)
+        : m_peri(peri), m_alive(std::make_shared<bool>(true)), m_next(std::move(next)) {}
+
+    void Detach() { *m_alive = false; }
+    const ChPeridynamics* Owner() const { return m_peri; }
+    const std::shared_ptr<ChCollisionSystem::BroadphaseCallback>& Next() const { return m_next; }
+
+    virtual bool OnBroadphase(ChCollisionModel* modelA, ChCollisionModel* modelB) override {
+        if (*m_alive && modelA && modelB) {
+            auto* mnA = dynamic_cast<ChNodePeri*>(modelA->GetContactable());
+            auto* mnB = dynamic_cast<ChNodePeri*>(modelB->GetContactable());
+            if (mnA && mnB) {
+                for (const auto& mat : m_peri->GetMaterials()) {
+                    if (HasIntactBondInMatter(mat.get(), mnA, mnB))
+                        return false;
+                }
+            }
+        }
+        return m_next ? m_next->OnBroadphase(modelA, modelB) : true;
+    }
+
+  private:
+    ChPeridynamics* m_peri;
+    std::shared_ptr<bool> m_alive;
+    std::shared_ptr<ChCollisionSystem::BroadphaseCallback> m_next;
+};
+
+std::mutex g_peri_filter_mutex;
+std::unordered_map<const ChPeridynamics*, std::weak_ptr<PeriIntactBondFilter>> g_peri_filters;
+
+bool IsFilterInstalled(const std::shared_ptr<ChCollisionSystem::BroadphaseCallback>& head, const ChPeridynamics* owner) {
+    auto cur = head;
+    while (cur) {
+        auto pf = std::dynamic_pointer_cast<PeriIntactBondFilter>(cur);
+        if (!pf)
+            break;
+        if (pf->Owner() == owner)
+            return true;
+        cur = pf->Next();
+    }
+    return false;
+}
+
+}  // namespace
 
 static double W_sph(double r, double h) {
     if (r < h) {
@@ -54,7 +138,15 @@ ChPeridynamics::ChPeridynamics(const ChPeridynamics& other) : ChProximityContain
     n_constr = other.n_constr;
 }
 
-ChPeridynamics::~ChPeridynamics() {}
+ChPeridynamics::~ChPeridynamics() {
+    std::lock_guard<std::mutex> lock(g_peri_filter_mutex);
+    auto it = g_peri_filters.find(this);
+    if (it != g_peri_filters.end()) {
+        if (auto pf = it->second.lock())
+            pf->Detach();
+        g_peri_filters.erase(it);
+    }
+}
 
 void ChPeridynamics::RemoveAllProximities() {
     // nothing to do: proximities are handled by materials in this->materials
@@ -682,6 +774,24 @@ void ChPeridynamics::SyncCollisionModels() {
     // bonds)
     for (auto& mymat : this->materials) {
         mymat->ComputeCollisionStateChanges();
+    }
+
+    if (GetSystem() && GetSystem()->GetCollisionSystem()) {
+        auto csys = GetSystem()->GetCollisionSystem();
+        auto existing = csys->GetBroadphaseCallback();
+        if (!IsFilterInstalled(existing, this)) {
+            auto filter = std::make_shared<PeriIntactBondFilter>(this, existing);
+            {
+                std::lock_guard<std::mutex> lock(g_peri_filter_mutex);
+                auto it = g_peri_filters.find(this);
+                if (it != g_peri_filters.end()) {
+                    if (auto old = it->second.lock())
+                        old->Detach();
+                }
+                g_peri_filters[this] = filter;
+            }
+            csys->RegisterBroadphaseCallback(filter);
+        }
     }
 
     for (auto& node : vnodes) {
