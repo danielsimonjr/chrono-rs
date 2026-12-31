@@ -68,23 +68,23 @@ class ChApi ChLinkDistance : public ChLink {
     /// Get the 1st anchor endpoint for the distance (expressed in body 1 coordinate system)
     ChVector3d GetEndPoint1Rel() const { return m_pos1; }
     /// Set the 1st anchor endpoint for the distance (expressed in body 1 coordinate system)
-    void SetEndPoint1Rel(const ChVector3d& mset) { m_pos1 = mset; }
+    void SetEndPoint1Rel(const ChVector3d& mset);
     /// Get the 1st anchor endpoint for the distance (expressed in absolute coordinate system)
     ChVector3d GetEndPoint1Abs() const { return m_body1->TransformPointLocalToParent(m_pos1); }
     /// Set the 1st anchor endpoint for the distance (expressed in absolute coordinate system)
-    void SetEndPoint1Abs(const ChVector3d& mset) { m_pos1 = m_body1->TransformPointParentToLocal(mset); }
+    void SetEndPoint1Abs(const ChVector3d& mset) { SetEndPoint1Rel(m_body1->TransformPointParentToLocal(mset)); }
 
     /// Get the 2nd anchor endpoint for the distance (expressed in body 2 coordinate system)
     ChVector3d GetEndPoint2Rel() const { return m_pos2; }
     /// Set the 2nd anchor endpoint for the distance (expressed in body 2 coordinate system)
-    void SetEndPoint2Rel(const ChVector3d& mset) { m_pos2 = mset; }
-    /// Get the 1st anchor endpoint for the distance (expressed in absolute coordinate system)
+    void SetEndPoint2Rel(const ChVector3d& mset);
+    /// Get the 2nd anchor endpoint for the distance (expressed in absolute coordinate system)
     ChVector3d GetEndPoint2Abs() const { return m_body2->TransformPointLocalToParent(m_pos2); }
-    /// Set the 1st anchor endpoint for the distance (expressed in absolute coordinate system)
-    void SetEndPoint2Abs(const ChVector3d& mset) { m_pos2 = m_body2->TransformPointParentToLocal(mset); }
+    /// Set the 2nd anchor endpoint for the distance (expressed in absolute coordinate system)
+    void SetEndPoint2Abs(const ChVector3d& mset) { SetEndPoint2Rel(m_body2->TransformPointParentToLocal(mset)); }
 
     /// Set the imposed distance.
-    void SetImposedDistance(const double mset) { distance = mset; }
+    void SetImposedDistance(const double mset);
 
     /// Get the imposed distance.
     double GetImposedDistance() const { return distance; };

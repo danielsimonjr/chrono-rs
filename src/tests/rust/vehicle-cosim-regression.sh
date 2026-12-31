@@ -12,6 +12,10 @@ eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/vehicle-cosim-regression.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 export OMP_NUM_THREADS=1
+# Single-node co-simulation tests should not probe InfiniBand transports, which
+# fail in a tight retry loop under an 8 MiB memlock limit (ulimit -l) on RDMA hosts.
+export UCX_TLS="${UCX_TLS:-self,sm,tcp}"
+export OMPI_MCA_btl_openib_allow_ib="${OMPI_MCA_btl_openib_allow_ib:-0}"
 flags=(-std=c++17 -O0 -g0 -DNDEBUG -I"$root/src" -I"$root/src/chrono/collision/bullet"
        -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen")
 libs=(-L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_core)
