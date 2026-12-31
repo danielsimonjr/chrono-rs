@@ -54,7 +54,7 @@ static __device__ inline void CameraVolumetricShader(PerRayData_camera* prd_came
     const nanovdb::Vec3f ray_orig_v(ray_orig.x, ray_orig.y, ray_orig.z);
     const nanovdb::Vec3f ray_dir_v(ray_dir.x, ray_dir.y, ray_dir.z);
     float3 hitPoint = ray_orig + ray_dir * ray_dist;
-
+    if (!grid) { prd_camera->transparency = 1.f; prd_camera->color = make_float3(0, 0, 0); return; }
     nanovdb::Vec3d hitPointIdx = grid->worldToIndex(nanovdb::Vec3d(hitPoint.x, hitPoint.y, hitPoint.z));
     nanovdb::Vec3d rayDirIdx = grid->worldToIndex(ray_dir_v);
     nanovdb::Vec3d rayOrigIdx = grid->worldToIndex(ray_orig_v);
@@ -110,11 +110,11 @@ static __device__ inline void CameraVolumetricShader(PerRayData_camera* prd_came
             outScattering = scatteringCoeff * v;
             // printf("density: %f| trans: %f | outscat: %f\n", v, transmittance, outScattering);
             for (int i = 0; i < params.num_lights; i++) {
-                Light l = params.lights[i];
-                if (l.type != LightType::POINT_LIGHT)
+                const ChOptixLight& l = params.lights[i];
+                if (l.light_type != LightType::POINT_LIGHT)
                     continue;
                 float dist_to_light = Length(l.pos - volPnt);
-                if (dist_to_light < 2 * l.max_range) {
+                if (dist_to_light < 2.f * l.specific.point.max_range) {
                     float3 dir_to_light = normalize(l.pos - volPnt);
                     float VdL = Dot(-1 * ray_dir, dir_to_light);
                     // printf("VdL: %f | dirL: (%f,%f,%f) | dirR: (%f,%f,%f)\n", VdL, dir_to_light.x, dir_to_light.y,
@@ -152,10 +152,11 @@ static __device__ inline void CameraVolumetricShader(PerRayData_camera* prd_came
                         }
                         // printf("Light Atten: %f\n", light_attenuation.x);
                         float point_light_falloff =
-                            (l.max_range * l.max_range / (dist_to_light * dist_to_light + l.max_range * l.max_range));
+                            (l.specific.point.max_range * l.specific.point.max_range /
+                             (dist_to_light * dist_to_light + l.specific.point.max_range * l.specific.point.max_range));
 
                         float3 incoming_light_ray =
-                            l.color * light_attenuation * point_light_falloff * VdL * mat.emissive_power;
+                            l.specific.point.color * light_attenuation * point_light_falloff * VdL * mat.emissive_power;
                         float phase = SchlickPhase(VdL, k);
                         inScattering = params.ambient_light_color + incoming_light_ray * phase;
 
@@ -171,7 +172,7 @@ static __device__ inline void CameraVolumetricShader(PerRayData_camera* prd_came
             // break;
         }
     }
-    float alpha = 1 - clamp(transmittance, 0, 1);
+    float alpha = 1.f - clamp(transmittance, 0.f, 1.f);
     if (nsteps > 0) {
         prd_camera->transparency = 1 - alpha;
         prd_camera->color = volumeLight;  // make_float3(1-alpha, 1-alpha, 1-alpha);
