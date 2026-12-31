@@ -90,6 +90,8 @@ for (const [supplied, continuous, boxCylinderFaces = false] of [
     const rawRows = indexRows(normals);
     let restored = 0;
     const vehicle = await createSteppedTrackedVehicle(wasm, { ...place, boxCylinderFaces });
+    const peer = continuous && !supplied ? await createSteppedTrackedVehicle(wasm, { ...place, boxCylinderFaces }) : null;
+    assert.deepEqual(vehicle.wheelContactInputs(), []);
     assert(differences(vehicle.state(), state(0, of)).every(e => e <= 1e-15));
     const worst = [0, 0, 0, 0, 0];
     let force = 0, point = 0, onGears = 0, guides = 0, count = 0;
@@ -107,9 +109,10 @@ for (const [supplied, continuous, boxCylinderFaces = false] of [
                 gear.position = gear.position.map((p, j) => p + axis[j] * (i ? -0.03 : 0.03));
             }
             vehicle.setState(live);
+            peer?.setState(live);
         }
         const contacts = of("C", step).map(contact);
-        if (supplied && continuous) {
+        if (continuous) {
             // N rows replace only the input normals, leaving C rows for comparison.
             const inputs = contacts.map(c => ({ ...c }));
             const wheels = inputs.filter(c => !onGear(c));
@@ -122,7 +125,20 @@ for (const [supplied, continuous, boxCylinderFaces = false] of [
                 wheel.normal = raw;
                 restored++;
             }
-            replayStep(vehicle, inputs, of, step, true);
+            replayStep(vehicle, inputs, of, step, supplied);
+            const raw = vehicle.wheelContactInputs();
+            assert.equal(raw.length, wheels.length);
+            if (supplied || step === 0) {
+                assert.deepEqual(raw, wheels.map(c => ({ ...c, effectiveRadius: 0.1 })));
+            }
+            if (peer) {
+                replayStep(peer, raw, of, step, true);
+                assert.deepEqual(peer.wheelContactInputs(), raw);
+                assert.deepEqual(peer.state(), vehicle.state());
+                // Native wheel detection precedes the sprockets. Overrides run after them.
+                const reports = vehicle.contacts();
+                assert.deepEqual(peer.contacts(), [...reports.slice(raw.length), ...reports.slice(0, raw.length)]);
+            }
         } else {
             replayStep(vehicle, contacts, of, step, supplied);
         }
@@ -153,7 +169,7 @@ for (const [supplied, continuous, boxCylinderFaces = false] of [
     console.log(`state ${worst.map(e => e.toExponential(1))} force ${force.toExponential(1)} sprocket contacts ${onGears}, ${point.toExponential(1)}`);
     assert(worst.every((e, k) => e <= STATE[k]));
     assert(force <= FORCE && point <= POINT);
-    if (supplied && continuous) assert.equal(restored, normals.length);
+    if (continuous) assert.equal(restored, normals.length);
     assert.equal(count, boxCylinderFaces ? 3880 : 3731);
     assert(onGears > 10);
     assert.equal(guides, 13);
@@ -215,6 +231,15 @@ vehicle.setState(state(0));
 vehicle.wheelContacts(Array(4096).fill(edit(good[0], { distance: -1e-9, pointB: undefined })));
 vehicle.advance(STEP);
 assert.equal(vehicle.contacts().length, 4096);
+const captured = vehicle.wheelContactInputs();
+assert.equal(captured.length, 4096);
+captured[0].normal[0] = NaN;
+assert.throws(() => vehicle.advance(0));
+assert.deepEqual(vehicle.wheelContactInputs()[0], captured[1]);
+const adjusted = edit(good[0], { effectiveRadius: 0.075 });
+vehicle.wheelContacts([adjusted]);
+vehicle.advance(STEP);
+assert.deepEqual(vehicle.wheelContactInputs(), [adjusted]);
 console.log(`memory ${(vehicle.memoryBytes() / 2 ** 20).toFixed(1)} MiB`);
 assert(vehicle.memoryBytes() < 96 * 2 ** 20);
 
@@ -247,6 +272,32 @@ function vehicleFiles(folder) {
     };
     for (const bad of [{ files: {} }, { engineJSON: "{}" }, { transmissionJSON: undefined }, { engineJSON: "a\0b" }])
         await assert.rejects(createSteppedTrackedVehicle(wasm, { ...options, ...bad }), RangeError);
+    const trajectory = indexRows(readTable("vehicle-cosim-tracked-json.csv"));
+    for (const [compiledQuirks, file] of [
+        [false, "vehicle-cosim-tracked-inertia.csv"],
+        [true, "vehicle-cosim-tracked-inertia-legacy.csv"],
+    ]) {
+        const probe = await createSteppedTrackedVehicle(wasm, { ...options, compiledQuirks });
+        const trace = readTable(file);
+        assert.equal(trace.length, 5);
+        let worst = 0;
+        for (const [step, row] of trace.entries()) {
+            assert.deepEqual(row.slice(0, 2), ["I", step]);
+            assert.equal(row.length, 19);
+            if (step) {
+                probe.setState(state(step - 1, trajectory));
+                replayStep(probe, trajectory("C", step - 1).map(contact), trajectory, step - 1, true);
+            }
+            const own = probe.inertia();
+            assert(own.inertia.every((r, i) => (r[i] < 0) === compiledQuirks));
+            assert(Math.abs(own.mass - row[2]) <= 1e-12 * row[2]);
+            const largest = Math.max(...row.slice(10).map(Math.abs));
+            worst = Math.max(worst, gap(own.com.position, row.slice(3, 6)), gap(own.com.rotation, row.slice(6, 10)),
+                ...own.inertia.flat().map((x, i) => Math.abs(x - row[10 + i]) / largest));
+        }
+        console.log(file, "COM and relative tensor", worst);
+        assert(worst <= 1e-9);
+    }
     const post = readFileSync(new URL("vehicle-cosim-tracked-output.csv", import.meta.url), "utf8").trim().split("\n");
     assert.equal(post.length, 4);
     for (const [engine, transmission, file, shafts] of [

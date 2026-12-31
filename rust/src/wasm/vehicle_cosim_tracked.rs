@@ -390,6 +390,18 @@ pub extern "C" fn cosim_tracked_vehicle_state() -> usize {
     .map_or(0, |v| publish(&v))
 }
 
+/// Publish mass (kg), COM position (m) and orientation (wxyz) in the chassis
+/// reference frame and the row-major inertia tensor (kg·m²). Zero on failure.
+#[no_mangle]
+pub extern "C" fn cosim_tracked_vehicle_inertia() -> usize {
+    with_stepped(|node| {
+        let mut row = Vec::with_capacity(17);
+        super::tracked_sync::append_inertia(&mut row, &node.vehicle.inertia()?);
+        Some(publish(&row))
+    })
+    .unwrap_or(0)
+}
+
 /// Publish time, both sprocket torques, driveshaft speed and the standard powertrain queries.
 #[no_mangle]
 pub extern "C" fn cosim_tracked_vehicle_drive_state() -> usize {
@@ -449,6 +461,28 @@ pub extern "C" fn cosim_tracked_vehicle_shoe_force(
         valid.then(|| node.apply_shoe_force(side, shoe, &force))
     })
     .is_some()
+}
+
+/// Publish the last accepted wheel inputs in the format of [cosim_tracked_vehicle_wheel_contacts].
+/// Returns the number of values plus one, or zero without a vehicle.
+#[no_mangle]
+pub extern "C" fn cosim_tracked_vehicle_wheel_contact_inputs() -> usize {
+    with_stepped(|node| {
+        let hits = node.vehicle.wheel_contact_inputs();
+        Some(DATA.with_borrow_mut(|data| {
+            data.clear();
+            for h in hits {
+                let c = h.contact;
+                data.extend([h.a as f64, h.b as f64]);
+                for v in [c.point_a, c.point_b, c.normal] {
+                    data.extend([v.x, v.y, v.z]);
+                }
+                data.extend([c.depth, c.effective_radius]);
+            }
+            data.len() + 1
+        }))
+    })
+    .unwrap_or(0)
 }
 
 /// [SteppedTrackedVehicle::set_wheel_contacts] from DATA, 13 values for each contact: the bodies A and B, the

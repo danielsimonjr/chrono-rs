@@ -24,6 +24,9 @@
 # --json runs four steps of the three-file constructor, without the guide-pin displacement,
 # in OUT/vehicle-cosim-tracked-json.csv. The companion vehicle-cosim-tracked-output.csv records the
 # R rows with time and reference position from results.dat and the time from each frame file after Advance.
+# --json-inertia and --json-inertia-legacy reproduce those four advances and write only
+# vehicle-cosim-tracked-inertia[-legacy].csv: I, state n, mass, COM xyz and rotation e0..e3, inertia (row-major).
+# Use --json-inertia-legacy only with a Chrono build predating the tracked inertia correction (#370).
 # The other options below describe the class replay.
 # BUILD as for vehicle-cosim-tracked.sh. Steps the two compiled nodes of that script on the terrain:
 # ChVehicleCosimTrackedVehicleNode (ChSystemSMC, ChSolverBB with 100 iterations) with the class M113_Vehicle_SinglePin and
@@ -52,6 +55,12 @@ set -euo pipefail
 build=$(realpath "${1:?Provide a Chrono build directory with Chrono_vehicle_cosim}")
 mkdir -p "${2:?Provide output directory}"
 out=$(realpath "$2")
+# Both inertia fixtures use the same single-pin setup as the four-step JSON replay.
+inertia=
+if [[ ${3:-} == --json-inertia || ${3:-} == --json-inertia-legacy ]]; then
+    inertia=${3#--json-}
+    set -- "$1" "$2" --json
+fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
@@ -234,6 +243,16 @@ static void idler_points(ChSystem& sys) {
 #endif
 
 static void state(ChTrackedVehicle& v, int n) {
+#ifdef CH_TRACKED_INERTIA
+    std::fprintf(csv, "I,%d,%.17g", n, v.GetMass());
+    put(v.GetCOMFrame().GetPos());
+    const auto qcom = v.GetCOMFrame().GetRot();
+    std::fprintf(csv, ",%.17g,%.17g,%.17g,%.17g", qcom.e0(), qcom.e1(), qcom.e2(), qcom.e3());
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c)
+            std::fprintf(csv, ",%.17g", v.GetInertia()(r, c));
+    std::fprintf(csv, "\n");
+#endif
     auto sys = v.GetSystem();
     int i = 0;
     for (auto& b : sys->GetBodies()) {
@@ -437,7 +456,9 @@ if [[ ${3:-} == --json || ${3:-} == --mixed || ${3:-} == --rollers || ${3:-} == 
     steps=4
     name=json
     callback=()
-    if [[ $3 == --json ]]; then
+    if [[ -n $inertia ]]; then
+        callback=(-DCH_TRACKED_INERTIA)
+    elif [[ $3 == --json ]]; then
         callback=(-DCH_TRACKED_OUTPUT)
     fi
     if [[ $3 == --rollers ]]; then
@@ -484,6 +505,19 @@ if [[ ${3:-} == --json || ${3:-} == --mixed || ${3:-} == --rollers || ${3:-} == 
         (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" "$steps" "$tmp/caller" "$root/data" "$tmp/vdata" 0 "$height" 0 \
             "$vehicle" "${power}Engine${type}.json" "${power}AutomaticTransmission${type}.json" caller > "$tmp/caller.log")
         cmp "$tmp/json.csv" "$tmp/caller.csv"
+    fi
+    if [[ -n $inertia ]]; then
+        # Reject the other build before replacing any fixture. This M113 has
+        # three negative diagonal entries only with the legacy COM shift.
+        sign=1
+        if [[ $inertia == inertia-legacy ]]; then sign=-1; fi
+        awk -F, -v sign="$sign" '$1 == "I" {
+                if (NF != 19 || $2 != i+0 || $11*sign <= 0 || $15*sign <= 0 || $19*sign <= 0) exit 1
+                print; ++i
+            }
+            END { if (i != 5) exit 1 }' "$tmp/json.csv" > "$tmp/inertia.csv"
+        cp "$tmp/inertia.csv" "$out/vehicle-cosim-tracked-$inertia.csv"
+        exit 0
     fi
     if [[ $3 == --json ]]; then
         # Keep the original numeric tokens and exclude only the four wall-clock timers.
