@@ -21,6 +21,9 @@ on:
       - 'rust/tests/pac02-pressure.*'
       - 'rust/tests/models-feda-tire-corrected.csv'
       - 'data/vehicle/feda/tires/*.tir'
+      - 'rust/src/vehicle_models/feda.tsv'
+  schedule:
+    - cron: '17 22 * * 6'
   workflow_dispatch:
 
 permissions:
@@ -33,6 +36,7 @@ concurrency:
 jobs:
   pac02:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:

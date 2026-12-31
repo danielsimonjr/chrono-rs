@@ -8,6 +8,8 @@ on:
       - 'rust/tests/system_mesh*'
       - 'rust/src/physics/fea_mesh.rs'
       - 'rust/src/wasm/assembly/system_meshes.rs'
+  schedule:
+    - cron: '17 4 * * 0'
   workflow_dispatch:
 
 permissions:
@@ -20,6 +22,7 @@ concurrency:
 jobs:
   mesh:
     runs-on: ubuntu-latest
+    timeout-minutes: 185
     # Build the whole core and its generator for the same Eigen target.
     # The moving cable failed at step one on the v3 build in #368.
     strategy:

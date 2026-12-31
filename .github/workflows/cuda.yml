@@ -9,16 +9,25 @@ on:
       - 'src/**/*.cu'
       - 'src/**/*.cuh'
       - 'src/chrono/gpu/**'
-      - 'src/chrono_fsi/sph/**'
+      - 'cmake/ChronoGPU*.cmake'
+      - 'cmake/FindOptiX.cmake'
+      - 'cmake/FindThrust.cmake'
+      - 'src/chrono_fsi/**'
+      - '!src/chrono_fsi/tdpf/**'
       - 'src/chrono_dem/**'
-      - 'src/chrono_sensor/optix/**'
-      - 'src/chrono_sensor/cuda/**'
+      - 'src/chrono_sensor/**'
+      - '!src/chrono_sensor/vulkan/**'
+      - '!src/chrono_sensor/metal/**'
       - 'src/chrono_vehicle/terrain/SCM*'
+      - 'src/chrono_vehicle/terrain/CRM*'
       - 'src/chrono_vehicle/terrain/gpu/**'
       - 'src/tests/unit_tests/fsi/sph/**'
       - 'src/tests/unit_tests/dem/**'
+      - 'src/tests/unit_tests/sensor/**'
+      - 'src/tests/unit_tests/vehicle/utest_VEH_scm*'
       - 'src/tests/rust/scm-rays*'
       - 'src/tests/rust/dem-speed*'
+      - '!**.md'
   workflow_dispatch:
 permissions:
   contents: read
@@ -28,7 +37,7 @@ concurrency:
 jobs:
   cuda:
     if: vars.CUDA_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: cuda
+    runs-on: [self-hosted, linux, cuda]
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4

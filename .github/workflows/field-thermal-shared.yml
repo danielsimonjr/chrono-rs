@@ -11,6 +11,8 @@ on:
       - 'rust/src/diffusion.rs'
       - 'src/tests/rust/field-thermal-shared.sh'
       - 'rust/tests/field-thermal-shared.csv'
+  schedule:
+    - cron: '17 12 * * 6'
   workflow_dispatch:
 
 permissions:
@@ -23,6 +25,7 @@ concurrency:
 jobs:
   thermal:
     runs-on: ubuntu-latest
+    timeout-minutes: 135
     steps:
       - uses: actions/checkout@v4
         with:

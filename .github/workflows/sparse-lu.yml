@@ -8,6 +8,8 @@ on:
       - 'rust/src/solver/direct.rs'
       - 'rust/src/wasm/descriptor/direct.rs'
       - 'rust/tests/solver_direct_ls.*'
+  schedule:
+    - cron: '17 2 * * 0'
   workflow_dispatch:
 
 permissions:
@@ -20,6 +22,7 @@ concurrency:
 jobs:
   solver-analysis:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
