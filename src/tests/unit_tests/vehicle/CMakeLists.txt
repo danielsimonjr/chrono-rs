@@ -55,3 +55,7 @@ set_tests_properties(utest_VEH_scm_gpu_fallback_nodevice PROPERTIES
 if(TARGET Chrono_vehicle_cosim)
     build_utests(YES "utest_VEH_cosim_obstacle" "vehicle" "Chrono_vehicle_cosim")
 endif()
+
+if(CH_ENABLE_MODULE_FSI_SPH)
+    build_utests(YES "utest_VEH_crm_moving_patch" "vehicle" "Chrono_core;Chrono_vehicle;Chrono_fsisph")
+endif()
