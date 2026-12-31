@@ -17,6 +17,7 @@
 // =============================================================================
 
 #include <cstdlib>
+#include <iostream>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -251,21 +252,49 @@ void GetShaderFromFile(OptixDeviceContext context,
     // A benign race at worst costs another process-wide-consistent retry, so no lock is taken.
     static bool emit_optixir = (CH_OPTIX_EMIT_OPTIXIR != 0);
 
-    // chrono-rs #965: on Turing (compute capability 7.5) with CUDA 13.0 and driver 580, the
-    // OptiX-IR build of the camera closest-hit program faults with an illegal access in the
-    // path integrator's recursive optixTrace (utest_SEN_camera_convergence,
-    // supersampling_reduces_noise_path_gi). The same shaders compiled to PTX pass there
-    // (diagnostic branch diag/optix-965-ptx). OptiX-IR stays the default elsewhere, because
-    // the driver's PTX front end aborts on Blackwell (sm_120).
-    static bool checked_turing = false;
-    if (emit_optixir && !checked_turing) {
-        checked_turing = true;
+    // chrono-rs #965 (https://github.com/danielsimonjr/chrono-rs/issues/965): under CUDA 13.0,
+    // driver 580 and OptiX 9.0, the OptiX-IR build of the camera closest-hit program aborts with
+    // cudaErrorIllegalAddress in the path integrator's recursive optixTrace
+    // (utest_SEN_camera_convergence, supersampling_reduces_noise_path_gi). This was seen on
+    // Turing (compute capability 7.5) and on the A10 (compute capability 8.6). The same shaders
+    // compiled to PTX pass on both: on Turing on the diagnostic branch diag/optix-965-ptx, and on
+    // the A10 in diagnostic run 52931727042 (branch diag/camera-ptx-a10). So PTX is used on
+    // sm_75 and sm_86. OptiX-IR stays the default elsewhere, because the driver's PTX front end
+    // aborts on Blackwell (sm_120).
+    //
+    // CHRONO_OPTIX_FORCE_PTX overrides the architecture default: "1" forces PTX, "0" forces
+    // OptiX-IR, and unset or any other value keeps the architecture default.
+    static bool format_decided = false;
+    if (!format_decided) {
+        format_decided = true;
         int device = 0;
         cudaDeviceProp prop = {};
-        if (cudaGetDevice(&device) == cudaSuccess && cudaGetDeviceProperties(&prop, device) == cudaSuccess &&
-            prop.major == 7 && prop.minor == 5) {
+        const bool have_prop =
+            cudaGetDevice(&device) == cudaSuccess && cudaGetDeviceProperties(&prop, device) == cudaSuccess;
+        const bool arch_default_ptx =
+            emit_optixir && have_prop &&
+            ((prop.major == 7 && prop.minor == 5) || (prop.major == 8 && prop.minor == 6));
+        if (arch_default_ptx) {
             emit_optixir = false;
         }
+
+        const char* force_ptx = std::getenv("CHRONO_OPTIX_FORCE_PTX");
+        const char* choice = "arch default";
+        if (force_ptx && std::strcmp(force_ptx, "1") == 0) {
+            emit_optixir = false;
+            choice = "CHRONO_OPTIX_FORCE_PTX=1 override";
+        } else if (force_ptx && std::strcmp(force_ptx, "0") == 0 && CH_OPTIX_EMIT_OPTIXIR) {
+            emit_optixir = true;
+            choice = "CHRONO_OPTIX_FORCE_PTX=0 override";
+        }
+
+        std::cerr << "[ChOptix] shader format: " << (emit_optixir ? "OptiX-IR" : "PTX") << " (";
+        if (have_prop) {
+            std::cerr << "sm_" << prop.major << prop.minor;
+        } else {
+            std::cerr << "sm_unknown";
+        }
+        std::cerr << ", " << choice << ")" << std::endl;
     }
 
     if (emit_optixir) {
