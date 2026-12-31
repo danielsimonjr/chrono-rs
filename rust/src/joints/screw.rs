@@ -100,6 +100,7 @@ pub(super) fn append(
             axis_a,
             axis_b: Some(relative.conjugate().rotate(axis_a)),
             plane: false,
+            marker_b: None,
         },
         previous,
         dt,

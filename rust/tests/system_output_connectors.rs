@@ -233,7 +233,7 @@ fn free_slider_gives_the_same_output_for_marker_and_mass_center_rows() {
 #[test]
 fn screw_output_includes_the_thread_couple() {
     let table = include_str!("system-output-screw.csv");
-    assert_eq!(table.lines().count(), 26);
+    assert_eq!(table.lines().count(), 50);
     for (hand, lead) in [std::f64::consts::FRAC_PI_4, -std::f64::consts::FRAC_PI_4]
         .into_iter()
         .enumerate()
@@ -244,7 +244,7 @@ fn screw_output_includes_the_thread_couple() {
             .joints
             .push(Joint::screw(0, 1, pivot, Vec3::X, lead, system.bodies()).unwrap());
         let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
-        for (sample, line) in table.lines().skip(hand * 13).take(13).enumerate() {
+        for (sample, line) in table.lines().skip(hand * 25).take(25).enumerate() {
             let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
             assert_eq!(row.len(), 24);
             assert_eq!(row[..2], [sample as f64, lead]);
@@ -255,10 +255,20 @@ fn screw_output_includes_the_thread_couple() {
                 x[3..7].copy_from_slice(&[0.5, -0.5, -0.5, -0.5]);
                 x[10..14].copy_from_slice(&[0., 0., -1., 0.]);
             }
+            if sample >= 13 {
+                // Nut orientations for the four tilted marker pairs in the C++ driver.
+                let tilted = [
+                    [-0.5, -0.5, -0.5, -0.5],
+                    [-0.5, -0.5, 0.5, -0.5],
+                    [-0.8, -0.4, -0.4, -0.2],
+                    [0.8, -0.4, -0.4, -0.2],
+                ];
+                x[10..14].copy_from_slice(&tilted[(sample - 13) / 3]);
+            }
             system
                 .state_scatter(&x, &[0.; 12], sample as f64 * 0.125)
                 .unwrap();
-            if sample == 6 {
+            if sample == 6 || sample == 16 {
                 system = System::from_checkpoint(&system.checkpoint().unwrap()).unwrap();
             }
             system.state_scatter_reactions(&row[2..7]).unwrap();
@@ -631,4 +641,310 @@ fn legacy_moving_markers_preserve_their_checkpoint_layout() {
     let restored = System::from_checkpoint(&saved).unwrap();
     assert_eq!(restored.joints, s.joints);
     assert_eq!(restored.checkpoint().unwrap(), saved);
+}
+
+#[test]
+fn slide_modes_report_moving_and_guide_wrenches() {
+    let pivot = Vec3::new(0.25, -0.5, 0.125);
+    let mut trace = include_str!("system-output-slide.csv").lines();
+    for (kind, n) in [2, 1, 4, 3, 4, 4].into_iter().enumerate() {
+        let (mut s, mut x) = scene();
+        if kind == 5 {
+            let mut mount = x;
+            mount[10..14].copy_from_slice(&[0.5, 0.5, 0.5, -0.5]);
+            s.state_scatter(&mount, &[0.; 12], 0.).unwrap();
+        }
+        // Body A maps its X to world Y and its Z to world X.
+        let joint = match kind {
+            0 => Joint::point_line(0, 1, pivot, Vec3::Y, s.bodies()),
+            1 => Joint::point_plane(0, 1, pivot, Vec3::X, s.bodies()),
+            2 => Joint::cylindrical(0, 1, pivot, Vec3::X, s.bodies()),
+            3 => Joint::planar(0, 1, pivot, Vec3::X, s.bodies()),
+            _ => Joint::revolute_prismatic(
+                0,
+                1,
+                Vec3::new(1.25, -0.25, 0.5),
+                Vec3::Y,
+                Vec3::X,
+                s.bodies(),
+            ),
+        }
+        .unwrap();
+        s.joints.push(joint);
+        let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
+        let last = if kind < 2 { 2 } else { 4 } * (n + 1);
+        for sample in 0..=last {
+            let row: Vec<f64> = trace
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|v| v.parse().unwrap())
+                .collect();
+            assert_eq!(row.len(), 23);
+            assert_eq!(row[..3], [kind as f64, sample as f64, n as f64]);
+            if sample == 1 {
+                x[8] += 0.125;
+            }
+            if sample == n + 1 {
+                x[3..7].copy_from_slice(&[0.5, -0.5, -0.5, -0.5]);
+                x[10..14].copy_from_slice(&[0., 0., -1., 0.]);
+            }
+            if sample == 2 * n + 2 {
+                x[10..14].copy_from_slice(&[0.5; 4]);
+            }
+            if sample == 3 * n + 3 {
+                x[10..14].copy_from_slice(&[0.5, -0.5, 0.5, 0.5]);
+            }
+            if sample == 4 * n + 4 {
+                x[10..14].copy_from_slice(&[0., 1., 0., 0.]);
+            }
+            s.state_scatter(&x, &[0.; 12], sample as f64 * 0.125)
+                .unwrap();
+            if sample == n + 1 || sample == 3 * n + 3 {
+                let saved = s.checkpoint().unwrap();
+                s = System::from_checkpoint(&saved).unwrap();
+                assert_eq!(s.joints[0], joint);
+                assert_eq!(s.checkpoint().unwrap(), saved);
+            }
+            s.state_scatter_reactions(&row[3..3 + n]).unwrap();
+            let frame = s.output_components().unwrap();
+            let j = &frame.joints[0];
+            let mut actual = Vec::new();
+            for v in [j.force1, j.force2, j.torque1, j.torque2] {
+                actual.extend([v.x, v.y, v.z]);
+            }
+            actual.extend(&j.violations);
+            assert_eq!(actual, row[7..19 + n], "mode {kind} sample {sample}");
+            s.write_output(sample as i32, &mut db).unwrap();
+        }
+    }
+    assert!(trace.next().is_none());
+}
+
+#[test]
+fn unmounted_slide_retains_legacy_tag_and_solver_gaps() {
+    let mut s = System::new(Vec3::ZERO);
+    for _ in 0..2 {
+        s.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    }
+    s.joints.push(Joint::Slide {
+        a: 0,
+        b: 1,
+        local_a: Vec3::ZERO,
+        local_b: Vec3::Y,
+        axis_a: Vec3::Z,
+        axis_b: None,
+        plane: false,
+        marker_b: None,
+    });
+    let bytes = s.checkpoint().unwrap();
+    let mut entry = vec![5];
+    entry.extend(0u32.to_le_bytes());
+    entry.extend(1u32.to_le_bytes());
+    for v in [Vec3::ZERO, Vec3::Y, Vec3::Z] {
+        for x in [v.x, v.y, v.z] {
+            entry.extend(x.to_le_bytes());
+        }
+    }
+    entry.extend([0, 0]);
+    assert!(bytes.windows(entry.len()).any(|block| block == entry));
+    let restored = System::from_checkpoint(&bytes).unwrap();
+    assert_eq!(restored.checkpoint().unwrap(), bytes);
+    assert_eq!(restored.joints, s.joints);
+    assert_eq!(
+        restored.output_components().unwrap().joints[0].violations,
+        [1., 0.]
+    );
+}
+
+// The two C++ mounts in the last 22 records cannot be distinguished by
+// the old tag 9. Hold both current poses and the solver load fixed.
+#[test]
+fn revolute_prismatic_twist_is_absent_from_legacy_records() {
+    let mut legacy = None;
+    for (mount, expected_y) in [([0.5, -0.5, -0.5, -0.5], 1.), ([0.5, 0.5, 0.5, -0.5], -1.)] {
+        let (mut s, mut x) = scene();
+        let mut initial = x;
+        initial[10..14].copy_from_slice(&mount);
+        s.state_scatter(&initial, &[0.; 12], 0.).unwrap();
+        let pivot = Vec3::new(1.25, -0.25, 0.5);
+        s.joints
+            .push(Joint::revolute_prismatic(0, 1, pivot, Vec3::Y, Vec3::X, s.bodies()).unwrap());
+        x[8] += 0.125;
+        s.state_scatter(&x, &[0.; 12], 0.).unwrap();
+        let mut mounted = System::from_checkpoint(&s.checkpoint().unwrap()).unwrap();
+        let lambda = [-1., 0., 0., 0.];
+        mounted.state_scatter_reactions(&lambda).unwrap();
+        let frame = mounted.output_components().unwrap();
+        assert_eq!(frame.joints[0].force1.y, expected_y);
+        assert_eq!(frame.joints[0].force2.y, -1.);
+
+        let Joint::RevolutePrismatic { marker_b, .. } = &mut s.joints[0] else {
+            unreachable!()
+        };
+        *marker_b = None;
+        let bytes = s.checkpoint().unwrap();
+        // Body ids and all five vectors have exactly the original layout.
+        let mut entry = vec![9];
+        entry.extend(0u32.to_le_bytes());
+        entry.extend(1u32.to_le_bytes());
+        for v in [
+            Vec3::new(-0.5, 0.5, 1.75),
+            Vec3::Y * 0.25,
+            Vec3::X,
+            Vec3::Z,
+            Vec3::Y,
+        ] {
+            for x in [v.x, v.y, v.z] {
+                entry.extend(x.to_le_bytes());
+            }
+        }
+        assert!(bytes.windows(entry.len()).any(|block| block == entry));
+        assert_eq!(&bytes, legacy.get_or_insert_with(|| bytes.clone()));
+        let mut restored = System::from_checkpoint(&bytes).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), bytes);
+        restored.state_scatter_reactions(&lambda).unwrap();
+        let frame = restored.output_components().unwrap();
+        assert_eq!(frame.joints[0].force1, Vec3::ZERO);
+        assert_eq!(frame.joints[0].violations, [0.; 4]);
+    }
+}
+
+#[test]
+fn compact_anchors_report_world_loads_after_scatter() {
+    let pivot = Vec3::new(0.25, -0.5, 0.125);
+    let mut trace = include_str!("system-output-compact.csv").lines();
+    for (kind, n) in [3, 5, 4].into_iter().enumerate() {
+        let (mut s, mut x) = scene();
+        let joint = match kind {
+            0 => Joint::spherical(0, 1, pivot, s.bodies()),
+            1 => Joint::revolute(0, 1, pivot, Vec3::Z, s.bodies()),
+            _ => Joint::universal(0, 1, pivot, Vec3::X, Vec3::Y, s.bodies()),
+        };
+        s.joints.push(joint.unwrap());
+        let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
+        let samples = [11, 27, 8][kind];
+        for sample in 0..samples {
+            let row: Vec<f64> = trace
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|v| v.parse().unwrap())
+                .collect();
+            assert_eq!(row.len(), 25);
+            assert_eq!(row[..3], [kind as f64, sample as f64, n as f64]);
+            if sample == 1 {
+                x = [
+                    0.125, -1.25, 0.875, -0.5, 0.5, 0.5, 0.5, 0.625, 0.25, 0.375, 1., 0., 0., 0.,
+                ];
+            }
+            if sample == n + 2 {
+                x[8] += 0.125;
+            } else if sample == n + 4 {
+                x[7..10].copy_from_slice(&[0.875, 0.125, 0.75]);
+            } else if sample == n + 5 {
+                x[7..10].copy_from_slice(&[0.375, 0.375, 0.]);
+            } else if sample == n + 6 {
+                x[7..10].copy_from_slice(&[0.625, 0.25, 0.75]);
+            }
+            if kind == 1 {
+                match sample {
+                    13 => x[10..].copy_from_slice(&[0.5, 0.5, 0.5, 0.5]),
+                    17 | 26 => x[10..].copy_from_slice(&[0.5, -0.5, -0.5, -0.5]),
+                    21 => {
+                        x[3..7].copy_from_slice(&[0.5, 0.5, 0.5, 0.5]);
+                        x[10..].copy_from_slice(&[0.8, 0., 0.6, 0.]);
+                    }
+                    25 => x[10..].copy_from_slice(&[-0.5, -0.5, -0.5, 0.5]),
+                    _ => {}
+                }
+            }
+            s.state_scatter(&x, &[0.; 12], sample as f64 * 0.125)
+                .unwrap();
+            if sample == 1 || (kind == 1 && sample == 21) {
+                s = System::from_checkpoint(&s.checkpoint().unwrap()).unwrap();
+            }
+            s.state_scatter_reactions(&row[3..3 + n]).unwrap();
+            let frame = s.output_components().unwrap();
+            let j = &frame.joints[0];
+            let mut actual = Vec::new();
+            for v in [j.force1, j.force2, j.torque1, j.torque2] {
+                actual.extend([v.x, v.y, v.z]);
+            }
+            actual.extend(&j.violations);
+            assert_eq!(actual.len(), 12 + n);
+            for (i, (&value, &expected)) in actual.iter().zip(&row[8..]).enumerate() {
+                let tolerance = if kind == 1 && (21..=24).contains(&sample) {
+                    1e-13
+                } else {
+                    0.
+                };
+                assert!(
+                    (value - expected).abs() <= tolerance,
+                    "mode {kind} sample {sample} field {i}: {value} vs {expected}"
+                );
+            }
+            if kind == 1 && sample == 13 {
+                // The recovered torque is for output only. The solver still
+                // applies the two transverse rows, without a world X couple.
+                let mut residual = [0.; 12];
+                s.load_residual_cql(&mut residual, &row[3..3 + n], 1.)
+                    .unwrap();
+                let local = Vec3::new(residual[9], residual[10], residual[11]);
+                assert_eq!(s.bodies()[1].orientation.rotate(local).x, 0.);
+                assert_eq!(j.torque2.x, 0.25);
+            }
+            if kind < 2 && sample == n + 2 {
+                // The compact solver still applies the force at B's anchor.
+                // Its moment about B's mass center excludes the output lever.
+                let mut residual = [0.; 12];
+                s.load_residual_cql(&mut residual, &row[3..3 + n], 1.)
+                    .unwrap();
+                assert_eq!(residual[9..], [0.75, -0.375, 0.]);
+                assert_eq!(j.torque2, Vec3::X * 0.125);
+            }
+            s.write_output(sample as i32, &mut db).unwrap();
+        }
+    }
+    assert!(trace.next().is_none());
+}
+
+#[test]
+fn legacy_locked_angular_rows_give_the_world_couple_on_b() {
+    use chrono_rs::joints::Rotation;
+    let (mut s, _) = scene();
+    let mut joint = Joint::weld(0, 1, s.bodies()).unwrap();
+    let Joint::Anchored { rotation, .. } = &mut joint else {
+        unreachable!()
+    };
+    *rotation = Rotation::Locked(Quat::new(-0.5, -0.5, -0.5, -0.5));
+    s.joints.push(joint);
+    let mut restored = System::from_checkpoint(&s.checkpoint().unwrap()).unwrap();
+    restored
+        .state_scatter_reactions(&[1., 2., 3., 4., 5., 6.])
+        .unwrap();
+    let frame = restored.output_components().unwrap();
+    let j = &frame.joints[0];
+    assert_eq!(j.force1, Vec3::new(1., 2., 3.));
+    assert_eq!(j.torque2, Vec3::new(4., 5., 6.));
+    assert_eq!(j.force2, -j.force1);
+    assert_eq!(j.torque1, -j.torque2);
+}
+
+#[test]
+fn solved_compact_ball_reports_anchor_impulse_per_step() {
+    let mut s = System::new(Vec3::ZERO);
+    let mut fixed = Body::new(1., Vec3::ZERO).unwrap();
+    fixed.fixed = true;
+    let mut ball = Body::new(1., Vec3::ZERO).unwrap();
+    ball.velocity = Vec3::Y;
+    s.add_body(fixed);
+    s.add_body(ball);
+    s.joints
+        .push(Joint::spherical(0, 1, Vec3::ZERO, s.bodies()).unwrap());
+    s.step(1. / 64.).unwrap();
+    let frame = s.output_components().unwrap();
+    let joint = &frame.joints[0];
+    assert_eq!(joint.force1, Vec3::Y * 64.);
+    assert_eq!(joint.force2, -joint.force1);
 }

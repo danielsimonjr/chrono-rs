@@ -1,7 +1,7 @@
 //! Row multipliers and body loads of the joints that append their own rows.
 //! Each joint reports the multiplier of every row it owns, divided by the
 //! step (force per row), and the wrench that the rows apply to both bodies.
-use super::{pair, AnchorReaction, Joint};
+use super::{pair, perpendiculars, AnchorReaction, Joint, Rotation};
 use crate::{math::Vec3, physics::Body, solver::Constraint};
 
 /// Last step's row multipliers and loads of a joint with its own rows.
@@ -52,6 +52,66 @@ pub(super) struct LinkRows {
 }
 
 impl Joint {
+    /// ChSystem::WriteOutput uses the rotating lock markers for spherical
+    /// and revolute joints. Keep the compact solver's world basis here.
+    pub(crate) fn compact_output_loads(
+        self,
+        bodies: &[Body],
+        lambda: &[f64],
+    ) -> Option<[AnchorReaction; 2]> {
+        let Self::Anchored {
+            a,
+            b,
+            local_a,
+            local_b,
+            rotation,
+        } = self
+        else {
+            return None;
+        };
+        let (first, second) = pair(a, b, bodies)?;
+        let [x, y, z, angular @ ..] = lambda else {
+            return None;
+        };
+        let force = Vec3::new(*x, *y, *z);
+        let couple = match (rotation, angular) {
+            (Rotation::Free, []) => Vec3::ZERO,
+            (Rotation::Hinge { axis_a, axis_b }, [u, v]) => {
+                let axis = first.frame().rotation.rotate(axis_a.normalized());
+                let other = second.frame().rotation.rotate(axis_b.normalized());
+                let [p, q] = perpendiculars(axis);
+                let transverse = p * *u + q * *v;
+                // The two ChLinkLock tilt rows apply a couple perpendicular
+                // to the sum of the marker Z axes. Retain the compact solver's
+                // projection onto A's transverse plane. For unit axes the
+                // sum dotted with A is half its squared length.
+                let sum = axis + other;
+                let squared = sum.dot(sum);
+                if squared <= 4. * f64::EPSILON {
+                    // Opposed axes do not determine the axial component.
+                    transverse
+                } else {
+                    transverse - axis * (2. * transverse.dot(other - axis) / squared)
+                }
+            }
+            (Rotation::Locked(_), [x, y, z]) => Vec3::new(*x, *y, *z),
+            _ => return None,
+        };
+        let pa = first.point_to_world(local_a);
+        let pb = second.point_to_world(local_b);
+        // ChLinkLock reports the opposite wrench about marker B, with
+        // the force acting at A. Only transport the reported moment.
+        // The older locked rows retain their independent point loads.
+        let moment_b = match rotation {
+            Rotation::Free | Rotation::Hinge { .. } => couple + (pb - pa).cross(force),
+            _ => couple,
+        };
+        Some([
+            AnchorReaction::new(pa, first.position, force, -couple).ok()?,
+            AnchorReaction::new(pb, second.position, -force, moment_b).ok()?,
+        ])
+    }
+
     /// Bodies and body-local anchors of a joint whose rows report a [LinkReaction].
     pub(super) fn link_mounts(self) -> Option<([usize; 2], [Vec3; 2])> {
         match self {

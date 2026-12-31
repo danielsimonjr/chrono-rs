@@ -4,8 +4,19 @@
 use super::{
     angular_rows, components, pair, perpendiculars, row, Body, Constraint, Joint, Rotation, Vec3,
 };
+use crate::{basis::Basis3, math::Quat};
 
 impl Joint {
+    /// The point-line guide uses local X. The other slide masks use Z.
+    pub(crate) fn slide_marker(axis: Vec3, plane: bool, hinge: bool) -> Option<Quat> {
+        let basis = if !plane && !hinge {
+            Basis3::from_axis_x(axis, None)
+        } else {
+            Basis3::from_axis_z(axis, None)
+        };
+        basis.map(|b| b.quaternion())
+    }
+
     fn slide(
         a: usize,
         b: usize,
@@ -26,12 +37,16 @@ impl Joint {
         if !local_a.is_finite() || !local_b.is_finite() {
             return None;
         }
+        let axis_a = fa.rotation.conjugate().rotate(axis);
+        let marker_b = Self::slide_marker(axis_a, plane, hinge)
+            .map(|q| fb.rotation.conjugate() * (fa.rotation * q));
         Some(Self::Slide {
             a,
             b,
             local_a,
             local_b,
-            axis_a: fa.rotation.conjugate().rotate(axis),
+            axis_a,
+            marker_b,
             axis_b: hinge.then(|| fb.rotation.conjugate().rotate(axis)),
             plane,
         })
@@ -90,13 +105,19 @@ impl Joint {
         let (fa, fb) = (first.frame(), second.frame());
         let local_a = fa.inverse_transform_point(point);
         let local_b = fb.inverse_transform_point(point);
+        // Keep the initial mounting angle around the hinge. The two Z axes
+        // alone cannot reconstruct marker 1 after the bodies have moved.
+        let slide_a = fa.rotation.conjugate().rotate(slide);
+        let hinge_a = fa.rotation.conjugate().rotate(hinge);
+        let guide = Basis3::from_axis_z(hinge_a, Some(slide_a))?.quaternion();
         (local_a.is_finite() && local_b.is_finite()).then_some(Self::RevolutePrismatic {
             a,
             b,
             local_a,
             local_b,
-            slide_a: fa.rotation.conjugate().rotate(slide),
-            hinge_a: fa.rotation.conjugate().rotate(hinge),
+            slide_a,
+            hinge_a,
+            marker_b: Some(fb.rotation.conjugate() * (fa.rotation * guide)),
             hinge_b: fb.rotation.conjugate().rotate(hinge),
         })
     }
@@ -135,6 +156,7 @@ pub(super) fn append(
             axis_a,
             axis_b,
             plane,
+            ..
         } => {
             if axis_b.is_some_and(|axis| !axis.is_finite() || axis.norm() < f64::MIN_POSITIVE) {
                 return Err(());
@@ -151,6 +173,7 @@ pub(super) fn append(
             slide_a,
             hinge_a,
             hinge_b,
+            ..
         } => {
             if [slide_a, hinge_a, hinge_b]
                 .iter()
