@@ -87,6 +87,7 @@ pub struct SteppedTrackedVehicle {
     unsynchronized: Option<TrackedSystems>,
     wheel_contacts: Option<Vec<Hit>>,
     fixed: bool,
+    box_cylinder_faces: bool,
     time: f64,
 }
 
@@ -123,8 +124,24 @@ impl SteppedTrackedVehicle {
             unsynchronized: None,
             wheel_contacts: None,
             fixed: false,
+            box_cylinder_faces: false,
             time: 0.,
         })
+    }
+
+    /// Select the optional scalar Bullet interior-face query before the first
+    /// synchronization. Supplied contacts still use the caller's geometry.
+    pub fn set_box_cylinder_faces(&mut self, enabled: bool) -> bool {
+        if self.time != 0. || self.unsynchronized.is_some() {
+            return false;
+        }
+        if let Some(s) = &mut self.systems {
+            if !s.world.set_box_cylinder_faces(enabled) {
+                return false;
+            }
+        }
+        self.box_cylinder_faces = enabled;
+        true
     }
 
     /// The motion of the bodies and the shafts; None before the node places the vehicle.
@@ -138,6 +155,14 @@ impl SteppedTrackedVehicle {
                 .map(|&id| s.train.shafts[id].speed)
                 .collect(),
         })
+    }
+
+    /// Live mass, COM frame and inertia of the vehicle at its current pose.
+    /// None before initialization. The source's compiled quirks setting also
+    /// selects the legacy mass-weighted shift for both tracks and the vehicle.
+    pub fn inertia(&self) -> Option<crate::driveline::track::PartInertia> {
+        let s = self.systems.as_ref()?;
+        s.drive.inertia(&s.world)
     }
 
     /// Read both sides of the driveline without synchronizing the powertrain again.
@@ -180,7 +205,8 @@ impl SteppedTrackedVehicle {
     /// Override shoe contacts with road wheels, idlers and rollers for the next accepted step, with the bodies in the
     /// order of [TrackedState::bodies]. False, with no change, before the node places the vehicle, for more than
     /// [MAX_WHEEL_CONTACTS] contacts, and for one that [System::set_custom_contacts] refuses, that names a sprocket or whose
-    /// effective radius is not positive.
+    /// effective radius is not positive. To replay a solver input, use the original collision normal.
+    /// The normal in [Self::contacts] is the first axis of the contact plane, normalized again for reporting.
     pub fn set_wheel_contacts(&mut self, contacts: &[Hit]) -> bool {
         let Some(s) = &self.systems else {
             return false;
@@ -197,6 +223,23 @@ impl SteppedTrackedVehicle {
             self.wheel_contacts = Some(contacts.to_vec());
         }
         valid
+    }
+
+    /// Wheel inputs of the last accepted step in solver order, before the contact plane
+    /// projection in [Self::contacts]. Both witnesses, the original normal, signed distance
+    /// and effective radius can be passed to [Self::set_wheel_contacts] on a matching vehicle.
+    /// Excludes sprockets, which are always detected by the receiving vehicle.
+    pub fn wheel_contact_inputs(&self) -> Vec<Hit> {
+        let Some(s) = &self.systems else {
+            return Vec::new();
+        };
+        let gears = [0, 1].map(|i| s.drive.installed.tracks[i].sprocket);
+        s.world
+            .contact_reports()
+            .iter()
+            .map(|r| r.hit)
+            .filter(|h| !gears.contains(&h.a) && !gears.contains(&h.b))
+            .collect()
     }
 
     /// Contacts of the last step with their forces. Sprocket contacts have the gear as body A.
@@ -231,6 +274,7 @@ impl SteppedTrackedVehicle {
 
     fn build(&self, pose: Frame) -> Option<TrackedSystems> {
         let mut world = System::new(Vec3::new(0., 0., -9.81));
+        world.set_box_cylinder_faces(self.box_cylinder_faces);
         world.joint_solver = Solver::ChronoBb;
         let ready = world.set_smc(Some(Smc::default()))
             && world.set_bb_contact_settings(BbContactSettings {

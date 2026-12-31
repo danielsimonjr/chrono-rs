@@ -595,6 +595,7 @@ pub(crate) fn contacts(
     a: &Collider,
     b: &Collider,
     history: &mut ChildHistory,
+    box_cylinder_faces: bool,
     remaining: &mut usize,
 ) -> Option<ListContacts> {
     let frames = [a.frame, b.frame];
@@ -671,6 +672,7 @@ pub(crate) fn contacts(
                     frames,
                     threshold,
                     reversed,
+                    box_cylinder_faces,
                     &mut manifold,
                 )?;
             }
@@ -736,6 +738,7 @@ fn update(
     frames: [Frame; 2],
     threshold: f32,
     reversed: bool,
+    box_cylinder_faces: bool,
     manifold: &mut ContactManifold,
 ) -> Option<()> {
     let mut order = [0, 1];
@@ -757,6 +760,7 @@ fn update(
         order.map(|k| poses[k]),
         full,
         threshold,
+        box_cylinder_faces,
         manifold,
     )?;
     let [first, second] = order.map(|k| frames[k]);

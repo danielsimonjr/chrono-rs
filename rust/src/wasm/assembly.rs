@@ -1999,6 +1999,18 @@ pub extern "C" fn contact_breaking_threshold() -> f64 {
     WORLD.with_borrow(|w| w.contact_breaking_threshold())
 }
 
+/// Select the scalar Bullet interior-face query before creating contact manifolds.
+#[no_mangle]
+pub extern "C" fn set_box_cylinder_faces(enabled: bool) -> bool {
+    WORLD.with_borrow_mut(|w| w.set_box_cylinder_faces(enabled))
+}
+
+/// Whether this world uses the optional query.
+#[no_mangle]
+pub extern "C" fn box_cylinder_faces() -> bool {
+    WORLD.with_borrow(|w| w.box_cylinder_faces())
+}
+
 /// Last accepted step's geometry plus world force and direct couple on B.
 #[no_mangle]
 pub extern "C" fn contact_reports() -> i32 {

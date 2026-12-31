@@ -76,6 +76,7 @@ impl SteppedTrackedVehicle {
             unsynchronized: None,
             wheel_contacts: None,
             fixed: false,
+            box_cylinder_faces: false,
             time: 0.,
         })
     }
