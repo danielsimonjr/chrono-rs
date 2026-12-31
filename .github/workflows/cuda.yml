@@ -1,0 +1,48 @@
+name: CUDA tests
+# Runs on the self-hosted NVIDIA runner (label: cuda). The repository variable CUDA_RUNNER must be "on",
+# so nothing queues while the machine is deleted. Pull requests from forks never reach it.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cuda.yml'
+      - 'src/tests/cuda/**'
+      - 'src/**/*.cu'
+      - 'src/**/*.cuh'
+      - 'src/chrono/gpu/**'
+      - 'src/chrono_fsi/sph/**'
+      - 'src/chrono_dem/**'
+      - 'src/chrono_sensor/optix/**'
+      - 'src/chrono_sensor/cuda/**'
+      - 'src/chrono_vehicle/terrain/SCM*'
+      - 'src/chrono_vehicle/terrain/gpu/**'
+      - 'src/tests/unit_tests/fsi/sph/**'
+      - 'src/tests/unit_tests/dem/**'
+      - 'src/tests/rust/scm-rays*'
+      - 'src/tests/rust/dem-speed*'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cuda-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  cuda:
+    if: vars.CUDA_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: cuda
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Build the CUDA modules and run their tests on the GPU
+        run: bash src/tests/cuda/run.sh . "$RUNNER_TEMP/cuda-build" "$RUNNER_TEMP/cuda-results"
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cuda-results-${{ github.run_id }}
+          path: ${{ runner.temp }}/cuda-results
+      - name: Delete the build
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/cuda-build"
