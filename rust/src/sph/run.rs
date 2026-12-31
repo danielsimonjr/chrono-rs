@@ -2588,9 +2588,16 @@ mod tests {
 
         // Periodic axes keep their existing handling (exceeds_domain_margin ignores periodic axes;
         // calcHashD still checks active periodic markers > 40h outside and wraps in-margin ones).
-        let mut periodic_sys = s.clone();
-        periodic_sys.config.periodic = [true, false, false];
-        periodic_sys.search.grid.periodic = [true, false, false];
+        let mut p_grid = Grids::new(Grid::Cartesian, 0.05, 2).unwrap();
+        p_grid
+            .construct_box(Vec3::new(0.3, 0.3, 0.2), Vec3::ZERO, 0)
+            .unwrap();
+        let mut p_cfg = config();
+        p_cfg.periodic = [true, false, false];
+        p_cfg.domain_min = Vec3::new(-0.3, -0.3, -0.3);
+        p_cfg.domain_max = Vec3::new(0.3, 0.3, 0.3);
+        let (mut periodic_sys, _) =
+            System::from_problem(&mut p_grid, p_cfg, &props(), &[]).unwrap();
         let p_marker = dynamics::Marker {
             position: Vec3::new(1e3, 0., 0.),
             velocity: Vec3::ZERO,
