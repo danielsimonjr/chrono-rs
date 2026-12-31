@@ -8,6 +8,7 @@
 # also build in a sensor module with no ray-tracing backend selected.
 set(TESTS
     utest_SEN_gps
+    utest_SEN_noise_random_walks
     utest_SEN_rng_streams      # RNG stream-id packing and derivation; no rendering involved
 )
 
