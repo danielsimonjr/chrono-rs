@@ -75,6 +75,20 @@ pub extern "C" fn system_shaft_gear(a: usize, b: usize, ratio: f64) -> i32 {
     index(WORLD.with_borrow_mut(|world| world.add_shaft_link(Link::Gear { a, b, ratio })))
 }
 
+/// A ChShaftsTorsionSpring between two shafts of the system.
+#[no_mangle]
+pub extern "C" fn system_shaft_torsion_load(
+    a: usize,
+    b: usize,
+    stiffness: f64,
+    damping: f64,
+) -> i32 {
+    index(WORLD.with_borrow_mut(|world| {
+        let link = Link::torsion_load(a, b, stiffness, damping, &world.shaft_train()?.shafts)?;
+        world.add_shaft_link(link)
+    }))
+}
+
 /// A ChShaftBodyRotation (kind 0, axis in body axes) or ChShaftBodyTranslation (kind 1, axis and point in body
 /// coordinates, m) between a shaft and a body of the system: its index, or -1.
 #[no_mangle]

@@ -20,6 +20,8 @@ impl System {
     pub fn output_components(&self) -> Option<Components> {
         let mut out = Components::default();
         let bodies = self.bodies();
+        let held = self.current_held_loads();
+        let at = held.map_or(bodies, |h| h.bodies());
         out.bodies.extend(
             bodies
                 .iter()
@@ -43,19 +45,37 @@ impl System {
             for (i, &link) in train.links.iter().enumerate() {
                 let r = train.reactions.get(i).copied().unwrap_or_default();
                 let ([a, b], [reaction1, reaction2]) = match link {
-                    Link::Planetary { .. } | Link::PhasedPlanetary(_) => continue,
+                    // WriteOutput collects ChShaftsCouple objects. The implicit
+                    // damper and elastic gear are loads in a ChLoadContainer.
+                    // ChShaftsTorsionSpring (TorsionLoad) is a couple.
+                    Link::Planetary { .. }
+                    | Link::PhasedPlanetary(_)
+                    | Link::Torsion { .. }
+                    | Link::CompliantGear { .. } => continue,
                     Link::PhasedGear(_) => {
                         let g = train.phased_gear_state(i)?;
                         (g.shafts, g.reactions)
                     }
-                    Link::DrivenMotor(_) => (train.driven_motor_state(i)?.shafts, [r, -r]),
+                    Link::DrivenMotor(_) => {
+                        // ChShaftsMotorLoad samples the command at output time.
+                        // The train retains the torque applied at step start.
+                        let motor = train.driven_motor_state(i)?;
+                        (motor.shafts, motor.reactions)
+                    }
                     Link::Gear { a, b, ratio } => ([a, b], [ratio * r, -r]),
-                    Link::CompliantGear { a, b, .. } => {
-                        ([a, b], link.compliant_gear_state(&train.shafts)?.torques)
+                    Link::TorsionLoad { a, b, .. } => {
+                        let torque = self.shaft_spring_output(i)?;
+                        ([a, b], [torque, -torque])
+                    }
+                    Link::Motor {
+                        mode: crate::shaft::MotorMode::Torque,
+                        ..
+                    } => {
+                        // A new command can precede the first or next solve.
+                        let motor = train.torque_state(i)?;
+                        (motor.shafts, motor.reactions)
                     }
                     Link::Motor { a, b, .. }
-                    | Link::TorsionLoad { a, b, .. }
-                    | Link::Torsion { a, b, .. }
                     | Link::Freewheel { a, b, .. }
                     | Link::ControlledClutch { a, b, .. }
                     | Link::Clutch { a, b, .. } => ([a, b], [r, -r]),
@@ -91,19 +111,20 @@ impl System {
             match item {
                 Item::Spring(i) => {
                     let spring = self.spring(i)?;
-                    let state = self.spring_state(i)?;
+                    let state = self.spring_state_at(i, at)?;
                     out.tsdas.push(TsdaState {
                         id,
                         name,
-                        point1: self.body(spring.a)?.point_to_world(spring.local_a),
-                        point2: self.body(spring.b)?.point_to_world(spring.local_b),
+                        point1: at[spring.a].point_to_world(spring.local_a),
+                        point2: at[spring.b].point_to_world(spring.local_b),
                         length: state.length,
                         velocity: state.velocity,
                         force: state.force,
                     });
                 }
                 Item::Torsion(i) => {
-                    let [torque, angle, velocity] = self.torsion(i)?.state(bodies)?;
+                    let links = held.map_or(&self.torsion, |h| &h.torsion);
+                    let [torque, angle, velocity] = links.get(i)?.state(at)?;
                     out.rsdas.push(RsdaState {
                         id,
                         name,
@@ -244,6 +265,10 @@ impl System {
                         }
                         _ => None,
                     };
+                    let distance = self.pending_distance_output(i);
+                    if let Some(sample) = distance {
+                        gaps[i][0] = sample.gap;
+                    }
                     let part = |k: usize| {
                         if let Some(forces) = rack {
                             return [forces[k], Vec3::ZERO];
@@ -251,7 +276,10 @@ impl System {
                         if let Some(w) = local_reactions.or(connector) {
                             return [w[k].force, w[k].torque];
                         }
-                        if let Some(tension) = self.distance_reaction(i) {
+                        if let Some(tension) = distance
+                            .map(|sample| sample.tension)
+                            .or_else(|| self.distance_reaction(i))
+                        {
                             // Each local X axis points towards the opposite anchor.
                             return [Vec3::X * tension, Vec3::ZERO];
                         }
@@ -280,11 +308,7 @@ impl System {
         // ChOutput reads the wrench stored by the last update. In cached
         // mode use the same law and attachment poses as the next solve,
         // even if the caller changed the preload between frames.
-        let (mounts, at) = self
-            .current_held_loads()
-            .map_or((self.bushings.as_slice(), bodies), |h| {
-                (h.bushings(), h.bodies())
-            });
+        let mounts = held.map_or(self.bushings.as_slice(), |h| h.bushings());
         for (i, bushing) in mounts.iter().enumerate() {
             let w = bushing.response(at)?.wrench;
             let (id, name) = self.items.output_identity(Identity::Bushing(i));

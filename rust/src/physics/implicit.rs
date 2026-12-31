@@ -642,6 +642,7 @@ impl System {
         let start = self.time;
         let previous = self.bodies.clone();
         let reactions = self.distance_reactions.clone();
+        let output = self.edited_distance_output.clone();
         let applied = Applied::start(&previous, self.gravity, self.nsc.is_none());
         let mut world = RigidWorld::new(self, scope)?;
         world.pending_loads = pending_loads;
@@ -674,6 +675,7 @@ impl System {
             self.time = start;
             self.bodies = previous;
             self.distance_reactions = reactions;
+            self.edited_distance_output = output;
             return Err(e);
         }
         self.implicit = Some(stepper);

@@ -15,7 +15,7 @@ use crate::{
     coupled::{Coupling, Couplings},
     shaft::{self, checkpoint::Train, Link, Shaft},
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Maximum combined number of items added through the System shaft operations.
 pub const MAX_SHAFT_ITEMS: usize = 4096;
@@ -28,6 +28,8 @@ pub struct ShaftItems {
     couplings: Couplings,
     info: Vec<ObjectInfo>,
     removed: BTreeSet<usize>,
+    // Only edited shafts with a cached load need an override until the next update.
+    held_torsion: BTreeMap<usize, f64>,
     error: Option<shaft::Error>,
     /// Only a train originating from the standalone ABI survives a rigid-world reset.
     #[cfg(target_arch = "wasm32")]
@@ -42,6 +44,7 @@ impl Clone for ShaftItems {
             couplings: self.couplings.clone(),
             info: self.info.iter().map(ObjectInfo::snapshot).collect(),
             removed: self.removed.clone(),
+            held_torsion: self.held_torsion.clone(),
             error: self.error,
             #[cfg(target_arch = "wasm32")]
             standalone: self.standalone,
@@ -53,6 +56,28 @@ impl ShaftItems {
     /// The standalone train ABI predates the System operations and allows larger
     /// trains. They must also be restartable by the native checkpoint reader.
     pub(crate) const MAX_TRAIN_ITEMS: usize = 1 << 16;
+
+    // ChShaft::SetPos, SetPosDt and ForceToRest leave the stored spring
+    // torque alone. Keep the first value across repeated edits of either end.
+    fn hold_torsion(&mut self, edited: Option<usize>) {
+        for (i, link) in self
+            .train
+            .links
+            .iter()
+            .enumerate()
+            .take(self.train.reactions.len())
+        {
+            let Link::TorsionLoad { a, b, .. } = *link else {
+                continue;
+            };
+            if edited.is_some_and(|id| id != a && id != b) {
+                continue;
+            }
+            if let Some(state) = link.torsion_state(&self.train.shafts) {
+                self.held_torsion.entry(i).or_insert(state.torque);
+            }
+        }
+    }
 
     fn count(&self) -> usize {
         let t = &self.train;
@@ -376,11 +401,16 @@ impl System {
     /// Change shaft `id` (its angle, speed, applied torque, inertia or fixed flag). A shaft that is no longer valid
     /// is refused, with the old one kept. False for a missing or removed shaft.
     pub fn set_shaft(&mut self, id: usize, shaft: Shaft) -> bool {
+        let cached = self.current_held_loads().is_some();
         let Some(items) = self.shafts.as_deref_mut() else {
             return false;
         };
         if !items.live(id) || !shaft.valid() {
             return false;
+        }
+        let old = items.train.shafts[id];
+        if cached && (old.angle != shaft.angle || old.speed != shaft.speed) {
+            items.hold_torsion(Some(id));
         }
         items.train.shafts[id] = shaft;
         true
@@ -419,6 +449,21 @@ impl System {
     /// ([Train::driven_motor_state] and the others). None without a shaft.
     pub fn shaft_train(&self) -> Option<&Train> {
         self.shafts.as_deref().map(|items| &items.train)
+    }
+
+    // ChShaftsTorque starts at zero. After Update it exposes the end-state
+    // torque, while Train::reactions keeps the torque used during the solve.
+    pub(super) fn shaft_spring_output(&self, id: usize) -> Option<f64> {
+        let items = self.shafts.as_deref()?;
+        if id >= items.train.reactions.len() {
+            return Some(0.);
+        }
+        if self.current_held_loads().is_some() {
+            if let Some(&torque) = items.held_torsion.get(&id) {
+                return Some(torque);
+            }
+        }
+        Some(items.train.torque_state(id)?.reactions[0])
     }
 
     /// The shaft-to-body constraints with their last reactions (torque or force on the shaft).
@@ -460,7 +505,11 @@ impl System {
         for body in self.bodies.iter_mut().filter(|b| !b.removed) {
             body.force_to_rest();
         }
+        let cached = self.current_held_loads().is_some();
         if let Some(items) = self.shafts.as_mut() {
+            if cached {
+                items.hold_torsion(None);
+            }
             for shaft in &mut items.train.shafts {
                 shaft.speed = 0.;
             }
@@ -520,10 +569,33 @@ impl System {
                 items.train.motion.entry(id).or_default();
             }
         }
+        // Reuse the equal-and-opposite applied torque path for one solve.
+        // Restore the original links on both success and rollback.
+        if self.current_held_loads().is_some() {
+            for (&i, &target) in &items.held_torsion {
+                if let Some(&Link::TorsionLoad { a, b, .. }) = items.train.links.get(i) {
+                    items.train.links[i] = Link::Motor {
+                        a,
+                        b,
+                        mode: shaft::MotorMode::Torque,
+                        target,
+                        limit: None,
+                    };
+                }
+            }
+        }
         let result = items.couplings.step(self, &mut items.train, dt);
         items.error = result.err();
         if result.is_err() {
             (items.train, items.couplings) = backup;
+        } else {
+            for i in std::mem::take(&mut items.held_torsion).into_keys() {
+                if let (Some(link), Some(&original)) =
+                    (items.train.links.get_mut(i), backup.0.links.get(i))
+                {
+                    *link = original;
+                }
+            }
         }
         self.shafts = Some(items);
         result.map_err(world_error)

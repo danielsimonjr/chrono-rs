@@ -2810,15 +2810,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     let output;
     const stateApi = coupled ? {} : rigidStateApi(wasm, counts);
     return {
+        // ChSystem::WriteOutput. One database per system, with the same options as createOutput.
+        // A new openOutput replaces the database. finishOutput returns the current text or bytes.
+        openOutput(options = {}) { output = outputApi(wasm, options); },
+        writeOutput(frame) {
+            check(output && int32(frame));
+            return !!wasm.system_write_output(frame);
+        },
+        finishOutput() { check(output); return output.finish(); },
         ...(coupled ? {} : {
-            // ChSystem::WriteOutput. One database per system, with the same options as createOutput.
-            // A new openOutput replaces the database. finishOutput returns the current text or bytes.
-            openOutput(options = {}) { output = outputApi(wasm, options); },
-            writeOutput(frame) {
-                check(output && int32(frame));
-                return !!wasm.system_write_output(frame);
-            },
-            finishOutput() { check(output); return output.finish(); },
             reset,
             step(dt) {
                 hooked(this, () => {
@@ -4589,6 +4589,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // shaft and a body, with the axis (and the point) in body coordinates.
         addShaftGear(a, b, ratio) {
             const i = wasm.system_shaft_gear(index(a, 2 ** 31), index(b, 2 ** 31), ratio);
+            check(i >= 0);
+            if (coupled) counts.links = i + 1;
+            return i;
+        },
+        addShaftTorsionLoad(a, b, stiffness = 0, damping = 0) {
+            check(Number.isFinite(stiffness) && Number.isFinite(damping));
+            const i = wasm.system_shaft_torsion_load(index(a, 2 ** 31), index(b, 2 ** 31), stiffness, damping);
             check(i >= 0);
             if (coupled) counts.links = i + 1;
             return i;
