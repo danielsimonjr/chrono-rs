@@ -204,11 +204,81 @@ fn shaft_spring_output_follows_the_last_update() {
 }
 
 #[test]
+fn shaft_motor_output_reports_bounded_commands_before_the_first_step() {
+    use chrono_rs::shaft::MotorMode;
+
+    let make_system = |mode, target, limit| {
+        let mut s = System::default();
+        let a = s.add_shaft(Shaft::default()).unwrap();
+        let b = s.add_shaft(Shaft::default()).unwrap();
+        s.add_shaft_link(Link::Motor {
+            a,
+            b,
+            mode,
+            target,
+            limit,
+        })
+        .unwrap();
+        s
+    };
+    let reactions = |s: &System| {
+        let couple = &s.output_components().unwrap().couples[0];
+        [couple.reaction1, couple.reaction2]
+    };
+    for line in include_str!("system-output-shaft-motor.csv").lines() {
+        let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
+        let expected = [row[12], row[13]];
+        let command = 2. - 0.5 * row[0];
+        for mut s in [
+            make_system(MotorMode::Torque, command, None),
+            make_system(
+                MotorMode::Torque,
+                if command.abs() == 2. {
+                    1.5 * command
+                } else {
+                    command
+                },
+                Some(2.),
+            ),
+        ] {
+            assert_eq!(reactions(&s), expected);
+            s.step(0.125).unwrap();
+            assert_eq!(reactions(&s), expected);
+        }
+    }
+    assert_eq!(
+        reactions(&make_system(MotorMode::Torque, 1., Some(0.))),
+        [0.; 2]
+    );
+    // Only load motors can report a nonzero reaction before the first solve.
+    for mode in [MotorMode::Speed, MotorMode::Position] {
+        let mut s = make_system(mode, 2., None);
+        assert_eq!(reactions(&s), [0.; 2]);
+        s.step(0.125).unwrap();
+        let solved = s.shaft_train().unwrap().reactions[0];
+        assert_ne!(solved, 0.);
+        assert_eq!(reactions(&s), [solved, -solved]);
+    }
+}
+
+#[test]
 fn shaft_motor_output_samples_the_current_load_across_restart() {
     replay_shafts(ShaftCase::Motor);
 }
 
+#[test]
+fn clutch_output_locks_and_slips_across_restart() {
+    replay_shafts(ShaftCase::Clutch);
+}
+
+#[test]
+fn freewheel_output_engages_after_restart() {
+    replay_shafts(ShaftCase::Freewheel);
+}
+
 enum ShaftCase {
+    Clutch,
+    Freewheel,
     Gear,
     Spring,
     Motor,
@@ -226,7 +296,20 @@ fn replay_shafts(case: ShaftCase) {
         })
         .unwrap();
     let b = s.add_shaft(Shaft::default()).unwrap();
-    let trace = if motor {
+    let trace = if matches!(case, ShaftCase::Clutch) {
+        let link = Link::Clutch {
+            a,
+            b,
+            capacity: 3.,
+            modulation: 1.,
+        };
+        assert_eq!(s.add_shaft_link(link), Some(0));
+        include_str!("system-output-shaft-clutch.csv")
+    } else if matches!(case, ShaftCase::Freewheel) {
+        let wheel = Link::freewheel(a, b, true, 0., 0., &s.shaft_train().unwrap().shafts).unwrap();
+        assert_eq!(s.add_shaft_link(wheel), Some(0));
+        include_str!("system-output-shaft-freewheel.csv")
+    } else if motor {
         let mut train = s.shaft_train().unwrap().clone();
         let ramp = MotorFunction::Ramp {
             intercept: 2.,
@@ -363,7 +446,7 @@ fn replay_shafts(case: ShaftCase) {
         assert!(ascii.contains("  REACTION 1/2:    1.5 -1.5\n"));
     } else if spring {
         assert!(ascii.contains("  REACTION 1/2:    -1.5625 1.5625\n"));
-    } else {
+    } else if matches!(case, ShaftCase::Gear) {
         assert!(ascii.contains("  REL POS/VEL/ACC: -0.109375 -0.125 2\n"));
     }
 }
@@ -845,6 +928,210 @@ fn shaft_loads_are_not_shaft_couples() {
             assert_eq!(
                 actual, expected,
                 "frame {frame}, compiled_quirks={compiled_quirks}"
+            );
+        }
+    }
+}
+
+#[test]
+fn distance_output_keeps_the_last_sample_between_edits_and_the_next_step() {
+    let mut sys = System::new(2. * Vec3::X);
+    let mut base = Body::new(1., Vec3::ZERO).unwrap();
+    base.fixed = true;
+    let a = sys.add_body(base);
+    let b = sys.add_body(Body::new(1., Vec3::X).unwrap());
+    let id = sys
+        .add_distance_link([a, b], [Vec3::ZERO; 2], true, Some(1.), Mode::Rod)
+        .unwrap();
+    let mut rows = include_str!("system-output-distance.csv").lines();
+    for i in 0..=12 {
+        match i {
+            2 => sys.set_imposed_distance(id, 1.25).unwrap(),
+            3 => sys
+                .set_distance_endpoint(id, 1, Vec3::X * 0.125, true)
+                .unwrap(),
+            4 => sys.set_distance_mode(id, Mode::MaxDistance).unwrap(),
+            5 => sys.set_imposed_distance(id, 1.125).unwrap(),
+            7 => sys.set_distance_mode(id, Mode::MinDistance).unwrap(),
+            9 => {
+                sys.set_distance_endpoint(id, 0, Vec3::X * 0.25, false)
+                    .unwrap();
+                sys.set_distance_mode(id, Mode::Rod).unwrap();
+            }
+            10 => sys
+                .set_imposed_distance(id, sys.body(b).unwrap().position.x - 0.125)
+                .unwrap(),
+            1 | 6 | 8 | 11 | 12 => sys.step(0.125).unwrap(),
+            _ => {}
+        }
+        if i == 6 {
+            sys.load_checkpoint(&sys.save_checkpoint().unwrap())
+                .unwrap();
+        }
+        if i == 2 {
+            assert_eq!(sys.distance_link(id).unwrap().gap, -0.25);
+            assert!(sys.distance_reaction(id).is_none());
+            assert!(sys.set_imposed_distance(id, 0.).is_err());
+        }
+        let expected: Vec<f64> = rows
+            .next()
+            .unwrap()
+            .split(',')
+            .map(|s| s.parse().unwrap())
+            .collect();
+        assert_eq!(expected.len(), 16);
+        let body = sys.body(b).unwrap();
+        for _ in 0..2 {
+            let output = sys.output_components().unwrap();
+            let joint = &output.joints[0];
+            let mut actual = vec![f64::from(i), body.position.x, body.velocity.x];
+            for v in [joint.force1, joint.force2, joint.torque1, joint.torque2] {
+                actual.extend([v.x, v.y, v.z]);
+            }
+            actual.extend_from_slice(&joint.violations);
+            assert_eq!(actual.len(), expected.len());
+            for (k, (x, y)) in actual.iter().zip(&expected).enumerate() {
+                assert!(
+                    (x - y).abs() <= 1e-10,
+                    "distance frame {i} field {k}: {x} vs {y}"
+                );
+            }
+        }
+    }
+    assert!(rows.next().is_none());
+}
+
+#[test]
+fn mixed_output_preserves_each_component_across_motor_reversal() {
+    use chrono_rs::{
+        drive::Drive,
+        joints::Solver,
+        loads::Bushing,
+        math::{Frame, Quat},
+        physics::Nsc,
+        solver::ChronoPsor,
+    };
+
+    let mut s = System::new(Vec3::ZERO);
+    assert!(s.set_nsc(Some(Nsc::default())));
+    s.joint_solver = Solver::ChronoPsor;
+    assert!(s.set_chrono_psor_settings(ChronoPsor {
+        max_iterations: 30,
+        tolerance: 0.,
+        ..Default::default()
+    }));
+    let mut body = |position, fixed| {
+        let mut b = Body::new(1., position).unwrap();
+        b.fixed = fixed;
+        b.inertia = Vec3::new(1., 1., 1.);
+        s.add_body(b)
+    };
+    let base = body(Vec3::ZERO, true);
+    let part = body(Vec3::X * 2., false);
+    let slider = body(Vec3::Z * 2., false);
+    let rotor = body(Vec3::ZERO, false);
+    let rotation = Drive::rotation(base, rotor, Vec3::Z, 1., None, s.bodies()).unwrap();
+    let linear = Drive::linear(base, slider, Vec3::Z * 1.5, Vec3::Z, 2., None, s.bodies()).unwrap();
+    s.joints.push(Joint::Drive(rotation));
+    s.add_spring(base, part, 1.5, 8., 0.).unwrap();
+    s.joints.push(Joint::Distance {
+        a: base,
+        b: part,
+        length: 2.,
+        mode: Mode::Rod,
+    });
+    s.joints.push(Joint::Drive(linear));
+    s.add_torsion(base, part, Vec3::Z, 3., 0.25, 0.5).unwrap();
+    let a = s
+        .add_shaft(Shaft {
+            torque: 5.,
+            ..Shaft::default()
+        })
+        .unwrap();
+    let b = s.add_shaft(Shaft::default()).unwrap();
+    assert!(s.set_shaft_name(a, "input") && s.set_shaft_name(b, "output"));
+    s.add_shaft_link(Link::Gear { a, b, ratio: 2. }).unwrap();
+    let zero = [[0.; 6]; 6];
+    s.add_bushing(
+        Bushing::new(
+            base,
+            part,
+            Frame::new(Vec3::X, Quat::IDENTITY),
+            zero,
+            zero,
+            s.bodies(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+
+    let csv = include_str!("system-output-mixed.csv");
+    assert_eq!(csv.lines().count(), 5);
+    for (i, row) in csv.lines().enumerate() {
+        if i == 3 {
+            s = System::from_checkpoint(&s.checkpoint().unwrap()).unwrap();
+            for (j, speed) in [(2, -1.), (0, -2.)] {
+                let Joint::Drive(drive) = &mut s.joints[j] else {
+                    panic!("lost motor")
+                };
+                assert!(drive.set_speed(speed));
+            }
+        }
+        if i > 0 {
+            s.step(0.125).unwrap();
+        }
+        let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
+        s.write_output(i as i32, &mut db).unwrap();
+        let text = String::from_utf8(db.finish().unwrap()).unwrap();
+        let mut kinds = Vec::new();
+        let mut ids = std::collections::BTreeSet::new();
+        let mut fields = Vec::new();
+        for line in text.lines().skip(1) {
+            if let Some((key, values)) = line.split_once(':') {
+                if key.trim() == "SHAFTS 1/2" {
+                    assert_eq!(values.trim(), "input output");
+                } else {
+                    fields.extend(
+                        values
+                            .split_whitespace()
+                            .filter(|v| *v != "|")
+                            .map(|v| v.parse::<f64>().unwrap()),
+                    );
+                }
+            } else {
+                let (header, _) = line.split_once(" '").unwrap();
+                let (kind, id) = header.rsplit_once(' ').unwrap();
+                assert!(ids.insert(id.parse::<i32>().unwrap()));
+                kinds.push(kind);
+            }
+        }
+        assert_eq!(
+            kinds,
+            [
+                "Body",
+                "Body",
+                "Body",
+                "Body",
+                "Shaft",
+                "Shaft",
+                "Joint",
+                "Couple",
+                "Body-body load",
+                "TSDA",
+                "RSDA",
+                "Lin motor",
+                "Rot motor"
+            ]
+        );
+        assert_eq!(fields.len(), 203);
+        assert_eq!(row.split(',').count(), 203);
+        // C++ records 17 significant digits. The public ASCII writer emits six.
+        for (k, (actual, expected)) in fields.iter().zip(row.split(',')).enumerate() {
+            let reference = expected.parse::<f64>().unwrap();
+            let half_unit = 5e-6 * 10f64.powf(reference.abs().log10().floor());
+            assert!(
+                (actual - reference).abs() <= half_unit + 1e-12,
+                "mixed frame {i} field {k}: {actual} vs {reference}"
             );
         }
     }
