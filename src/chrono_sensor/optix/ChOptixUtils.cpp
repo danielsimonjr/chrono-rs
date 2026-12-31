@@ -17,6 +17,7 @@
 // =============================================================================
 
 #include <cstdlib>
+#include <iostream>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -58,7 +59,7 @@
 // regardless. optixModuleCreate detects the buffer format itself and is passed an explicit size,
 // so the call below is identical for either input.
     #if CUDA_VERSION >= 12000
-        #define CH_OPTIX_EMIT_OPTIXIR 1
+        #define CH_OPTIX_EMIT_OPTIXIR 0  // DIAG camera-ptx-a10: force PTX on every architecture
     #else
         #define CH_OPTIX_EMIT_OPTIXIR 0
     #endif
@@ -268,6 +269,27 @@ void GetShaderFromFile(OptixDeviceContext context,
         }
     }
 
+    {
+        // DIAG camera-ptx-a10: report the device, versions and the shader module format, once per process.
+        static bool diag_reported = false;
+        if (!diag_reported) {
+            diag_reported = true;
+            int diag_dev = 0;
+            cudaDeviceProp diag_prop = {};
+            cudaGetDevice(&diag_dev);
+            cudaGetDeviceProperties(&diag_prop, diag_dev);
+            int diag_drv = 0, diag_rt = 0, diag_nvrtc_major = 0, diag_nvrtc_minor = 0;
+            cudaDriverGetVersion(&diag_drv);
+            cudaRuntimeGetVersion(&diag_rt);
+            nvrtcVersion(&diag_nvrtc_major, &diag_nvrtc_minor);
+            std::cerr << "DIAG camera-ptx-a10: device " << diag_dev << " \"" << diag_prop.name << "\" compute capability "
+                      << diag_prop.major << "." << diag_prop.minor << "; CUDA driver version " << diag_drv
+                      << "; CUDA runtime version " << diag_rt << "; NVRTC version " << diag_nvrtc_major << "."
+                      << diag_nvrtc_minor << "; OptiX header OPTIX_VERSION " << OPTIX_VERSION
+                      << "; shader module format loaded: "
+                      << (emit_optixir ? "OptiX-IR (falls back to PTX only if the driver rejects it)" : "PTX") << std::endl;
+        }
+    }
     if (emit_optixir) {
         const std::string optixir = compile_shader(true);
         log[0] = '\0';
