@@ -332,7 +332,7 @@ for (const [kind, n] of [3, 5, 4].entries()) {
     if (kind === 1) world.addRevolute(0, 1, pivot, [0, 0, 1]);
     if (kind === 2) world.addUniversal(0, 1, pivot, [1, 0, 0], [0, 1, 0]);
     let coords = initial.slice();
-    const samples = n + (kind === 2 ? 4 : 8);
+    const samples = [11, 27, 8][kind];
     for (let sample = 0; sample < samples; ++sample) {
         const row = compact[compactRow++];
         assert.equal(row.length, 25);
@@ -342,8 +342,17 @@ for (const [kind, n] of [3, 5, 4].entries()) {
         if (sample === n + 4) coords.splice(7, 3, 0.875, 0.125, 0.75);
         if (sample === n + 5) coords.splice(7, 3, 0.375, 0.375, 0);
         if (sample === n + 6) coords.splice(7, 3, 0.625, 0.25, 0.75);
+        if (kind === 1) {
+            if (sample === 13) coords.splice(10, 4, 0.5, 0.5, 0.5, 0.5);
+            if (sample === 17 || sample === 26) coords.splice(10, 4, 0.5, -0.5, -0.5, -0.5);
+            if (sample === 21) {
+                coords.splice(3, 4, 0.5, 0.5, 0.5, 0.5);
+                coords.splice(10, 4, 0.8, 0, 0.6, 0);
+            }
+            if (sample === 25) coords.splice(10, 4, -0.5, -0.5, -0.5, 0.5);
+        }
         world.stateScatter(coords, v, sample * 0.125);
-        if (sample === 1) world.restore(world.checkpoint());
+        if (sample === 1 || (kind === 1 && sample === 21)) world.restore(world.checkpoint());
         world.setItemName({ kind: "joint", index: 0 }, "compact");
         world.stateScatterReactions(row.slice(3, 3 + n));
         world.openOutput({ format: "ascii" });
@@ -352,7 +361,19 @@ for (const [kind, n] of [3, 5, 4].entries()) {
         assert.equal(actual.length, 12 + n);
         for (const [i, value] of actual.entries()) {
             const cpp = row[8 + i];
-            assert.equal(value + 0, cpp + 0, `kind ${kind}, sample ${sample}, field ${i}`);
+            // The live ASCII stream prints six significant digits. Compact
+            // tilt uses radians, unlike the two quaternion components in C++.
+            const tilted = kind === 1 && sample >= 13;
+            const expected = tilted ? Number(cpp.toPrecision(6)) : cpp;
+            const tolerance = tilted && sample >= 21 && sample <= 24 ? 1e-13 : 0;
+            assert.ok(Math.abs(value - expected) <= tolerance,
+                `kind ${kind}, sample ${sample}, field ${i}: ${value} vs ${expected}`);
+        }
+        if (kind === 1 && sample === 13) {
+            // Body B's local Z is world X after the first tilt.
+            const residual = world.loadResidualCqL(Array(12).fill(0), row.slice(3, 3 + n), 1);
+            assert.equal(residual[11] + 0, 0);
+            assert.equal(actual[9], 0.25);
         }
         if (kind < 2 && sample === n + 2) {
             const residual = world.loadResidualCqL(Array(12).fill(0), row.slice(3, 3 + n), 1);

@@ -823,7 +823,7 @@ fn compact_anchors_report_world_loads_after_scatter() {
         };
         s.joints.push(joint.unwrap());
         let mut db = OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
-        let samples = n + if kind == 2 { 4 } else { 8 };
+        let samples = [11, 27, 8][kind];
         for sample in 0..samples {
             let row: Vec<f64> = trace
                 .next()
@@ -847,9 +847,21 @@ fn compact_anchors_report_world_loads_after_scatter() {
             } else if sample == n + 6 {
                 x[7..10].copy_from_slice(&[0.625, 0.25, 0.75]);
             }
+            if kind == 1 {
+                match sample {
+                    13 => x[10..].copy_from_slice(&[0.5, 0.5, 0.5, 0.5]),
+                    17 | 26 => x[10..].copy_from_slice(&[0.5, -0.5, -0.5, -0.5]),
+                    21 => {
+                        x[3..7].copy_from_slice(&[0.5, 0.5, 0.5, 0.5]);
+                        x[10..].copy_from_slice(&[0.8, 0., 0.6, 0.]);
+                    }
+                    25 => x[10..].copy_from_slice(&[-0.5, -0.5, -0.5, 0.5]),
+                    _ => {}
+                }
+            }
             s.state_scatter(&x, &[0.; 12], sample as f64 * 0.125)
                 .unwrap();
-            if sample == 1 {
+            if sample == 1 || (kind == 1 && sample == 21) {
                 s = System::from_checkpoint(&s.checkpoint().unwrap()).unwrap();
             }
             s.state_scatter_reactions(&row[3..3 + n]).unwrap();
@@ -860,7 +872,28 @@ fn compact_anchors_report_world_loads_after_scatter() {
                 actual.extend([v.x, v.y, v.z]);
             }
             actual.extend(&j.violations);
-            assert_eq!(actual, row[8..20 + n], "mode {kind} sample {sample}");
+            assert_eq!(actual.len(), 12 + n);
+            for (i, (&value, &expected)) in actual.iter().zip(&row[8..]).enumerate() {
+                let tolerance = if kind == 1 && (21..=24).contains(&sample) {
+                    1e-13
+                } else {
+                    0.
+                };
+                assert!(
+                    (value - expected).abs() <= tolerance,
+                    "mode {kind} sample {sample} field {i}: {value} vs {expected}"
+                );
+            }
+            if kind == 1 && sample == 13 {
+                // The recovered torque is for output only. The solver still
+                // applies the two transverse rows, without a world X couple.
+                let mut residual = [0.; 12];
+                s.load_residual_cql(&mut residual, &row[3..3 + n], 1.)
+                    .unwrap();
+                let local = Vec3::new(residual[9], residual[10], residual[11]);
+                assert_eq!(s.bodies()[1].orientation.rotate(local).x, 0.);
+                assert_eq!(j.torque2.x, 0.25);
+            }
             if kind < 2 && sample == n + 2 {
                 // The compact solver still applies the force at B's anchor.
                 // Its moment about B's mass center excludes the output lever.
