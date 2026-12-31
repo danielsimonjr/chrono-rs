@@ -739,13 +739,8 @@ fn hmmwv_deformable_surfaces() {
 }
 
 #[test]
-fn hmmwv_lumped_tires_move_the_spindles() {
+fn hmmwv_lumped_tires_validate_configuration() {
     use chrono_rs::tire_fea::links::{ContactSettings, ContactSurfaceType};
-    let rows: Vec<Vec<f64>> = include_str!("models-hmmwv-coupled.csv")
-        .lines()
-        .map(|r| r.split(',').map(|x| x.parse().unwrap()).collect())
-        .collect();
-    assert_eq!(rows.len(), 16);
     let mut model = VehicleModel::new("HMMWV_Reduced").unwrap();
     model.set_tire_type(TireKind::Ancf4Lumped);
     model.set_compiled_quirks(true);
@@ -771,13 +766,62 @@ fn hmmwv_lumped_tires_move_the_spindles() {
     }
     assert!(model.set_tire_contact_surface_type(ContactSettings {
         surface: ContactSurfaceType::TriangleMesh,
+        size: 0.,
         ..Default::default()
     }));
     assert!(model
         .initialize_lumped_tires(&|_| None, resolution, ground(0.))
         .is_err());
+    let mut full = VehicleModel::new("HMMWV_Full").unwrap();
+    full.set_tire_type(TireKind::Ancf4Lumped);
+    full.set_contact_method(ContactMethod::Smc);
+    let (m, _) = full
+        .initialize_lumped_tires(&|_| None, resolution, ground(-0.1))
+        .unwrap();
+    assert!(!m.world.compiled_quirks().revolute_spherical_jacobian);
+}
+
+#[test]
+fn hmmwv_lumped_tires_match_cpp() {
+    let rows: Vec<Vec<f64>> = include_str!("models-hmmwv-coupled.csv")
+        .lines()
+        .map(|r| r.split(',').map(|x| x.parse().unwrap()).collect())
+        .collect();
+    use chrono_rs::tire_fea::links::ContactSurfaceType::{NodeCloud, TriangleMesh};
+    let cases = [
+        ([5, 1, 1, 2], NodeCloud),
+        ([5, 1, 1, 2], TriangleMesh),
+        ([10, 1, 2, 2], NodeCloud),
+    ];
+    assert_eq!(rows.len(), 32 * cases.len());
+    for ((resolution, surface), grid) in cases.into_iter().zip(rows.as_chunks::<32>().0) {
+        for (name, block) in ["HMMWV_Reduced", "HMMWV_Full"]
+            .into_iter()
+            .zip(grid.as_chunks::<16>().0)
+        {
+            check_lumped_model(name, resolution, surface, block);
+        }
+    }
+}
+
+fn check_lumped_model(
+    name: &str,
+    resolution: [usize; 4],
+    surface: chrono_rs::tire_fea::links::ContactSurfaceType,
+    rows: &[Vec<f64>],
+) {
+    use chrono_rs::tire_fea::links::ContactSettings;
+    let [circ, bead, side, tread] = resolution;
+    let elements = 2 * circ * (bead + side + tread);
+    let nodes = elements + circ;
+    let mut model = VehicleModel::new(name).unwrap();
+    model.set_tire_type(TireKind::Ancf4Lumped);
+    model.set_compiled_quirks(true);
+    model.set_contact_method(ContactMethod::Smc);
+    let ground = |height| (Vec3::new(-1., 0., height), Vec3::new(10., 10., 0.2));
     assert!(model.set_tire_contact_surface_type(ContactSettings {
         family: 7,
+        surface,
         ..Default::default()
     }));
     let mut free = [[0.; 2]; 8];
@@ -785,6 +829,10 @@ fn hmmwv_lumped_tires_move_the_spindles() {
         let (mut m, tires) = model
             .initialize_lumped_tires(&|_| None, resolution, ground(z))
             .unwrap();
+        assert_eq!(
+            m.world.compiled_quirks().revolute_spherical_jacobian,
+            name == "HMMWV_Full"
+        );
         for step in 0..2 {
             m.synchronize(&DriverCommands::default()).unwrap();
             m.advance(1e-5).unwrap();
@@ -807,12 +855,34 @@ fn hmmwv_lumped_tires_move_the_spindles() {
                 let index = 4 * step + i;
                 let row = &rows[hit * 8 + index];
                 assert_eq!(row.len(), 21);
+                let mesh = m.world.mesh(t.mesh).unwrap();
+                assert_eq!((t.ground_node, mesh.element_count()), (nodes, elements));
+                assert_eq!(mesh.contact_surface_count(), 1);
+                if surface == chrono_rs::tire_fea::links::ContactSurfaceType::TriangleMesh {
+                    let faces = mesh.contact_triangles(0).unwrap();
+                    assert_eq!(faces.len(), 2 * elements);
+                    assert!(mesh
+                        .contacts()
+                        .iter()
+                        .all(|c| c.cloud == 0 && c.node < faces.len()));
+                } else {
+                    assert_eq!(mesh.contact_surface(0).unwrap().0.len(), nodes);
+                }
+                let lowest = (0..nodes)
+                    .min_by(|&a, &b| {
+                        mesh.node(a).unwrap().0[2].total_cmp(&mesh.node(b).unwrap().0[2])
+                    })
+                    .unwrap();
                 assert_eq!(
                     &row[..5],
-                    &[hit as f64, (step + 1) as f64, i as f64, 40., count as f64]
+                    &[
+                        hit as f64,
+                        (step + 1) as f64,
+                        i as f64,
+                        lowest as f64,
+                        count as f64
+                    ]
                 );
-                let mesh = m.world.mesh(t.mesh).unwrap();
-                assert_eq!((t.ground_node, mesh.element_count()), (45, 40));
                 let hub = m
                     .vehicle
                     .spindle(
@@ -824,7 +894,7 @@ fn hmmwv_lumped_tires_move_the_spindles() {
                 let p = hub.frame.position;
                 let v = hub.velocity;
                 let rim = mesh.node(0).unwrap().1;
-                let (point, speed) = mesh.node(40).unwrap();
+                let (point, speed) = mesh.node(lowest).unwrap();
                 let actual = [
                     fz, p.x, p.y, p.z, v.x, v.y, v.z, rim[0], rim[1], rim[2], point[0], point[1],
                     point[2], speed[0], speed[1], speed[2],
@@ -837,7 +907,7 @@ fn hmmwv_lumped_tires_move_the_spindles() {
                     };
                     assert!(
                         (x - row[5 + j]).abs() < bound,
-                        "hit={hit} step={step} wheel={i} field={j}: {x} vs {}",
+                        "{name} {resolution:?} hit={hit} step={step} wheel={i} field={j}: {x} vs {}",
                         row[5 + j]
                     );
                 }

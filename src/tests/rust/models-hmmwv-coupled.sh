@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Usage: bash models-hmmwv-coupled.sh BUILD OUT (requires Chrono_vehicle and FEA)
-# HMMWV_Reduced on four coarse ANCF4 lumped tires with and without ground contact.
+# For each grid (5/1/1/2 then 10/1/2/2), HMMWV_Reduced then HMMWV_Full (16 rows each).
+# First grid: node clouds then triangle surfaces. Second grid: node clouds only.
+# Each run uses four coarse ANCF4 lumped tires with and without ground contact.
 # Fields: raised box, step, wheel (FL FR RL RR), lowest node, total contacts,
 # ground Fz (N), xyz vectors for hub position, hub velocity, rim node 0 velocity,
 # lowest node position and velocity, all in world axes (m, m/s).
@@ -23,11 +25,13 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include "chrono_models/vehicle/hmmwv/tire/HMMWV_ANCF4LumpedTire.h"
 using namespace chrono;
 using namespace chrono::vehicle;
-void run(bool hit) {
-    hmmwv::HMMWV_Reduced model;
+template <class T>
+void run(bool hit, bool triangles = false) {
+    T model;
     model.SetContactMethod(ChContactMethod::SMC);
     model.SetTireType(TireModelType::ANCF_LUMPED);
-    model.SetTireContactSurfaceType(ChTire::ContactSurfaceType::NODE_CLOUD, 0.01, 7);
+    using Surface = ChTire::ContactSurfaceType;
+    model.SetTireContactSurfaceType(triangles ? Surface::TRIANGLE_MESH : Surface::NODE_CLOUD, 0.01, 7);
     model.Initialize();
     auto sys = model.GetSystem();
     auto& vehicle = model.GetVehicle();
@@ -65,24 +69,42 @@ void run(bool hit) {
         }
     }
 }
-int main(int, char** argv) {
+int main(int argc, char** argv) {
     SetVehicleDataPath(std::string(argv[1]) + "/data/vehicle/");
-    run(false);
-    run(true);
+    run<hmmwv::HMMWV_Reduced>(false);
+    run<hmmwv::HMMWV_Reduced>(true);
+    run<hmmwv::HMMWV_Full>(false);
+    run<hmmwv::HMMWV_Full>(true);
+    if (argc == 3) {
+        run<hmmwv::HMMWV_Reduced>(false, true);
+        run<hmmwv::HMMWV_Reduced>(true, true);
+        run<hmmwv::HMMWV_Full>(false, true);
+        run<hmmwv::HMMWV_Full>(true, true);
+    }
 }
 CPP
 models="$root/src/chrono_models/vehicle"
+flags=(-std=c++17 -O1 -DNDEBUG -fno-access-control -DEIGEN_DONT_PARALLELIZE -DCH_API_COMPILE_MODELS
+       -I"$root/src" -I"$root/src/tests/rust" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen")
+objects=()
+for f in "$tmp/main.cpp" "$models"/hmmwv/*.cpp "$models"/hmmwv/*/*.cpp; do
+    [[ "$f" == "$models/hmmwv/HMMWV.cpp" ]] && continue
+    obj="$tmp/${#objects[@]}.o"
+    "${CXX:-$compiler}" "${flags[@]}" -c "$f" -o "$obj"
+    objects+=("$obj")
+done
 # The wrapper does not expose the tire resolution. Set it between tire
 # construction and InitializeTire in a temporary copy, leaving all other
 # wrapper choices and the Chrono vehicle/FEA implementations unchanged.
-sed '/auto tire_.. = .*make_shared<HMMWV_ANCF4LumpedTire>/s/auto \(tire_..\).*/& \1->SetMeshResolution(5, 1, 1, 2);/' "$root/src/chrono_models/vehicle/hmmwv/HMMWV.cpp" > "$tmp/HMMWV.cpp"
-test "$(grep -c 'SetMeshResolution(5, 1, 1, 2)' "$tmp/HMMWV.cpp")" = 4
-sources=("$tmp/HMMWV.cpp")
-for f in "$models"/hmmwv/*.cpp "$models"/hmmwv/*/*.cpp; do
-    [[ "$f" == "$models/hmmwv/HMMWV.cpp" ]] && continue
-    sources+=("$f")
+for grid in '5, 1, 1, 2' '10, 1, 2, 2'; do
+    sed '/auto tire_.. = .*make_shared<HMMWV_ANCF4LumpedTire>/s/auto \(tire_..\).*/& \1->SetMeshResolution('"$grid"');/' \
+        "$models/hmmwv/HMMWV.cpp" > "$tmp/HMMWV.cpp"
+    test "$(grep -Fc "SetMeshResolution($grid)" "$tmp/HMMWV.cpp")" = 4
+    "${CXX:-$compiler}" "${flags[@]}" "$tmp/HMMWV.cpp" "${objects[@]}" \
+        -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/run"
+    options=()
+    if [[ "$grid" == '5, 1, 1, 2' ]]; then options+=(triangles); fi
+    OMP_NUM_THREADS=1 "$tmp/run" "$root" "${options[@]}" | grep -E '^[01],' >> "$tmp/rows.csv"
 done
-"${CXX:-$compiler}" -std=c++17 -O1 -DNDEBUG -fno-access-control -DEIGEN_DONT_PARALLELIZE -DCH_API_COMPILE_MODELS -I"$root/src" -I"$root/src/tests/rust" \
-    -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$tmp/main.cpp" "${sources[@]}" \
-    -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/run"
-OMP_NUM_THREADS=1 "$tmp/run" "$root" | grep -E '^[01],' > "$out/models-hmmwv-coupled.csv"
+test "$(wc -l < "$tmp/rows.csv")" = 96
+mv "$tmp/rows.csv" "$out/models-hmmwv-coupled.csv"

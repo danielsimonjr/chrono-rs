@@ -8,6 +8,8 @@ on:
       - 'src/tests/unit_tests/vehicle/utest_VEH_wheel_rack.cpp'
       - 'data/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneFront.json'
       - 'data/vehicle/hmmwv/suspension/HMMWV_ThreeLinkIRS.json'
+  schedule:
+    - cron: '17 7 * * 0'
   workflow_dispatch:
 
 permissions:
@@ -19,7 +21,8 @@ concurrency:
 
 jobs:
   rack-geometry:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:

@@ -280,7 +280,12 @@ impl Joint {
                     .fold(0, |m, (i, &on)| m | (u8::from(on) << i)))?;
                 match link.rule {
                     MarkerRule::Actuator { law, offset } => {
-                        w.u8(0)?;
+                        if link.output_a == Quat::IDENTITY {
+                            w.u8(0)?;
+                        } else {
+                            w.u8(6)?;
+                            w.quat(link.output_a)?;
+                        }
                         let (kind, values) = law.packed();
                         w.u8(kind)?;
                         for v in values {
@@ -315,7 +320,12 @@ impl Joint {
                         w.f64(radius_b)
                     }
                     MarkerRule::PointSpline { line, tolerance } => {
-                        w.u8(2)?;
+                        if link.output_a == Quat::IDENTITY {
+                            w.u8(2)?;
+                        } else {
+                            w.u8(7)?;
+                            w.quat(link.output_a)?;
+                        }
                         w.vec3(line.a)?;
                         w.vec3(line.b)?;
                         w.f64(tolerance)
@@ -331,7 +341,15 @@ impl Joint {
                         w.f64(clearance)
                     }
                     MarkerRule::Gear(g) => {
-                        w.u8(5)?;
+                        // Tag 5 stores only the force axis. Keep its original layout
+                        // until a gear update provides both output marker frames.
+                        if let Some(output_b) = g.output_b {
+                            w.u8(8)?;
+                            w.quat(link.output_a)?;
+                            w.quat(output_b)?;
+                        } else {
+                            w.u8(5)?;
+                        }
                         let s = g.spec;
                         for v in [s.ratio, s.pressure_angle, s.helix_angle, s.phase] {
                             w.f64(v)?;
@@ -346,7 +364,9 @@ impl Joint {
                         for v in g.rotations.iter().chain(&g.radii) {
                             w.f64(*v)?;
                         }
-                        w.vec3(g.axis_b)?;
+                        if g.output_b.is_none() {
+                            w.vec3(g.axis_b)?;
+                        }
                         w.f64(g.reaction)
                     }
                 }
@@ -540,7 +560,15 @@ impl Joint {
                 let (p1, p2) = (r.vec3()?, r.vec3()?);
                 let bits = r.u8()?;
                 let mask = [bits & 1 != 0, bits & 2 != 0, bits & 4 != 0];
-                let rule = match r.u8()? {
+                // Tags 0 and 2 predate stored output axes. Those checkpoints
+                // retain body A's frame and their original byte layout.
+                let (tag, output_a) = match r.u8()? {
+                    6 => (0, relative_rotation(r)?),
+                    7 => (2, relative_rotation(r)?),
+                    8 => (8, relative_rotation(r)?),
+                    tag => (tag, Quat::IDENTITY),
+                };
+                let rule = match tag {
                     0 => {
                         let kind = r.u8()?;
                         let values = [r.f64()?, r.f64()?, r.f64()?, r.f64()?];
@@ -587,7 +615,12 @@ impl Joint {
                         axis_b: r.vec3()?,
                         clearance: r.f64()?,
                     },
-                    5 => {
+                    5 | 8 => {
+                        let output_b = if tag == 8 {
+                            Some(relative_rotation(r)?)
+                        } else {
+                            None
+                        };
                         let [ratio, pressure_angle, helix_angle, phase] =
                             [r.f64()?, r.f64()?, r.f64()?, r.f64()?];
                         let [epicyclic, enforce_phase, automatic_phase] =
@@ -609,7 +642,11 @@ impl Joint {
                             shaft_b,
                             rotations: [r.f64()?, r.f64()?],
                             radii: [r.f64()?, r.f64()?],
-                            axis_b: r.vec3()?,
+                            axis_b: match output_b {
+                                Some(q) => q.rotate(Vec3::X).normalized(),
+                                None => r.vec3()?,
+                            },
+                            output_b,
                             reaction: r.f64()?,
                             compiled: false,
                         })
@@ -617,6 +654,7 @@ impl Joint {
                     _ => return None,
                 };
                 let link = MarkerLink {
+                    output_a,
                     a,
                     b,
                     p1,

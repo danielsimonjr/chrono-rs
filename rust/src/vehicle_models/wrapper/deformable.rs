@@ -1,13 +1,13 @@
 //! HMMWV flexible tire assembly and bounded ANCF4 vehicle stepping.
 use super::{
-    ContactMethod, Couplings, ModelError, ModelVehicle, System, TireKind, Train, Vec3,
-    VehicleModel, WheeledVehicle,
+    ContactMethod, Couplings, ModelError, ModelVehicle, SteeringKind, System, TireKind, Train,
+    Vec3, VehicleModel, WheeledVehicle,
 };
 use crate::{
     ancf_core::{ContactMaterial, ContactSettings as MeshContact},
     physics::{HertzMaterial, Material, SmcMaterial},
     tire_fea::{
-        links::{ContactSettings, ContactSurfaceType, TireAssembly, TireOptions},
+        links::{ContactSettings, ContactSurface, TireAssembly, TireOptions},
         TireSpec, WheelFrame,
     },
     wheel::Side,
@@ -118,7 +118,7 @@ impl VehicleModel {
     /// Install four pressure-loaded HMMWV ANCF4 lumped tires with point and
     /// slope links on the vehicle spindles. Resolution is circumference, bead,
     /// sidewall and tread divisions as in SetMeshResolution. The portable
-    /// aggregate limit is 1024 elements. Requires SMC node clouds.
+    /// aggregate limit is 1024 elements. Requires SMC node clouds or swept triangle surfaces.
     ///
     /// Ground is one stationary, axis-aligned box (centre and side lengths
     /// in m) with default SMC material. Each mesh evaluates only its own
@@ -136,12 +136,11 @@ impl VehicleModel {
         {
             return Err(ModelError::NoTireClass);
         }
-        if self.options.contact_method != ContactMethod::Smc
-            || self.tire_surface.surface != ContactSurfaceType::NodeCloud
-        {
-            return Err(ModelError::Unsupported(
-                "coupled tires require SMC node clouds",
-            ));
+        if self.options.contact_method != ContactMethod::Smc {
+            return Err(ModelError::Unsupported("coupled tires require SMC"));
+        }
+        if self.tire_surface.size <= 0. {
+            return Err(ModelError::Invalid);
         }
         // Four tires, two symmetric halves across the width. Check each
         // dimension before multiplying, including on 32-bit targets.
@@ -164,6 +163,19 @@ impl VehicleModel {
         let mut links = Couplings::default();
         let vehicle =
             self.initialize_components((&mut world, &mut train, &mut links), files, None, true)?;
+        // The Full Pitman arm uses a revolute-spherical idler. Its compiled
+        // plane row changes the front spindle velocities even in free flight.
+        if self.compiled_quirks
+            && matches!(
+                self.options.steering,
+                SteeringKind::PitmanArm | SteeringKind::PitmanArmShafts
+            )
+        {
+            world.set_compiled_quirks(crate::physics::CompiledQuirks {
+                revolute_spherical_jacobian: true,
+                ..world.compiled_quirks()
+            });
+        }
         let tires = self.mount_deformable_tires(&world, &vehicle, &spec)?;
         let mut installed = Vec::new();
         let hubs = vehicle.axles().flat_map(|a| a.spindles());
@@ -200,9 +212,17 @@ impl VehicleModel {
                 margin: 0.01,
             })
             .map_err(refused)?;
-            let ids: Vec<_> = (0..tire.assembly.mesh.nodes.len()).collect();
-            mesh.add_node_cloud(&ids, tire.contact.size, material)
-                .map_err(refused)?;
+            match tire.assembly.contact.ok_or(ModelError::Invalid)? {
+                ContactSurface::Nodes(radius) => {
+                    let ids: Vec<_> = (0..tire.assembly.mesh.nodes.len()).collect();
+                    mesh.add_node_cloud(&ids, radius, material)
+                        .map_err(refused)?;
+                }
+                ContactSurface::Faces(faces, radius) => {
+                    mesh.add_tire_triangles(faces, radius, material)
+                        .map_err(refused)?;
+                }
+            }
             let ground_node = mesh
                 .add_rotation_node(
                     [centre.x, centre.y, centre.z],

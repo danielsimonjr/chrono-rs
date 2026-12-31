@@ -9405,7 +9405,7 @@ export async function createSph(source) {
 //   { op: "waveTank", type: "PISTON" | "FLAP", size, pos, depth, periodic, endWall, profile } (ChFsiProblemWavetank; profile is
 //     the height of the bottom (m) as a function of the distance downstream of the wave maker (m), or null),
 //   { op: "points", sph: { name, text }, bce: { name, text }, pos, gridCoordinates } (Construct from data files),
-//   { op: "solid", pos, rot, com: { pos, rot }, shapes, meshes: [{ vertices, faces, interior, scale, pos, rot }], checkEmbedded }
+//   { op: "solid", pos, rot, com: { pos, rot }, shapes, meshes: [{ vertices, faces, interior, scale, pos, rot }], checkEmbedded, useGridBce }
 //     (AddRigidBody and AddRigidBodyMesh: the pose of the reference frame, the center of mass in it, and geometry in it),
 //   { op: "feaMesh", nodes, segments: [{ nodes, owns }] or triangles: [{ nodes, ownsNode, ownsEdge }], pattern, average,
 //     removeCenter, checkEmbedded } (one surface: pattern "FULL", "STAR", "CENTERED", "OUTWARD" or "INWARD"), or with
@@ -9526,9 +9526,9 @@ export async function buildSphProblem(source, { grid = "cartesian", spacing, lay
             check(files.every(t => typeof t === "string" && !t.includes("\0")) && files.reduce((n, t) => n + t.length, 0) <= 2 ** 22);
             a = [...vector(o.pos ?? [0, 0, 0]), Number(gridCoordinates)];
         } else if (code === 9) {
-            const { com = {}, meshes = [], shapes: own = [], checkEmbedded = true } = o;
-            check(typeof checkEmbedded === "boolean");
-            a = [...vector(o.pos), ...quat(o.rot ?? [1, 0, 0, 0]), shapes.length, own.length, Number(checkEmbedded), list(meshes, 64).length];
+            const { com = {}, meshes = [], shapes: own = [], checkEmbedded = true, useGridBce = false } = o;
+            check(typeof checkEmbedded === "boolean" && typeof useGridBce === "boolean");
+            a = [...vector(o.pos), ...quat(o.rot ?? [1, 0, 0, 0]), shapes.length, own.length, Number(checkEmbedded), list(meshes, 64).length, Number(useGridBce)];
             addShapes(own);
             put([...vector(com.pos ?? [0, 0, 0]), ...quat(com.rot ?? [1, 0, 0, 0])]);
             for (const m of meshes) {
@@ -9635,7 +9635,7 @@ export async function sphContainerDomain(source, dimensions, h) {
 // acceleration in body axes. step(dt, { record }) keeps the intermediate results for record(part, stage): "boundary"
 // (state after the boundary kernel), "rates", "half" (RK2 half step), "loads" or "solves" (the iterations of
 // the two solves of the implicit step with their last residuals, and the mean relative density error of the fluid). A body is { pos, rot, velocity,
-// acceleration, angularVelocity, angularAcceleration, checkEmbedded, shapes }. At most 64 bodies and 1024 shapes.
+// acceleration, angularVelocity, angularAcceleration, checkEmbedded, useGridBce, shapes }. At most 64 bodies and 1024 shapes.
 // `meshes` are at most 64 FEA surfaces { nodes, segments or triangles, pattern, average, removeCenter, checkEmbedded } as in
 // buildSphProblem, with their nodes at rest; their markers follow those of the bodies, 1-D meshes first.
 // With patch: { buffer, shift, compiledQuirks } the box is the moving patch of CRMTerrain (ConstructMovingPatch: its
@@ -9689,8 +9689,11 @@ export async function createSphRun(source, {
         check(b && Array.isArray(b.shapes) && shapeRows.length + b.shapes.length <= 1024);
         const rot = b.rot ?? [1, 0, 0, 0];
         check(rot.length === 4);
+        const { useGridBce = false, checkEmbedded = true } = b;
+        check(typeof useGridBce === "boolean" && typeof checkEmbedded === "boolean");
+        const flags = Number(checkEmbedded) + 2 * Number(useGridBce);
         bodyRows.push([...vector(b.pos), ...rot, ...[b.velocity, b.acceleration, b.angularVelocity, b.angularAcceleration]
-            .flatMap(v => vector(v ?? [0, 0, 0])), Number(b.checkEmbedded ?? true), b.shapes.length]);
+            .flatMap(v => vector(v ?? [0, 0, 0])), flags, b.shapes.length]);
         for (const sh of b.shapes) {
             const k = pick(kinds, sh?.kind);
             const dims = k === 1 ? vector(sh.dims) : [sh.radius, k === 2 ? sh.length : 0, 0];
@@ -10258,6 +10261,20 @@ function sphFsiHandle(wasm, markers) {
     const timed = couplingClock(wasm, "sph_fsi", dt => wasm.sph_fsi_step(dt));
     return {
         markers,
+        // Names are the full motor or load controller names of the installed YAML model.
+        setActuation(motor, value) {
+            check(Number.isFinite(value));
+            writeText(wasm, motor);
+            check(wasm.sph_fsi_set_actuation(value) === 1);
+        },
+        setLoad(controller, load) {
+            const [x, y, z] = vector(load);
+            writeText(wasm, controller);
+            check(wasm.sph_fsi_set_load(x, y, z) === 1);
+        },
+        setCompiledQuirks(on) {
+            check(typeof on === "boolean" && wasm.sph_fsi_compiled_quirks(on) === 1);
+        },
         step(dt = 0) {
             check(Number.isFinite(dt) && dt >= 0);
             timed.step(dt);
@@ -19137,7 +19154,7 @@ function setScm(wasm, id, options) {
     for (const item of bodies) {
         const { body, mesh, material } = typeof item === "number" ? { body: item } : item ?? {};
         const handle = id(body);
-        const { vertices = [], triangles = [], margin = 0 } = mesh ?? {};
+        const { vertices = [], triangles = [], margin = 0, faceRadii } = mesh ?? {};
         if (mesh !== undefined) {
             check(mesh && Array.isArray(vertices) && vertices.length >= 3);
             check(Array.isArray(triangles) && triangles.length > 0);
@@ -19145,12 +19162,20 @@ function setScm(wasm, id, options) {
             triangleCount += triangles.length;
             check(vertexCount <= limit && triangleCount <= limit);
         }
-        values.push(handle, vertices.length, triangles.length, margin, Number(material !== undefined));
+        const flags = Number(material !== undefined) + (faceRadii === undefined ? 0 : 2);
+        values.push(handle, vertices.length, triangles.length, margin, flags);
         if (material !== undefined) {
             check(material && typeof material === "object" && !Array.isArray(material));
             values.push(material.cohesion, material.frictionDegrees, material.janosi, material.areaRatio);
         }
         appendTriangles(values, vertices, triangles);
+        if (faceRadii !== undefined) {
+            check((Array.isArray(faceRadii) || ArrayBuffer.isView(faceRadii)) && faceRadii.length === triangles.length);
+            for (const radius of faceRadii) {
+                check(Number.isFinite(radius) && radius >= 0);
+                values.push(radius);
+            }
+        }
     }
     values.push(...scmSettingsData(wasm, options));
     // Heights are relative to local origin.z, with the lowest Y row first.
@@ -46396,7 +46421,7 @@ export async function createVehicleModels(source) {
         // Ground force is the tire's contribution in world axes. Distances in m, times in s.
         lumpedTireSteps(name, { resolution, ground, dt, steps = 1, tireContactSurface = {}, ...options }) {
             const { type = "nodeCloud", size = 0.01, family = 13 } = tireContactSurface;
-            check(type === "nodeCloud" && Number.isFinite(size) && size > 0
+            check((type === "nodeCloud" || type === "triangleMesh") && Number.isFinite(size) && size > 0
                 && Number.isInteger(family) && family >= 0 && family < 15);
             check(Array.isArray(resolution) && resolution.length === 4
                 && resolution.every(x => Number.isInteger(x) && x > 0 && x <= 1024));
@@ -46405,7 +46430,8 @@ export async function createVehicleModels(source) {
             check(ground.lengths.every(x => x > 0));
             check(Number.isFinite(dt) && dt > 0 && Number.isInteger(steps) && steps >= 1 && steps <= 64);
             writeText(wasm, wrapperText(name, options));
-            const n = wasm.vehicle_model_lumped_steps(...resolution, size, family, ...ground.center, ...ground.lengths, dt, steps);
+            const n = wasm.vehicle_model_lumped_surface_steps(...resolution, size, family, ...ground.center,
+                ...ground.lengths, dt, steps, Number(type === "triangleMesh"));
             check(n > 0);
             const data = geometryResult(wasm, n);
             let at = 0;
