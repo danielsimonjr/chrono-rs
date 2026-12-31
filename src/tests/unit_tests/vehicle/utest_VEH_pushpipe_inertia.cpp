@@ -14,10 +14,12 @@
 
 #include "gtest/gtest.h"
 #include "chrono/core/ChDataPath.h"
-#include "chrono/physics/ChSystem.h"
 #include "chrono/physics/ChMassProperties.h"
+#include "chrono/physics/ChSystemNSC.h"
 #include "chrono_vehicle/ChVehicleDataPath.h"
-#include "chrono_vehicle/wheeled_vehicle/vehicle/WheeledVehicle.h"
+#include "chrono_vehicle/chassis/RigidChassis.h"
+#include "chrono_vehicle/wheeled_vehicle/suspension/PushPipeAxle.h"
+#include "chrono_vehicle/wheeled_vehicle/suspension/ToeBarPushPipeAxle.h"
 
 using namespace chrono;
 using namespace chrono::vehicle;
@@ -66,13 +68,21 @@ void CheckSuspensionInertiaMatchesBodies(const ChSystem& sys, const ChSuspension
 TEST(PushPipeAxle, MassAndInertiaIncludePanhardRodAndTubeInertia) {
     SetChronoDataPath(CH_TRACK_DATA);
     SetVehicleDataPath(std::string(CH_TRACK_DATA) + "vehicle/");
-    WheeledVehicle vehicle(GetVehicleDataFile("uaz/vehicle/UAZBUS_VehicleT.json"), ChContactMethod::NSC);
-    vehicle.Initialize(ChCoordsys<>(ChVector3d(1.0, -0.5, 0.4), QuatFromAngleZ(0.25)));
 
-    ASSERT_EQ(vehicle.GetNumberAxles(), 2);
-    ASSERT_EQ(vehicle.GetSuspension(0)->GetTemplateName(), "ToeBarPushPipeAxle");
-    ASSERT_EQ(vehicle.GetSuspension(1)->GetTemplateName(), "PushPipeAxle");
+    ChSystemNSC sys;
+    auto chassis = chrono_types::make_shared<RigidChassis>(GetVehicleDataFile("uaz/chassis/UAZBUS_Chassis.json"));
+    chassis->Initialize(&sys, ChCoordsys<>(ChVector3d(1.0, -0.5, 0.4), QuatFromAngleZ(0.25)), 0.0);
 
-    CheckSuspensionInertiaMatchesBodies(*vehicle.GetSystem(), *vehicle.GetSuspension(0));
-    CheckSuspensionInertiaMatchesBodies(*vehicle.GetSystem(), *vehicle.GetSuspension(1));
+    auto front = chrono_types::make_shared<ToeBarPushPipeAxle>(
+        GetVehicleDataFile("uaz/suspension/UAZBUS_FrontPushPipeAxle.json"));
+    front->Initialize(chassis, nullptr, nullptr, ChVector3d(1.15, 0.0, 0.0), 0.0, 0.0);
+    front->UpdateInertiaProperties();
+
+    auto rear =
+        chrono_types::make_shared<PushPipeAxle>(GetVehicleDataFile("uaz/suspension/UAZBUS_RearPushPipeAxle.json"));
+    rear->Initialize(chassis, nullptr, nullptr, ChVector3d(-1.15, 0.0, 0.0), 0.0, 0.0);
+    rear->UpdateInertiaProperties();
+
+    CheckSuspensionInertiaMatchesBodies(sys, *front);
+    CheckSuspensionInertiaMatchesBodies(sys, *rear);
 }
