@@ -8,6 +8,8 @@ on:
       - 'src/tests/unit_tests/physics/utest_CH_link_limits.cpp'
       - 'src/tests/rust/joint-clearance.sh'
       - 'src/tests/rust/joint-lock-pulley.sh'
+  schedule:
+    - cron: '17 14 * * 6'
   workflow_dispatch:
 
 permissions:
@@ -19,7 +21,8 @@ concurrency:
 
 jobs:
   limits:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
