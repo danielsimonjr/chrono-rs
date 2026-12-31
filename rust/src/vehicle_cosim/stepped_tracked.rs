@@ -157,6 +157,14 @@ impl SteppedTrackedVehicle {
         })
     }
 
+    /// Live mass, COM frame and inertia of the vehicle at its current pose.
+    /// None before initialization. The source's compiled quirks setting also
+    /// selects the legacy mass-weighted shift for both tracks and the vehicle.
+    pub fn inertia(&self) -> Option<crate::driveline::track::PartInertia> {
+        let s = self.systems.as_ref()?;
+        s.drive.inertia(&s.world)
+    }
+
     /// Read both sides of the driveline without synchronizing the powertrain again.
     pub fn drive_state(&self) -> Option<TrackedDriveState> {
         let s = self.systems.as_ref()?;
@@ -215,6 +223,23 @@ impl SteppedTrackedVehicle {
             self.wheel_contacts = Some(contacts.to_vec());
         }
         valid
+    }
+
+    /// Wheel inputs of the last accepted step in solver order, before the contact plane
+    /// projection in [Self::contacts]. Both witnesses, the original normal, signed distance
+    /// and effective radius can be passed to [Self::set_wheel_contacts] on a matching vehicle.
+    /// Excludes sprockets, which are always detected by the receiving vehicle.
+    pub fn wheel_contact_inputs(&self) -> Vec<Hit> {
+        let Some(s) = &self.systems else {
+            return Vec::new();
+        };
+        let gears = [0, 1].map(|i| s.drive.installed.tracks[i].sprocket);
+        s.world
+            .contact_reports()
+            .iter()
+            .map(|r| r.hit)
+            .filter(|h| !gears.contains(&h.a) && !gears.contains(&h.b))
+            .collect()
     }
 
     /// Contacts of the last step with their forces. Sprocket contacts have the gear as body A.

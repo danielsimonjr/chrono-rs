@@ -214,9 +214,15 @@ fn replay(supplied: bool, continuous: bool, faces: bool) {
     } else {
         rows()
     };
+    // A fresh independent system receives only the first system's solver inputs.
+    let mut peer = (continuous && !supplied).then(node);
     let mut node = node();
+    assert!(node.vehicle.wheel_contact_inputs().is_empty());
     if faces {
         assert!(node.vehicle.set_box_cylinder_faces(true));
+        if let Some(other) = &mut peer {
+            assert!(other.vehicle.set_box_cylinder_faces(true));
+        }
     }
     let start = differences(&node.vehicle.state().unwrap(), &state(&all, 0));
     assert!(start.iter().all(|&e| e <= 1e-15), "{start:?}");
@@ -242,9 +248,13 @@ fn replay(supplied: bool, continuous: bool, faces: bool) {
                 gear.pos += gear.rot.rotate(Vec3::Y) * delta;
             }
             assert!(node.vehicle.set_state(&live));
+            if let Some(other) = &mut peer {
+                // The two states were equal before the same gear displacement.
+                assert!(other.vehicle.set_state(&live));
+            }
         }
         let hits: Vec<Hit> = of(&all, 'C', step).map(|r| hit(r)).collect();
-        if continuous && supplied {
+        if continuous {
             // N rows store only wheel normals changed by the projection to the
             // report plane. Compare against the original C rows, never the inputs.
             let mut inputs = hits.clone();
@@ -258,7 +268,26 @@ fn replay(supplied: bool, continuous: bool, faces: bool) {
                 *n = raw;
                 restored += 1;
             }
-            replay_step(&mut node, &all, step, &inputs, true);
+            replay_step(&mut node, &all, step, &inputs, supplied);
+            let raw = node.vehicle.wheel_contact_inputs();
+            let expected: Vec<_> = inputs.into_iter().filter(|h| !on_gear(h)).collect();
+            assert_eq!(raw.len(), expected.len());
+            if let Some(other) = &mut peer {
+                // Both contact laws start from the same geometry as C++.
+                if step == 0 {
+                    assert_eq!(raw, expected);
+                }
+                replay_step(other, &all, step, &raw, true);
+                assert_eq!(other.vehicle.wheel_contact_inputs(), raw);
+                assert!(other.vehicle.state() == node.vehicle.state(), "step {step}");
+                // Native detection runs before sprocket callbacks. A supplied wheel
+                // callback runs after them. Check both ordered groups independently.
+                let mut reports = node.vehicle.contacts();
+                reports.rotate_left(raw.len());
+                assert!(reports == other.vehicle.contacts(), "step {step}");
+            } else {
+                assert_eq!(raw, expected, "step {step}");
+            }
         } else {
             replay_step(&mut node, &all, step, &hits, supplied);
         }
@@ -313,7 +342,7 @@ fn replay(supplied: bool, continuous: bool, faces: bool) {
     assert!(worst.iter().zip(STATE).all(|(e, bound)| *e <= bound));
     assert!(force <= FORCE);
     assert!(point <= POINT);
-    if continuous && supplied {
+    if continuous {
         assert_eq!(restored, normals.len());
     }
     assert_eq!(count, if faces { 3880 } else { 3731 });
@@ -377,6 +406,7 @@ fn rejected_input_leaves_the_vehicle_unchanged() {
     let all = rows();
     let mut unplaced = vehicle();
     assert!(unplaced.state().is_none() && !unplaced.set_wheel_contacts(&[]));
+    assert!(unplaced.wheel_contact_inputs().is_empty());
     assert!(!unplaced.set_state(&state(&all, 0)));
     assert!(unplaced.step(STEP).is_err());
     let nowhere = Frame {
@@ -443,6 +473,7 @@ fn rejected_input_leaves_the_vehicle_unchanged() {
 
     node.advance(STEP).unwrap();
     assert!(node.vehicle.contacts().iter().all(|r| on_gear(&r.hit)));
+    assert!(node.vehicle.wheel_contact_inputs().is_empty());
     assert!(node.vehicle.set_state(&before));
     assert!(node.vehicle.set_wheel_contacts(&many[1..]));
     assert!(node.vehicle.set_wheel_contacts(&given));
@@ -460,6 +491,7 @@ fn rejected_input_leaves_the_vehicle_unchanged() {
             .count(),
         given.len()
     );
+    assert_eq!(node.vehicle.wheel_contact_inputs(), given);
     // At state 30 there are more wheel contacts than the state-0 override.
     assert!(node.vehicle.set_state(&before));
     node.advance(STEP).unwrap();
@@ -471,6 +503,15 @@ fn rejected_input_leaves_the_vehicle_unchanged() {
             .count()
             > given.len()
     );
+    let previous = node.vehicle.wheel_contact_inputs();
+    let mut adjusted = good;
+    adjusted.contact.effective_radius = 0.075;
+    assert!(node.vehicle.set_wheel_contacts(&[adjusted]));
+    assert!(node.advance(0.).is_err());
+    assert_eq!(node.vehicle.wheel_contact_inputs(), previous);
+    assert!(node.vehicle.set_state(&before));
+    node.advance(STEP).unwrap();
+    assert_eq!(node.vehicle.wheel_contact_inputs(), [adjusted]);
 }
 
 /// M113 has no return rollers. Check all three on each side of the Marder at its initial pose.
@@ -611,6 +652,54 @@ fn the_three_json_files_install_and_drive_the_compiled_vehicle() {
             .is_err()
     );
 
+    // Legacy C++ subtracts the shift of the mass-weighted center (#370).
+    // Only the explicit compatibility mode should reproduce the negative tensor.
+    let trajectory = parse_rows(include_str!("vehicle-cosim-tracked-json.csv"));
+    for (quirks, csv) in [
+        (false, include_str!("vehicle-cosim-tracked-inertia.csv")),
+        (
+            true,
+            include_str!("vehicle-cosim-tracked-inertia-legacy.csv"),
+        ),
+    ] {
+        let model =
+            SteppedTrackedVehicle::from_files(&vehicle, &engine, &transmission, read, quirks)
+                .unwrap();
+        assert!(model.inertia().is_none());
+        let mut probe = TrackedVehicleNode::new(model);
+        probe.init_loc = Vec3::new(5., 0., 0.59);
+        probe.initialize_mbs([20., 5.], 0.05, &[]).unwrap();
+        let trace = parse_rows(csv);
+        assert_eq!(trace.len(), 5);
+        let mut worst = 0_f64;
+        for (step, (kind, row)) in trace.iter().enumerate() {
+            assert_eq!((*kind, row[0], row.len()), ('I', step as f64, 18));
+            if step != 0 {
+                let source = step - 1;
+                assert!(probe.vehicle.set_state(&state(&trajectory, source)));
+                let hits: Vec<_> = of(&trajectory, 'C', source).map(|r| hit(r)).collect();
+                replay_step(&mut probe, &trajectory, source, &hits, true);
+            }
+            let own = probe.vehicle.inertia().unwrap();
+            assert!(own.com.position.is_finite() && own.com.rotation.is_finite());
+            assert!(own.inertia.as_flattened().iter().all(|x| x.is_finite()));
+            assert!(row.iter().all(|x| x.is_finite()));
+            assert!((0..3).all(|k| (own.inertia[k][k] < 0.) == quirks));
+            assert!((own.mass - row[1]).abs() <= 1e-12 * row[1]);
+            let q = Quat::new(row[5], row[6], row[7], row[8]);
+            worst = worst
+                .max((own.com.position - v3(&row[2..])).norm())
+                .max((own.com.rotation.conjugate() * q).vector().norm());
+            let largest = row[9..].iter().fold(0_f64, |m, x| m.max(x.abs()));
+            for (a, b) in own.inertia.iter().flatten().zip(&row[9..]) {
+                worst = worst.max((a - b).abs() / largest);
+            }
+        }
+        println!("tracked quirks={quirks} COM and relative tensor {worst:e}");
+        assert!(worst <= 1e-9);
+    }
+
+    let mut post = include_str!("vehicle-cosim-tracked-output.csv").lines();
     for (engine_type, gearbox_type, csv, shafts) in [
         (
             "Shafts",
@@ -683,8 +772,19 @@ fn the_three_json_files_install_and_drive_the_compiled_vehicle() {
             let e = differences(&node.vehicle.state().unwrap(), &state(&all, step + 1));
             println!("{engine_type}/{gearbox_type} step {step}: {e:?}");
             assert!(e.iter().zip(STATE).all(|(e, limit)| *e <= limit));
+            if shafts == 8 {
+                let record = post.next().unwrap();
+                let (prefix, time) = record.strip_prefix("R,").unwrap().rsplit_once(',').unwrap();
+                let (results, frame) = node.output([1., 0.5, 0.25, 0.125]).unwrap();
+                let timers = "1.0000000e+00  5.0000000e-01  2.5000000e-01  1.2500000e-01  \n";
+                assert_eq!(results, prefix.replace(',', "  ") + "  " + timers);
+                assert_eq!(frame, format!("{time} \n"));
+                assert!(node.output([0., f64::NAN, 0., 0.]).is_none());
+            }
         }
     }
+
+    assert_eq!(post.next(), None);
 
     // Selecting simple maps removes the six shafts of the shafts powertrain.
     let simple = make(

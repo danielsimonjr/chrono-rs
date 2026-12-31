@@ -15682,9 +15682,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                     brakeTorques: d.slice(13, 15), brakeSpeeds: d.slice(15, 17).map(v => v < 0 ? null : v),
                     driveshaftSpeed: d[17], powertrainTorque: d[18], motorSpeed: d[19], motorshaftTorque: d[20],
                     motorshaftSpeed: d[21], gear: d[22], driveMode: ["forward", "neutral", "reverse"][d[23]],
-                    disconnected: d[24] === 1, mass: d[25],
-                    com: { position: d.slice(26, 29), rotation: d.slice(29, 33) },
-                    inertia: [d.slice(33, 36), d.slice(36, 39), d.slice(39, 42)],
+                    disconnected: d[24] === 1, ...trackedInertia(d, 25),
                 };
             },
         };
@@ -40865,15 +40863,25 @@ export async function createCosimTrackedRank(source, trace, rank, vehicleJSON, f
         // OnOutputData of rank 0: { results, frame } with the line of results.dat (solver timers `timers`, s) and the
         // frame file simulation/data_N.dat.
         output(timers = [0, 0, 0, 0]) {
-            check(rank === 0 && Array.isArray(timers) && timers.length === 4 && timers.every(Number.isFinite));
-            const [results, frame] = [0, 1].map(kind => {
-                const n = wasm.cosim_tracked_output(kind, ...timers);
-                check(n !== 0);
-                return pathString(wasm, n - 1);
-            });
-            return { results, frame };
+            check(rank === 0);
+            return trackedNodeOutput(wasm, wasm.cosim_tracked_output, timers);
         },
     };
+}
+
+function trackedInertia(d, i) {
+    return { mass: d[i], com: { position: d.slice(i + 1, i + 4), rotation: d.slice(i + 4, i + 8) },
+        inertia: [d.slice(i + 8, i + 11), d.slice(i + 11, i + 14), d.slice(i + 14, i + 17)] };
+}
+
+function trackedNodeOutput(wasm, write, timers) {
+    check(Array.isArray(timers) && timers.length === 4 && timers.every(Number.isFinite));
+    const [results, frame] = [0, 1].map(kind => {
+        const n = write(kind, ...timers);
+        check(n !== 0);
+        return pathString(wasm, n - 1);
+    });
+    return { results, frame };
 }
 
 // The stepped vehicle of ChVehicleCosimTrackedVehicleNode: the M113 with single-pin tracks, its shafts powertrain and
@@ -40915,6 +40923,17 @@ export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0]
     if (chassisFixed) check(wasm.cosim_tracked_vehicle_set_chassis_fixed(true));
     const vector = v => Array.isArray(v) && v.length === 3;
     return {
+        // Live mass (kg), COM frame local to the chassis reference and inertia (kg·m²).
+        // compiledQuirks selects the historical vehicle and track inertia shifts.
+        inertia() {
+            const n = wasm.cosim_tracked_vehicle_inertia();
+            check(n === 17);
+            return trackedInertia(Array.from(geometryResult(wasm, n)), 0);
+        },
+        // OnOutputData: results.dat and frame text for the current time, with solver timers in seconds.
+        output(timers = [0, 0, 0, 0]) {
+            return trackedNodeOutput(wasm, wasm.cosim_tracked_vehicle_output, timers);
+        },
         driveState() {
             const v = Array.from(geometryResult(wasm, wasm.cosim_tracked_vehicle_drive_state()));
             check(v.length === 16);
@@ -40940,6 +40959,17 @@ export async function createSteppedTrackedVehicle(source, { location = [0, 0, 0]
         shoeForce(side, shoe, force, moment = [0, 0, 0]) {
             check((side === 0 || side === 1) && Number.isInteger(shoe) && shoe >= 0 && shoe < 2 ** 31 && vector(force) && vector(moment));
             check(wasm.cosim_tracked_vehicle_shoe_force(side, shoe, ...force, ...moment));
+        },
+        // Last accepted solver inputs. contacts() returns the normalized first axis of the contact plane.
+        wheelContactInputs() {
+            const n = wasm.cosim_tracked_vehicle_wheel_contact_inputs();
+            check(n > 0);
+            const v = n === 1 ? [] : Array.from(geometryResult(wasm, n - 1));
+            return Array.from({ length: v.length / 13 }, (_, i) => {
+                const r = v.slice(13 * i, 13 * i + 13);
+                return { a: r[0], b: r[1], point: r.slice(2, 5), pointB: r.slice(5, 8),
+                    normal: r.slice(8, 11), distance: r[11], effectiveRadius: r[12] };
+            });
         },
         wheelContacts(contacts) {
             check(Array.isArray(contacts) && contacts.length <= 4096);
