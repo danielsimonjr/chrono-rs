@@ -1331,8 +1331,9 @@ impl System {
 
     /// UpdateActivityD on `m` at the start of a step: the activity and extended activity of each
     /// marker (1, 0 asleep, -1 outside the domain); sleeping and outside markers lose their
-    /// velocity.
-    fn update_activity(&self, m: &mut Arrays) -> Vec<(i32, i32)> {
+    /// velocity. A fluid marker strictly more than `40 * h` outside the domain along a
+    /// non-periodic axis returns `Err(SearchError::OutOfDomain(index))`.
+    fn update_activity(&self, m: &mut Arrays) -> Result<Vec<(i32, i32)>, grid::SearchError> {
         let c = &self.config;
         let domain = dynamics::Domain {
             origin: c.domain_min,
@@ -1341,19 +1342,21 @@ impl System {
             free_flow_duration: self.free_flow_duration,
         };
         let domains = self.active_domains();
-        (0..m.len())
-            .map(|i| {
-                let mut marker = dynamics::Marker {
-                    position: m.position[i],
-                    velocity: m.velocity[i],
-                    rho_pres_mu: m.rho_pres_mu[i],
-                };
-                let a =
-                    dynamics::update_activity(&mut marker, &domain, domains.as_deref(), self.time);
-                m.velocity[i] = marker.velocity;
-                a
-            })
-            .collect()
+        let mut activity = Vec::with_capacity(m.len());
+        for i in 0..m.len() {
+            let mut marker = dynamics::Marker {
+                position: m.position[i],
+                velocity: m.velocity[i],
+                rho_pres_mu: m.rho_pres_mu[i],
+            };
+            let a = dynamics::update_activity(&mut marker, &domain, domains.as_deref(), self.time);
+            if dynamics::exceeds_domain_margin(&marker, &domain, c.h) {
+                return Err(grid::SearchError::OutOfDomain(i as u32));
+            }
+            m.velocity[i] = marker.velocity;
+            activity.push(a);
+        }
+        Ok(activity)
     }
 
     /// Integrate the Cam-Clay specific volume of the RK2 stages as compiled. `CrmCalcRHS_D`
@@ -1593,7 +1596,7 @@ impl System {
         // extended activity 1 (fillActiveListD). A sleeping marker is a neighbor that does not
         // move; a marker outside the extended boxes or the domain takes no part in the step.
         let mut base = self.state.clone();
-        let activity = self.update_activity(&mut base);
+        let activity = self.update_activity(&mut base).map_err(Error::Search)?;
         let active: Vec<u32> = (0..n as u32)
             .filter(|&i| activity[i as usize].1 == 1)
             .collect();
@@ -2542,17 +2545,78 @@ mod tests {
             [t.config.rho0, 0., t.config.mu0]
         );
         assert_eq!(t.config.domain_min, lo + shift + shift);
-        // UpdateActivityD: a particle outside the domain is out of the step, however far; it keeps
-        // its place and density and loses its velocity (calcHashD never sees it).
+        // UpdateActivityD: a fluid marker outside the domain by at most 40h stays excluded
+        // without error (keeps its position and density, loses its velocity), while one strictly
+        // more than 40h outside on a non-periodic axis fails with OutOfDomain and leaves the
+        // system unchanged (matching C++ #966).
+        let margin = 40.0 * s.config.h;
+        let mut near = s.clone();
+        near.state.position[0] = Vec3::new(s.config.domain_max.x + margin, 0., 0.);
+        near.state.velocity[0] = Vec3::new(1., 2., 3.);
+        let before = near.state.clone();
+        near.step(1e-4).unwrap();
+        assert_eq!(near.state.position[0], before.position[0]);
+        assert_eq!(near.state.velocity[0], Vec3::ZERO);
+        assert_eq!(near.state.rho_pres_mu[0], before.rho_pres_mu[0]);
+        assert_ne!(near.state.velocity[1], before.velocity[1]);
+
         let mut far = s.clone();
         far.state.position[0] = Vec3::new(1e3, 0., 0.);
         far.state.velocity[0] = Vec3::new(1., 2., 3.);
-        let before = far.state.clone();
-        far.step(1e-4).unwrap();
-        assert_eq!(far.state.position[0], before.position[0]);
-        assert_eq!(far.state.velocity[0], Vec3::ZERO);
-        assert_eq!(far.state.rho_pres_mu[0], before.rho_pres_mu[0]);
-        assert_ne!(far.state.velocity[1], before.velocity[1]);
+        let (far_time, far_state) = (far.time, far.state.clone());
+        assert_eq!(
+            far.step(1e-4),
+            Err(Error::Search(grid::SearchError::OutOfDomain(0)))
+        );
+        assert_eq!((far.time, &far.state), (far_time, &far_state));
+
+        // Strictly past the 40h margin on the negative non-periodic side also fails unchanged.
+        let mut just_past = s.clone();
+        just_past.state.position[0] = Vec3::new(s.config.domain_min.x - margin - 1e-6, 0., 0.);
+        let before_past = just_past.state.clone();
+        assert_eq!(
+            just_past.step(1e-4),
+            Err(Error::Search(grid::SearchError::OutOfDomain(0)))
+        );
+        assert_eq!(just_past.state, before_past);
+
+        // BCE markers (wall/solid) remain exempt from the 40h check.
+        let mut bce_far = s.clone();
+        let wall_idx = bce_far.num_fluid;
+        bce_far.state.position[wall_idx] = Vec3::new(1e3, 0., 0.);
+        bce_far.step(1e-4).unwrap();
+
+        // Periodic axes keep their existing handling (exceeds_domain_margin ignores periodic axes;
+        // calcHashD still checks active periodic markers > 40h outside and wraps in-margin ones).
+        let mut periodic_sys = s.clone();
+        periodic_sys.config.periodic = [true, false, false];
+        periodic_sys.search.grid.periodic = [true, false, false];
+        let p_marker = dynamics::Marker {
+            position: Vec3::new(1e3, 0., 0.),
+            velocity: Vec3::ZERO,
+            rho_pres_mu: [periodic_sys.config.rho0, 0., periodic_sys.config.mu0, -1.],
+        };
+        let p_domain = dynamics::Domain {
+            origin: periodic_sys.config.domain_min,
+            dims: periodic_sys.config.domain_max - periodic_sys.config.domain_min,
+            periodic: periodic_sys.config.periodic,
+            free_flow_duration: 0.,
+        };
+        assert!(!dynamics::exceeds_domain_margin(
+            &p_marker,
+            &p_domain,
+            periodic_sys.config.h
+        ));
+        periodic_sys.state.position[0] = Vec3::new(
+            periodic_sys.config.domain_max.x + 0.5 * periodic_sys.config.h,
+            0.,
+            0.,
+        );
+        periodic_sys.step(1e-4).unwrap();
+        assert!(
+            periodic_sys.state.position[0].x >= periodic_sys.config.domain_min.x
+                && periodic_sys.state.position[0].x <= periodic_sys.config.domain_max.x
+        );
         // A position that is not finite passes UpdateActivityD and fails the search; the system
         // keeps its state.
         s.state.position[0] = Vec3::new(f64::NAN, 0., 0.);
