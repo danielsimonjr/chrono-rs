@@ -368,31 +368,37 @@ void ChIterativeSolverMulticoreNSC::PreSolve() {
 }
 
 void ChIterativeSolverMulticoreNSC::ChangeSolverType(SolverType type) {
-    data_manager->settings.solver.solver_type = type;
-
-    if (this->solver) {
-        delete (this->solver);
-    }
+    ChSolverMulticore* new_solver = nullptr;
     switch (type) {
         case SolverType::APGD:
-            solver = new ChSolverMulticoreAPGD();
+            new_solver = new ChSolverMulticoreAPGD();
             break;
         case SolverType::APGDREF:
-            solver = new ChSolverMulticoreAPGDREF();
+            new_solver = new ChSolverMulticoreAPGDREF();
             break;
         case SolverType::BB:
-            solver = new ChSolverMulticoreBB();
+            new_solver = new ChSolverMulticoreBB();
             break;
         case SolverType::SPGQP:
-            solver = new ChSolverMulticoreSPGQP();
+            new_solver = new ChSolverMulticoreSPGQP();
             break;
         case SolverType::JACOBI:
-            solver = new ChSolverMulticoreJacobi();
+            new_solver = new ChSolverMulticoreJacobi();
             break;
         case SolverType::GAUSS_SEIDEL:
-            solver = new ChSolverMulticoreGS();
+            new_solver = new ChSolverMulticoreGS();
+            break;
+        case SolverType::CONJUGATE_GRADIENT:
+            new_solver = new ChSolverMulticoreCG();
+            break;
+        case SolverType::MINIMUM_RESIDUAL:
+            new_solver = new ChSolverMulticoreMinRes();
             break;
         default:
-            break;
+            return;
     }
+
+    data_manager->settings.solver.solver_type = type;
+    delete this->solver;
+    this->solver = new_solver;
 }
