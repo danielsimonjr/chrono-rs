@@ -86,8 +86,8 @@ public:
                                 ChElementData* data_per_element ///< pointer to auxiliary data (ex states), if any, per element 
     ) override {
         C.setZero();
-
-        assert(D);
+        if (!D)
+            return;
 
         D->setZero();
 
