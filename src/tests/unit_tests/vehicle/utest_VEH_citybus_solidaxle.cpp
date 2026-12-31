@@ -1,0 +1,98 @@
+// =============================================================================
+// PROJECT CHRONO - http://projectchrono.org
+//
+// Copyright (c) 2026 projectchrono.org
+// All rights reserved.
+//
+// Use of this source code is governed by a BSD-style license that can be found
+// in the LICENSE file at the top level of the distribution and at
+// http://projectchrono.org/license-chrono.txt.
+//
+// =============================================================================
+// Regression test for issue #976: CityBus_SolidAxleFront and
+// CityBus_SolidAxleRear must override ChSolidAxle::getTrackbarMass,
+// getTrackbarRadius, and getTrackbarInertia so they are concrete and
+// instantiable.
+// =============================================================================
+
+#include <cmath>
+#include <type_traits>
+
+#include "gtest/gtest.h"
+
+#include "chrono/physics/ChSystemNSC.h"
+#include "chrono_models/vehicle/citybus/CityBus_Chassis.h"
+#include "chrono_models/vehicle/citybus/CityBus_RotaryArm.h"
+#include "chrono_models/vehicle/citybus/CityBus_SolidAxle.h"
+#include "chrono_vehicle/wheeled_vehicle/ChWheeledVehicle.h"
+
+using namespace chrono;
+using namespace chrono::vehicle;
+using namespace chrono::vehicle::citybus;
+
+static_assert(!std::is_abstract<CityBus_SolidAxleFront>::value,
+              "CityBus_SolidAxleFront must implement all ChSolidAxle pure virtuals");
+static_assert(!std::is_abstract<CityBus_SolidAxleRear>::value,
+              "CityBus_SolidAxleRear must implement all ChSolidAxle pure virtuals");
+
+namespace {
+
+class DummyCityBusVehicle : public ChWheeledVehicle {
+  public:
+    explicit DummyCityBusVehicle(ChSystem* sys) : ChWheeledVehicle("DummyCityBus", sys) {}
+    int GetNumberAxles() const override { return 0; }
+    double GetWheelbase() const override { return 7.184; }
+    double GetMinTurningRadius() const override { return 12.0; }
+    double GetMaxSteeringAngle() const override { return 0.5; }
+};
+
+void VerifySolidAxleInitializesAndSteps(std::shared_ptr<ChSolidAxle> susp,
+                                        const ChVector3d& rel_loc,
+                                        bool with_steering) {
+    ChSystemNSC sys;
+    sys.SetGravitationalAcceleration(ChVector3d(0, 0, -9.81));
+
+    DummyCityBusVehicle veh(&sys);
+    auto chassis = chrono_types::make_shared<CityBus_Chassis>("Chassis", true, CollisionType::NONE);
+    chassis->Initialize(&veh, ChCoordsys<>(ChVector3d(0, 0, 1.0), QUNIT), 0.0, VehicleCollisionFamily::CHASSIS_FAMILY);
+
+    std::shared_ptr<ChSteering> steering;
+    if (with_steering) {
+        steering = chrono_types::make_shared<CityBus_RotaryArm>("Steering");
+        steering->Initialize(chassis, ChVector3d(0, 0, 0.545), QUNIT);
+    }
+
+    auto axle = chrono_types::make_shared<ChAxle>();
+    axle->m_suspension = susp;
+    axle->Initialize(chassis, nullptr, steering, rel_loc, ChVector3d(0), 0.0, 0.0, 0.0);
+
+    susp->AddVisualizationAssets(VisualizationType::PRIMITIVES);
+
+    EXPECT_GT(susp->GetMass(), 0.0);
+    const ChVector3d com = susp->GetCOMFrame().GetPos();
+    EXPECT_TRUE(std::isfinite(com.x()) && std::isfinite(com.y()) && std::isfinite(com.z()));
+
+    // Check that trackbar parameters are physical and non-degenerate.
+    EXPECT_GT(susp->GetTrack(), 1.5);
+
+    for (int i = 0; i < 5; ++i) {
+        sys.DoStepDynamics(1e-3);
+    }
+
+    EXPECT_TRUE(std::isfinite(susp->GetSpringLength(LEFT)));
+    EXPECT_TRUE(std::isfinite(susp->GetSpringLength(RIGHT)));
+    EXPECT_TRUE(std::isfinite(susp->GetShockLength(LEFT)));
+    EXPECT_TRUE(std::isfinite(susp->GetShockLength(RIGHT)));
+}
+
+}  // namespace
+
+TEST(CityBusSolidAxle, FrontIsConcreteAndInitializes) {
+    auto front = chrono_types::make_shared<CityBus_SolidAxleFront>("FrontSusp");
+    VerifySolidAxleInitializesAndSteps(front, ChVector3d(0, 0, 0.545), true);
+}
+
+TEST(CityBusSolidAxle, RearIsConcreteAndInitializes) {
+    auto rear = chrono_types::make_shared<CityBus_SolidAxleRear>("RearSusp");
+    VerifySolidAxleInitializesAndSteps(rear, ChVector3d(-7.184, 0, 0.545), false);
+}
