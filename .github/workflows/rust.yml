@@ -92,7 +92,7 @@ jobs:
     container:
       image: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'localhost:5000/chrono-ci:24.04' || null }}
       # Same uid/gid as the runner account and its chronobuild group, so the shared ccache stays group-writable.
-      options: --user 1001:1002
+      options: --user 1001:1002${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest') == 'evo-x2' && ' --cpus=6' || '' }}
       volumes:
         - /var/cache/chrono-ccache:/var/cache/chrono-ccache
       env:
