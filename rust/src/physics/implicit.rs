@@ -11,7 +11,7 @@ use crate::{
     solver::Constraint,
 };
 use crate::{
-    linear::{LinearError, SparseLu},
+    linear::LinearError,
     timestepper::{
         Correction, ImplicitControls, Integrable, StateLayout, StepError, Timestepper,
         TimestepperKind, Type,
@@ -209,6 +209,7 @@ enum Scope {
     Yaml {
         lock_masks: Vec<bool>,
         warm_start: bool,
+        use_qr: bool,
     },
 }
 
@@ -243,7 +244,7 @@ pub(crate) struct YamlDrives<'a> {
 pub(super) struct RigidWorld<'a> {
     system: &'a mut System,
     layout: StateLayout,
-    factors: Option<SparseLu>,
+    factors: Option<super::solve::CorrectionFactors>,
     error: Cell<Option<Error>>,
     scope: Scope,
     constraints: usize,
@@ -503,18 +504,19 @@ impl Integrable for RigidWorld<'_> {
                 }
                 return Ok(());
             }
+            let qr = matches!(self.scope, Scope::Yaml { use_qr: true, .. });
             let [_, c_v, c_x] = system.factors;
             self.factors = Some(
                 self.system
-                    .factor_correction(diagonal, &rows, [c_v, c_x])
+                    .factor_correction(diagonal, &rows, [c_v, c_x], qr)
                     .map_err(|e| {
                         self.error.set(Some(e));
                         LinearError::RankDeficient
                     })?,
             );
         }
-        let lu = self.factors.as_ref().ok_or(LinearError::RankDeficient)?;
-        let (step, lambda) = System::solve_correction(lu, system.residual, system.constraints)
+        let factors = self.factors.as_ref().ok_or(LinearError::RankDeficient)?;
+        let (step, lambda) = System::solve_correction(factors, system.residual, system.constraints)
             .map_err(|_| LinearError::RankDeficient)?;
         if step.len() != dv.len() || lambda.len() != l.len() {
             return Err(LinearError::InvalidInput);
@@ -660,6 +662,7 @@ impl System {
         dt: f64,
         lock_masks: Vec<bool>,
         warm_start: bool,
+        use_qr: bool,
         pending_loads: Vec<(usize, Vec3)>,
         drives: YamlDrives<'_>,
     ) -> Result<(), Error> {
@@ -671,6 +674,7 @@ impl System {
             Scope::Yaml {
                 lock_masks,
                 warm_start,
+                use_qr,
             },
             pending_loads,
             drives,
