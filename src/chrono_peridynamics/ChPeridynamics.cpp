@@ -35,7 +35,7 @@ class PeriIntactBondFilter : public ChCollisionSystem::BroadphaseCallback {
         : m_peri(peri), m_alive(std::make_shared<bool>(true)), m_next(std::move(next)) {}
 
     void Detach() { *m_alive = false; }
-    const ChPeridynamics* Owner() const { return m_peri; }
+    const ChPeridynamics* Owner() const { return *m_alive ? m_peri : nullptr; }  // a new container can reuse the address
     const std::shared_ptr<ChCollisionSystem::BroadphaseCallback>& Next() const { return m_next; }
 
     virtual bool OnBroadphase(ChCollisionModel* modelA, ChCollisionModel* modelB) override {
