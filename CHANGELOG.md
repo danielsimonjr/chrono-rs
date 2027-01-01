@@ -1064,6 +1064,8 @@ Notable fixes since the 10.0.0 release:
 - Materials loaded from an MTL file are now stored in the order referenced by the associated OBJ
   file, and only materials actually referenced are retained.
 - FMU resource directories resolved to a relative path on POSIX systems.
+- The 4WD, 6WD and 8WD shaft drivelines started the input shaft of each bevel gear in the wrong
+  direction when the axles turned at initialization. The start speeds now satisfy the gear ratios.
 - `ChSystem::DoAssembly()` at the acceleration level reported the velocity increment of a small
   linearized step as the acceleration. That increment satisfies `Cq a = 0`, so it omitted the
   quadratic-velocity term (for a swinging pendulum, the entire centripetal acceleration) from both

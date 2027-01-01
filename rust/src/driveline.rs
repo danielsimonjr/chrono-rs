@@ -284,10 +284,9 @@ impl ShaftDriveline {
         })
     }
     /// Reset the initial speeds to those of the compiled
-    /// ChShaftsDriveline*WD::Initialize. The install starts every shaft on
-    /// its constraints. Chrono gives each bevel gearbox the ratio -R but
-    /// starts its input shaft at box / R (ChShaftsDriveline4WD.cpp:192-197,
-    /// ChShaftsDriveline6WD.cpp:251-260, ChShaftsDriveline8WD.cpp:166) and
+    /// ChShaftsDriveline*WD::Initialize before #970. The install starts
+    /// every shaft on its constraints. Chrono gives each bevel gearbox the
+    /// ratio -R but started its input shaft at box / R (now -box / R) and
     /// ignores the chassis rotation; ChShaftsDriveline2WD sets no speed at
     /// all. Away from rest the gear rows then fail and the first step
     /// projects the speeds, which reverses spinning wheels. The 4WD and 6WD
