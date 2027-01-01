@@ -34,6 +34,7 @@ on:
       - 'rust/tests/mbs-yaml-implicit-apgd*.csv'
       - 'rust/tests/mbs-yaml-projected-apgd*.csv'
       - 'rust/tests/mbs-yaml-projected-bb*.csv'
+      - 'rust/tests/mbs-yaml-implicit-bb*.csv'
       - 'rust/tests/mbs-yaml-hht-apgd*.csv'
       - 'rust/tests/mbs-yaml-joint-wrenches.csv'
       - 'rust/tests/mbs-yaml-kinds-models.yaml'
@@ -182,10 +183,12 @@ jobs:
           compare('mbs-yaml-implicit-apgd.csv', bounds)
           compare('mbs-yaml-projected-apgd.csv', bounds)
           compare('mbs-yaml-projected-bb.csv', bounds)
+          compare('mbs-yaml-implicit-bb.csv', bounds)
           compare('mbs-yaml-hht-apgd.csv', bounds)
           compare('mbs-yaml-implicit-apgd-wrenches.csv', [0] * 5 + [2e-6] * 12)
           compare('mbs-yaml-projected-apgd-wrenches.csv', [0] * 5 + [2e-6] * 12)
           compare('mbs-yaml-projected-bb-wrenches.csv', [0] * 5 + [2e-6] * 12)
+          compare('mbs-yaml-implicit-bb-wrenches.csv', [0] * 5 + [2e-6] * 12)
           compare('mbs-yaml-hht-apgd-wrenches.csv', [0] * 5 + [2e-6] * 12)
           compare('mbs-yaml-hht-warm.csv', bounds)
           compare('mbs-yaml-hht-warm-wrenches.csv', [0] * 5 + [2e-6] * 12)
