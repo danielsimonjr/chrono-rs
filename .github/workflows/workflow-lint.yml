@@ -1,0 +1,69 @@
+name: workflow-lint
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/**'
+      - '.github/scripts/**'
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/**'
+      - '.github/scripts/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workflow-lint-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  actionlint:
+    name: actionlint
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || fromJSON('["self-hosted","a10-gate"]') }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+
+      - name: Download, verify, and run actionlint
+        shell: bash
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=amd64 ;;
+            aarch64|arm64) arch=arm64 ;;
+            *)
+              echo "::error::Unsupported architecture: $(uname -m)"
+              exit 1
+              ;;
+          esac
+
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+
+          asset="actionlint_${ACTIONLINT_VERSION}_linux_${arch}.tar.gz"
+          checksums="actionlint_${ACTIONLINT_VERSION}_checksums.txt"
+          base="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}"
+
+          curl --fail --silent --show-error --location --retry 3 --output "$tmp/$asset" "$base/$asset"
+          curl --fail --silent --show-error --location --retry 3 --output "$tmp/$checksums" "$base/$checksums"
+
+          expected="$(awk -v asset="$asset" '$2 == asset { print $1 }' "$tmp/$checksums")"
+          if [ -z "$expected" ]; then
+            echo "::error::No checksum found for $asset"
+            exit 1
+          fi
+          cd "$tmp"
+          printf '%s  %s\n' "$expected" "$asset" | sha256sum --check --strict -
+          tar -xzf "$asset" actionlint
+          cd "$GITHUB_WORKSPACE"
+
+          "$tmp/actionlint" -version
+          "$tmp/actionlint" -color
