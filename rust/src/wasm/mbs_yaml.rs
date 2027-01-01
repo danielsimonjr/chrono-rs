@@ -198,6 +198,18 @@ fn snapshot(step: bool) -> Option<usize> {
     })
 }
 
+/// Replay implicit Euler PSOR with the archived force seed.
+#[no_mangle]
+pub extern "C" fn mbs_yaml_set_legacy_euler_force_seed(on: bool) -> bool {
+    MODEL.with_borrow_mut(|slot| {
+        let Some(model) = slot.as_mut() else {
+            return false;
+        };
+        model.set_legacy_euler_force_seed(on);
+        true
+    })
+}
+
 /// Replay the unscaled PSOR HHT corrections of the archived C++ solver.
 #[no_mangle]
 pub extern "C" fn mbs_yaml_set_legacy_psor_mass_factor(on: bool) -> bool {

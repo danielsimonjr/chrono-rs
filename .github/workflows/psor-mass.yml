@@ -20,6 +20,7 @@ on:
       - 'rust/tests/solver-insertion.csv'
       - 'rust/tests/solver-schur*.csv'
       - 'src/chrono/solver/ChSystemDescriptor.*'
+      - 'src/chrono/timestepper/ChTimestepperImplicit.cpp'
       - 'src/chrono_parsers/yaml/ChParserMbsYAML.*'
       - 'src/tests/unit_tests/core/utest_CH_psor_mass.cpp'
       - 'src/tests/rust/mbs-yaml-bushings.sh'

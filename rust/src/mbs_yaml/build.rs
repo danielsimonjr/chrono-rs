@@ -476,6 +476,7 @@ pub struct Model {
     pub description: MbsDescription,
     // Only referenced OBJ files are retained when a model is cloned for a trial.
     collision_assets: BTreeMap<String, Arc<str>>,
+    legacy_euler_force_seed: bool,
     /// Reproduce the compiled C++ instead of the documented behaviour. Set when built
     /// ([`Model::build_with`]): the build then accepts the silent fallbacks of
     /// [`FALLBACKS`] and gives each body the initial velocities of its COM frame, as
@@ -1628,6 +1629,7 @@ impl Model {
             parser: ParserYaml::of(&d, compiled_quirks),
             description: d,
             collision_assets,
+            legacy_euler_force_seed: false,
             curves: Vec::new(),
             system,
             starts: Vec::new(),
@@ -1850,6 +1852,12 @@ impl Model {
         Some(())
     }
 
+    /// Reproduce the archived implicit Euler PSOR histories in which the
+    /// next Newton solve was seeded with the previous force instead of its impulse.
+    pub fn set_legacy_euler_force_seed(&mut self, on: bool) {
+        self.legacy_euler_force_seed = on;
+    }
+
     /// Replay the pre-#580 PSOR behavior for an archived YAML model. Only HHT corrections use a non-unit mass factor.
     pub fn set_legacy_psor_mass_factor(&mut self, on: bool) {
         let mut quirks = self.system.compiled_quirks();
@@ -1990,6 +1998,10 @@ impl Model {
                 }
             }
             let drives = YamlDrives {
+                legacy_euler_seed_scale: (self.legacy_euler_force_seed
+                    && system.timestepper_type() == Type::EulerImplicit
+                    && solver.kind == SolverType::Psor)
+                    .then_some(1. / dt),
                 positions: &positions,
                 functions: motor_functions,
                 speeds: &mut speeds,

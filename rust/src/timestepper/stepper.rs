@@ -895,11 +895,9 @@ impl<S: Integrable> Timestepper<S> {
             self.step.iterations += 1;
             match rule {
                 NewtonRule::Euler => {
-                    // ChTimestepperEulerImplicit scales Dl in place. The next Newton solve
-                    // reuses the force correction as its initial guess when warm starting.
-                    let scale = 1. / dt;
-                    dl.iter_mut().for_each(|d| *d *= scale);
-                    add(&mut self.l, &dl, 1.);
+                    // The next Newton solve expects the impulse. Only the accumulated
+                    // reaction is in force units.
+                    add(&mut self.l, &dl, 1. / dt);
                     add(&mut vnew, &ds, 1.);
                     xnew = advance(&self.integrable, &x0, &vnew, dt);
                 }

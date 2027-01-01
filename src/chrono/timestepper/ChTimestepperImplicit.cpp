@@ -485,8 +485,9 @@ void ChTimestepperEulerImplicit::OnAdvance(double dt) {
         num_step_setups++;
         num_step_solves++;
 
-        Dl *= (1.0 / dt);  // Note it is not -(1.0/dt) because we assume StateSolveCorrection already flips sign of Dl
-        L += Dl;
+        // Keep Dl in impulse units for the next Newton solve. Only the
+        // accumulated reaction is a force. StateSolveCorrection sets the sign.
+        L += Dl * (1.0 / dt);
 
         Vnew += Ds;
 
@@ -816,8 +817,9 @@ void ChTimestepperTrapezoidal::OnAdvance(double dt) {
         num_step_setups++;
         num_step_solves++;
 
-        Dl *= (2.0 / dt);  // Note it is not -(2.0/dt) because we assume StateSolveCorrection already flips sign of Dl
-        L += Dl;
+        // Keep Dl in impulse units for the next Newton solve. Only the
+        // accumulated reaction is a force. StateSolveCorrection sets the sign.
+        L += Dl * (2.0 / dt);
 
         Vnew += Ds;
 

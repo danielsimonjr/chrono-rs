@@ -210,9 +210,14 @@ int main(int argc, char** argv) {
 }
 CPP
 mbs_yaml_build
+# Historical shared cores have different accepted step counts. The archive
+# wrapper selects and verifies its rows without running the current HHT suite.
 ./reference "$out/mbs-yaml-integrators.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-joint-wrenches.csv"
-awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 10544) exit 1 }' "$out/mbs-yaml-integrators.csv"
-awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 408) exit 1 }' "$out/mbs-yaml-joint-wrenches.csv"
+if [[ ${3:-} == --archive ]]; then
+    exit 0
+fi
+awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 11006) exit 1 }' "$out/mbs-yaml-integrators.csv"
+awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 432) exit 1 }' "$out/mbs-yaml-joint-wrenches.csv"
 ./reference "$out/mbs-yaml-hht-warm.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-hht-warm-wrenches.csv" --warm-hht
 awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 2286) exit 1 }' "$out/mbs-yaml-hht-warm.csv"
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 96) exit 1 }' "$out/mbs-yaml-hht-warm-wrenches.csv"

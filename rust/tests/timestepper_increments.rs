@@ -156,16 +156,19 @@ fn euler_and_trapezoidal_scatter_the_acceleration_first() {
 }
 
 #[test]
-fn implicit_euler_seeds_only_the_next_newton_solve_with_the_force_correction() {
+fn implicit_euler_seeds_newton_with_impulses_and_reports_forces() {
     let mut probe = system();
     probe.multiplier_guesses = Some(Vec::new());
     let mut stepper = Timestepper::new(TimestepperKind::EulerImplicit, probe).unwrap();
     stepper.advance(0.125).unwrap();
+    assert_eq!(stepper.lagrange_multipliers(), [2.]);
     stepper.advance(0.0625).unwrap();
-    // ChTimestepperImplicit.cpp:428,488 clears Dl each step and scales each impulse by 1/dt.
+    assert_eq!(stepper.lagrange_multipliers(), [4.]);
+    // The probe returns 0.25 followed by zero on each step. Only the
+    // accumulated reaction should depend on the step size.
     assert_eq!(
         stepper.integrable().multiplier_guesses.as_deref().unwrap(),
-        [0., 2., 0., 4.]
+        [0., 0.25, 0., 0.25]
     );
 }
 
