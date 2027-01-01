@@ -1072,6 +1072,8 @@ Notable fixes since the 10.0.0 release:
   shoe, and `GetTension` returned the force of one edge node. Each shoe now uses only the nodes of its
   own web, and the tension is the sum over the edge. A unit test checks the sum node by node.
 - FMU resource directories resolved to a relative path on POSIX systems.
+- `ChTrackAssembly::SaveCheckpoint` and `LoadCheckpoint` used the first track shoe for every shoe. They
+  now save and load each shoe.
 - `ChSystem::DoAssembly()` at the acceleration level reported the velocity increment of a small
   linearized step as the acceleration. That increment satisfies `Cq a = 0`, so it omitted the
   quadratic-velocity term (for a swinging pendulum, the entire centripetal acceleration) from both
