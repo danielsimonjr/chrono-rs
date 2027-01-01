@@ -428,6 +428,8 @@ fn shader_functions_match_the_cpp_shaders() {
                 ],
             ),
         ];
+        // Submit the depth-only clears before the compute dispatch so software
+        // Vulkan (Mesa 23.2 lavapipe) flushes both shadow layers before sampling.
         gpu.submit(|encoder| {
             for (layer, &depth) in row[185..187].iter().enumerate() {
                 let view = maps.create_view(&wgpu::TextureViewDescriptor {
@@ -448,6 +450,9 @@ fn shader_functions_match_the_cpp_shaders() {
                     ..Default::default()
                 });
             }
+        })
+        .unwrap();
+        gpu.submit(|encoder| {
             let mut pass = encoder.begin_compute_pass(&Default::default());
             pass.set_pipeline(&pipeline);
             for (i, group) in groups.iter().enumerate() {
