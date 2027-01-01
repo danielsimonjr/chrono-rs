@@ -232,7 +232,8 @@ pub(crate) trait PositionDrive {
 
 #[derive(Default)]
 pub(crate) struct YamlDrives<'a> {
-    pub(crate) minres: Option<crate::linear::IterativeLsOptions>,
+    pub(crate) slots: Vec<usize>,
+    pub(crate) krylov: Option<crate::linear::IterativeLsOptions>,
     pub(crate) bb_diagonal: bool,
     pub(crate) linear_positions: Vec<usize>,
     pub(crate) legacy_euler_seed_scale: Option<f64>,
@@ -281,7 +282,7 @@ impl RigidWorld<'_> {
     /// Projected Euler solves twice, first for velocity, then for displacement.
     /// Include the auxiliary speed coordinates in both Krylov spaces, since
     /// even uncoupled unit masses affect a finite iteration budget.
-    fn projected_minres(
+    fn projected_krylov(
         &self,
         options: crate::linear::IterativeLsOptions,
         correction: Correction,
@@ -295,21 +296,48 @@ impl RigidWorld<'_> {
             .system
             .mass_diagonal(&correction.residual[..bodies], mass)
             .map_err(|_| LinearError::InvalidInput)?;
-        let rows = self
+        let mut rows = self
             .system
             .load_constraint_jacobians()
             .map_err(|_| LinearError::InvalidInput)?;
         if rows.len() != lambda.len() || rows.iter().any(|row| row.unilateral) {
             return Err(LinearError::InvalidInput);
         }
+        for group in rows.chunk_by_mut(|a, b| a.joint == b.joint) {
+            let id = group[0].joint;
+            if !self.drives.slots.is_empty()
+                && self.drives.speeds.iter().any(|d| d.linear && d.joint == id)
+            {
+                if let Joint::MotionImposed(link) = &self.system.joints[id] {
+                    link.linear_speed_jacobians(self.system.bodies(), group);
+                }
+            }
+        }
         if n == 0 && rows.is_empty() {
             return Ok(());
         }
         diagonal.resize(n, mass);
         diagonal.resize(n + rows.len(), 0.);
-        let inv = crate::linear::inverse_diagonal(&diagonal, options.precondition);
+
         let mut rhs = correction.residual.to_vec();
         rhs.extend(correction.constraints.iter().map(|v| -v));
+        let slots = &self.drives.slots;
+        if !slots.is_empty() {
+            let pack = |x: &mut [f64]| {
+                let saved = x[..bodies].to_vec();
+                for (&slot, block) in slots.iter().zip(saved.as_chunks::<6>().0) {
+                    x[6 * slot..6 * slot + 6].copy_from_slice(block);
+                }
+            };
+            pack(&mut rhs);
+            pack(&mut diagonal);
+            for row in &mut rows {
+                for (index, _) in &mut row.jacobian {
+                    *index = 6 * slots[*index / 6] + *index % 6;
+                }
+            }
+        }
+        let inv = crate::linear::inverse_diagonal(&diagonal, options.precondition);
         let mut apply = |x: &[f64], y: &mut [f64]| {
             for i in 0..n {
                 y[i] = diagonal[i] * x[i];
@@ -326,6 +354,9 @@ impl RigidWorld<'_> {
         // at the budget limit. Never replace it with a direct correction.
         let (solution, _) = options.solve_operator(&mut apply, &rhs, &inv, None)?;
         dv.copy_from_slice(&solution[..n]);
+        for (&slot, block) in slots.iter().zip(dv.as_chunks_mut::<6>().0) {
+            block.copy_from_slice(&solution[6 * slot..6 * slot + 6]);
+        }
         for (value, minus_lambda) in lambda.iter_mut().zip(&solution[n..]) {
             *value = -minus_lambda;
         }
@@ -361,6 +392,20 @@ impl Integrable for RigidWorld<'_> {
             Ok(state) if state.x.len() == x.len() && state.v.len() == v.len() => {
                 x.copy_from_slice(&state.x);
                 v.copy_from_slice(&state.v);
+                if !self.drives.slots.is_empty() {
+                    for (body, chunk) in self
+                        .system
+                        .bodies()
+                        .iter()
+                        .filter(|b| b.is_active())
+                        .zip(v.as_chunks_mut::<6>().0)
+                    {
+                        if let Some((q, rate)) = body.rotation_state() {
+                            let w = crate::mbd_matrix::gl_times_q(q, rate);
+                            chunk[3..].copy_from_slice(&[w.x, w.y, w.z]);
+                        }
+                    }
+                }
                 state.time
             }
             // An invalid body fails the first solve: the scatter of zeros is refused.
@@ -435,9 +480,29 @@ impl Integrable for RigidWorld<'_> {
                 return;
             }
         }
+        let result = self.system.state_scatter(x, v, time);
+        if result.is_ok() && !self.drives.slots.is_empty() {
+            for ((b, pos), vel) in self
+                .system
+                .bodies
+                .iter_mut()
+                .filter(|b| b.is_active())
+                .zip(x.as_chunks::<7>().0)
+                .zip(v.as_chunks::<6>().0)
+            {
+                use crate::math::Quat;
+                let q = Quat::new(pos[3], pos[4], pos[5], pos[6]);
+                let rate = crate::joints::lock::cross_q(
+                    q,
+                    Quat::new(0., vel[3] * 0.5, vel[4] * 0.5, vel[5] * 0.5),
+                );
+                b.rotation_state = Some((q, Some(rate)));
+                b.angular_velocity = crate::mbd_matrix::gw(q) * rate;
+            }
+        }
         // ChLinkRSDA::Update samples at every scattered trial state. The
         // link commits its turn count only after a successful outer step.
-        let result = self.system.state_scatter(x, v, time).and_then(|()| {
+        let result = result.and_then(|()| {
             self.system
                 .sample_torsion_curves(self.drives.curves)
                 .ok_or(Error::InvalidSpring)
@@ -472,7 +537,12 @@ impl Integrable for RigidWorld<'_> {
                 .ok_or(Error::ConstraintFailure);
             *slot += c * self.record(command);
         }
-        self.record(self.system.force_residual(r, c, self.scope != Scope::Rods));
+        self.record(self.system.force_residual(
+            r,
+            c,
+            self.scope != Scope::Rods,
+            !self.drives.slots.is_empty(),
+        ));
     }
     fn load_residual_mv(&self, r: &mut [f64], w: &[f64], c: f64) {
         let n = 6 * self.system.active_count();
@@ -495,8 +565,8 @@ impl Integrable for RigidWorld<'_> {
             self.error.set(Some(Error::InvalidStep));
             return Err(LinearError::InvalidInput);
         }
-        if let Some(options) = self.drives.minres {
-            return self.projected_minres(options, system, dv, l);
+        if let Some(options) = self.drives.krylov {
+            return self.projected_krylov(options, system, dv, l);
         }
         let psor = self.system.joint_solver == Solver::ChronoPsor;
         let mut c_a = system.factors[0];
@@ -667,6 +737,21 @@ impl Integrable for RigidWorld<'_> {
         if let Ok(next) = next {
             if next.len() == x_new.len() {
                 x_new.copy_from_slice(&next);
+                if !self.drives.slots.is_empty() {
+                    for ((out, old), delta) in x_new
+                        .as_chunks_mut::<7>()
+                        .0
+                        .iter_mut()
+                        .zip(x.as_chunks::<7>().0)
+                        .zip(dx.as_chunks::<6>().0)
+                    {
+                        let q = crate::math::Quat::new(old[3], old[4], old[5], old[6]);
+                        let dq = crate::rotation_spline::from_rot_vec(Vec3::new(
+                            delta[3], delta[4], delta[5],
+                        ));
+                        out[3..].copy_from_slice(&crate::joints::lock::cross_q(q, dq).components());
+                    }
+                }
             }
         }
     }
@@ -710,12 +795,24 @@ impl Integrable for RigidWorld<'_> {
                 Scope::Yaml { lock_masks, .. } if !self.mask.is_empty() => lock_masks.as_slice(),
                 _ => &[],
             };
-            if locks.is_empty() && self.drives.linear_positions.is_empty() {
+            let speeds: &[SpeedDrive] = if self.drives.krylov.is_some() {
+                self.drives.speeds
+            } else {
+                &[]
+            };
+            if speeds.is_empty() && locks.is_empty() && self.drives.linear_positions.is_empty() {
                 return;
             }
             for group in rows.chunk_by_mut(|a, b| a.joint == b.joint) {
                 let id = group[0].joint;
                 if let Joint::MotionImposed(link) = &self.system.joints[id] {
+                    if let Some(drive) = speeds.iter().find(|d| d.linear && d.joint == id) {
+                        let gaps = link.linear_speed_gaps(self.system.bodies(), drive.state[0]);
+                        for (row, gap) in group.iter_mut().zip(gaps) {
+                            row.gap = gap;
+                        }
+                        continue;
+                    }
                     let motor_time = if self.drives.linear_positions.contains(&id) {
                         Some(self.system.time())
                     } else if !locks.is_empty() && locks[id] {

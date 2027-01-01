@@ -142,8 +142,19 @@ fn settings(s: usize, m: usize, r: usize) -> String {
         ("MINRES", 8, false, true),
         ("MINRES", 100, false, false),
         ("MINRES", 100, false, true),
+        ("GMRES", 100, false, true),
+        ("GMRES", 8, false, true),
+        ("GMRES", 100, false, false),
+        ("GMRES", 100, false, true),
+        ("GMRES", 7, false, true),
+        ("GMRES", 9, false, true),
+        ("GMRES", 10, false, true),
     ][s];
-    let tolerance = if s > 13 { "\n  tolerance: 1e-13" } else { "" };
+    let tolerance = if matches!(s, 14..=16 | 18..=23) {
+        "\n  tolerance: 1e-13"
+    } else {
+        ""
+    };
     let scaling = if !diagonal {
         "\n  enable_diagonal_preconditioner: false"
     } else {
@@ -446,34 +457,116 @@ fn projected_minres_matches_cpp() {
 }
 
 #[test]
-fn projected_minres_uses_the_requested_settings() {
-    for (s, vx) in [(13, 0.02910802692989692), (14, 0.03397951025167981)] {
-        let mut model = build(&settings(s, 2, 0), CASES[0], true).unwrap();
-        assert_eq!(model.max_iterations(), Some(if s == 14 { 8 } else { 100 }));
-        model.try_step().unwrap();
-        assert!((model.system().bodies()[1].velocity.x - vx).abs() <= BOUNDS[1]);
-    }
-    for m in [1, 3] {
-        let err = build(&settings(13, m, 0), CASES[0], false).unwrap_err();
-        assert_eq!(err.name, METHODS[m]);
-        assert!(err.reason.contains("MINRES"));
-    }
-    let solver = settings(13, 2, 0);
-    let warm = format!("{solver}  warm_start: true\n");
-    let err = build(&warm, CASES[0], true).unwrap_err();
-    assert_eq!(err.name, METHODS[2]);
-    assert!(err.reason.contains("cold start"));
-    for invalid in [
-        solver.replace("iterations: 100", "iterations: 0"),
-        solver.replace("iterations: 100", "iterations: 100001"),
-        format!("{solver}  tolerance: -1\n"),
-    ] {
-        let err = build(&invalid, CASES[0], false).unwrap_err();
-        assert_eq!(err.part, Part::Solver);
-        assert_eq!(err.name, "MINRES");
+fn projected_gmres_matches_cpp() {
+    replay(
+        include_str!("mbs-yaml-projected-gmres.csv"),
+        History::ProjectedGmres,
+    );
+}
+
+// The active columns of a fixed endpoint disappear. The other endpoint
+// moves with opposite sign when it is the second marker of the guide.
+#[test]
+fn projected_gmres_fixed_guide_preserves_body_ids() {
+    let scene = SCENE.replace("[0.5, -1, -9.81]", "[0, 0, 0]");
+    let header = MODELS.split_once("    - name: ground").unwrap().0;
+    let solver = settings(20, 2, 1);
+    for (a, b, speed) in [("ground", "tip", -1.5), ("tip", "ground", 1.5)] {
+        let motor = section("motor_linear_speed_constant")
+            .replace("body1: tip", &format!("body1: {a}"))
+            .replace("body2: arm", &format!("body2: {b}"))
+            .replace("[0.4, 0.12, 0.33]", "[0, 0, 0]")
+            .replace("[0.3, 1, 0.2]", "[1, 0, 0]");
+        for order in [["tip", "ground", "free"], ["free", "tip", "ground"]] {
+            let mut model = header.to_owned();
+            for name in order {
+                model.push_str(&format!("    - name: {name}\n      location: [0, 0, 0]\n"));
+                if name == "ground" {
+                    model.push_str("      fixed: true\n");
+                } else {
+                    model.push_str("      mass: 2\n      inertia:\n        moments: [1, 1, 1]\n");
+                    if name == "free" {
+                        model.push_str("      initial_linear_velocity: [0.25, 0, 0]\n");
+                    }
+                }
+            }
+            model.push_str(&motor);
+            let files = BTreeMap::from([("model", model.as_str()), ("solver", solver.as_str())]);
+            let mut simulation = Model::parse_with(&scene, &files, true).unwrap();
+            simulation.try_step().unwrap();
+            assert_eq!(simulation.body_names, order);
+            for (name, body) in order.into_iter().zip(simulation.system().bodies()) {
+                let vx = match name {
+                    "tip" => speed,
+                    "free" => 0.25,
+                    _ => 0.,
+                };
+                assert!((body.velocity.x - vx).abs() <= BOUNDS[1]);
+            }
+        }
     }
 }
 
+#[test]
+fn linearized_motor_frames_are_independent_of_projected_solver_settings() {
+    let case = "motor_linear_speed_constant";
+    // BiCGSTAB shares the pre-existing linearized fallback without using the projected path.
+    let baseline = settings(13, 0, 1).replace("MINRES", "BICGSTAB");
+    for solver in [13, 17] {
+        let mut control = build(&baseline, case, true).unwrap();
+        let mut model = build(&settings(solver, 0, 1), case, true).unwrap();
+        assert_eq!(model.system().joints, control.system().joints);
+        assert_eq!(
+            model.constraint_state().unwrap(),
+            control.constraint_state().unwrap()
+        );
+        control.try_step().unwrap();
+        model.try_step().unwrap();
+        assert_eq!(
+            model.constraint_state().unwrap(),
+            control.constraint_state().unwrap()
+        );
+    }
+}
+
+#[test]
+fn projected_krylov_uses_the_requested_settings() {
+    for (s, vx) in [
+        (13, 0.02910802692989692),
+        (14, 0.03397951025167981),
+        (17, 0.029108026929896953),
+        (18, 0.036134145795467434),
+    ] {
+        let mut model = build(&settings(s, 2, 0), CASES[0], true).unwrap();
+        assert_eq!(
+            model.max_iterations(),
+            Some(if matches!(s, 14 | 18) { 8 } else { 100 })
+        );
+        model.try_step().unwrap();
+        assert!((model.system().bodies()[1].velocity.x - vx).abs() <= BOUNDS[1]);
+    }
+    for (full, method) in [(13, "MINRES"), (17, "GMRES")] {
+        for m in [1, 3] {
+            let err = build(&settings(full, m, 0), CASES[0], false).unwrap_err();
+            assert_eq!(err.name, METHODS[m]);
+            assert!(err.reason.contains(method));
+        }
+        let solver = settings(full, 2, 0);
+        let warm = format!("{solver}  warm_start: true\n");
+        let err = build(&warm, CASES[0], true).unwrap_err();
+        assert_eq!(err.name, METHODS[2]);
+        assert!(err.reason.contains("cold start"));
+        for invalid in [
+            solver.replace("iterations: 100", "iterations: 0"),
+            solver.replace("iterations: 100", "iterations: 100001"),
+            format!("{solver}  tolerance: -1\n"),
+        ] {
+            let err = build(&invalid, CASES[0], false).unwrap_err();
+            assert_eq!(err.part, Part::Solver);
+            assert_eq!(err.name, method);
+        }
+    }
+}
 // The lock distinguishes warm APGD at 15 iterations from the cold
 // solve and both 100-iteration controls. Modified Newton reuses its setup.
 #[test]
@@ -509,6 +602,7 @@ enum History {
     ProjectedApgd,
     ProjectedBb,
     ProjectedMinres,
+    ProjectedGmres,
     ImplicitBb,
     HhtApgd,
     HhtBb,
@@ -559,6 +653,12 @@ fn replay(reference: &str, history: History) {
             0,
             include_str!("mbs-yaml-projected-minres-wrenches.csv"),
         ),
+        History::ProjectedGmres => (
+            17..24,
+            4284,
+            0,
+            include_str!("mbs-yaml-projected-gmres-wrenches.csv"),
+        ),
         History::HhtBb => (
             9..13,
             4648,
@@ -600,7 +700,10 @@ fn replay(reference: &str, history: History) {
                 }
             } else if matches!(
                 history,
-                History::ProjectedApgd | History::ProjectedBb | History::ProjectedMinres
+                History::ProjectedApgd
+                    | History::ProjectedBb
+                    | History::ProjectedMinres
+                    | History::ProjectedGmres
             ) {
                 if m != 2 {
                     continue;

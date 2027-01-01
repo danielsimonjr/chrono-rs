@@ -550,6 +550,15 @@ struct Builder<'a> {
     first_meshes: &'a [(String, usize)],
 }
 
+fn projected_krylov(kind: SolverType) -> Option<crate::linear::IterativeLsMethod> {
+    use crate::linear::IterativeLsMethod;
+    match kind {
+        SolverType::Minres => Some(IterativeLsMethod::Minres),
+        SolverType::Gmres => Some(IterativeLsMethod::Gmres),
+        _ => None,
+    }
+}
+
 impl Builder<'_> {
     fn body_id(&self, part: Part, name: &str, body: &str) -> Result<usize, BuildError> {
         match self.ids.get(body) {
@@ -633,15 +642,18 @@ impl Builder<'_> {
         match solver.kind {
             SolverType::Psor | SolverType::Apgd | SolverType::BarzilaiBorwein => {}
             SolverType::SparseLu | SolverType::SparseQr if !solver.warm_start => {}
-            SolverType::Minres => {
+            SolverType::Minres | SolverType::Gmres => {
                 if kind != Type::EulerImplicitProjected || solver.warm_start {
-                    return refuse(Part::Integrator, kind.name(),
-                        "MINRES requires projected Euler with a cold start");
+                    return refuse(
+                        Part::Integrator,
+                        kind.name(),
+                        format!("{} requires projected Euler with a cold start", solver.kind.name()),
+                    );
                 }
                 if !(1..=crate::linear::ITERATIVE_LS_MAX_ITERATIONS as i32).contains(&solver.max_iterations)
                     || !solver.tolerance.is_finite() || solver.tolerance < 0.
                 {
-                    return refuse(Part::Solver, "MINRES",
+                    return refuse(Part::Solver, solver.kind.name(),
                         "requires max_iterations in 1..=100000 and a nonnegative finite tolerance");
                 }
             }
@@ -716,11 +728,13 @@ impl Builder<'_> {
         {
             return refuse(Part::Simulation, "contact_method", "SMC settings rejected");
         }
+        if let Some(method) =
+            projected_krylov(v.kind).filter(|_| i.kind == IntegratorType::EulerImplicitProjected)
+        {
+            self.system.joint_solver = Solver::Krylov(method);
+            return Ok((i.time_step, Some(v.max_iterations as usize)));
+        }
         match v.kind {
-            SolverType::Minres if i.kind == IntegratorType::EulerImplicitProjected => {
-                self.system.joint_solver = Solver::Krylov(crate::linear::IterativeLsMethod::Minres);
-                return Ok((i.time_step, Some(v.max_iterations as usize)));
-            }
             SolverType::SparseLu
             | SolverType::SparseQr
             | SolverType::Minres
@@ -907,8 +921,21 @@ impl Builder<'_> {
         Ok(())
     }
 
+    fn uses_projected_krylov(&self) -> bool {
+        self.system.timestepper_type() == Type::EulerImplicitProjected
+            && projected_krylov(self.d.sim.solver.kind).is_some()
+    }
+
     fn bodies(&mut self, assets: &BTreeMap<String, Arc<str>>) -> Result<Vec<String>, BuildError> {
         let mut names = Vec::new();
+        let speed_guide = self.quirks
+            && self.uses_projected_krylov()
+            && self.d.sim.solver.kind == SolverType::Gmres
+            && self
+                .d
+                .motors
+                .iter()
+                .any(|(_, m)| m.linear && m.actuation == MotorActuation::Speed);
         for (name, b) in &self.d.bodies {
             let invalid = |reason: &str| refuse::<Body>(Part::Body, name, reason);
             if !b.fixed
@@ -926,7 +953,29 @@ impl Builder<'_> {
                 )?;
             }
             let reference = self.frame * Frame::new(b.pos, b.rot);
-            let com = reference * b.com;
+            // ChBodyAuxRef::SetFrameCOMToRef stores the inverse, then
+            // SetFrameRefToAbs inverts it again. Preserve the two products
+            // and raw ChFrame rotation for small projected constraint gaps.
+            let (com, inverse) = if speed_guide
+                && (b.rot.norm() - 1.).abs() <= 1e-12
+                && (b.com.rotation.norm() - 1.).abs() <= 1e-12
+            {
+                use crate::{joints::lock::cross_q, mbd_matrix::Matrix, rotation::raw_quat_matrix};
+                let compose = |frame: Frame, p: Vec3, q: Quat| Frame {
+                    position: frame.position + Matrix(raw_quat_matrix(frame.rotation)) * p,
+                    rotation: cross_q(frame.rotation, q),
+                };
+                let reference = compose(self.frame, b.pos, b.rot);
+                let rotation = Matrix(raw_quat_matrix(b.com.rotation));
+                let inverse = Frame {
+                    position: -(rotation.transpose() * b.com.position),
+                    rotation: b.com.rotation.conjugate(),
+                };
+                let com = compose(reference, -(rotation * inverse.position), b.com.rotation);
+                (com, inverse)
+            } else {
+                (reference * b.com, b.com.inverse())
+            };
             let mut body = if b.inertia_products == Vec3::ZERO {
                 let mut body = match Body::new(if b.fixed { 1. } else { b.mass }, com.position) {
                     Ok(body) => body,
@@ -934,12 +983,12 @@ impl Builder<'_> {
                 };
                 body.orientation = com.rotation;
                 body.inertia = b.inertia_moments;
-                body.reference_to_com = b.com.inverse();
+                body.reference_to_com = inverse;
                 body
             } else {
                 match Body::from_local_inertia(b.mass, com, b.inertia_moments, b.inertia_products) {
                     Ok(mut body) => {
-                        body.reference_to_com = body.reference_to_com * b.com.inverse();
+                        body.reference_to_com = body.reference_to_com * inverse;
                         body
                     }
                     Err(_) => invalid("invalid mass or inertia")?,
@@ -950,6 +999,14 @@ impl Builder<'_> {
             if !b.fixed && self.quirks {
                 body.velocity = b.lin_vel;
                 body.angular_velocity = com.rotation.rotate(b.ang_vel);
+                if speed_guide && b.inertia_products == Vec3::ZERO {
+                    let w = b.ang_vel * 0.5;
+                    let q = body.orientation;
+                    let derivative = crate::joints::lock::cross_q(q, Quat::new(0., w.x, w.y, w.z));
+                    body.rotation_state = Some((q, Some(derivative)));
+                    body.angular_velocity = crate::mbd_matrix::gw(q) * derivative;
+                    body.orientation = q.normalized();
+                }
             } else if !b.fixed {
                 let w = reference.rotation.rotate(b.ang_vel);
                 body.angular_velocity = w;
@@ -1341,7 +1398,15 @@ impl Builder<'_> {
                 _ => Some(Joint::mate(b1, b2, frame, frame, mask, bodies)),
             };
             let joint = match joint {
-                Some(Some(joint)) => {
+                Some(Some(mut joint)) => {
+                    if kind == MotorKind::LinearSpeed
+                        && self.system.timestepper_type() == Type::EulerImplicitProjected
+                        && projected_krylov(self.d.sim.solver.kind).is_some()
+                    {
+                        if let Joint::MotionImposed(link) = &mut joint {
+                            link.set_motor_frame(bodies, frame);
+                        }
+                    }
                     self.system.joints.push(joint);
                     Some(self.system.joints.len() - 1)
                 }
@@ -1802,7 +1867,7 @@ impl Model {
     pub fn end_time(&self) -> f64 {
         self.end_time
     }
-    /// Configured iteration budget for BARZILAI_BORWEIN, PSOR, APGD or projected MINRES.
+    /// Configured iteration budget for BARZILAI_BORWEIN, PSOR, APGD or projected MINRES and GMRES.
     pub fn max_iterations(&self) -> Option<usize> {
         self.iterations
     }
@@ -2021,17 +2086,49 @@ impl Model {
                     motor_functions.push((motor.load?, motor.trial_function()));
                 }
             }
+            // Populate adds bodies in the reference build's unordered-map
+            // iteration order. Permute only the private descriptor, retaining
+            // each public body index and the declared order of instances.
+            let mut slots = Vec::new();
+            if self.compiled_quirks
+                && solver.kind == SolverType::Gmres
+                && speeds.iter().any(|d| d.linear)
+            {
+                let order = crate::gnu_order::string_order(
+                    self.description
+                        .bodies
+                        .iter()
+                        .map(|(name, _)| name.as_str()),
+                )?;
+                let mut next = 0;
+                let mut rank = vec![None; system.bodies().len()];
+                for &start in &self.starts {
+                    for &offset in &order {
+                        let id = start + offset;
+                        if system.bodies().get(id)?.is_active() {
+                            rank[id] = Some(next);
+                            next += 1;
+                        }
+                    }
+                }
+                for (body, rank) in system.bodies().iter().zip(rank) {
+                    if body.is_active() {
+                        slots.push(rank?);
+                    }
+                }
+            }
             let drives = YamlDrives {
-                minres: (solver.kind == SolverType::Minres).then_some(
+                slots,
+                krylov: projected_krylov(solver.kind).map(|method| {
                     crate::linear::IterativeLsOptions {
-                        method: crate::linear::IterativeLsMethod::Minres,
+                        method,
                         max_iterations: Some(solver.max_iterations as usize),
-                        // ChSolverMINRES leaves Eigen's machine epsilon when the YAML tolerance is zero.
+                        // ChIterativeSolverLS keeps Eigen's machine epsilon when the YAML tolerance is zero.
                         tolerance: (solver.tolerance > 0.).then_some(solver.tolerance),
                         precondition: solver.enable_diagonal_preconditioner,
                         ..Default::default()
-                    },
-                ),
+                    }
+                }),
                 bb_diagonal: solver.enable_diagonal_preconditioner,
                 legacy_euler_seed_scale: (self.legacy_euler_force_seed
                     && system.timestepper_type() == Type::EulerImplicit

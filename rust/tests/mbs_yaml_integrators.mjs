@@ -40,6 +40,9 @@ const settings = (s, m, r) => {
         ["BARZILAI_BORWEIN", 15, true], ["BARZILAI_BORWEIN", 15, true, false],
         ["MINRES", 100, false], ["MINRES", 8, false],
         ["MINRES", 100, false, false], ["MINRES", 100, false],
+        ["GMRES", 100, false], ["GMRES", 8, false],
+        ["GMRES", 100, false, false], ["GMRES", 100, false],
+        ["GMRES", 7, false], ["GMRES", 9, false], ["GMRES", 10, false],
     ][s];
     return `chrono-version: 11.0
 contact_method: NSC
@@ -54,7 +57,7 @@ integrator:
   use_modified_newton: ${m === 4}
 solver:
   type: ${solver}
-  max_iterations: ${sweeps}${warm ? "\n  warm_start: true" : ""}${s > 13 ? "\n  tolerance: 1e-13" : ""}${diagonal ? "" : "\n  enable_diagonal_preconditioner: false"}
+  max_iterations: ${sweeps}${warm ? "\n  warm_start: true" : ""}${s > 13 && s !== 17 ? "\n  tolerance: 1e-13" : ""}${diagonal ? "" : "\n  enable_diagonal_preconditioner: false"}
 `;
 };
 const section = name => name.endsWith("_ramp")
@@ -107,6 +110,7 @@ await replay(await table("mbs-yaml-euler-force-archive.csv"), "forceSeed",
 await replay(await table("mbs-yaml-implicit-apgd.csv"), "apgd", await table("mbs-yaml-implicit-apgd-wrenches.csv"));
 await replay(await table("mbs-yaml-projected-apgd.csv"), "projectedApgd", await table("mbs-yaml-projected-apgd-wrenches.csv"));
 await replay(await table("mbs-yaml-projected-minres.csv"), "projectedMinres", await table("mbs-yaml-projected-minres-wrenches.csv"));
+await replay(await table("mbs-yaml-projected-gmres.csv"), "projectedGmres", await table("mbs-yaml-projected-gmres-wrenches.csv"));
 await replay(await table("mbs-yaml-projected-bb.csv"), "projectedBb", await table("mbs-yaml-projected-bb-wrenches.csv"));
 await replay(await table("mbs-yaml-implicit-bb.csv"), "implicitBb", await table("mbs-yaml-implicit-bb-wrenches.csv"));
 await replay(await table("mbs-yaml-hht-bb.csv"), "hhtBb", await table("mbs-yaml-hht-bb-wrenches.csv"));
@@ -123,6 +127,7 @@ async function replay(rows, history, wrenches) {
         projectedApgd: [[5, 6, 7, 8], 2448, 0],
         projectedBb: [[9, 10, 11, 12], 2448, 0],
         projectedMinres: [[13, 14, 15, 16], 2448, 0],
+        projectedGmres: [[17, 18, 19, 20, 21, 22, 23], 4284, 0],
         implicitBb: [[9, 10, 11, 12], 2355, 21],
         hhtBb: [[9, 10, 11, 12], 4648, 52],
         hhtApgd: [[5, 6, 7, 8], 4616, 57],
@@ -132,7 +137,7 @@ async function replay(rows, history, wrenches) {
         for (const [c, name] of (legacy ? cases.slice(0, 2) : cases).entries()) for (const r of [0, 1]) {
             if (forceSeed || history === "apgd" || history === "implicitBb") {
                 if (m !== 1) continue;
-            } else if (history === "projectedApgd" || history === "projectedBb" || history === "projectedMinres") {
+            } else if (history === "projectedApgd" || history === "projectedBb" || history === "projectedMinres" || history === "projectedGmres") {
                 if (m !== 2) continue;
             } else if (warmHht || history === "hhtApgd" || history === "hhtBb") {
                 if (m !== 3 && m !== 4) continue;
@@ -415,18 +420,47 @@ for (const [warm, count] of [[false, 9], [true, 13]]) {
     sim.step();
     assert.deepEqual(sim.integrator().counts, { iterations: count, setups: count, solves: count });
 }
-for (const [s, vx] of [[13, 0.02910802692989692], [14, 0.03397951025167981]]) {
+// Exercise both fixed sides and public body IDs with a passive moving body.
+for (const [a, b, speed] of [["ground", "tip", -1.5], ["tip", "ground", 1.5]]) {
+    const motor = section("motor_linear_speed_constant")
+        .replace("body1: tip", `body1: ${a}`).replace("body2: arm", `body2: ${b}`)
+        .replace("[0.4, 0.12, 0.33]", "[0, 0, 0]").replace("[0.3, 1, 0.2]", "[1, 0, 0]");
+    for (const order of [["tip", "ground", "free"], ["free", "tip", "ground"]]) {
+        let model = head.split("    - name: ground")[0];
+        for (const name of order) {
+            model += `    - name: ${name}\n      location: [0, 0, 0]\n`;
+            model += name === "ground" ? "      fixed: true\n" : "      mass: 2\n      inertia:\n        moments: [1, 1, 1]\n";
+            if (name === "free") model += "      initial_linear_velocity: [0.25, 0, 0]\n";
+        }
+        const sim = await parseMbsYaml(source, scene.replace("[0.5, -1, -9.81]", "[0, 0, 0]"),
+            { model: model + motor, solver: settings(20, 2, 1) }, { compiledQuirks: true });
+        const state = sim.step();
+        const expected = { tip: speed, free: 0.25, ground: 0 };
+        order.forEach((name, id) => assert.ok(Math.abs(state.bodies[id].velocity[0] - expected[name]) <= bounds[1]));
+    }
+}
+// Projected Krylov settings must not change the linearized motor frames.
+for (const solver of [13, 17]) {
+    const control = await load(settings(13, 0, 1).replace("MINRES", "BICGSTAB"), "motor_linear_speed_constant");
+    const model = await load(settings(solver, 0, 1), "motor_linear_speed_constant");
+    assert.deepEqual(model.constraintState(), control.constraintState());
+    control.step();
+    model.step();
+    assert.deepEqual(model.constraintState(), control.constraintState());
+}
+for (const [s, vx] of [[13, 0.02910802692989692], [14, 0.03397951025167981],
+    [17, 0.029108026929896953], [18, 0.036134145795467434]]) {
     const sim = await load(settings(s, 2, 0), cases[0]);
     sim.step();
     assert.ok(Math.abs(sim.state().bodies[1].velocity[0] - vx) <= 2e-9);
 }
-for (const m of [1, 3]) await assert.rejects(load(settings(13, m, 0), cases[0], false), /MINRES/);
-{
-    const solver = settings(13, 2, 0);
-    await assert.rejects(load(solver + "  warm_start: true\n", cases[0]), /MINRES.*cold start/);
+for (const [full, method] of [[13, /MINRES/], [17, /GMRES/]]) {
+    for (const m of [1, 3]) await assert.rejects(load(settings(full, m, 0), cases[0], false), method);
+    const solver = settings(full, 2, 0);
+    await assert.rejects(load(solver + "  warm_start: true\n", cases[0]), /cold start/);
     for (const invalid of [solver.replace("iterations: 100", "iterations: 0"),
         solver.replace("iterations: 100", "iterations: 100001"), solver + "  tolerance: -1\n"])
-        await assert.rejects(load(invalid, cases[0], false), /MINRES/);
+        await assert.rejects(load(invalid, cases[0], false), method);
 }
 await assert.rejects(load(settings(4, 3, 0), "bushing_lock", false), /HHT/);
 {

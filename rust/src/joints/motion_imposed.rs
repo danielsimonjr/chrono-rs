@@ -37,6 +37,115 @@ pub struct MotionImposedLink {
 }
 
 impl MotionImposedLink {
+    /// ChLinkMateGeneric::Initialize uses the transpose of the cached body matrix.
+    /// Roundoff in the projected drive gap is scaled by the inverse time step.
+    pub(crate) fn set_motor_frame(&mut self, bodies: &[crate::physics::Body], frame: Frame) {
+        use crate::{joints::lock::cross_q, mbd_matrix::Matrix, rotation::raw_quat_matrix};
+        let local = |index: usize| {
+            let b = &bodies[index];
+            let p = Matrix(raw_quat_matrix(b.raw_quaternion().unwrap_or(b.orientation)))
+                .transpose()
+                * (frame.position - b.position);
+            let q = cross_q(
+                b.raw_quaternion().unwrap_or(b.orientation).conjugate(),
+                frame.rotation,
+            );
+            (p, q)
+        };
+        (self.p1, self.q1) = local(self.a);
+        (self.p2, self.q2) = local(self.b);
+    }
+
+    fn speed_markers(&self, bodies: &[crate::physics::Body]) -> [(Vec3, Quat); 2] {
+        use crate::{joints::lock::cross_q, mbd_matrix::Matrix, rotation::raw_quat_matrix};
+        let world = |index: usize, point: Vec3, axis: Quat| {
+            let b = &bodies[index];
+            (
+                b.position
+                    + Matrix(raw_quat_matrix(b.raw_quaternion().unwrap_or(b.orientation))) * point,
+                cross_q(b.raw_quaternion().unwrap_or(b.orientation), axis),
+            )
+        };
+        [
+            world(self.a, self.p1, self.q1),
+            world(self.b, self.p2, self.q2),
+        ]
+    }
+
+    /// ChLinkMateGeneric::Update for the unshifted speed guide. Use the
+    /// marker matrices that generated the gap, including the local frame
+    /// for Jr2 and the relative-quaternion projection for Jw1 and Jw2.
+    pub(crate) fn linear_speed_jacobians(
+        &self,
+        bodies: &[crate::physics::Body],
+        rows: &mut [crate::physics::ConstraintRow],
+    ) {
+        use crate::{
+            joints::lock::cross_q,
+            mbd_matrix::{eigen_mul as mul, eigen_mul_packed as packet, star33, Matrix},
+            rotation::raw_quat_matrix,
+        };
+        let a = &bodies[self.a];
+        let b = &bodies[self.b];
+        let [(p1, q1), (p2, q2)] = self.speed_markers(bodies);
+        let ra = Matrix(raw_quat_matrix(a.raw_quaternion().unwrap_or(a.orientation)));
+        let rb = Matrix(raw_quat_matrix(b.raw_quaternion().unwrap_or(b.orientation)));
+        let x = Matrix(raw_quat_matrix(q2)).transpose();
+        let r1 = mul(packet(x, ra), star33(self.p1));
+        let reach = rb.transpose() * (p1 - p2);
+        let r2 = mul(
+            Matrix(raw_quat_matrix(self.q2)).transpose(),
+            star33(self.p2 + reach),
+        );
+        let residual = cross_q(q2.conjugate(), q1);
+        let mut p = star33(residual.vector() * 0.5);
+        for (i, row) in p.0.iter_mut().enumerate() {
+            row[i] = residual.w * 0.5;
+        }
+        let proj = packet(p.transpose(), x);
+        let w1 = mul(proj, ra);
+        let w2 = mul(proj, rb);
+        for (r, i) in rows.iter_mut().zip((0..6).filter(|&i| self.mask[i])) {
+            let mut entries = r.jacobian.iter_mut();
+            let mut write = |t: [f64; 3], w: [f64; 3]| {
+                for ((_, v), x) in entries.by_ref().take(6).zip(t.into_iter().chain(w)) {
+                    *v = x;
+                }
+            };
+            if a.is_active() {
+                if i < 3 {
+                    write(x.0[i], r1.0[i].map(|x| -x));
+                } else {
+                    write([0.; 3], w1.0[i - 3]);
+                }
+            }
+            if b.is_active() {
+                if i < 3 {
+                    write(x.0[i].map(|x| -x), r2.0[i]);
+                } else {
+                    write([0.; 3], w2.0[i - 3].map(|x| -x));
+                }
+            }
+        }
+    }
+
+    /// ChLinkMotorLinearSpeed::Update subtracts the auxiliary state directly
+    /// from the third mate coordinate, including during stabilization.
+    pub(crate) fn linear_speed_gaps(
+        &self,
+        bodies: &[crate::physics::Body],
+        aux: f64,
+    ) -> impl Iterator<Item = f64> {
+        use crate::{joints::lock::cross_q, mbd_matrix::Matrix, rotation::raw_quat_matrix};
+        let [(p1, q1), (p2, q2)] = self.speed_markers(bodies);
+        let dp = Matrix(raw_quat_matrix(q2)).transpose() * (p1 - p2);
+        let dq = cross_q(q2.conjugate(), q1);
+        [dp.x, dp.y, dp.z - aux, dq.x, dq.y, dq.z]
+            .into_iter()
+            .zip(self.mask)
+            .filter_map(|(v, active)| active.then_some(v))
+    }
+
     /// Translation rows of a stationary lock or a linear position motor.
     /// Both use unshifted markers. For the motor, pass the trial time
     /// to evaluate its imposed Z coordinate.
