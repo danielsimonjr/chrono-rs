@@ -16,6 +16,26 @@ const scene = extra => createDem(module, { radius: 0.5, mass: 2, stiffness: 1e4,
 // createDem rejects a zero-grain system before any GPU-style reduction.
 await assert.rejects(createDem(module, { radius: 0.5, mass: 2, stiffness: 1e4, damping: 0,
     min: [0, 0, 0], max: [10, 10, 10], particles: [] }), RangeError);
+// The final grain is in the third 256-thread block of the C++ query.
+const speeds = await readFile(new URL("dem-speed.csv", import.meta.url), "utf8");
+const many = await createDem(module, { radius: 0.5, mass: 2, stiffness: 1e4, damping: 0,
+    min: [0, 0, 0], max: [10, 10, 10], particles: Array.from({ length: 513 }, (_, i) => ({
+        position: [i % 9 + 1, Math.floor(i / 9) % 9 + 1, Math.floor(i / 81) + 1],
+    })) });
+let calls = 0;
+for (const row of speeds.trim().split(/\r?\n/)) {
+    const [count, x, y, z, expected, repeats] = row.split(",").map(Number);
+    assert.equal(count, many.particleCount);
+    many.setParticleVelocity(count - 1, [x, y, z]);
+    const before = many.checkpoint();
+    for (let i = 0; i < repeats; i++) {
+        assert.equal(many.maxParticleSpeed(), expected);
+        calls++;
+    }
+    assert.deepEqual(many.checkpoint(), before);
+}
+assert.equal(calls, 1002);
+
 const sim = await scene({ integrator: "forwardEuler" });
 sim.setParticleVelocity(0, [0, 0, 0]);
 near(sim.maxParticleSpeed(), 0); // The second grain is spinning.

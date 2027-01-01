@@ -363,6 +363,7 @@ dem-subdomains.csv	dem-subdomains		dem-subdomains.csv
 dem-units.csv	dem-units		dem-units.csv
 dem-utilities.csv	dem-utilities		dem-utilities.csv
 dem-files.txt	dem-files		dem-files.txt
+dem-speed.csv	dem-speed		dem-speed.csv
 dem-memory.csv	dem-memory		dem-memory.csv
 dem-view.csv	dem-view		dem-view.csv
 direct-diagnostics.csv	direct-diagnostics		cpp.csv
@@ -1349,6 +1350,7 @@ vehicle-cosim-granular-nsc-rig.csv	vehicle-cosim-granular-omp		vehicle-cosim-gra
 vehicle-cosim-granular-omp.csv	vehicle-cosim-granular-omp		vehicle-cosim-granular-omp.csv
 vehicle-cosim-granular-rig.csv	vehicle-cosim-granular-omp		vehicle-cosim-granular-rig.csv
 vehicle-cosim-tracked.csv	vehicle-cosim-tracked		vehicle-cosim-tracked.csv
+vehicle-cosim-tracked-band.csv	vehicle-cosim-tracked		vehicle-cosim-tracked-band.csv
 vehicle-cosim-tracked-json.csv	vehicle-cosim-tracked-steps	--json	vehicle-cosim-tracked-json.csv
 vehicle-cosim-tracked-rollers.csv	vehicle-cosim-tracked-steps	--rollers	vehicle-cosim-tracked-rollers.csv
 vehicle-cosim-tracked-double-pin.csv	vehicle-cosim-tracked-steps	--double-pin	vehicle-cosim-tracked-double-pin.csv
