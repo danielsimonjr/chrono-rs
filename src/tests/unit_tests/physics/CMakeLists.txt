@@ -23,7 +23,7 @@ set(TESTS
 )
 
 if(CH_ENABLE_MODULE_FEA)
-    list(APPEND TESTS utest_CH_output_schema)
+    list(APPEND TESTS utest_CH_output_schema utest_CH_load_node_xyz_body)
 endif()
 
 if(CH_ENABLE_MODULE_PARDISO_MKL)
