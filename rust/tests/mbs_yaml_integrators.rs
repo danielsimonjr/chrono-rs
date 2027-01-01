@@ -124,19 +124,28 @@ fn settings(s: usize, m: usize, r: usize) -> String {
     let step = ["1e-3", "5e-4"][r];
     let limit = if m == 5 { 1 } else { 16 };
     let modified = m == 4;
-    let (solver, sweeps, warm) = [
-        ("SPARSE_LU", 100, false),
-        ("PSOR", 100, false),
-        ("PSOR", 15, true),
-        ("PSOR", 5, true),
-        ("SPARSE_QR", 100, false),
-        ("APGD", 100, false),
-        ("APGD", 100, true),
-        ("APGD", 15, false),
-        ("APGD", 15, true),
+    let (solver, sweeps, warm, diagonal) = [
+        ("SPARSE_LU", 100, false, true),
+        ("PSOR", 100, false, true),
+        ("PSOR", 15, true, true),
+        ("PSOR", 5, true, true),
+        ("SPARSE_QR", 100, false, true),
+        ("APGD", 100, false, true),
+        ("APGD", 100, true, true),
+        ("APGD", 15, false, true),
+        ("APGD", 15, true, true),
+        ("BARZILAI_BORWEIN", 100, false, true),
+        ("BARZILAI_BORWEIN", 15, false, true),
+        ("BARZILAI_BORWEIN", 15, true, true),
+        ("BARZILAI_BORWEIN", 15, true, false),
     ][s];
+    let scaling = if !diagonal {
+        "\n  enable_diagonal_preconditioner: false"
+    } else {
+        ""
+    };
     let warm = if warm { "\n  warm_start: true" } else { "" };
-    format!("chrono-version: 11.0\ncontact_method: NSC\nintegrator:\n  type: {method}\n  time_step: {step}\n  max_iterations: {limit}\n  rel_tolerance: 1e-6\n  abs_tolerance_states: 1e-9\n  abs_tolerance_multipliers: 1e-7\n  use_stepsize_control: {modified}\n  use_modified_newton: {modified}\nsolver:\n  type: {solver}\n  max_iterations: {sweeps}{warm}\n")
+    format!("chrono-version: 11.0\ncontact_method: NSC\nintegrator:\n  type: {method}\n  time_step: {step}\n  max_iterations: {limit}\n  rel_tolerance: 1e-6\n  abs_tolerance_states: 1e-9\n  abs_tolerance_multipliers: 1e-7\n  use_stepsize_control: {modified}\n  use_modified_newton: {modified}\nsolver:\n  type: {solver}\n  max_iterations: {sweeps}{warm}{scaling}\n")
 }
 
 fn section(case: &str) -> &'static str {
@@ -322,10 +331,10 @@ fn implicit_apgd_matches_cpp() {
 }
 
 // Both projected Euler solves start with zero multipliers. For the
-// 1 ms lock the APGD budget changes the velocity and the stored
+// 1 ms lock the solver budget and BB scaling change the velocity and the stored
 // reaction from the velocity solve, even after position stabilization.
 #[test]
-fn projected_apgd_observes_solver_settings() {
+fn projected_apgd_and_bb_observe_solver_settings() {
     // The arm has an offset COM. Set its spin to zero in the C++
     // control and here so the COM and reference frame velocities agree.
     let (head, _) = MODELS.split_once("\n# case ").unwrap();
@@ -334,10 +343,13 @@ fn projected_apgd_observes_solver_settings() {
         "initial_angular_velocity: [0, 0, 0]",
     );
     for (solvers, speed, reaction) in [
-        ([5, 6], 0.026159335243541748, -148.68132951291636),
-        ([7, 8], 0.02649232207635102, -148.01535584729783),
+        (&[5, 6][..], 0.026159335243541748, -148.68132951291636),
+        (&[7, 8][..], 0.02649232207635102, -148.01535584729783),
+        (&[9][..], 0.026159335243573834, -148.68132951285222),
+        (&[10, 11][..], 0.026159468487612025, -148.68106302477582),
+        (&[12][..], 0.026166452692759995, -148.66709461447988),
     ] {
-        for s in solvers {
+        for &s in solvers {
             let solver = settings(s, 2, 0);
             let files = BTreeMap::from([("model", text.as_str()), ("solver", solver.as_str())]);
             let mut model = Model::parse(SCENE, &files).unwrap();
@@ -358,6 +370,14 @@ fn projected_apgd_matches_cpp() {
     replay(
         include_str!("mbs-yaml-projected-apgd.csv"),
         History::ProjectedApgd,
+    );
+}
+
+#[test]
+fn projected_bb_matches_cpp() {
+    replay(
+        include_str!("mbs-yaml-projected-bb.csv"),
+        History::ProjectedBb,
     );
 }
 
@@ -394,6 +414,7 @@ enum History {
     ForceSeed,
     Apgd,
     ProjectedApgd,
+    ProjectedBb,
     HhtApgd,
 }
 
@@ -423,6 +444,12 @@ fn replay(reference: &str, history: History) {
             2448,
             0,
             include_str!("mbs-yaml-projected-apgd-wrenches.csv"),
+        ),
+        History::ProjectedBb => (
+            9..13,
+            2448,
+            0,
+            include_str!("mbs-yaml-projected-bb-wrenches.csv"),
         ),
         History::HhtApgd => (
             5..9,
@@ -454,7 +481,7 @@ fn replay(reference: &str, history: History) {
                 if m != 1 {
                     continue;
                 }
-            } else if history == History::ProjectedApgd {
+            } else if matches!(history, History::ProjectedApgd | History::ProjectedBb) {
                 if m != 2 {
                     continue;
                 }

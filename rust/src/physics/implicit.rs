@@ -232,6 +232,7 @@ pub(crate) trait PositionDrive {
 
 #[derive(Default)]
 pub(crate) struct YamlDrives<'a> {
+    pub(crate) bb_diagonal: bool,
     pub(crate) legacy_euler_seed_scale: Option<f64>,
     pub(crate) functions: Vec<(usize, LoadFunction)>,
     pub(crate) speeds: &'a mut [SpeedDrive],
@@ -453,7 +454,8 @@ impl Integrable for RigidWorld<'_> {
         let system = Correction { residual, ..system };
         // ChIterativeSolverVI::SolveRequiresMatrix is true, even for modified Newton.
         let apgd = self.system.joint_solver == Solver::Apgd;
-        let sweep = (psor || apgd) && self.scope != Scope::Rods;
+        let bb = self.system.joint_solver == Solver::ChronoBb;
+        let sweep = (psor || apgd || bb) && self.scope != Scope::Rods;
         if system.setup || self.factors.is_none() || sweep {
             let prepare = || -> Result<_, Error> {
                 let diagonal = self.system.mass_diagonal(system.residual, c_a)?;
@@ -522,6 +524,17 @@ impl Integrable for RigidWorld<'_> {
                     solver
                         .solve_rigid::<false>(&inv, &free, &mut constraints, l.len(), &[])
                         .map(|result| result.velocity)
+                } else if bb {
+                    let budget = self.system.bb_contact_settings().max_iterations;
+                    crate::joints::chrono_bb(
+                        (budget, self.drives.bb_diagonal, warm_start),
+                        &inv,
+                        &free,
+                        &mut constraints,
+                        l.len(),
+                        &[],
+                    )
+                    .map(|result| result.velocity)
                 } else {
                     let mut solver = self.system.chrono_psor_settings();
                     solver.warm_start = warm_start;

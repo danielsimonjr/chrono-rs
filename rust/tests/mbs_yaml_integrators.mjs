@@ -32,10 +32,12 @@ const cases = ["joint_lock", "motor_rotation_force_constant", "motor_rotation_fo
     "motor_linear_position_controller", "motor_rotation_position_controller"];
 const methods = ["EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED", "HHT", "HHT", "EULER_IMPLICIT"];
 const settings = (s, m, r) => {
-    const [solver, sweeps, warm] = [
+    const [solver, sweeps, warm, diagonal = true] = [
         ["SPARSE_LU", 100, false], ["PSOR", 100, false], ["PSOR", 15, true], ["PSOR", 5, true],
         ["SPARSE_QR", 100, false], ["APGD", 100, false], ["APGD", 100, true],
         ["APGD", 15, false], ["APGD", 15, true],
+        ["BARZILAI_BORWEIN", 100, false], ["BARZILAI_BORWEIN", 15, false],
+        ["BARZILAI_BORWEIN", 15, true], ["BARZILAI_BORWEIN", 15, true, false],
     ][s];
     return `chrono-version: 11.0
 contact_method: NSC
@@ -50,7 +52,7 @@ integrator:
   use_modified_newton: ${m === 4}
 solver:
   type: ${solver}
-  max_iterations: ${sweeps}${warm ? "\n  warm_start: true" : ""}
+  max_iterations: ${sweeps}${warm ? "\n  warm_start: true" : ""}${diagonal ? "" : "\n  enable_diagonal_preconditioner: false"}
 `;
 };
 const section = name => name.endsWith("_ramp")
@@ -102,6 +104,7 @@ await replay(await table("mbs-yaml-euler-force-archive.csv"), "forceSeed",
     await table("mbs-yaml-euler-force-wrenches-archive.csv"));
 await replay(await table("mbs-yaml-implicit-apgd.csv"), "apgd", await table("mbs-yaml-implicit-apgd-wrenches.csv"));
 await replay(await table("mbs-yaml-projected-apgd.csv"), "projectedApgd", await table("mbs-yaml-projected-apgd-wrenches.csv"));
+await replay(await table("mbs-yaml-projected-bb.csv"), "projectedBb", await table("mbs-yaml-projected-bb-wrenches.csv"));
 await replay(await table("mbs-yaml-hht-apgd.csv"), "hhtApgd", await table("mbs-yaml-hht-apgd-wrenches.csv"));
 async function replay(rows, history, wrenches) {
     const forceSeed = history === "forceSeed";
@@ -113,6 +116,7 @@ async function replay(rows, history, wrenches) {
         warmHht: [[2, 3], 2286, 33],
         apgd: [[5, 6, 7, 8], 2355, 21],
         projectedApgd: [[5, 6, 7, 8], 2448, 0],
+        projectedBb: [[9, 10, 11, 12], 2448, 0],
         hhtApgd: [[5, 6, 7, 8], 4616, 57],
     }[history];
     let index = 0, failures = 0, output = 0, earlier = 0;
@@ -120,7 +124,7 @@ async function replay(rows, history, wrenches) {
         for (const [c, name] of (legacy ? cases.slice(0, 2) : cases).entries()) for (const r of [0, 1]) {
             if (forceSeed || history === "apgd") {
                 if (m !== 1) continue;
-            } else if (history === "projectedApgd") {
+            } else if (history === "projectedApgd" || history === "projectedBb") {
                 if (m !== 2) continue;
             } else if (warmHht || history === "hhtApgd") {
                 if (m !== 3 && m !== 4) continue;
@@ -347,11 +351,14 @@ for (const [s, count] of [[0, 3], [2, 3], [5, 3], [6, 3], [7, 4], [8, 5]]) {
         ordinary.step();
     }
 }
-// Projected Euler starts both solves at zero. The budget affects the
+// Projected Euler starts both solves at zero. Budget and BB scaling affect the
 // velocity and the stored reaction, independent of the warm-start flag.
 for (const [solvers, speed, reaction] of [
     [[5, 6], 0.026159335243541748, -148.68132951291636],
     [[7, 8], 0.02649232207635102, -148.01535584729783],
+    [[9], 0.026159335243573834, -148.68132951285222],
+    [[10, 11], 0.026159468487612025, -148.68106302477582],
+    [[12], 0.026166452692759995, -148.66709461447988],
 ]) for (const s of solvers) {
     // Zero arm spin keeps the COM and reference frame velocities equal.
     const model = modelText("joint_lock").replace("initial_angular_velocity: [0.3, -0.1, 0.2]", "initial_angular_velocity: [0, 0, 0]");

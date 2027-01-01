@@ -632,6 +632,14 @@ impl Builder<'_> {
         let solver = &self.d.sim.solver;
         match solver.kind {
             SolverType::Psor | SolverType::Apgd => {}
+            SolverType::BarzilaiBorwein if kind == Type::EulerImplicitProjected => {}
+            SolverType::BarzilaiBorwein => {
+                return refuse(
+                    Part::Integrator,
+                    kind.name(),
+                    "BARZILAI_BORWEIN supports linearized and projected Euler only",
+                )
+            }
             SolverType::SparseLu | SolverType::SparseQr if !solver.warm_start => {}
             _ => {
                 return refuse(
@@ -1999,6 +2007,7 @@ impl Model {
                 }
             }
             let drives = YamlDrives {
+                bb_diagonal: solver.enable_diagonal_preconditioner,
                 legacy_euler_seed_scale: (self.legacy_euler_force_seed
                     && system.timestepper_type() == Type::EulerImplicit
                     && solver.kind == SolverType::Psor)
