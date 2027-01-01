@@ -21,8 +21,16 @@ using std::endl;
 namespace chrono {
 namespace ch_precice {
 
-ChPreciceAdapterTdpf::ChPreciceAdapterTdpf(const std::string& precice_config_filename, std::shared_ptr<fsi::tdpf::ChFsiFluidSystemTDPF> sysTDPF, double time_step, bool verbose)
-    : ChPreciceAdapter(precice_config_filename, "model_TDPF", verbose), m_sysTDPF(sysTDPF) {}
+ChPreciceAdapterTdpf::ChPreciceAdapterTdpf(const std::string& precice_config_filename,
+                                           std::shared_ptr<fsi::tdpf::ChFsiFluidSystemTDPF> sysTDPF,
+                                           double time_step,
+                                           bool verbose)
+    : ChPreciceAdapter(precice_config_filename, "model_TDPF", verbose), m_sysTDPF(sysTDPF) {
+    ChAssertAlways(m_sysTDPF);
+    m_sysFSI = chrono_types::make_shared<fsi::tdpf::ChFsiSystemTDPF>(nullptr, m_sysTDPF.get());
+    m_sysFSI->SetVerbose(verbose);
+    m_sysFSI->SetStepSizeCFD(time_step > 0 ? time_step : 1.0);
+}
 
 #if defined(CHRONO_PARSERS) && defined(CHRONO_HAS_YAML)
 ChPreciceAdapterTdpf::ChPreciceAdapterTdpf(const std::string& precice_config_filename, const std::string& input_filename, bool verbose)
@@ -108,6 +116,13 @@ size_t ChPreciceAdapterTdpf::GetNumFsiBodies() const {
 }
 
 void ChPreciceAdapterTdpf::InitializeParticipant() {
+    // Initialize the fluid solver if not already initialized (for example when using the direct constructor,
+    // where coupling bodies are registered after construction).
+    // Attention: do *not* call ChFsiSystemTDPF::Initialize() as that attempts to set up added mass for an MBS system!
+    if (m_sysFSI && !m_sysFSI->IsInitialized()) {
+        m_sysFSI->ChFsiSystem::Initialize();
+    }
+
     // For each interface mesh:
     // - check that coupling meshes have dimension 3 (as reported by preCICE)
     // - check correct coupling data type (read and write)

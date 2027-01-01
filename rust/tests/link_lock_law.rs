@@ -358,6 +358,35 @@ fn the_pulley_holds_its_belt_length() {
     }
 }
 
+// Same two archived tooth laws as LinkLimits.GearArchivePreservesToothLaw (#785).
+#[test]
+fn gear_archive_preserves_tooth_law() {
+    let [a, mut b] = [Frame::IDENTITY; 2].map(LockBodyState::at_rest);
+    b.position = Vec3::X * 0.6;
+    for (soft, stiffness, damping) in [(true, 43210., 12.5), (false, 5700., 8.)] {
+        let mut gear = LinkLockGear::new();
+        assert!(gear.link_mut().initialize(&a, &b, Frame::IDENTITY));
+        assert!(gear.set_teeth_compliant(true, stiffness, damping));
+        if !soft {
+            gear.set_teeth_rigid();
+        }
+        assert!(gear.set_spec(GearSpec {
+            phase: -0.3,
+            enforce_phase: soft,
+            ..GearSpec::default()
+        }));
+        let mut saved = LinkLockGear::read_archive(&gear.write_archive()).unwrap();
+        assert_eq!(saved.is_teeth_compliant(), soft);
+        assert_eq!(saved.teeth_stiffness(), stiffness);
+        assert_eq!(saved.teeth_damping(), damping);
+        assert_eq!(saved.spec().enforce_phase, soft);
+        saved.update(0., &a, &b, true).unwrap();
+        let gap = if soft { 0.3 * 0.3_f64.sin() } else { 0. };
+        assert!((saved.link().constraint_violation()[0] - gap).abs() < 1e-12);
+        assert!((saved.contact_force() - stiffness * gap).abs() < 1e-8);
+    }
+}
+
 /// A phase error above half a turn is corrected the short way round.
 #[test]
 fn the_phase_correction_takes_the_short_way() {

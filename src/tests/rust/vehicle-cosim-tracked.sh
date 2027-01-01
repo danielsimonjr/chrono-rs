@@ -12,6 +12,9 @@
 # for GetVehicleDataFile, which prefixes the vehicle data path (data/vehicle/): the node
 # loads these meshes (MESH visualization) and aborts. The run uses a vehicle data path of
 # links to the entries of data/vehicle plus a link "vehicle" to data/vehicle itself.
+# The additional band-bushing case checks all 211 rigid proxies and runs one
+# step. vehicle-cosim-tracked-band.csv holds both ranks' MPI records for the
+# shape, material, shoe locations, shared mass and first synchronization.
 # Output vehicle-cosim-tracked.csv: the M rows of vehicle-cosim.sh (PMPI record of each
 # rank): the census, the shoe geometry, mass and counts, then the states of all shoes and
 # the forces on them at each step; then the output of rank 0 after Initialize (OutputData(0)):
@@ -42,12 +45,21 @@ void trace_open(const std::string& path);
 void trace_close();
 FILE* trace_file();
 
+class EmptyShoeNode : public ChVehicleCosimTrackedVehicleNode {
+  public:
+    using ChVehicleCosimTrackedVehicleNode::ChVehicleCosimTrackedVehicleNode;
+    utils::ChBodyGeometry GetTrackShoeContactGeometry() const override { return {}; }
+};
+
 int main(int argc, char** argv) {
     MPI_Init(&argc, &argv);
     int rank;
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
     int steps = std::stoi(argv[1]);
     const int mode = std::stoi(argv[5]);
+    const bool band = argc == 7 && std::string(argv[6]) == "band";
+    const int left = band ? 105 : 63;
+    const int right = band ? 106 : 64;
     std::string out = argv[2];
     SetChronoDataPath(std::string(argv[3]) + "/");
     SetVehicleDataPath(std::string(argv[4]) + "/");
@@ -56,9 +68,16 @@ int main(int argc, char** argv) {
     const double step = 1e-3;
     ChVehicleCosimBaseNode* node = nullptr;
     if (rank == MBS_NODE_RANK) {
-        auto vehicle = new ChVehicleCosimTrackedVehicleNode(GetVehicleDataFile("M113/vehicle/M113_Vehicle_SinglePin.json"),
-                                                       GetVehicleDataFile("M113/powertrain/M113_EngineShafts.json"),
-                                                       GetVehicleDataFile("M113/powertrain/M113_AutomaticTransmissionShafts.json"));
+        const auto file = band ? "M113/vehicle/M113_Vehicle_BandBushing.json" : "M113/vehicle/M113_Vehicle_SinglePin.json";
+        const auto car = GetVehicleDataFile(file);
+        const auto engine = GetVehicleDataFile("M113/powertrain/M113_EngineShafts.json");
+        const auto gearbox = GetVehicleDataFile("M113/powertrain/M113_AutomaticTransmissionShafts.json");
+        auto vehicle = argc == 7 && std::string(argv[6]) == "empty"
+                           ? new EmptyShoeNode(car, engine, gearbox)
+                           : new ChVehicleCosimTrackedVehicleNode(car, engine, gearbox);
+        // Band bushings need a solver that accepts their stiffness and damping blocks.
+        if (band)
+            vehicle->GetVehicle()->GetSystem()->SetSolverType(ChSolver::Type::SPARSE_LU);
         ChVehicleCosimTrackedMBSNode* base = vehicle;
         switch (mode) {
             case 1: vehicle->SetChassisFixed(true); break;
@@ -100,9 +119,10 @@ int main(int argc, char** argv) {
     if (rank == TERRAIN_NODE_RANK) {
         // Both tracks share the single M113 shoe mass sent during initialization.
         auto system = static_cast<ChVehicleCosimTerrainNodeRigid*>(node)->GetSystem();
-        for (int i = 0; i < 63 + 64; ++i) {
+        const double mass = band ? 1.8 + 0.33 : 18.02;
+        for (int i = 0; i < left + right; ++i) {
             auto body = system->SearchBody("proxy_" + std::to_string(i));
-            if (!body || body->GetMass() != 18.02) {
+            if (!body || body->GetMass() != mass) {
                 std::fprintf(stderr, "Missing proxy or incorrect M113 shoe mass at index %d\n", i);
                 MPI_Abort(MPI_COMM_WORLD, 3);
             }
@@ -118,7 +138,7 @@ int main(int argc, char** argv) {
         chassis = model->GetChassisBody();
         position = chassis->GetPos();
         rotation = chassis->GetRot();
-        if (chassis->IsFixed() != fixed || model->GetNumTrackShoes(LEFT) != 63 || model->GetNumTrackShoes(RIGHT) != 64)
+        if (chassis->IsFixed() != fixed || model->GetNumTrackShoes(LEFT) != left || model->GetNumTrackShoes(RIGHT) != right)
             MPI_Abort(MPI_COMM_WORLD, 2);
         vehicle->OutputData(0);
         const auto& p = vehicle->GetVehicle()->GetPos();
@@ -130,7 +150,7 @@ int main(int argc, char** argv) {
         node->Advance(step);
     }
     if (chassis) {
-        // Gravity acts throughout all three steps. Only a free chassis should move.
+        // Gravity acts on every step. Only a free chassis should move.
         const bool moved = (chassis->GetPos() - position).Length() > 1e-12;
         if (moved == fixed || (fixed && (chassis->GetRot() != rotation || chassis->GetPosDt().Length() > 1e-12 || chassis->GetAngVelParent().Length() > 1e-12)))
             MPI_Abort(MPI_COMM_WORLD, 3);
@@ -153,6 +173,17 @@ mpi=(mpirun --oversubscribe)
 [ "$(id -u)" = 0 ] && mpi+=(--allow-run-as-root)
 (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" 3 "$tmp/run" "$root/data" "$tmp/vdata" 0 > "$tmp/run.log")
 if [[ ${CHECK_CHASSIS:-0} == 1 ]]; then
+    # Empty geometry must stop both ranks with a diagnostic before SetFamily.
+    if (cd "$tmp" && OMPI_MCA_btl=self,vader timeout 60 "${mpi[@]}" -n 2 "$tmp/tracked" 1 "$tmp/empty" "$root/data" "$tmp/vdata" 0 empty > "$tmp/empty.log" 2>&1); then
+        echo "Rigid terrain accepted an empty shoe proxy" >&2
+        exit 1
+    else
+        status=$?
+        if [[ $status == 124 ]] || ! grep -Fq "Rigid terrain proxy 0 has no collision geometry" "$tmp/empty.log"; then
+            cat "$tmp/empty.log" >&2
+            exit 1
+        fi
+    fi
     for mode in {1..8}; do
         (cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" 3 "$tmp/check$mode" "$root/data" "$tmp/vdata" "$mode" > "$tmp/check$mode.log")
     done
@@ -165,3 +196,8 @@ fi
     awk '{ print "R," $1 "," $2 "," $3 "," $4 }' "$tmp/run_dir/MBS/results.dat"
     awk '{ $1 = $1; gsub(/ /, ","); print "F," $0 }' "$tmp/run_dir/MBS/simulation/data_00001.dat"
 } >"$out/vehicle-cosim-tracked.csv"
+(cd "$tmp" && OMPI_MCA_btl=self,vader "${mpi[@]}" -n 2 "$tmp/tracked" 1 "$tmp/band" "$root/data" "$tmp/vdata" 0 band > "$tmp/band.log")
+{
+    grep '^M,' "$tmp/band.0"
+    grep '^M,' "$tmp/band.1"
+} >"$out/vehicle-cosim-tracked-band.csv"
