@@ -88,7 +88,7 @@ inline real3 grad_cubic_spline(const real3& dist, const real d, const real& h) {
     return real3(0);
 }
 inline real poly6(const real& dist, const real& h) {
-    return /* (dist <= h)* */ KPOLY6;
+    return (dist <= h) * KPOLY6;
 }
 
 inline real3 grad_poly6(const real3& xij, const real d, const real& h) {
@@ -99,7 +99,7 @@ inline real spiky(const real& dist, const real& h) {
     return (dist <= h) * 15.0 / (F_PI * std::pow(h, 6)) * std::pow(h - dist, 3);
 }
 inline real3 grad_spiky(const real3& xij, const real dist, const real& h) {
-    return (dist <= h) * KGSPIKY * xij;
+    return (dist > 0 && dist <= h) ? (KGSPIKY / dist) * xij : real3(0);
 }
 
 inline real unormalized_spiky(const real& dist, const real& h) {
