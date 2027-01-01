@@ -28,7 +28,7 @@
 # fracture), gravity (0, -9.81, 0), velocities -0.3 y and 0.2 x; 40 steps.
 # Scene 4: the layered box of scene 0 with three layers of 1 m: bond-based
 # (as scene 0), linear elastic and plain springs; the interfaces are at 1,
-# 2 and 2 m (ChPeridynamics.cpp:354); 50 steps.
+# 2 and 2 m (ChPeridynamics.cpp:373); 50 steps.
 # Rows: scene, step, matter count, the intact bonds of each matter (0 for a
 # liquid), node count, then xyz and vxyz of each node; the rows of step 0
 # end with the rank of each node address, which orders the endpoints of a

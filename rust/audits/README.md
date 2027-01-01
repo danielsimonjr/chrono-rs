@@ -143,7 +143,7 @@ A missing reason or an invalid name reopens the Rust column.
 | src/chrono_parsers | 5 | 508 | 0 | 467 | 41 | 100.0% |
 | src/chrono_parsers/urdf | 2 | 45 | 0 | 10 | 35 | 100.0% |
 | src/chrono_parsers/yaml | 8 | 207 | 3 | 8 | 196 | 98.5% |
-| src/chrono_peridynamics | 9 | 256 | 0 | 54 | 202 | 100.0% |
+| src/chrono_peridynamics | 9 | 257 | 0 | 55 | 202 | 100.0% |
 | src/chrono_postprocess | 5 | 148 | 0 | 4 | 144 | 100.0% |
 | src/chrono_precice | 5 | 288 | 0 | 16 | 272 | 100.0% |
 | src/chrono_ros | 9 | 101 | 0 | 13 | 88 | 100.0% |
@@ -223,7 +223,7 @@ A missing reason or an invalid name reopens the Rust column.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 0 | 0 | 53 | 100.0% |
 | src/chrono_vsg/utils | 4 | 85 | 0 | 62 | 23 | 100.0% |
-| **All folders** | 1607 | 33750 | 9 | 5610 | 28131 | 99.97% |
+| **All folders** | 1607 | 33751 | 9 | 5611 | 28131 | 99.97% |
 
 ## Entries by source
 
@@ -1300,7 +1300,7 @@ A missing reason or an invalid name reopens the Rust column.
 | [ChMatterPeriSprings.h](ChMatterPeriSprings.h.tsv) | 20 | 0 | 0 | 20 | 0 / 0 / 20 | 0 / 0 / 20 | 0 / 0 / 20 | 100.0% | 100.0% | 100.0% |
 | [ChMatterPeridynamics.h](ChMatterPeridynamics.h.tsv) | 47 | 0 | 15 | 32 | 0 / 15 / 32 | 0 / 15 / 32 | 0 / 15 / 32 | 100.0% | 100.0% | 100.0% |
 | [ChNodePeri.h](ChNodePeri.h.tsv) | 38 | 0 | 12 | 26 | 0 / 12 / 26 | 0 / 12 / 26 | 0 / 12 / 26 | 100.0% | 100.0% | 100.0% |
-| [ChPeridynamics.h](ChPeridynamics.h.tsv) | 56 | 0 | 22 | 34 | 0 / 22 / 34 | 0 / 22 / 34 | 0 / 22 / 34 | 100.0% | 100.0% | 100.0% |
+| [ChPeridynamics.h](ChPeridynamics.h.tsv) | 57 | 0 | 23 | 34 | 0 / 23 / 34 | 0 / 23 / 34 | 0 / 23 / 34 | 100.0% | 100.0% | 100.0% |
 | [ChApiPostProcess.h](ChApiPostProcess.h.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
 | [ChBlender.h](ChBlender.h.tsv) | 50 | 0 | 1 | 49 | 0 / 1 / 49 | 0 / 1 / 49 | 0 / 1 / 49 | 100.0% | 100.0% | 100.0% |
 | [ChGnuPlot.h](ChGnuPlot.h.tsv) | 44 | 0 | 0 | 44 | 0 / 0 / 44 | 0 / 0 / 44 | 0 / 0 / 44 | 100.0% | 100.0% | 100.0% |
@@ -1836,7 +1836,7 @@ A missing reason or an invalid name reopens the Rust column.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
-| **All reviewed declarations** | 33750 | 9 | 5610 | 28131 | 4 / 5615 / 28131 | 4 / 5646 / 28100 | 9 / 5642 / 28099 | 99.99% | 99.99% | 99.97% |
+| **All reviewed declarations** | 33751 | 9 | 5611 | 28131 | 4 / 5616 / 28131 | 4 / 5647 / 28100 | 9 / 5643 / 28099 | 99.99% | 99.99% | 99.97% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

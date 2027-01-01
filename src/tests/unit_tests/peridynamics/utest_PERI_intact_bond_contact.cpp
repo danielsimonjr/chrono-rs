@@ -76,7 +76,7 @@ TEST(PeridynamicsContactTest, IntactBondSuppressesSelfContact) {
 }
 
 // A destroyed container leaves its filter in the callback chain. A new container at the same address must still get
-// its own filter.
+// its own filter, which replaces the old one.
 TEST(PeridynamicsContactTest, ContainerAtReusedAddressSuppressesSelfContact) {
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
@@ -84,7 +84,9 @@ TEST(PeridynamicsContactTest, ContainerAtReusedAddressSuppressesSelfContact) {
 
     alignas(ChPeridynamics) unsigned char storage[sizeof(ChPeridynamics)];
 
-    for (int pass = 0; pass < 2; ++pass) {
+    std::weak_ptr<ChCollisionSystem::BroadphaseCallback> previous;
+
+    for (int pass = 0; pass < 3; ++pass) {
         std::shared_ptr<ChPeridynamics> peri(::new (static_cast<void*>(storage)) ChPeridynamics(),
                                              [](ChPeridynamics* p) { p->~ChPeridynamics(); });
         auto matter = chrono_types::make_shared<ChMatterPeriBB>();
@@ -109,6 +111,11 @@ TEST(PeridynamicsContactTest, ContainerAtReusedAddressSuppressesSelfContact) {
         ASSERT_EQ(matter->GetNbonds(), 1u) << "pass " << pass;
         sys.ComputeCollisions();
         EXPECT_EQ(sys.GetNumContacts(), 0u) << "pass " << pass;
+
+        // The filter of the destroyed container is released.
+        EXPECT_TRUE(previous.expired()) << "pass " << pass;
+        previous = sys.GetCollisionSystem()->GetBroadphaseCallback();
+        EXPECT_FALSE(previous.expired()) << "pass " << pass;
 
         sys.Remove(peri);
         ASSERT_EQ(peri.use_count(), 1) << "pass " << pass;

@@ -37,6 +37,7 @@ class PeriIntactBondFilter : public ChCollisionSystem::BroadphaseCallback {
     void Detach() { *m_alive = false; }
     const ChPeridynamics* Owner() const { return *m_alive ? m_peri : nullptr; }  // a new container can reuse the address
     const std::shared_ptr<ChCollisionSystem::BroadphaseCallback>& Next() const { return m_next; }
+    void SetNext(std::shared_ptr<ChCollisionSystem::BroadphaseCallback> next) { m_next = std::move(next); }
 
     virtual bool OnBroadphase(ChCollisionModel* modelA, ChCollisionModel* modelB) override {
         if (*m_alive && modelA && modelB) {
@@ -72,6 +73,24 @@ bool IsFilterInstalled(const std::shared_ptr<ChCollisionSystem::BroadphaseCallba
         cur = pf->Next();
     }
     return false;
+}
+
+// Remove the filters of destroyed containers from the start of the callback chain, up to the first callback that is
+// not a filter. Return the new head.
+std::shared_ptr<ChCollisionSystem::BroadphaseCallback> RemoveDetachedFilters(
+    std::shared_ptr<ChCollisionSystem::BroadphaseCallback> head) {
+    std::shared_ptr<PeriIntactBondFilter> last;  // last filter that stays
+    auto cur = head;
+    while (auto pf = std::dynamic_pointer_cast<PeriIntactBondFilter>(cur)) {
+        cur = pf->Next();
+        if (pf->Owner())
+            last = pf;
+        else if (last)
+            last->SetNext(cur);
+        else
+            head = cur;
+    }
+    return head;
 }
 
 }  // namespace
@@ -748,7 +767,7 @@ void ChPeridynamics::SyncCollisionModels() {
         auto csys = GetSystem()->GetCollisionSystem();
         auto existing = csys->GetBroadphaseCallback();
         if (!IsFilterInstalled(existing, this)) {
-            auto filter = std::make_shared<PeriIntactBondFilter>(this, existing);
+            std::shared_ptr<PeriIntactBondFilter> filter;
             {
                 std::lock_guard<std::mutex> lock(g_peri_filter_mutex);
                 auto it = g_peri_filters.find(this);
@@ -756,6 +775,7 @@ void ChPeridynamics::SyncCollisionModels() {
                     if (auto old = it->second.lock())
                         old->Detach();
                 }
+                filter = std::make_shared<PeriIntactBondFilter>(this, RemoveDetachedFilters(existing));
                 g_peri_filters[this] = filter;
             }
             csys->RegisterBroadphaseCallback(filter);

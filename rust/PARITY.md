@@ -20,7 +20,7 @@ measure inventory status and cannot be converted to a completion percentage.
 <!-- progress:start -->
 **Declaration coverage is 99.97%** (28,131 of 28,140 applicable entries).
 Rust covers **99.99%** of its applicable items and JavaScript covers **99.99%**.
-The audit has 9 open and 5,610 inapplicable entries.
+The audit has 9 open and 5,611 inapplicable entries.
 [Rust references](audits/README.md#rust-references) include 2 module-only and 0 mixed entries. Each declaration counts once.
 <!-- progress:end -->
 
@@ -547,12 +547,12 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 9 | 5610 | 28131 | 99.97% |
-| Rust items | 4 | 5615 | 28131 | 99.99% |
-| JavaScript items | 4 | 5646 | 28100 | 99.99% |
-| Tests | 9 | 5642 | 28099 | 99.97% |
+| Entries | 9 | 5611 | 28131 | 99.97% |
+| Rust items | 4 | 5616 | 28131 | 99.99% |
+| JavaScript items | 4 | 5647 | 28100 | 99.99% |
+| Tests | 9 | 5643 | 28099 | 99.97% |
 
-The 1607 audits have 33750 entries.
+The 1607 audits have 33751 entries.
 Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1. Embedded library folder audits: 1.
 <!-- audits:end -->
 
