@@ -10,6 +10,7 @@ on:
       - 'rust/gpu/shaders/dem.wgsl'
       - 'src/tests/rust/dem-*'
       - 'rust/tests/dem-mesh-*.csv'
+      - 'rust/tests/dem-speed.csv'
       - 'data/testing/dem/one_facet.obj'
   schedule:
     - cron: '17 5 * * 6'
@@ -40,4 +41,7 @@ jobs:
           bash src/tests/rust/dem-mesh-rolling.sh "$RUNNER_TEMP/seam" --seam
           cmp "$RUNNER_TEMP/seam/cpp.csv" rust/tests/dem-mesh-seam.csv
       - name: Trace query allocations with a host reduction double
-        run: bash src/tests/rust/dem-speed-check.sh
+        run: |
+          bash src/tests/rust/dem-speed.sh - "$RUNNER_TEMP/speed"
+          cmp "$RUNNER_TEMP/speed/dem-speed.csv" rust/tests/dem-speed.csv
+          DEM_SPEED_CONTROL=1 bash src/tests/rust/dem-speed-check.sh

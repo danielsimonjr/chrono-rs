@@ -249,9 +249,20 @@ ChVectorDynamic<> solve(int id, int method, int iterations, double tolerance, bo
     s->EnableDiagonalPreconditioner(precond);
     s->EnableWarmStart(warm);
     s->Setup(p->d, true);
-    solved = s->Solve(p->d);
-    ChVectorDynamic<> x;
-    p->d.FromUnknownsToVector(x);
+    ChVectorDynamic<> before, x;
+    p->d.FromUnknownsToVector(before);
+    try {
+        solved = s->Solve(p->d);
+        p->d.FromUnknownsToVector(x);
+    } catch (const std::runtime_error&) {
+        // Keep the historical breakdown marker only when no unknown was scattered.
+        p->d.FromUnknownsToVector(x);
+        if (std::isfinite(s->GetError()) || x != before)
+            throw;
+        solved = 0;
+    }
+    if (!x.allFinite())
+        throw std::runtime_error("nonfinite unknowns scattered");
     out = s.get();
     keep = std::move(s);
     return x;
@@ -268,13 +279,9 @@ void run(int id, int method, int iterations, double tolerance, bool precond, boo
     // A non-finite solve is written as error -1 with zero unknowns.
     bool finite = std::isfinite(s->GetError());
     // -2: the perturbed solve breaks down while this one does not.
-    double sensitivity = 0;
+    double sensitivity = std::isfinite(s2->GetError()) ? 0 : -2;
     for (int i = 0; i < x.size(); ++i) {
-        if (std::isfinite(x(i)) != finite)
-            throw std::runtime_error("mixed finite and non-finite unknowns");
-        if (finite && !std::isfinite(y(i)))
-            sensitivity = -2;
-        else if (finite && sensitivity >= 0)
+        if (finite && sensitivity >= 0)
             sensitivity = std::max(sensitivity, std::abs(x(i) - y(i)));
     }
     std::cout << id << ',' << method << ',' << iterations << ',' << tolerance << ',' << precond << ',' << warm << ','
