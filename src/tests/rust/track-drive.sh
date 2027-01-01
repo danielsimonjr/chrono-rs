@@ -43,6 +43,9 @@
 # powertrain.csv starts at 44 rad/s on each gear and appends throttle,
 # requested mode, gear, ratio, engine speed, engine torque, transmission
 # motor speed, next driveshaft torque and disconnect flag after the BDS columns.
+# The archived powertrain.csv is historical from step 49, where the driveline disconnects: the
+# C++ before #989 kept the last differential torque and the driveshaft load. It now gives zero
+# for both, so those rows of a new file differ. Rust replays the archived rows.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -181,6 +184,7 @@ struct ChTrackDrivelineBDS : ChDrivelineTV {
     std::shared_ptr<ChShaftsClutch> m_clutch;
     std::shared_ptr<ChShaftsGearboxAngled> m_conicalgear;
     std::shared_ptr<ChShaftsPlanetary> m_differential;
+    bool m_connected = true;
     // M113_DrivelineBDS.cpp
     ChVector3d m_dir_motor_block = VECT_X, m_dir_axle = VECT_Y;
     double GetDriveshaftInertia() const {return .5;}

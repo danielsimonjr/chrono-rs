@@ -1058,6 +1058,9 @@ Notable fixes since the 10.0.0 release:
   scaling were corrected in Irrlicht.
 - `ChObjectExplorer` leaked every `ChValue` allocated by a search, and an out-of-bounds access was
   fixed in the `ChVector3::GetDirectionAxes()` fallback.
+- `ChTrackDrivelineBDS::Disconnect()` left the last sprocket torques in `GetSprocketTorque()`, kept
+  the driveshaft load and kept the locking clutch. A disconnected driveline now reports zero torques,
+  takes no driveshaft load and releases the clutch.
 - Point transformation from local to absolute frame was incorrect for `ChBodyAuxRef`, the `ChBox`
   constructor taking individual lengths was fixed, and the AABB calculation for `ChBodyGeometry` was
   corrected.

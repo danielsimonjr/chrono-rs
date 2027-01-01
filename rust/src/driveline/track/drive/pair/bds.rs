@@ -35,7 +35,8 @@ pub struct M113Bds {
     /// Angled gearbox reaction on the chassis about Y.
     pub gearbox_torque: f64,
     /// ChTrackDrivelineBDS::GetSprocketTorque, excluding the clutches.
-    /// This retains the last reading after disconnection. Use
+    /// This retains the last reading after disconnection, as the C++ did
+    /// before #989. Use
     /// [M113TrackPair::transmitted_torques] for the applied component.
     pub sprocket_torques: [f64; 2],
     /// First shaft is the left axle, positive about -Y.
@@ -91,8 +92,8 @@ impl M113TrackPair {
     }
 
     /// Differential torques on the sprockets in N·m, excluding both brakes
-    /// and the cross-axle clutch. Zero after disconnect, even when Chrono's
-    /// last reported reaction was nonzero.
+    /// and the cross-axle clutch. Zero after disconnect, even when the last
+    /// reaction was nonzero.
     pub fn transmitted_torques(&self) -> Option<[f64; 2]> {
         let bds = self.bds.as_ref()?;
         Some(if bds.disconnected {

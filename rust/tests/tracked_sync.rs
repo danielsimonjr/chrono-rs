@@ -529,7 +529,8 @@ fn a_simple_brake_stays_within_its_maximum_torque() {
     }
 }
 
-/// ChTrackDrivelineBDS.cpp:149 disables the differential, whose last reaction GetSprocketTorque keeps returning.
+/// Before #989, GetSprocketTorque of a disconnected ChTrackDrivelineBDS kept returning the last reaction of the
+/// differential. The C++ now returns zero; compiled_quirks keeps the old torques.
 #[test]
 fn a_disconnected_driveline_transmits_no_torque() {
     for quirks in [false, true] {

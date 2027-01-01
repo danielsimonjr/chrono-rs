@@ -2097,8 +2097,9 @@ and re-enabling stops. A limited guide cannot use the hydraulic marker solver.
 
 The [powered track replay](tests/track_pair.rs) uses
 `track-drive.sh BUILD OUT --powertrain`. The engine and gearbox exchange
-lagged signals. The last reported differential torque persists when the
-transmission disconnects, while transmitted torque drops to zero. The
+lagged signals. In the archived rows, the last reported differential torque
+persists when the transmission disconnects, as in the C++ before #989, while
+transmitted torque drops to zero. The current C++ reports zero. The
 chassis is planar. Display mesh and glyph comparisons cover CPU buffers
 captured on a null device. They do not test graphics drivers.
 

@@ -198,7 +198,8 @@ pub struct TrackedDrive {
     /// The left and right axle shafts of the sprockets.
     pub axles: [usize; 2],
     disconnected: bool,
-    /// The sprocket torques that a disconnected BDS driveline still reports.
+    /// The sprocket torques that a disconnected BDS driveline reports:
+    /// zero, or with `compiled_quirks` those of the step before.
     residue: [f64; 2],
     drive_mode: DriveMode,
     /// The force and torque loads of each shoe, left and right.
@@ -844,8 +845,8 @@ impl TrackedDrive {
     /// simple driveline, or of the differential of a BDS driveline in the last
     /// step, without its locking clutch. Zero once disconnected; with
     /// `compiled_quirks` a BDS driveline keeps the torques of the step before,
-    /// because `SetDisabled` leaves the reaction of the differential in place
-    /// (ChTrackDrivelineBDS.cpp:149).
+    /// as the C++ did before #989: `SetDisabled` leaves the reaction of the
+    /// differential in place.
     pub fn sprocket_torques(&self, train: &Train) -> Option<[f64; 2]> {
         match &self.line {
             _ if self.disconnected => Some(self.residue),
