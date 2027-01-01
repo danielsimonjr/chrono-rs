@@ -173,6 +173,7 @@ The GitHub workflows run in three lanes: documentation, CPU and GPU. [docs/ci-la
 - A pull request that changes only C++ sources no longer runs the Rust and WebAssembly test suites, which do not compile them. The declaration audit against the C++ headers still runs.
 - Tests that need an NVIDIA GPU (CUDA, OptiX, Vulkan, WebGPU and WebGL) run on the runner with the label `cuda` when the repository variable `CUDA_RUNNER` is `on`.
 - Each job has a time limit. The C++ workflows also run once a week on the main branch.
+- The `ci-gate` status ignores GitHub dynamic agent runs, such as Copilot code review.
 
 ## [Fixed] Clutches, brakes and freewheels with linear solvers
 
@@ -1085,6 +1086,9 @@ Notable fixes since the 10.0.0 release:
   plus the safe margin), capsule ends extended one envelope too far, and capsule-box contacts used
   the wrong capsule axis, so that, for example, a capsule standing on or lying across a box generated
   no contacts.
+- In Chrono::Multicore, the largest eigenvalue estimate kept one initialization flag for all solvers. A second
+  solver, or a system that grew, could start the power iteration from uninitialized entries. Each solver now
+  initializes its own vector (#1016).
 - All implicit integrators now skip the analyze phase of a sparse direct solver when the system
   structure did not change (previously only HHT did), which reduces the cost of each step with, for
   example, the linearized Euler integrator and Pardiso MKL. The ADMM solver also skips it when it
