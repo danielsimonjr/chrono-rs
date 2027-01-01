@@ -95,25 +95,11 @@ async function replay(rows, legacy) {
     for (const s of legacy ? [0, 1] : [0, 1, 2, 3, 4]) for (const [m, method] of methods.entries())
         for (const [c, name] of (legacy ? cases.slice(0, 2) : cases).entries()) for (const r of [0, 1]) {
             if ((s === 2 && m !== 1 && m !== 2) || (s === 3 && m !== 1)) continue;
-            // #582. Check the explicit refusal in both modes. The C++
-            // generator still captures the complete adaptive trajectory.
             if ((s === 0 || s === 4) && m === 4 && name === "motor_rotation_position_controller") {
                 const solver = settings(s, m, r);
-                for (const compiled of [false, true])
-                    await assert.rejects(load(solver, name, compiled), new RegExp(`HHT.*${s === 4 ? "SPARSE_QR" : "SPARSE_LU"}.*angular position controller`));
+                await load(solver, name, false);
                 for (const key of ["use_stepsize_control", "use_modified_newton"])
                     await load(solver.replace(`${key}: true`, `${key}: false`), name);
-                for (let step = 1; step <= (4 << r); ++step) {
-                    const row = rows[index++];
-                    assert.equal(row.length, 48);
-                    assert.ok(row.every(Number.isFinite));
-                    assert.deepEqual(row.slice(0, 5), [s, m, c, r, step]);
-                    assert.equal(row[5], step * (r ? 5e-4 : 1e-3));
-                    assert.ok(row[6] >= row[7] && row[7] > 0);
-                    assert.equal(row[6], row[8]);
-                    assert.equal(row[35], 6);
-                }
-                continue;
             }
             const sim = await load(settings(s, m, r), name);
             if (legacy) sim.setLegacyPsorMassFactor(true);

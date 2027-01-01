@@ -543,7 +543,20 @@ impl Integrable for RigidWorld<'_> {
         for ((slot, p), delta) in aux.iter_mut().zip(aux_x).zip(aux_dx) {
             *slot = p + delta;
         }
-        if let Ok(next) = self.layout.increment(x, dx) {
+        // A prescribed angle constrains the quaternion residual. At small
+        // adaptive steps HHT scales it by 1/(beta*h²), so even one ulp in
+        // a trial rotation can change the reaction. Use the same portable
+        // half-angle evaluation for all bodies in that coupled system.
+        let angular =
+            self.drives.positions.iter().any(|&(id, _)| {
+                matches!(self.system.joints.get(id), Some(Joint::RotationSpeed(_)))
+            });
+        let next = if angular {
+            self.layout.increment_with(x, dx, crate::math::turn_sin_cos)
+        } else {
+            self.layout.increment(x, dx)
+        };
+        if let Ok(next) = next {
             if next.len() == x_new.len() {
                 x_new.copy_from_slice(&next);
             }
