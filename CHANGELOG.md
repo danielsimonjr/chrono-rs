@@ -1060,7 +1060,7 @@ Notable fixes since the 10.0.0 release:
   fixed in the `ChVector3::GetDirectionAxes()` fallback.
 - The default engine and transmission types of the `Duro` wrapper had no implementation, so a default
   Duro had no powertrain. The defaults are now `SHAFTS` and `AUTOMATIC_SHAFTS`. A unit test checks that
-  the engine of both constructors responds to the throttle.
+  the engine of both constructors responds to the throttle. Rust and WebAssembly use the same defaults.
 - Point transformation from local to absolute frame was incorrect for `ChBodyAuxRef`, the `ChBox`
   constructor taking individual lengths was fixed, and the AABB calculation for `ChBodyGeometry` was
   corrected.
