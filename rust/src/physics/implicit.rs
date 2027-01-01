@@ -4,7 +4,7 @@
 //! as the timestepper object of a ChSystem does.
 use super::{applied::Applied, ConstraintRow, Error, System};
 use crate::{
-    joints::{AnchorReaction, Joint, Rotation, Solver},
+    joints::{AnchorReaction, Joint, MotionImposedLink, Rotation, Solver},
     links::TorsionCurve,
     loads::{LinkLoad, LoadFunction, Modulation},
     math::Vec3,
@@ -248,19 +248,13 @@ pub(crate) struct YamlDrives<'a> {
     pub(crate) curves: &'a [TorsionCurve],
 }
 
-impl YamlDrives<'_> {
-    // A speed drive subtracts its auxiliary coordinate. Force and torque
-    // motors carry the unchanged ChLinkMateGeneric guide at both frames.
-    fn guide_offset(&self, id: usize) -> Option<f64> {
-        if self.force_guides.contains(&id) {
-            Some(0.)
-        } else {
-            self.speeds
-                .iter()
-                .find(|d| d.linear && d.joint == id)
-                .map(|d| d.state[0])
-        }
-    }
+// In ChLinkMotorLinearSpeed the auxiliary coordinate is a displacement.
+// In ChLinkMotorRotationSpeed it turns the shadow marker. Force and torque
+// motors retain the two original mate frames.
+struct MotorGuide {
+    link: MotionImposedLink,
+    displacement: f64,
+    angle: Option<f64>,
 }
 
 /// ChIntegrableIIorder of the rigid world: the bodies with quaternion positions, the rods as bilateral constraints
@@ -283,6 +277,38 @@ pub(super) struct RigidWorld<'a> {
 }
 
 impl RigidWorld<'_> {
+    fn motor_guide(&self, id: usize) -> Option<MotorGuide> {
+        self.drives.krylov?;
+        let speed = self.drives.speeds.iter().find(|drive| drive.joint == id);
+        match self.system.joints[id] {
+            Joint::MotionImposed(link) => {
+                let displacement = if self.drives.force_guides.contains(&id) {
+                    0.
+                } else {
+                    speed.filter(|d| d.linear)?.state[0]
+                };
+                Some(MotorGuide {
+                    link,
+                    displacement,
+                    angle: None,
+                })
+            }
+            Joint::RotationSpeed(link)
+                if !self.drives.slots.is_empty()
+                    && self.system.timestepper_type() == Type::EulerImplicitLinearized
+                    && speed.is_some_and(|d| !d.linear) =>
+            {
+                let (link, angle) = link.guide();
+                Some(MotorGuide {
+                    link,
+                    displacement: 0.,
+                    angle: Some(angle),
+                })
+            }
+            _ => None,
+        }
+    }
+
     fn new(system: &mut System, scope: Scope) -> Result<RigidWorld<'_>, Error> {
         Ok(RigidWorld {
             layout: system.state_layout()?,
@@ -325,9 +351,11 @@ impl RigidWorld<'_> {
         }
         for group in rows.chunk_by_mut(|a, b| a.joint == b.joint) {
             let id = group[0].joint;
-            if !self.drives.slots.is_empty() && self.drives.guide_offset(id).is_some() {
-                if let Joint::MotionImposed(link) = &self.system.joints[id] {
-                    link.guide_jacobians(self.system.bodies(), group);
+            if !self.drives.slots.is_empty() {
+                if let Some(guide) = self.motor_guide(id) {
+                    guide
+                        .link
+                        .guide_jacobians(self.system.bodies(), group, guide.angle);
                 }
             }
         }
@@ -827,18 +855,18 @@ impl Integrable for RigidWorld<'_> {
             }
             for group in rows.chunk_by_mut(|a, b| a.joint == b.joint) {
                 let id = group[0].joint;
-                if let Joint::MotionImposed(link) = &self.system.joints[id] {
-                    if let Some(offset) = self
-                        .drives
-                        .krylov
-                        .and_then(|_| self.drives.guide_offset(id))
-                    {
-                        let gaps = link.guide_gaps(self.system.bodies(), offset);
-                        for (row, gap) in group.iter_mut().zip(gaps) {
-                            row.gap = gap;
-                        }
-                        continue;
+                if let Some(guide) = self.motor_guide(id) {
+                    let gaps = guide.link.guide_gaps(
+                        self.system.bodies(),
+                        guide.displacement,
+                        guide.angle,
+                    );
+                    for (row, gap) in group.iter_mut().zip(gaps) {
+                        row.gap = gap;
                     }
+                    continue;
+                }
+                if let Joint::MotionImposed(link) = &self.system.joints[id] {
                     let motor_time = if self.drives.linear_positions.contains(&id) {
                         Some(self.system.time())
                     } else if !locks.is_empty() && locks[id] {
