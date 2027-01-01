@@ -14,6 +14,7 @@ set(TESTS
     utest_VEH_scm
     utest_VEH_scm_gpu_fallback
     utest_VEH_track_driveline_bds_inputs
+    utest_VEH_parking_brake_state
     utest_VEH_max_steering_angle
 )
 
