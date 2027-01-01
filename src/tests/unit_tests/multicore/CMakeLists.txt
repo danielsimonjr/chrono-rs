@@ -15,6 +15,7 @@ set(TESTS
     utest_MCORE_jacobians
     utest_MCORE_contact_forces
     utest_MCORE_change_solver_type
+    utest_MCORE_fluid_kernels
 )
 
 set(UTILS
