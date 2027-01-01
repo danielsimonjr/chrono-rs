@@ -490,6 +490,8 @@ pub(crate) struct SolverSettings {
     pub time: f64,
     /// Solve [Solver::ChronoBb] without the diagonal preconditioner of ChSolverBB.
     pub bb_unscaled: bool,
+    /// YAML SPARSE_LU with linearized Euler requests a direct bilateral Schur solve.
+    pub direct_bilateral: bool,
     /// Gather the last accepted step's joint multipliers for the YAML solver.
     pub warm_start_joints: bool,
     pub bb_contact: crate::physics::BbContactSettings,
@@ -1404,8 +1406,24 @@ pub(crate) async fn project_phases(
         return Err(StepFailure::UnsupportedSolver);
     }
     laps.lap(Phase::LsSetup).await?;
+    // A small residual from a projected sweep can accumulate along a clamped
+    // position drive. For a rigid bilateral system solve the Schur equations
+    // directly, using the same factorization as the stalled-solve correction.
+    // Preserve the existing path for unsupported sizes or factorizations.
+    let direct = if settings.direct_bilateral
+        && stiffness.is_none()
+        && shafts.is_none()
+        && !rows.is_empty()
+        && rows.iter().all(Constraint::is_bilateral)
+    {
+        crate::solver::refine(&inv, &free, rows, VELOCITY_TOLERANCE)
+    } else {
+        None
+    };
     let (mut velocity, stats) = if rows.is_empty() {
         (free, None)
+    } else if let Some(velocity) = direct {
+        (velocity, None)
     } else if let Solver::Krylov(method) = solver {
         (krylov::solve(method, &inv, &free, rows)?, None)
     } else if solver == Solver::Apgd {

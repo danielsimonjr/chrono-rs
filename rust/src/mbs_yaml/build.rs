@@ -1918,8 +1918,24 @@ impl Model {
                 .ok();
         }
         system
-            .step_yaml(dt, solver.enable_diagonal_preconditioner, solver.warm_start)
-            .ok()
+            .step_yaml(
+                dt,
+                solver.enable_diagonal_preconditioner,
+                solver.warm_start,
+                solver.kind == SolverType::SparseLu,
+            )
+            .ok()?;
+        // Linearized Euler solves at the start with sample_function's
+        // portable sine. Even one ulp can change the BB iterate. Resample
+        // at the accepted time so output sees the sine, not the old tangent.
+        for motor in &self.motors {
+            if motor.kind == MotorKind::LinearPosition
+                && matches!(motor.function, FunctionSpec::Sine { .. })
+            {
+                motor.drive(system, self.compiled_quirks)?;
+            }
+        }
+        Some(())
     }
 }
 
