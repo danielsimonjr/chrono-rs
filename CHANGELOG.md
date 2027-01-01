@@ -1029,6 +1029,8 @@ Notable fixes since the 10.0.0 release:
   of the previous 5-tetrahedra decomposition, which was not conformal on interior faces.
 - The joint locking feature (link-lock formulation) now correctly keeps the bodies in their current
   relative configuration.
+- With a rotational damper, `ChTranslationalDamperSuspension::ReportSuspensionForce` added the arm
+  angle and angular velocity twice. It now reports each value one time.
 - Several mesh-mesh collision issues were fixed in the Bullet-based collision system, and
   uninitialized memory was fixed in the Chrono::Multicore MINRES solver.
 - In Chrono::FSI-SPH: an fp32 overflow in the MCC plastic return mapping that poisoned the
