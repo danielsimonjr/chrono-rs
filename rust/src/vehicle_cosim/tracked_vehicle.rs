@@ -313,9 +313,9 @@ impl InitialTrackedVehicle {
     /// file and `read`, which maps a file name of the description (relative
     /// to the vehicle data directory) to its text. The shoe ground contact
     /// geometry takes the materials and the shapes flagged "Ground Contact"
-    /// of the left shoe file. Rejects an unreadable part, a band-bushing
-    /// track (whose shoes the port does not place) and a shoe shape other than
-    /// a box, sphere or cylinder.
+    /// of the left shoe file. Band-bushing tracks send only the pad box and
+    /// pad material. The tread and web contribute to the shared mass. This
+    /// initial exchange does not enable band dynamics in the stepped node.
     pub fn from_files(
         vehicle_json: &str,
         mut read: impl FnMut(&str) -> Option<String>,
@@ -323,22 +323,44 @@ impl InitialTrackedVehicle {
         let bad = || CosimError::Invalid("unsupported tracked vehicle file");
         let description = TrackedVehicleDescription::from_json(vehicle_json).ok_or_else(bad)?;
         let parts = description.load(&mut read).ok_or_else(bad)?;
-        let contact = match &parts.tracks[0].shoe {
-            TrackShoe::SinglePin(s) => &s.contact,
-            TrackShoe::DoublePin(s) => &s.contact,
-            TrackShoe::Band(_) => return Err(bad()),
-        };
         let shoe_text = read(&parts.tracks[0].description.shoes.file).ok_or_else(bad)?;
         let shoe = Object::parse_vehicle(&shoe_text).ok_or_else(bad)?;
-        let materials = shoe
-            .object("Contact")
-            .and_then(|c| c.objects("Shoe Materials"))
-            .ok_or_else(bad)?
-            .iter()
-            .map(material_data)
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(bad)?;
-        let geometry = ground_geometry(contact, materials)?;
+        let left = &parts.tracks[0].shoe;
+        let geometry = match (left, &parts.tracks[1].shoe) {
+            (TrackShoe::Band(a), TrackShoe::Band(b))
+                if a.ancf().is_none() && b.ancf().is_none() =>
+            {
+                let pad = a.contact_boxes()[2];
+                let material = shoe
+                    .object("Contact Materials")
+                    .and_then(|m| m.object("Pad Material"))
+                    .and_then(material_data)
+                    .ok_or_else(bad)?;
+                CosimGeometry {
+                    materials: vec![material],
+                    boxes: vec![BoxShape {
+                        pos: pad.center,
+                        rot: Quat::IDENTITY,
+                        dims: pad.size,
+                        material: 0,
+                        color: None,
+                    }],
+                    ..CosimGeometry::default()
+                }
+            }
+            (TrackShoe::Band(_), _) | (_, TrackShoe::Band(_)) => return Err(bad()),
+            _ => {
+                let materials = shoe
+                    .object("Contact")
+                    .and_then(|c| c.objects("Shoe Materials"))
+                    .ok_or_else(bad)?
+                    .iter()
+                    .map(material_data)
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(bad)?;
+                ground_geometry(left.contact().ok_or_else(bad)?, materials)?
+            }
+        };
         Ok(Self {
             parts,
             geometry,

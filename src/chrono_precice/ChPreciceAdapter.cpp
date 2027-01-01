@@ -573,9 +573,11 @@ void ChPreciceAdapter::RunSimulation() {
     assert(m_initialized);
 
     double time = 0;
+    double checkpoint_time = 0;
     while (IsCouplingOngoing()) {
         // Write checkpoint if required
-        WriteCheckpoint(time);
+        if (WriteCheckpoint(time))
+            checkpoint_time = time;
 
         // Agree on time step size
         double max_time_step = GetMaxTimeStepSize();
@@ -601,7 +603,9 @@ void ChPreciceAdapter::RunSimulation() {
         m_participant->advance(time_step);
 
         // Read checkpoint if required; if no checkpoint was read, advance time
-        if (!ReadCheckpoint(time))
+        if (ReadCheckpoint(checkpoint_time))
+            time = checkpoint_time;
+        else
             time += time_step;
     }
 }

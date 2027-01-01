@@ -206,9 +206,6 @@ ChVector3d ChTrackShoeBandBushing::GetTension() const {
 // -----------------------------------------------------------------------------
 
 void ChTrackShoeBandBushing::PopulateComponentList() {
-    if (!m_output)
-        return;
-
     m_components.bodies.push_back(m_shoe);
     m_components.bodies.insert(m_components.bodies.end(), m_web_segments.begin(), m_web_segments.end());
 
