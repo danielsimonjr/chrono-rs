@@ -1019,6 +1019,8 @@ sockets, is unaffected and still available.
 
 Notable fixes since the 10.0.0 release:
 
+- The Rust preCICE MBS YAML adapter rejects speed motors with linearized Euler and MINRES,
+  GMRES or BICGSTAB because coupling checkpoints cannot restore their speed integral.
 - Tapered Timoshenko beam sections used shear correction factors computed from a mismatched section
   length.
 - The approximate Jacobian evaluation of `ChHexahedronFace` was four times larger than the correct

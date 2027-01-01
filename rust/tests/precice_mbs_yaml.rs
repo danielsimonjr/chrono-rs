@@ -434,11 +434,29 @@ fn the_reference_accelerations_lag_only_when_compiled() {
 
 #[test]
 fn implicit_speed_motor_requires_state_outside_the_coupling_checkpoint() {
-    // The rotor in case 0 runs with linearized Euler. Its speed integral
-    // under HHT would be lost when restoring a coupling window.
+    assert_speed_motor_requires_checkpoint_state("HHT", "SPARSE_LU");
+}
+
+#[test]
+fn linearized_euler_minres_speed_motor_requires_checkpoint_state() {
+    assert_speed_motor_requires_checkpoint_state("Euler_implicit_linearized", "MINRES");
+}
+
+#[test]
+fn linearized_euler_gmres_speed_motor_requires_checkpoint_state() {
+    assert_speed_motor_requires_checkpoint_state("Euler_implicit_linearized", "GMRES");
+}
+
+#[test]
+fn linearized_euler_bicgstab_speed_motor_requires_checkpoint_state() {
+    assert_speed_motor_requires_checkpoint_state("Euler_implicit_linearized", "BICGSTAB");
+}
+
+fn assert_speed_motor_requires_checkpoint_state(integrator: &str, solver_type: &str) {
+    // A coupling checkpoint saves the system without the motor's speed integral.
     let solver = text("yaml-solver.yaml")
-        .replace("Euler_implicit_linearized", "HHT")
-        .replace("Barzilai_Borwein", "SPARSE_LU");
+        .replace("Euler_implicit_linearized", integrator)
+        .replace("Barzilai_Borwein", solver_type);
     let input = text("yaml-mbs.yaml");
     let model = text("yaml-model.yaml");
     let points = bytes("yaml-rotor.obj");
