@@ -14574,6 +14574,10 @@ radii, markers, marker axis and shaft 1 of the last update. Bevel gears settle a
 point away from the common apex; with both axes toward the apex the radii are negative and shaft 1 moves back and
 forth at every step, in the C++ as here. An internal gear of ratio one has no radius and is rejected. The compliant
 teeth are not ported. The [replay](tests/joint_lock_gear.rs) covers eleven scenes of 80 steps.
+The world joint places the teeth at construction. The C++ and standalone `LinkLockGear` links
+place them on the first physics update, even with visual updates disabled. This lets the first
+solve transmit torque and capture the initial phase before either shaft moves
+([#788](https://github.com/danielsimonjr/chrono-rs/issues/788)).
 For an enforced phase, all three implementations wrap the error into (−π, π] before
 limiting the applied correction to ±π/4. Equivalent starting phases that differ by whole
 turns give the same contact point. To replay [the original 80 steps](tests/joint-lock-gear-archive.csv)

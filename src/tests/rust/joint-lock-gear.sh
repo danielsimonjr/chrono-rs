@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Usage: bash joint-lock-gear.sh BUILD OUT
+# Usage: bash joint-lock-gear.sh BUILD OUT [--prime]
 # ChLinkLockGear between two bodies, each on a ChLinkLockRevolute to a fixed truss, with a PSOR solver of 2000
-# sweeps and tolerance zero. The gear re-places its markers in Update with the VISUAL_ASSETS flag, which the
-# linearized Euler method passes at the end of each step only, so sys.Update() runs once before the first step.
+# sweeps and tolerance zero. Start directly with DoStepDynamics to exercise the first physics update.
+# Use --prime only with historical libraries which need an explicit visual update before the first step.
 # A torque about the shaft of body 1 changes sign at step 41, so the loaded flank and the pressure angle flip.
 # Scenes: 0 external spur gears with an axial shaft offset that the link moves away; 1 internal (epicyclic) gear with
 # pressure and helix angles and the phase set automatically; 2 bevel gears with crossed shafts pointing away from the
@@ -20,6 +20,10 @@ set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
+if (( $# > 3 )) || [[ $# == 3 && $3 != --prime ]]; then
+    echo "Expected BUILD OUT [--prime]" >&2
+    exit 2
+fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
@@ -44,7 +48,7 @@ struct Scene {
     double phase_value, w1;
 };
 
-void run(int scene, const Scene& s) {
+void run(int scene, const Scene& s, bool prime) {
     constexpr double dt = 1e-3;
     ChSystemNSC sys;
     sys.SetGravitationalAcceleration(VNULL);
@@ -85,7 +89,8 @@ void run(int scene, const Scene& s) {
     if (s.automatic)
         gear->SetPhaseAutomatically();
     sys.AddLink(gear);
-    sys.Update();
+    if (prime)
+        sys.Update();
     ChPhysicsItem& item = *gear;
     auto vec = [](ChVector3d v) { std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z(); };
     auto quat = [](ChQuaterniond q) { std::cout << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3(); };
@@ -111,7 +116,7 @@ void run(int scene, const Scene& s) {
     }
 }
 
-int main() {
+int main(int argc, char**) {
     std::cout << std::setprecision(17);
     const ChQuaterniond id = QUNIT;
     const Scene scenes[11] = {
@@ -127,10 +132,10 @@ int main() {
         {{0.5, 0, 0}, QuatFromAngleY(0.24), {0, 0, 0}, 0.8, 0.2, 0, false, false, false, 0, 0.3},
         {{0.6, 0, 0}, id, {0, 0, 0}, 1.0, 0.25, 0, false, true, false, CH_2PI - 0.5, 0.0}};
     for (int i = 0; i < 11; i++)
-        run(i, scenes[i]);
+        run(i, scenes[i], argc > 1);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-"$tmp/reference" > "$out/cpp.csv"
+"$tmp/reference" "${@:3}" > "$out/cpp.csv"

@@ -1,8 +1,7 @@
 //! ChLinkLockGear: a ChLinkLock with the X row only, whose two markers sit on the contact point of the two pitch
-//! circles. `ChLinkLockGear::Update` re-places the markers when the update carries the VISUAL_ASSETS flag, which the
-//! linearized Euler method passes once, at the end of each step (`ChTimestepperImplicit.cpp:594`); between two such
-//! updates the markers are rigid on their bodies. Here [GearState::update] runs at construction and after each accepted
-//! step, and the rows of a step use the markers that the previous update placed.
+//! circles. C++ places them on the first physics update, then again when the update carries VISUAL_ASSETS.
+//! Linearized Euler requests this at the end of each step. [GearState::update] runs at construction and after each
+//! accepted step. During solver trials the local marker frames stay fixed on their bodies.
 //!
 //! The update measures the total rotations `a1`, `a2` of the shafts about the interaxis, sets the radii so that
 //! `w2 = -tau w1` (or `+tau w1` with an internal gear), puts both markers at the contact point of the pitch circles with
@@ -269,10 +268,9 @@ pub struct GearReport {
 
 impl Joint {
     /// ChLinkLockGear between A (C++ body 1) and B (C++ body 2). `shaft_a` and `shaft_b` are the shaft frames in world
-    /// axes at the current poses, with Z along the shaft (`SetFrameShaft1/2`). The markers are placed at once. The C++
-    /// places them only in an `Update` with the VISUAL_ASSETS flag: a C++ system that steps without a `ChSystem::Update`
-    /// call first takes its first step with the markers of `Initialize`, so the reference calls it before the first
-    /// step. Rejects a ratio that is not positive and finite, angles or a phase that are not finite, and a geometry
+    /// axes at the current poses, with Z along the shaft (`SetFrameShaft1/2`). This places both markers at once, so
+    /// the first solve uses the same geometry as the initial physics update of the C++ link.
+    /// Rejects a ratio that is not positive and finite, angles or a phase that are not finite, and a geometry
     /// without a contact point (coincident shafts, or a shaft along the line between the shafts).
     pub fn lock_gear(
         a: usize,

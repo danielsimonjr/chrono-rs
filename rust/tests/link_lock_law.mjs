@@ -176,6 +176,23 @@ for (const [c, { input, rows }] of cases.entries()) {
     }
 }
 
+// Match the first physics update and the following solver trial in the C++ regression (#788).
+{
+    const gear = await createLinkLockGear(source, { phase: 0.125, enforcePhase: true });
+    const b = at([0.6, 0, 0]);
+    gear.setBodies(at([0, 0, 0]), b);
+    gear.initialize(identity);
+    gear.setPhaseAutomatically();
+    gear.update(0, { visualAssets: false });
+    assert.deepEqual([gear.getRadius1(), gear.getRadius2()], [0.3, 0.3]);
+    assert.ok(gear.getPhase() === 0);
+    gear.setBodies(spin(0.2, 0), b);
+    gear.update(0.001, { visualAssets: false });
+    assert.ok(gear.getRotation1() === 0);
+    gear.update(0.001);
+    assert.ok(Math.abs(gear.getRotation1() + 0.2) < 1e-12);
+}
+
 // Same two archived tooth laws as LinkLimits.GearArchivePreservesToothLaw (#785).
 for (const [soft, stiffness, damping] of [[true, 43210, 12.5], [false, 5700, 8]]) {
     const gear = await createLinkLockGear(source, { phase: -0.3 });

@@ -6,7 +6,7 @@ mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-bash "$(dirname "${BASH_SOURCE[0]}")/joint-lock-gear.sh" "$build" "$tmp"
+bash "$(dirname "${BASH_SOURCE[0]}")/joint-lock-gear.sh" "$build" "$tmp" --prime
 awk -F, '$1 == 10' "$tmp/cpp.csv" > "$tmp/archive.csv"
 # The old initial correction is negative. Reject a current-version build.
 awk -F, 'NR == 1 && $9 >= 0 { bad = 1 } END { exit !(NR == 80 && !bad) }' "$tmp/archive.csv"
