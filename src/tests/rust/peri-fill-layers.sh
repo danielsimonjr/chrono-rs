@@ -6,9 +6,9 @@
 # Each CSV row is case, index, position, mass, volume, volume size,
 # boundary flag, then one 0/1 membership flag per layer. Case 0 has no
 # jitter; case 1 has randomness 0.35 after ChRandom::SetSeed(11). The
-# interfaces are at x = 1.0, 1.75 and 1.75 m (ChPeridynamics.cpp:294 adds
+# interfaces are at x = 1.0, 1.75 and 1.75 m (ChPeridynamics.cpp:354 adds
 # only the previous thickness), and a cell that only touches an interface is
-# shared (ChPeridynamics.cpp:308 compares with >=).
+# shared (ChPeridynamics.cpp:368 compares with >=).
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"

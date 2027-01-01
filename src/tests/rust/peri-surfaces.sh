@@ -7,7 +7,7 @@
 # boundary node and no two nodes of one matter start within a horizon, so no
 # bond forms and each contact is isolated. Each ChPeridynamics::Fill call
 # fills one node, so its collision radius, horizon and Bullet envelope
-# max(0, h/2 - r) (ChMatterPeridynamics.h:300-312) follow the factors of
+# max(0, h/2 - r) (ChMatterPeridynamics.h:317-329) follow the factors of
 # that call: A (horizon 1.5, collision 0.5, spacing 0.125: envelope
 # 0.03125 m), B (0.8 and 0.6: r > h/2, envelope 0) and C (2.0 and 0.3).
 # Scene 0: matters A (friction 0.3, restitution 0.6) and B (0.7, 0.45):

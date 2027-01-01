@@ -6,6 +6,7 @@ Change Log
 
 - [Unreleased (development branch)](#unreleased-development-branch)
   - [\[Changed\] Continuous integration lanes](#changed-continuous-integration-lanes)
+  - [\[Fixed\] Contact across intact peridynamic bonds](#fixed-contact-across-intact-peridynamic-bonds)
   - [\[Fixed\] Clutches, brakes and freewheels with linear solvers](#fixed-clutches-brakes-and-freewheels-with-linear-solvers)
   - [\[Added\] Sparse matrices in PyChrono](#added-sparse-matrices-in-pychrono)
   - [\[Changed\] Versions and labels of the PyChrono conda packages](#changed-versions-and-labels-of-the-pychrono-conda-packages)
@@ -173,6 +174,13 @@ The GitHub workflows run in three lanes: documentation, CPU and GPU. [docs/ci-la
 - A pull request that changes only C++ sources no longer runs the Rust and WebAssembly test suites, which do not compile them. The declaration audit against the C++ headers still runs.
 - Tests that need an NVIDIA GPU (CUDA, OptiX, Vulkan, WebGPU and WebGL) run on the runner with the label `cuda` when the repository variable `CUDA_RUNNER` is `on`.
 - Each job has a time limit. The C++ workflows also run once a week on the main branch.
+
+## [Fixed] Contact across intact peridynamic bonds
+
+With the Bullet collision system, two boundary nodes of a `ChPeridynamics` container no longer collide while an intact bond joins them. Before, compression of such a bond also caused contact. The nodes can collide again after the bond breaks.
+
+- The new virtual method `ChMatterPeriBase::HasIntactBond()` tells if a material joins two nodes with an intact bond. `ChMatterPeri` answers from its bonds.
+- The new virtual method `ChMatterDataPerBond::IsIntact()` returns true by default. Override it in the bond data of a custom material whose bonds can break.
 
 ## [Fixed] Clutches, brakes and freewheels with linear solvers
 

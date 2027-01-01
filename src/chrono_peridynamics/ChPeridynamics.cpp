@@ -21,10 +21,6 @@
 
 #include "chrono_peridynamics/ChPeridynamics.h"
 #include "chrono_peridynamics/ChMatterPeridynamics.h"
-#include "chrono_peridynamics/ChMatterPeriBB.h"
-#include "chrono_peridynamics/ChMatterPeriBBimplicit.h"
-#include "chrono_peridynamics/ChMatterPeriLinearElastic.h"
-#include "chrono_peridynamics/ChMatterPeriSprings.h"
 
 namespace chrono {
 
@@ -32,34 +28,6 @@ using namespace fea;
 using namespace peridynamics;
 
 namespace {
-
-bool HasIntactBondInMatter(ChMatterPeriBase* mat, ChNodePeri* a, ChNodePeri* b) {
-    if (a > b)
-        std::swap(a, b);
-    const std::pair<ChNodePeri*, ChNodePeri*> key(a, b);
-
-    if (auto* bb = dynamic_cast<ChMatterPeriBB*>(mat)) {
-        auto it = bb->GetMapOfBonds().find(key);
-        return it != bb->GetMapOfBonds().end() && !it->second.broken;
-    }
-    if (auto* bbi = dynamic_cast<ChMatterPeriBBimplicit*>(mat)) {
-        auto it = bbi->GetMapOfBonds().find(key);
-        return it != bbi->GetMapOfBonds().end() &&
-               it->second.state != ChMatterDataPerBondBBimplicit::bond_state::BROKEN;
-    }
-    if (auto* le = dynamic_cast<ChMatterPeriLinearElastic*>(mat)) {
-        auto it = le->GetMapOfBonds().find(key);
-        return it != le->GetMapOfBonds().end() && !it->second.broken;
-    }
-    if (auto* sb = dynamic_cast<ChMatterPeriSpringsBreakable*>(mat)) {
-        auto it = sb->GetMapOfBonds().find(key);
-        return it != sb->GetMapOfBonds().end() && !it->second.broken;
-    }
-    if (auto* sp = dynamic_cast<ChMatterPeriSprings*>(mat)) {
-        return sp->GetMapOfBonds().find(key) != sp->GetMapOfBonds().end();
-    }
-    return false;
-}
 
 class PeriIntactBondFilter : public ChCollisionSystem::BroadphaseCallback {
   public:
@@ -76,7 +44,7 @@ class PeriIntactBondFilter : public ChCollisionSystem::BroadphaseCallback {
             auto* mnB = dynamic_cast<ChNodePeri*>(modelB->GetContactable());
             if (mnA && mnB) {
                 for (const auto& mat : m_peri->GetMaterials()) {
-                    if (HasIntactBondInMatter(mat.get(), mnA, mnB))
+                    if (mat->HasIntactBond(mnA, mnB))
                         return false;
                 }
             }

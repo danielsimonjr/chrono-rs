@@ -184,13 +184,13 @@ impl Fill {
     /// belongs to the last layer.
     ///
     /// With `compiled_quirks` the layers follow the compiled C++: the end of
-    /// layer i is the sum of thicknesses i - 1 and i (ChPeridynamics.cpp:294
+    /// layer i is the sum of thicknesses i - 1 and i (ChPeridynamics.cpp:354
     /// adds only the previous thickness), a cell that only touches the end of
-    /// its layer is shared (ChPeridynamics.cpp:308 compares with >=), and a
+    /// its layer is shared (ChPeridynamics.cpp:368 compares with >=), and a
     /// node past every layer end keeps the first layer of the previous cell
     /// (the first layer for the first cell). A cell of the last layer that
     /// reaches its end makes the C++ read past its layer list
-    /// (ChPeridynamics.cpp:311); that input is rejected.
+    /// (ChPeridynamics.cpp:371); that input is rejected.
     pub fn layered_box(
         self,
         lengths: Vec3,

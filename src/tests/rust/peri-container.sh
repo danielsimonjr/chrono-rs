@@ -13,7 +13,7 @@
 # SetupInitialBonds.
 # Scenes 5 to 7: node 7 removed from the matter after step 4: ChMatterPeriBB,
 # ChMatterPeriSprings and ChMatterPeriBBimplicit. RemoveNode leaves the bonds
-# of the node (ChMatterPeridynamics.h:225), and nothing resets its force and
+# of the node (ChMatterPeridynamics.h:233), and nothing resets its force and
 # volume accumulators any more. With ChMatterPeriLinearElastic or
 # ChMatterPeriLiquid the second step after it crashes: ComputeForces enters the node
 # again without its pointer (ChMatterPeriLinearElastic.cpp:87,
