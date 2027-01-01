@@ -1,5 +1,6 @@
 set(TESTS
     utest_POST_blender_background
+    utest_POST_gnuplot
 )
 
 set(LIBS Chrono_core Chrono_postprocess)
