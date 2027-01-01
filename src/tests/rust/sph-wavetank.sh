@@ -68,7 +68,12 @@ cat <<'CPP'
         BcePatternMesh1D pattern;
         bool remove_center;
     };
-    struct FsiSphMesh2D { std::shared_ptr<FsiMesh2D> fsi_mesh; std::vector<ChVector3d> bce; bool check_embedded; };
+    struct FsiSphMesh2D {
+        std::shared_ptr<FsiMesh2D> fsi_mesh;
+        std::vector<ChVector3d> bce;
+        bool check_embedded;
+        bool missing_center;
+    };
     std::vector<FsiSphMesh1D> m_meshes1D;
     std::vector<FsiSphMesh2D> m_meshes2D;
     BcePatternMesh1D m_pattern1D = BcePatternMesh1D::FULL;
@@ -460,7 +465,8 @@ int main(int, char** argv) {
             }
             s.m_pattern2D = BcePatternMesh2D(k.pattern);
             s.m_remove_center2D = k.rc;
-            ChFsiFluidSystemSPH::FsiSphMesh2D b{m, {}, k.check};
+            bool missing_center = s.m_pattern2D == BcePatternMesh2D::CENTERED && s.m_remove_center2D;
+            ChFsiFluidSystemSPH::FsiSphMesh2D b{m, {}, k.check, missing_center};
             s.CreateFeaMesh2DBce(m, s.m_pattern2D, k.rc, ids, coords, b.bce);
             s.m_meshes2D.push_back(b);
         }

@@ -211,4 +211,23 @@ console.log(`${exact} rows within ${worst}, ${loose} rounding-limited, ${diverge
         assert.equal(wasm.descriptor_iterative_ls(method, 0, -1, 4294967295, 30), 0);
     }
 }
+{
+    // The two unit masses and rigid row from utest_CH_iterative_solver_ls.
+    const variables = [];
+    for (const state of [7, -3]) {
+        const v = await createVariables(module, { dof: 1 });
+        v.setMass([1]);
+        v.setState([state]);
+        v.setForce([0]);
+        variables.push(v);
+    }
+    const constraints = [{ variables: [0, 1], jacobian: [[1], [-1]], bias: 1, lambda: 5 }];
+    const d = await createDescriptor(module, { variables, constraints });
+    const before = d.unknowns();
+    assert.throws(() => d.solveIterativeLS({ method: "bicgstab" }));
+    assert.deepEqual(d.unknowns(), before);
+    assert.ok(d.solveIterativeLS({ method: "gmres" }).converged);
+    const expected = [-0.5, 0.5, 0.5];
+    d.unknowns().forEach((x, i) => assert.ok(Math.abs(x - expected[i]) < 1e-13));
+}
 console.log("solver_krylov.mjs passed");
