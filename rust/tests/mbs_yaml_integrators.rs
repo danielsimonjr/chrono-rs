@@ -528,6 +528,14 @@ fn projected_minres_matches_cpp() {
 }
 
 #[test]
+fn projected_minres_warm_matches_cpp() {
+    replay(
+        include_str!("mbs-yaml-projected-minres-warm.csv"),
+        History::ProjectedMinresWarm,
+    );
+}
+
+#[test]
 fn linearized_minres_matches_cpp() {
     replay(
         include_str!("mbs-yaml-linearized-minres.csv"),
@@ -549,6 +557,25 @@ fn linearized_gmres_warm_matches_cpp() {
         include_str!("mbs-yaml-linearized-gmres-warm.csv"),
         History::LinearizedGmresWarm,
     );
+}
+
+#[test]
+fn projected_minres_starts_with_velocity_and_resets_the_position_solve() {
+    // Projected Euler clears the multipliers on both passes. The first
+    // velocity agrees with linearized Euler but the second one differs.
+    for (s, expected) in [
+        (14, [0.03397951025167981, 0.027837558367015167]),
+        (29, [0.03203434290036614, 0.029_068_805_022_080_71]),
+    ] {
+        let solver = settings(s, 2, 0);
+        let mut model = build(&solver, CASES[0], true).unwrap();
+        assert_eq!(model.max_iterations(), Some(8));
+        for vx in expected {
+            model.try_step().unwrap();
+            assert!((model.system().bodies()[1].velocity.x - vx).abs() <= BOUNDS[1]);
+        }
+        build(&solver, CASES[0], false).unwrap().try_step().unwrap();
+    }
 }
 
 #[test]
@@ -748,18 +775,30 @@ fn krylov_uses_the_requested_settings() {
             assert!((model.system().bodies()[1].velocity.x - vx).abs() <= BOUNDS[1]);
         }
     }
-    for (solver, name) in [(13, "MINRES"), (28, "MINRES"), (17, "GMRES"), (32, "GMRES")] {
-        let linearized = settings(solver, 0, 0);
+    for (solver, kind, name) in [
+        (13, 0, "MINRES"),
+        (28, 0, "MINRES"),
+        (28, 2, "MINRES"),
+        (17, 0, "GMRES"),
+        (32, 0, "GMRES"),
+    ] {
+        let config = settings(solver, kind, 0);
         let collision = include_str!("mbs-build-compound-model.yaml");
-        let files = BTreeMap::from([("model", collision), ("solver", linearized.as_str())]);
+        let files = BTreeMap::from([("model", collision), ("solver", config.as_str())]);
         let err = Model::parse_with(SCENE, &files, true).unwrap_err();
-        assert_eq!(err.part, Part::Solver);
-        assert_eq!(err.name, name);
+        if kind == 2 {
+            assert_eq!(err.part, Part::Integrator);
+            assert_eq!(err.name, METHODS[kind]);
+            assert_eq!(err.reason, "collision geometry requires linearized Euler");
+        } else {
+            assert_eq!(err.part, Part::Solver);
+            assert_eq!(err.name, name);
+        }
         let cables = include_str!("mbs-yaml-node-pair.yaml");
-        let files = BTreeMap::from([("model", cables), ("solver", linearized.as_str())]);
+        let files = BTreeMap::from([("model", cables), ("solver", config.as_str())]);
         let err = Model::parse_with(SCENE, &files, true).unwrap_err();
         assert!(err.reason.contains("finite elements"));
-        let err = build(&linearized, "bushing_lock", true).unwrap_err();
+        let err = build(&config, "bushing_lock", true).unwrap_err();
         assert!(err.reason.contains("bushings"));
     }
     for (full, m, method) in [(13, 3, "MINRES"), (17, 3, "GMRES")] {
@@ -772,13 +811,14 @@ fn krylov_uses_the_requested_settings() {
         (28, 0, "MINRES"),
         (13, 1, "MINRES"),
         (13, 2, "MINRES"),
+        (28, 2, "MINRES"),
         (17, 0, "GMRES"),
         (32, 0, "GMRES"),
         (17, 1, "GMRES"),
         (17, 2, "GMRES"),
     ] {
         let solver = settings(full, m, 0);
-        if m != 0 {
+        if m == 1 || (m == 2 && method == "GMRES") {
             let warm = format!("{solver}  warm_start: true\n");
             let err = build(&warm, CASES[0], true).unwrap_err();
             assert_eq!(err.name, METHODS[m]);
@@ -830,6 +870,7 @@ enum History {
     ProjectedApgd,
     ProjectedBb,
     ProjectedMinres,
+    ProjectedMinresWarm,
     LinearizedMinres,
     LinearizedMinresWarm,
     LinearizedGmresWarm,
@@ -915,6 +956,12 @@ fn replay(reference: &str, history: History) {
             2448,
             0,
             include_str!("mbs-yaml-projected-minres-wrenches.csv"),
+        ),
+        History::ProjectedMinresWarm => (
+            28..32,
+            2448,
+            0,
+            include_str!("mbs-yaml-projected-minres-warm-wrenches.csv"),
         ),
         History::LinearizedMinres => (
             13..17,
@@ -1008,6 +1055,7 @@ fn replay(reference: &str, history: History) {
                 History::ProjectedApgd
                     | History::ProjectedBb
                     | History::ProjectedMinres
+                    | History::ProjectedMinresWarm
                     | History::ProjectedGmres
             ) {
                 if m != 2 {
