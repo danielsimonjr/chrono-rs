@@ -14,7 +14,7 @@ set(TESTS
 )
 
 if(CH_ENABLE_MODULE_FEA)
-    list(APPEND TESTS utest_VEH_fea_tires utest_VEH_ancf_teardown)
+    list(APPEND TESTS utest_VEH_fea_tires utest_VEH_ancf_teardown utest_VEH_ancf_assembly_guards)
 endif()
 
 set(UTILS
@@ -35,6 +35,10 @@ target_compile_definitions(utest_VEH_track_wheel_visuals PRIVATE CH_TRACK_DATA="
 if(TARGET utest_VEH_ancf_teardown)
     target_compile_definitions(utest_VEH_ancf_teardown PRIVATE
         CH_ANCF_SHOE_JSON="${CMAKE_SOURCE_DIR}/data/vehicle/M113/track_shoe/M113_TrackShoeBandANCF.json")
+endif()
+
+if(TARGET utest_VEH_ancf_assembly_guards)
+    target_compile_definitions(utest_VEH_ancf_assembly_guards PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 endif()
 
 # Run the SCM backend tests a second time with every GPU hidden. A library built with GPU support must then
