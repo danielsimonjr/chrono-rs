@@ -933,6 +933,7 @@ mbs-yaml-compound.csv	mbs-yaml-compound		mbs-yaml-compound.csv
 mbs-yaml-obj.csv	mbs-yaml-compound		mbs-yaml-obj.csv
 mbs-yaml-proxies.csv	mbs-yaml-compound		mbs-yaml-proxies.csv
 mbs-yaml-instances.csv	mbs-yaml-instances		mbs-yaml-instances.csv
+vehicle-yaml-mixed.csv	vehicle-yaml		vehicle-yaml-mixed.csv
 wheel-rig-crm.csv	wheel-rig-crm		wheel-rig-crm.csv
 wheel-rig-yaml.csv	wheel-rig-yaml		wheel-rig-yaml.csv
 vehicle-yaml-band.csv	vehicle-yaml		vehicle-yaml-band.csv
