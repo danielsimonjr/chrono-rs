@@ -2,21 +2,27 @@ set(TESTS
     utest_VEH_destructors
     utest_VEH_connector_inertia
     utest_VEH_ancf_steel_material
+    utest_VEH_band_bushing_components
     utest_VEH_track_checkpoint_roadwheel
     utest_VEH_driveline_4wd_inertia
+    utest_VEH_driveline_6wd_params
     utest_VEH_track_rig_files
+    utest_VEH_translational_damper_report
     utest_VEH_track_wheel_visuals
+    utest_VEH_band_ground_geometry
     utest_VEH_wheel_rack
     utest_VEH_tire_contact
     utest_VEH_scm_backend
     utest_VEH_scm
     utest_VEH_scm_gpu_fallback
     utest_VEH_track_driveline_bds_inputs
+    utest_VEH_parking_brake_state
     utest_VEH_max_steering_angle
 )
 
 if(CH_ENABLE_MODULE_FEA)
-    list(APPEND TESTS utest_VEH_fea_tires utest_VEH_ancf_teardown utest_VEH_ancf_assembly_guards)
+    list(APPEND TESTS utest_VEH_fea_tires utest_VEH_ancf_teardown utest_VEH_ancf_shoe_inertia_tension
+         utest_VEH_ancf_assembly_guards)
 endif()
 
 set(UTILS
@@ -30,10 +36,14 @@ build_utests(YES "${TESTS}" "vehicle" "${LIBS}" "${UTILS}")
 target_compile_definitions(utest_VEH_wheel_rack PRIVATE CH_WHEEL_RACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 target_compile_definitions(utest_VEH_connector_inertia PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 target_compile_definitions(utest_VEH_ancf_steel_material PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
+target_compile_definitions(utest_VEH_band_bushing_components PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 target_compile_definitions(utest_VEH_track_checkpoint_roadwheel PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 target_compile_definitions(utest_VEH_driveline_4wd_inertia PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
+target_compile_definitions(utest_VEH_driveline_6wd_params PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 target_compile_definitions(utest_VEH_track_rig_files PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
+target_compile_definitions(utest_VEH_translational_damper_report PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 target_compile_definitions(utest_VEH_track_wheel_visuals PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
+target_compile_definitions(utest_VEH_band_ground_geometry PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/vehicle/")
 
 if(TARGET utest_VEH_ancf_teardown)
     target_compile_definitions(utest_VEH_ancf_teardown PRIVATE
@@ -66,4 +76,9 @@ set_tests_properties(utest_VEH_scm_gpu_fallback_nodevice PROPERTIES
 
 if(TARGET Chrono_vehicle_cosim)
     build_utests(YES "utest_VEH_cosim_obstacle" "vehicle" "Chrono_vehicle_cosim")
+endif()
+
+if(TARGET ChronoModels_vehicle)
+    build_utests(YES "utest_VEH_track_shoe_mesh_vis" "vehicle" "${LIBS};ChronoModels_vehicle")
+    target_compile_definitions(utest_VEH_track_shoe_mesh_vis PRIVATE CH_VEH_DATA="${CMAKE_SOURCE_DIR}/data/vehicle/")
 endif()

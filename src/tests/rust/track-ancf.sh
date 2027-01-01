@@ -15,6 +15,9 @@
 #     (groups 9 and 10). Keep the committed rows of these groups when you regenerate the file.
 #   group 2, counts: elements, nodes, distinct mesh coordinates and constraints that Initialize prints.
 #   group 3, shoe s of the listed shoes: s, tread position and rotation, mass, COM and inertia (rows) in the tread frame.
+#     The COM and inertia of the committed rows are historical: they hold the mesh of the whole belt (#990), and the tests
+#     check `compiled_quirks` with them. This script now writes those of the web of the shoe alone. Keep the committed
+#     group 3 rows when you regenerate the file.
 #   group 4, web nodes of shoe s: s, k, position, slope and curvature.
 #   group 5, elements of shoe s: s, k, the nodes in the numbering of the belt mesh, the two lengths, three layer
 #     thicknesses, three layer angles.
@@ -364,10 +367,14 @@ static void Ring(int which, Shoe::ElementType type, int nx, int ny) {
         for (auto& s : shoes) {
             Vec(s->GetShoeBody()->GetPos());
             Rot(s->GetShoeBody()->GetRot());
-            if ((s->GetTension() - s->m_connections[0]->GetReaction2().force).Length() != 0)
-                throw std::runtime_error("GetTension is not the force of the first link");
-            for (int k = 0; k < edge; k++)
-                Vec(s->m_connections[2 * k]->GetReaction2().force);
+            ChVector3d sum(0);
+            for (int k = 0; k < edge; k++) {
+                const ChVector3d force = s->m_connections[2 * k]->GetReaction2().force;
+                sum += force;
+                Vec(force);
+            }
+            if ((s->GetTension() - sum).Length() != 0)
+                throw std::runtime_error("GetTension is not the sum of the forces of the edge");
         }
         End();
     }

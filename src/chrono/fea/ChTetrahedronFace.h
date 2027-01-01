@@ -136,9 +136,9 @@ class ChApi ChTetrahedronFace : public ChLoadableUV {
         this->ShapeFunctions(N, U, V);
 
         // determinant of jacobian is also =2*areaoftriangle, also length of cross product of sides
-        ChVector3d p0 = GetNode(0)->GetPos();
-        ChVector3d p1 = GetNode(1)->GetPos();
-        ChVector3d p2 = GetNode(2)->GetPos();
+        ChVector3d p0 = state_x ? ChVector3d(state_x->segment(0, 3)) : GetNode(0)->GetPos();
+        ChVector3d p1 = state_x ? ChVector3d(state_x->segment(3, 3)) : GetNode(1)->GetPos();
+        ChVector3d p2 = state_x ? ChVector3d(state_x->segment(6, 3)) : GetNode(2)->GetPos();
         detJ = (Vcross(p2 - p0, p1 - p0)).Length();
 
         Qi(0) = N(0) * F(0);
