@@ -117,3 +117,25 @@ fn envelope_excludes_rounded_off_disc_endpoint() {
     assert!(rows.next().is_none());
     assert_eq!(road.sample(0., 0.).unwrap().friction, 0.8);
 }
+
+#[test]
+fn disc_queries_start_below_an_overhead_mesh() {
+    use chrono_rs::{math::Frame, surface::TriangleMesh};
+    let mut road = Terrain::flat(0., 0.8).unwrap();
+    let roof = TriangleMesh::from_obj("v -2 -2 2\nv 2 -2 2\nv 0 2 2\nf 1 2 3\n").unwrap();
+    road.add_mesh_patch(Frame::IDENTITY, roof, 0., 0.3).unwrap();
+    // A top-down sample sees the roof, but all ChTire rays start below it.
+    assert_eq!(road.sample(0., 0.).unwrap().friction, 0.3);
+    // ChTire::DiscTerrainCollision on the mesh above in a RigidTerrain
+    // with the default horizontal fallback (NSC, Bullet).
+    let depths = [0.1, 0.096_940_332_196_472_1, 0.099_967_611_353_915_69];
+    for (method, depth) in METHODS.into_iter().zip(depths) {
+        let contact = road
+            .disc_contact(Vec3::Z * 0.4, Vec3::Y, 0.5, 0.2, method)
+            .unwrap()
+            .unwrap();
+        assert_eq!(contact.friction, f64::from(0.8_f32));
+        assert_eq!(contact.point, Vec3::ZERO);
+        assert!((contact.depth - depth).abs() < 1e-12);
+    }
+}

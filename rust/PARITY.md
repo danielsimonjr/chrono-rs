@@ -18,11 +18,200 @@ measure inventory status and cannot be converted to a completion percentage.
 ### Measured parity
 
 <!-- progress:start -->
-**Declaration coverage is 99.97%** (28,123 of 28,132 applicable entries).
+**Declaration coverage is 99.97%** (28,125 of 28,134 applicable entries).
 Rust covers **99.99%** of its applicable items and JavaScript covers **99.99%**.
-The audit has 9 open and 5,611 inapplicable entries.
+The audit has 9 open and 5,610 inapplicable entries.
 [Rust references](audits/README.md#rust-references) include 2 module-only and 0 mixed entries. Each declaration counts once.
 <!-- progress:end -->
+
+**Nine declarations remain open across eight source files.** Four need
+both implementation work and comparison tests. Five have open test
+requirements. A failing comparison can still require a code change.
+Run `node rust/check-parity.mjs --open` to list the source signatures.
+
+| Area | Open | Remaining work |
+| --- | ---: | --- |
+| [System output](audits/ChSystem.h.tsv) | 1 | Compare `WriteOutput` across frames, edits and restarts, including reactions and auxiliary body frames. |
+| [Tracked vehicle co-simulation](audits/ChVehicleCosimTrackedVehicleNode.h.tsv) | 2 | Complete construction from vehicle, engine and transmission JSON files and check `PostAdvance` against stepped C++ output. |
+| [Tracked vehicle initialization](audits/TrackedVehicle.h.tsv) | 1 | Exercise full-resolution flexible belts and their contacts through `Initialize`. |
+| [HMMWV tire surfaces](audits/HMMWV.h.tsv) | 1 | Compare stock tire contact surfaces on the Reduced and Full vehicles through sustained motion. |
+| [Multibody YAML](audits/ChParserMbsYAML.h.tsv) | 1 | Check `Populate` with beam attachments, controllers and solver histories across integration methods. |
+| [Fluid–structure YAML](audits/ChParserFsiYAML.h.tsv) | 1 | Verify the combined `CreateFsiSystem` changes against the full parser suite on both targets. |
+| [Vehicle YAML](audits/ChParserVehicleYAML.h.tsv) | 1 | Compare `CreateVehicle` with full-resolution belt contacts. |
+| [Terrain GPU ray casting](audits/SCMRaycastGpuKernels.cu.tsv) | 1 | Compare single and double precision with the CUDA kernel on hardware. |
+
+### Targeted checks for open declarations
+
+These comparisons cover the named cases on the listed revisions. The
+open counts above include the remaining work in each area.
+
+| Change | Tested revision | Native Rust and WebAssembly results |
+| --- | --- | --- |
+| [HMMWV Reduced tires](https://github.com/danielsimonjr/chrono-rs/pull/908) | `74669726f` | Both targets passed all 408 rows, including the first step with four stock tires. Longer trajectories still need testing. |
+| [HMMWV Full tires](https://github.com/danielsimonjr/chrono-rs/pull/930) | `10abe46b5` | Both targets passed all 12 wheel records for the Full, Reduced and mixed-resolution configurations. The Full model matched the C++ count of 148 contacts on the first step. |
+| [Two HMMWV advances](https://github.com/danielsimonjr/chrono-rs/pull/934) | `dfe9b015d` tests | The same 20 wheel records passed in native Rust at `77ea39994` and WebAssembly at `10abe46b5`. The Full and Reduced models kept four stock tires in contact on both advances. The mixed-resolution check covers one advance. |
+| [Swept triangle tires](https://github.com/danielsimonjr/chrono-rs/pull/938) | `ec1979454` | Native Rust matched 16 C++ wheel records over two steps. The Reduced model reported 280 contacts per step and the Full model reported 392. The same cases passed in WebAssembly along with the node cloud and mixed-grid controls. |
+| [ANCF track initialization](https://github.com/danielsimonjr/chrono-rs/pull/925) | `09cc21f19` | Both targets matched both 14-record exchanges with C++ at time zero. All eight native tests passed. The WebAssembly packet differences stayed below 1 × 10⁻¹². The comparison stops before stepping the belt. |
+| [Warm MINRES](https://github.com/danielsimonjr/chrono-rs/pull/916) | `7375a7d46` | Both targets passed 12 suites. The linearized Euler comparison included 408 solver histories. |
+| [Warm GMRES](https://github.com/danielsimonjr/chrono-rs/pull/933) | `b671d9028` | All 107 native tests and the 13 WebAssembly suites passed. Linearized Euler matched 714 histories, including 4,284 C++ steps and 168 marker wrench pairs. |
+| [Projected warm MINRES](https://github.com/danielsimonjr/chrono-rs/pull/941) | `9042f58e7` | All 103 native tests passed across 12 suites, including 38 integrator tests. For the 408 new histories, the largest velocity error was 1.91 × 10⁻⁹ against a 2 × 10⁻⁹ limit. The WebAssembly comparison is pending. |
+| [Distance link output](https://github.com/danielsimonjr/chrono-rs/pull/919) | `eb072cdc8` | Both targets passed seven suites, including 13 frames with two reads per frame, edits and a checkpoint. |
+| [Clutch and freewheel output](https://github.com/danielsimonjr/chrono-rs/pull/936) | `2a5f69d31` tests | All 18 native system output tests passed at `77ea39994`. The release WebAssembly suite at `c7777d24c` also matched the 18 new C++ frames. The clutch slips immediately on load reversal. The freewheel engages one frame later. |
+| [Auxiliary body output](https://github.com/danielsimonjr/chrono-rs/pull/937) | `d86118d54` tests | Both ports matched all 38 COM and reference fields on six frames. The original C++ reference acceleration lagged by one frame. After #913 the reference and COM both reported −2, 4, 0 m/s². The remounted frame reported an X velocity of −3 m/s while COM stayed at 1 m/s. |
+| [Mixed system output](https://github.com/danielsimonjr/chrono-rs/pull/940) | `ce68961b2` tests | Both targets checked all nine component categories in each of five frames. Each frame contains 203 numeric fields. After a restart and motor reversal, the force and torque were −24 N and −24 N·m. |
+| [Tracked vehicle output](https://github.com/danielsimonjr/chrono-rs/pull/920) | `586b4a7a2` | Two WebAssembly suites matched the four post-step output records. The same test sources passed 27 native tests in the combined build at `c7777d24c`. |
+
+The combined output tests at `3fad803de` used the native library at
+`77ea39994` and release WebAssembly at `c7777d24c`. All 85 native tests
+and seven JavaScript suites passed. They cover system output, connector
+reactions, steering, motor setpoints, HDF5, output limits and ASCII
+checkpoints. Adding the mixed scene at `1f8b1fc53` brought the system
+output tests to 21. All 21 and the corresponding WebAssembly suite
+passed with the same libraries. The comparison used sparse LU in C++
+because a zero-coefficient bushing still registers a stiffness matrix.
+The ports used PSOR on these independent constraints. The integrated native build
+at `b8b1963f3` passed all 86 tests across the seven output suites.
+The same build still needs verification in WebAssembly.
+
+### Dry cable comparisons
+
+[Projected Euler](https://github.com/danielsimonjr/chrono-rs/pull/926)
+preserves body-local spin and transfers the opposite reaction at the
+projected anchors. In the native build at `41f7beb64`, both sparse LU
+and sparse QR passed all 720 records in both parser modes. The same
+build passed the other 41 existing parser tests. The WebAssembly parser
+suite passed at `0a3e3c9cc` with a maximum projected cable error of
+2.52 × 10⁻⁸.
+
+[Fully implicit Euler](https://github.com/danielsimonjr/chrono-rs/pull/935)
+has 720 current C++ records and 180 historical bushing records. Two
+independent runs reproduced the same bytes. The initial native build
+requested the cable mass matrix before evaluating the element forces.
+Revision `c32cddbd6` reverses that order. The first moving attachment
+then differed from C++ by 2.86 × 10⁻⁹ m, above the 10⁻¹² m limit.
+Reusing the attachment Jacobian from the last correction fixed that
+comparison in `2463f4b22`. At step four, the compiled parser mode used the
+preceding force command throughout the solve.
+
+[HHT](https://github.com/danielsimonjr/chrono-rs/pull/939) also reproduced
+720 current and 180 historical C++ records twice. Its first remaining
+difference occurred at the same command change. In C++, implicit Euler
+refreshes the force during the solve. HHT also uses the previous force
+in its history term. Revision `553510fa3` applies this distinction. All 44
+native parser tests passed at `ad838705c`. Each solver compared 720
+records per method across both parser modes. These are the largest
+absolute differences across the measured fields. Each field retains
+its own acceptance bound.
+
+| Method | Sparse LU | Sparse QR |
+| --- | ---: | ---: |
+| Fully implicit Euler | 1.53 × 10⁻⁹ | 2.14 × 10⁻⁹ |
+| HHT | 1.23 × 10⁻¹¹ | 9.02 × 10⁻¹² |
+
+The complete WebAssembly parser suite also passed at `ad838705c`.
+The largest absolute errors across the two solvers were 2.14 × 10⁻⁹
+for fully implicit Euler and 1.23 × 10⁻¹¹ for HHT. These runs include
+the controller command change, the moving cable attachment and the
+historical bushing cases. All 49 native parser tests passed on the
+integrated build at `b8b1963f3`. Combined WebAssembly verification
+remains open.
+
+### Terrain ray casting
+
+The C++ [GPU mesh fix](https://github.com/danielsimonjr/chrono-rs/pull/539),
+the [Rust and WebAssembly port](https://github.com/danielsimonjr/chrono-rs/pull/881)
+and the [fixture check](https://github.com/danielsimonjr/chrono-rs/pull/943)
+are on `main` at `c03413452`. Two runs of the kernel logic with 256
+synchronized host threads reproduced all 12 FP32 and 12 FP64 records
+byte for byte. The cases include different face radii, equal-height
+ties, misses and close crossings. The host tests also check mesh edits
+and recovery from a rejected upload. All ten native SCM tests and
+the WebAssembly SCM suite passed at `c7777d24c`. The SCM implementation,
+tests and fixture there match the merged files.
+
+On Debian 13, CUDA 12.9 headers conflicted with the glibc 2.41 math
+declarations. CUDA 13.1.115 compiled and linked both precisions for
+`sm_75` without source changes. NVIDIA's tools disassembled both
+kernels. Separate builds also compiled and disassembled both precisions
+for `sm_80`, `sm_89`, `sm_90` and `sm_100`. No build reported a register
+spill. The executable reported no CUDA device and returned 77.
+
+### DEM maximum speed
+
+The [513-grain replay](https://github.com/danielsimonjr/chrono-rs/pull/882)
+at `4acc39d34` used the [corrected C++ query](https://github.com/danielsimonjr/chrono-rs/pull/536)
+from `c03413452`. The stationary sample returned zero. Only the last
+grain moved in the second case. All 1,001 queries returned 5 m/s.
+The host allocator simulated 4,096 scratch bytes per call. It released
+all 6,164,304 allocated bytes in the repeated run and all 12,304 bytes
+in the warmed control. Six native Rust tests and the WebAssembly DEM
+suite passed at `c7777d24c`, including the unchanged state checks.
+CUDA 13.1.115 compiled and linked the device test with CUB for `sm_75`.
+It also returned 77 before any kernel ran.
+
+**Hardware verification is still open.** The host allocator cannot
+measure device memory use in [#410](https://github.com/danielsimonjr/chrono-rs/issues/410).
+The ray comparisons still need device results for
+[#452](https://github.com/danielsimonjr/chrono-rs/issues/452),
+[#453](https://github.com/danielsimonjr/chrono-rs/issues/453) and
+[#454](https://github.com/danielsimonjr/chrono-rs/issues/454).
+
+### Tracked vehicle checks
+
+The [stock M113 belt](https://github.com/danielsimonjr/chrono-rs/pull/942)
+at `d5f902f87` passed the two-step native replay against all 183 C++
+records for 3×4 webs, with collisions disabled. The largest position
+difference was 6.32 × 10⁻¹⁵ m. The two captured systems each contained
+37,441 rows. Eliminating the webs separately used 1,872,097 and
+1,783,255 factor entries, within the 2,097,152-entry portable budget.
+WebAssembly and wheel contacts still need verification.
+
+The [wheel input replay](https://github.com/danielsimonjr/chrono-rs/pull/944)
+at `f18d85348` passed all 18 native tests. At step 23, automatic
+detection put the first sprocket contacts after the wheel contacts.
+The supplied inputs put them first. Rotating these two groups for
+comparison preserved the order within each group. All reports,
+wheel inputs, body states and shaft states matched exactly through
+36 steps and a separate guide check.
+
+The [M113 idler sweep](https://github.com/danielsimonjr/chrono-rs/pull/929)
+at `1652c83d6` reproduced all 11 C++ files using the vehicle’s own
+Bullet dispatcher. Both uninterrupted 36-step trajectories and their
+solver normals matched the references byte for byte. Replacing the
+corrected result with the stock result failed the contact check.
+
+At `c7777d24c`, the 19 native stepped-vehicle tests and the release
+WebAssembly replay passed. With automatic contacts and with supplied
+solver normals, peak M113 position errors were 1.1 × 10⁻¹¹ m for the
+default query and 3.9 × 10⁻¹³ m for the optional face query. These
+comparisons cover the guide-pin displacement and the Marder roller
+control.
+
+The [live inertia replay](https://github.com/danielsimonjr/chrono-rs/pull/932)
+at `57d8eb787` checks the initial state and four advances. Both targets
+gave the same peak errors for the center of mass and normalized inertia
+tensor. They were 1.54 × 10⁻¹³ against the corrected C++ results and
+2.42 × 10⁻¹⁴ against the historical results. All 18 native tests and
+both WebAssembly suites passed, including ten synchronization cases.
+
+### Freewheel regression checks
+
+The [input validation](https://github.com/danielsimonjr/chrono-rs/pull/923)
+and [setup correction](https://github.com/danielsimonjr/chrono-rs/pull/928)
+preserve all 854 rows of the C++ reference. At `ca0d1f8f6`, all 126
+setup runs agreed with their controls. The C++ freewheel suite passed
+57 tests, including seven checkpoint restarts. Two existing solver
+guards skipped redundant couplings.
+
+The [archive tests](https://github.com/danielsimonjr/chrono-rs/pull/924)
+exercise 16 combinations on each target, including a zero record and
+recovery in both directions. With the combined libraries at `c7777d24c`,
+17 native tests and three release WebAssembly suites passed. The largest
+differences in the 854-row Wasm replay were 1.33 × 10⁻¹¹ rad and
+2.66 × 10⁻⁸ N m. Both archived trains resumed bit for bit. These are
+targeted checks with the updated tests and existing port libraries.
+
+### Paired CI results
 
 **C++ reference replay pass rate** counts each CSV in [Reference replays](#reference-replays)
 once. A paired pass requires both linked suites to pass at the same revision.
@@ -39,11 +228,73 @@ coverage of untested C++ behavior.
 | [#534](https://github.com/danielsimonjr/chrono-rs/actions/runs/52261567156) · `9aaec9a69b` | 1,165 | [1,165 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52261567156/job/161616643583) | [1,165 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52261567156/job/161680713564) | **1,165 (100.00%)** |
 | [#560](https://github.com/danielsimonjr/chrono-rs/actions/runs/52269140323) · `082301224e` | 1,170 | [1,170 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52269140323/job/161641479755) | [1,170 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52269140323/job/161694157275) | **1,170 (100.00%)** |
 | [#588](https://github.com/danielsimonjr/chrono-rs/actions/runs/52274514613) · `89fd4c8510` | 1,171 | [1,171 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52274514613/job/161659378060) | [1,171 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52274514613/job/161699151189) | **1,171 (100.00%)** |
+| [main](https://github.com/danielsimonjr/chrono-rs/actions/runs/52523769088) · `f47827c2c1` | 1,205 | [1,205 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52523769088/job/162499747491) | [1,205 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52523769088/job/162505061535) | **1,205 (100.00%)** |
+| [#737](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641714077) · `f4cf6feabf` | 1,223 | [1,223 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641714077/job/162904904065) | [1,223 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641714077/job/162987330129) | **1,223 (100.00%)** |
+| [#738](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709686237) · `68ac2f23ad` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709686237/job/163128576797) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709686237/job/163236604391) | **1,231 (100.00%)** |
+| [#740](https://github.com/danielsimonjr/chrono-rs/actions/runs/52708961697) · `30e0bdd6f7` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52708961697/job/163126186717) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52708961697/job/163210816244) | **1,231 (100.00%)** |
+| [#747](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709234756) · `84bc5841d5` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709234756/job/163127091165) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709234756/job/163214045662) | **1,231 (100.00%)** |
+| [#748](https://github.com/danielsimonjr/chrono-rs/actions/runs/52634959200) · `1f32baeb24` | 1,216 | [1,216 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52634959200/job/162882472736) | [1,216 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52634959200/job/162965709076) | **1,216 (100.00%)** |
+| [#750](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709367145) · `e60f7e615c` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709367145/job/163127519310) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709367145/job/163222540438) | **1,231 (100.00%)** |
+| [#752](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709620577) · `37c519bf46` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709620577/job/163128361133) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709620577/job/163230306472) | **1,231 (100.00%)** |
+| [#753](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641710660) · `191520399a` | 1,219 | [1,219 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641710660/job/162905041605) | [1,219 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641710660/job/163003130513) | **1,219 (100.00%)** |
+| [#754](https://github.com/danielsimonjr/chrono-rs/actions/runs/52627783580) · `750ff94d2c` | 1,215 | [1,215 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52627783580/job/162858235560) | [1,215 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52627783580/job/162892375190) | **1,215 (100.00%)** |
+| [#755](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709734879) · `91d734dfa0` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709734879/job/163128743180) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709734879/job/163240078954) | **1,231 (100.00%)** |
+| [#756](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709875897) · `fc6e1093db` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709875897/job/163129206894) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709875897/job/163239654771) | **1,231 (100.00%)** |
+| [#759](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710334142) · `5de597d8cd` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710334142/job/163130717854) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710334142/job/163244185528) | **1,231 (100.00%)** |
+| [#760](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641710659) · `cf491c139e` | 1,219 | [1,219 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641710659/job/162905016121) | [1,219 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641710659/job/163005535764) | **1,219 (100.00%)** |
+| [#761](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710439209) · `b33606b66d` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710439209/job/163131070775) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710439209/job/163249833422) | **1,231 (100.00%)** |
+| [#763](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641710516) · `1c6a89c0e4` | 1,219 | [1,219 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641710516/job/162904885223) | [1,219 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52641710516/job/162962926448) | **1,219 (100.00%)** |
+| [#766](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710748287) · `38f5521999` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710748287/job/163132089305) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710748287/job/163259178578) | **1,231 (100.00%)** |
+| [#771](https://github.com/danielsimonjr/chrono-rs/actions/runs/52639621090) · `705c37fdf2` | 1,223 | [1,223 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52639621090/job/162897878190) | [1,223 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52639621090/job/162939459548) | **1,223 (100.00%)** |
+| [#772](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710838338) · `a68ed0a0b7` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710838338/job/163132377719) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710838338/job/163263681607) | **1,231 (100.00%)** |
+| [#774](https://github.com/danielsimonjr/chrono-rs/actions/runs/52640672705) · `5df6324f8b` | 1,221 | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52640672705/job/162901394580) | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52640672705/job/162978684540) | **1,221 (100.00%)** |
+| [#775](https://github.com/danielsimonjr/chrono-rs/actions/runs/52713893438) · `1dd0b6448d` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52713893438/job/163142733644) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52713893438/job/163320287569) | **1,231 (100.00%)** |
+| [#777](https://github.com/danielsimonjr/chrono-rs/actions/runs/52643478717) · `a6726624c1` | 1,219 | [1,219 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52643478717/job/162910784689) | [1,219 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52643478717/job/162991995513) | **1,219 (100.00%)** |
+| [#778](https://github.com/danielsimonjr/chrono-rs/actions/runs/52713945359) · `a7251100d0` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52713945359/job/163142875652) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52713945359/job/163332106458) | **1,231 (100.00%)** |
+| [#781](https://github.com/danielsimonjr/chrono-rs/actions/runs/52648330064) · `5b69d06810` | 1,219 | [1,219 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52648330064/job/162927105008) | [1,219 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52648330064/job/163012998099) | **1,219 (100.00%)** |
+| [#782](https://github.com/danielsimonjr/chrono-rs/actions/runs/52648983014) · `94acff75e0` | 1,223 | [1,223 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52648983014/job/162929270283) | [1,223 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52648983014/job/163029784516) | **1,223 (100.00%)** |
+| [#783](https://github.com/danielsimonjr/chrono-rs/actions/runs/52649575694) · `583be04691` | 1,220 | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52649575694/job/162931259288) | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52649575694/job/163034433291) | **1,220 (100.00%)** |
+| [#784](https://github.com/danielsimonjr/chrono-rs/actions/runs/52649981089) · `454d2b3faf` | 1,222 | [1,222 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52649981089/job/162932605242) | [1,222 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52649981089/job/163029270894) | **1,222 (100.00%)** |
+| [#787](https://github.com/danielsimonjr/chrono-rs/actions/runs/52652369962) · `5cbd34461b` | 1,220 | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52652369962/job/162940497328) | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52652369962/job/163027670540) | **1,220 (100.00%)** |
+| [#789](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710976011) · `c3cc9db536` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710976011/job/163132962949) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52710976011/job/163264440413) | **1,231 (100.00%)** |
+| [#791](https://github.com/danielsimonjr/chrono-rs/actions/runs/52654727667) · `ed3a5a1a0b` | 1,223 | [1,223 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52654727667/job/162948304219) | [1,223 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52654727667/job/163046695969) | **1,223 (100.00%)** |
+| [#795](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656599676) · `7b5cb90664` | 1,221 | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656599676/job/162954442550) | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656599676/job/163050149781) | **1,221 (100.00%)** |
+| [#796](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656980835) · `0f1028a303` | 1,224 | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656980835/job/162955697078) | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52656980835/job/163032631502) | **1,224 (100.00%)** |
+| [#797](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711074362) · `1882b688d7` | 1,233 | [1,233 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711074362/job/163133165143) | [1,233 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711074362/job/163282156499) | **1,233 (100.00%)** |
+| [#799](https://github.com/danielsimonjr/chrono-rs/actions/runs/52658461284) · `9ac1869f68` | 1,221 | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52658461284/job/162960548010) | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52658461284/job/163050121821) | **1,221 (100.00%)** |
+| [#801](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711201651) · `b4071baf4d` | 1,235 | [1,235 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711201651/job/163133729178) | [1,235 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711201651/job/163280574750) | **1,235 (100.00%)** |
+| [#802](https://github.com/danielsimonjr/chrono-rs/actions/runs/52660798692) · `a041cf412e` | 1,221 | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52660798692/job/162968363713) | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52660798692/job/163060844233) | **1,221 (100.00%)** |
+| [#805](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696557453) · `2adbdddcce` | 1,224 | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696557453/job/163085775882) | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696557453/job/163186653031) | **1,224 (100.00%)** |
+| [#806](https://github.com/danielsimonjr/chrono-rs/actions/runs/52663404148) · `c2f45e21b1` | 1,221 | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52663404148/job/162977043187) | [1,221 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52663404148/job/163113551582) | **1,221 (100.00%)** |
+| [#807](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696559840) · `a01c649ca9` | 1,230 | [1,230 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696559840/job/163085780763) | [1,230 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696559840/job/163201567067) | **1,230 (100.00%)** |
+| [#810](https://github.com/danielsimonjr/chrono-rs/actions/runs/52665712553) · `425b037a7e` | 1,224 | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52665712553/job/162984675223) | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52665712553/job/163097880677) | **1,224 (100.00%)** |
+| [#811](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711225900) · `7a012db0c8` | 1,237 | [1,237 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711225900/job/163133815566) | [1,237 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711225900/job/163300572798) | **1,237 (100.00%)** |
+| [#815](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711389871) · `8c03883cbd` | 1,239 | [1,239 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711389871/job/163134376740) | [1,239 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711389871/job/163301566868) | **1,239 (100.00%)** |
+| [#816](https://github.com/danielsimonjr/chrono-rs/actions/runs/52669863899) · `1327525319` | 1,227 | [1,227 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52669863899/job/162998252267) | [1,227 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52669863899/job/163093475764) | **1,227 (100.00%)** |
+| [#818](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696558395) · `eacf606c40` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696558395/job/163085656262) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696558395/job/163194516601) | **1,231 (100.00%)** |
+| [#820](https://github.com/danielsimonjr/chrono-rs/actions/runs/52673737808) · `ee3f9e1f11` | 1,228 | [1,228 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52673737808/job/163010919795) | [1,228 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52673737808/job/163100490891) | **1,228 (100.00%)** |
+| [#821](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696560753) · `08302c332d` | 1,232 | [1,232 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696560753/job/163085668011) | [1,232 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696560753/job/163188215010) | **1,232 (100.00%)** |
+| [#822](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711593445) · `ecf7b8c92f` | 1,241 | [1,241 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711593445/job/163135074896) | [1,241 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711593445/job/163294768481) | **1,241 (100.00%)** |
+| [#823](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696559374) · `704f2607b2` | 1,233 | [1,233 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696559374/job/163085660009) | [1,233 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52696559374/job/163196619383) | **1,233 (100.00%)** |
+| [#824](https://github.com/danielsimonjr/chrono-rs/actions/runs/52676669581) · `7407c2e417` | 1,228 | [1,228 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52676669581/job/163020544654) | [1,228 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52676669581/job/163135886616) | **1,228 (100.00%)** |
+| [#825](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711768776) · `0dab388cb9` | 1,243 | [1,243 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711768776/job/163135526186) | [1,243 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711768776/job/163281947498) | **1,243 (100.00%)** |
+| [#827](https://github.com/danielsimonjr/chrono-rs/actions/runs/52699745372) · `b12af19601` | 1,229 | [1,229 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52699745372/job/163096000048) | [1,229 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52699745372/job/163200382295) | **1,229 (100.00%)** |
+| [#829](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711797789) · `bc8d64c742` | 1,245 | [1,245 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711797789/job/163135635921) | [1,245 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52711797789/job/163288043148) | **1,245 (100.00%)** |
+| [#832](https://github.com/danielsimonjr/chrono-rs/actions/runs/52684720456) · `a9754ae584` | 1,224 | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52684720456/job/163046996447) | [1,224 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52684720456/job/163153621187) | **1,224 (100.00%)** |
+| [#838](https://github.com/danielsimonjr/chrono-rs/actions/runs/52688535398) · `0f387153aa` | 1,225 | [1,225 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52688535398/job/163059446743) | [1,225 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52688535398/job/163151693226) | **1,225 (100.00%)** |
+| [#844](https://github.com/danielsimonjr/chrono-rs/actions/runs/52695100896) · `d667779b8c` | 1,220 | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52695100896/job/163080920914) | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52695100896/job/163158969358) | **1,220 (100.00%)** |
+| [#845](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709312510) · `f82dc66f1b` | 1,231 | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709312510/job/163127347145) | [1,231 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709312510/job/163228108519) | **1,231 (100.00%)** |
+| [#848](https://github.com/danielsimonjr/chrono-rs/actions/runs/52699370394) · `182f5851be` | 1,220 | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52699370394/job/163094763657) | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52699370394/job/163200877691) | **1,220 (100.00%)** |
+| [#850](https://github.com/danielsimonjr/chrono-rs/actions/runs/52704023749) · `219ac7a7a0` | 1,220 | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52704023749/job/163110009069) | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52704023749/job/163205965812) | **1,220 (100.00%)** |
+| [#854](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709103134) · `c43844f2c7` | 1,220 | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709103134/job/163126662909) | [1,220 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52709103134/job/163214268963) | **1,220 (100.00%)** |
+| [#855](https://github.com/danielsimonjr/chrono-rs/actions/runs/52713056435) · `a9cf37b0b2` | 1,233 | [1,233 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52713056435/job/163139787995) | [1,233 (100.00%)](https://github.com/danielsimonjr/chrono-rs/actions/runs/52713056435/job/163305583537) | **1,233 (100.00%)** |
 
 Each row uses the fixture inventory from the commit checked out by both
-jobs. The PRs cover different branches, so the rows do not represent a
-single combined build. For #534, #560 and #588, the report pairs Cargo
-target names and test summaries in order within each output stream.
+jobs. The main row covers the push that merged #674. The 59 PR rows
+below it identify temporary merge commits tested by Actions. Each pair
+verifies one revision. A combined build needs its own paired measurement. From #534 onward, the report
+pairs Cargo target names and test summaries in order within each output
+stream.
 GitHub Actions can display the next target name before the preceding
 summary. The report rejects logs with unequal counts or duplicate test
 targets.
@@ -52,6 +303,18 @@ At the #588 revision the 1,171 tables contained 946,727 recorded rows
 and mapped to 925 native and 925 Wasm test files. Suite counts include
 additional checks outside this table. For example, #588 ran 1,115 Wasm
 suites overall.
+
+The #774 inventory lists 961,237 rows in 1,221 tables. They map to 936
+native test files and 936 Wasm test files. The full Wasm job ran 1,124
+suites. On #796 the 1,224 tables have 971,810 rows and map to 936 native
+test files and 936 Wasm test files. The #820 inventory has 961,368 rows
+in 1,228 tables, linked to 936 native and 936 Wasm test files.
+On #838 the 1,225 tables contain 971,828 rows across 936 native and
+936 Wasm test files. The largest paired run was #829. Both targets
+passed all 1,245 tables on that revision. The inventory lists 999,688
+recorded rows across 938 native and 938 Wasm test files. Each branch has its own fixtures.
+These results cover the native and Wasm jobs. The separate browser checks
+are outside this measurement.
 
 For a new measurement, save the complete native and Wasm Actions job logs
 and the inventory from the **same checkout**. Run
@@ -162,9 +425,10 @@ The [review of 28 historical findings](reviews/371.md) traces 108 claims
 to tests, source revisions and follow-up issues. Its 441 historical audit
 records overlap this inventory and do not change its percentages.
 
-After combining the changes below with the source audit, 24 declarations
-remain open across 13 files. This includes implemented calls still awaiting
-C++ reference tests. The generated inventory is the current count.
+The earlier review below recorded 24 open declarations across 13 files.
+The [current declaration count](#measured-parity) includes implemented
+calls that still need C++ reference tests. Run `node rust/check-parity.mjs --open`
+to list them by source file.
 
 | Change | Verified scope | Outstanding comparison |
 | --- | --- | --- |
@@ -283,12 +547,12 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 9 | 5611 | 28123 | 99.97% |
-| Rust items | 4 | 5616 | 28123 | 99.99% |
-| JavaScript items | 4 | 5647 | 28092 | 99.99% |
-| Tests | 9 | 5643 | 28091 | 99.97% |
+| Entries | 9 | 5610 | 28125 | 99.97% |
+| Rust items | 4 | 5615 | 28125 | 99.99% |
+| JavaScript items | 4 | 5646 | 28094 | 99.99% |
+| Tests | 9 | 5642 | 28093 | 99.97% |
 
-The 1607 audits have 33743 entries.
+The 1607 audits have 33744 entries.
 Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1. Embedded library folder audits: 1.
 <!-- audits:end -->
 
@@ -512,6 +776,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [system-output-mate-archive](tests/system-output-mate-archive.csv) | 6 × 20 | Before [#671](https://github.com/danielsimonjr/chrono-rs/issues/671), imposed-motion output measured the torque arm from the original second marker. Replay with `imposed_reaction_arm` and `imposedReactionArm`. | [Rust](tests/system_output.rs) · [Wasm](tests/system_output.mjs) | [Generator](../src/tests/rust/system-output-mate-archive.sh) |
 | [system-output-identities](tests/system-output-identities.csv) | 3 × 3 | ChSystem::WriteOutput before and after ShowHierarchy and after renaming a distance joint and spring. Check frame, distinct ID count and default name count for two bodies, two shafts, a gear, rod, TSDA and bushing. Compare identity across frames independently of process counter values. | [Rust](tests/system_output.rs) · [Wasm](tests/system_output.mjs) | [Generator](../src/tests/rust/system-output-identities.sh) |
 | [system-output-mate](tests/system-output-mate.csv) | 9 × 20 | ChSystem::WriteOutput for a rotated generic mate and ChLinkMotionImposed with an offset translating and rotating frame on a free body. Check hierarchy IDs, both marker forces and torques and six violations. The reaction arm uses the moving frame at the accepted time. | [Rust](tests/system_output.rs) · [Wasm](tests/system_output.mjs) | [Generator](../src/tests/rust/system-output-mate.sh) |
+| [system-output-torsion](tests/system-output-torsion.csv) | 61 × 9 | ChLinkRSDA through ChSystem::StateScatter and WriteOutput. Both body speeds, rotor orientation, angle, relative rate and torque through reversals at ±7.2 radians. The replays alternate split and packed states and restart at each reversal. | [Rust](tests/system_output.rs) · [Wasm](tests/system_output.mjs) | [Generator](../src/tests/rust/system-output-torsion.sh) |
 | [system-output-motor](tests/system-output-motor.csv) | 141 × 4 | ASCII frames from ChSystem::WriteOutput for a rotation speed motor with a 0.35 rad offset. Step, measured angle, speed and torque through forward and reverse turns. Both ports restart from a checkpoint at step 48 before reversing. | [Rust](tests/system_output.rs) · [Wasm](tests/system_output.mjs) | [Generator](../src/tests/rust/system-output-motor.sh) |
 | [system-items](tests/system-items.csv) | 17 × 46 | The item lists of a ChSystem after each of 16 edits: counts, searches by name, order of the links, lines of ShowHierarchy, IsUpdated, ComputeCollisions, calls of CustomEndOfStep, batch items that a step adds, a custom collision callback, and the state of an external item and a body | [Generator](../src/tests/rust/system-items.sh) · [Rust](tests/system_items.rs) · [Wasm](tests/system_items.mjs) | [branch](https://github.com/danielsimonjr/chrono-rs/tree/rust-system-mesh) |
 | [system-copy](tests/system-copy.csv) | 26 × 17/27 | ChSystem::Create and Clone of an NSC and an SMC system: the settings of a new system, of one with items, of its copy and of the copy of the copy, and eight steps of a body in the copy | [Generator](../src/tests/rust/system-copy.sh) · [Rust](tests/system_copy.rs) · [Wasm](tests/system_copy.mjs) | [branch](https://github.com/danielsimonjr/chrono-rs/tree/rust-system-mesh) |
@@ -942,6 +1207,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [mbs-yaml-obj](tests/mbs-yaml-obj.csv) | 1616 × 17 | `ChParserMbsYAML::Populate` with OBJ triangle meshes and convex hulls, including a translated, rotated and scaled mesh with a 1 mm contact radius and a file containing two hulls. The sphere touches only the second hull. Compare 100 steps, poses, velocities and contact counts per case with SMC and Barzilai–Borwein, then NSC with Barzilai–Borwein, PSOR and APGD. Both APIs reject missing and malformed collision geometry without adding partial instances. | [Rust](tests/mbs_yaml_obj.rs) · [Wasm](tests/mbs_yaml_obj.mjs) | [Generator](../src/tests/rust/mbs-yaml-compound.sh) |
 | [mbs-yaml-instances](tests/mbs-yaml-instances.csv) | 2412 × 44 | The CSV preserves 15 legacy C++ cases (controllers, output, removal, cable meshes and invalid calls) with up to 20 SparseLU steps. Use `compiled_quirks` to replay old behavior. The current [C++ instance tests](../src/tests/unit_tests/parsers/utest_PARSERS_mbs_instances.cpp), Rust and Wasm independently verify all five ANCF node positions and slopes in four placements to 1e-12. C++ also checks removal, rollback and Euler placement using an in-memory section. Euler YAML input remains unsupported. | [Rust](tests/mbs_yaml_instances.rs) · [Wasm](tests/mbs_yaml_instances.mjs) | [Generator](../src/tests/rust/mbs-yaml-instances.sh) |
 | [mbs-yaml-node-pair](tests/mbs-yaml-node-pair.csv) | 34 × 23 | [C++](https://github.com/danielsimonjr/chrono-rs/issues/578) and [Rust/Wasm](https://github.com/danielsimonjr/chrono-rs/issues/579) join two cable meshes per instance with `NODE_NODE`. Two placements, 16 SparseLU steps of 1 ms. Bounds for each endpoint and the three residuals 1e-10 m, velocities 1e-8 m/s, reactions on both nodes 1e-6 N. Peak errors across native Rust and Wasm were 6.05e-12 m, 7.12e-9 m/s and 3.75e-7 N (rounded up). A separate test projects signed XYZ offsets in one step. Both cable profiles replay the first placement. They require coincident tips and independent constraints. Legacy `compiled_quirks` retains the former refusal. | [Rust](tests/mbs_yaml_node_pair.rs) · [Wasm](tests/mbs_yaml_node_pair.mjs) | [Generator](../src/tests/rust/mbs-yaml-node-pair.sh) |
+| [vehicle-yaml-mixed](tests/vehicle-yaml-mixed.csv) | 48 × 26 | HMMWV case 1 with a shaft engine and simple-map automatic transmission, then a map engine and shaft automatic transmission. Each run spans 200 steps including throttle, steering and braking. Compare chassis and spindle motion, gear, output torque and three shaft speeds. | [Rust](tests/vehicle_yaml.rs) · [Wasm](tests/vehicle_yaml.mjs) | [Generator](../src/tests/rust/vehicle-yaml.sh) |
 | [wheel-rig-crm](tests/wheel-rig-crm.csv) | 9 × 27 | ChWheelTestRig on a small Cartesian CRM patch with a rigid HMMWV mesh tire. The compiled C++ SPH kernels run on the host. Check bounds, marker counts, hub height and velocity, assembly loads and gated wheel reports through first interaction at step 56. | [Rust](tests/wheel_rig_yaml.rs) · [Wasm](tests/wheel_rig_yaml.mjs) | [Generator](../src/tests/rust/wheel-rig-crm.sh) |
 | [wheel-rig-yaml](tests/wheel-rig-yaml.csv) | 74 × 26 | The test rig of the real ChParserWheelRigYAML for nine WHEEL_RIG files: the 21 or 22 output channels of a TMeasy tire with FOUR_POINTS on rigid ground, a steered double wishbone, a mesh tire on SCM soil, a custom assembly of a registered factory with a steering actuator and two SUSPEND rigs, in up to 60 steps with ChSolverSparseQR; the codes of the errors of CreateRig. The output files, the Gnuplot scripts and the warnings of GeneratePlots are in wheel-rig-yaml.txt | [Rust](tests/wheel_rig_yaml.rs) · [Wasm](tests/wheel_rig_yaml.mjs) | [Generator](../src/tests/rust/wheel-rig-yaml.sh) |
 | [vehicle-yaml-band](tests/vehicle-yaml-band.csv) | 1098 × 26 | The compiled ChParserVehicleYAML builds both M113 BandANCF tracks with SMC. Case IDs 11, 21, 12, 22, 31 and 41 give ANCF4 elements along and across each web. The Release NSC run produced byte-identical rows. Rust and Wasm use NSC. Compare the vehicle and powertrain state and 60 body poses and velocities initially and after each of two 10 µs steps with SparseLU and collisions disabled. | [Rust](tests/vehicle_yaml.rs) · [Wasm](tests/vehicle_yaml.mjs) | [Generator](../src/tests/rust/vehicle-yaml.sh) |
@@ -1088,7 +1354,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [shaft-clutch](tests/shaft-clutch.csv) | 192 × 24 | One-way, asymmetric and disabled clutches with SparseQR and PSOR | [Rust](tests/shaft_clutch.rs) · [Wasm](tests/shaft_clutch.mjs) | [Generator](../src/tests/rust/shaft-clutch.sh) |
 | [shaft-freewheel](tests/shaft-freewheel.csv) | 854 × 19 | ChShaftsFreewheel with a converged PSOR: 24 and 16 teeth, a step of 0.5 rad and jamming, free forward and backward; engage, drag and release, recovery past a tooth at 0.6 rad/s, and the compiled floor of the last tooth, with every getter. Both ports reject invalid counts, pitches and phases without adding a link. A raw pitch of zero selects jamming. | [Rust](tests/shaft_freewheel.rs) · [Wasm](tests/shaft_freewheel.mjs) | [Generator](../src/tests/rust/shaft-freewheel.sh) |
 | [shaft-coordinates](tests/shaft-coordinates.csv) | 1 × 7 | The coordinate and block counts of ChShaft | [Rust](tests/shaft_coordinates.rs) · [Wasm](tests/shaft_coordinates.mjs) | [Generator](../src/tests/rust/shaft-coordinates.sh) |
-| [shafts-loads](tests/shafts-loads.csv) | 62 × 15 | ChShaftsTorsionSpringDamper and ChShaftsElasticGear ComputeQ at seven states, rest phases, outer and inner meshes, SetTransmissionRatioFromRadii and the zero ratio | [Rust](tests/shafts_loads.rs) · [Wasm](tests/shafts_loads.mjs) | [Generator](../src/tests/rust/shafts-loads.sh) |
+| [shafts-loads](tests/shafts-loads.csv) | 62 × 15 | ChShaftsTorsionSpringDamper and ChShaftsElasticGear ComputeQ at seven states, rest phases, outer and inner meshes, SetTransmissionRatioFromRadii and 27 rejected requests that preserve valid geometry and loads (#900) | [Rust](tests/shafts_loads.rs) · [Wasm](tests/shafts_loads.mjs) | [Generator](../src/tests/rust/shafts-loads.sh) |
 | [shafts-fixed-speed](tests/shafts-fixed-speed.csv) | 25 × 10/13 | A fixed ChShaft with a stored speed (SetPosDt after SetFixed), 5 steps of a compiled ChSystemNSC each: ChShaftsTorsionSpring, ChShaftsThermalEngine, ChShaftsTorqueConverter with a fixed stator and ChShaftsClutch with ChSolverSparseQR (sticking at an equal stored speed, slipping at rest), with the element reactions | [Rust](tests/shafts_fixed_speed.rs) · [Wasm](tests/shafts_fixed_speed.mjs) | [Generator](../src/tests/rust/shafts-fixed-speed.sh) |
 | [shafts-elastic-gear-step](tests/shafts-elastic-gear-step.csv) | 800 × 8 | ChShaftsElasticGear stepped 200 times in a compiled ChSystemNSC (linearized implicit Euler, numerical K and R): an outer gear with a rest phase, a pure damper, a fixed shaft B with a stored speed of 2 rad/s and an inner gear, with GetContactForce | [Rust](tests/shafts_elastic_gear_step.rs) · [Wasm](tests/shafts_elastic_gear_step.mjs) | [Generator](../src/tests/rust/shafts-elastic-gear-step.sh) |
 | [shafts-torsion-damper-step](tests/shafts-torsion-damper-step.csv) | 800 × 8 | ChShaftsTorsionSpringDamper stepped 200 times in a compiled ChSystemNSC (linearized implicit Euler, numerical K and R, the load of the last difference at the speed of B plus 1e-8): a spring with a rest phase, a pure damper, a fixed shaft B with a stored speed of 2 rad/s and a stiff spring, with GetTorque | [Rust](tests/shafts_torsion_damper_step.rs) · [Wasm](tests/shafts_torsion_damper_step.mjs) | [Generator](../src/tests/rust/shafts-torsion-damper-step.sh) |
@@ -1278,6 +1544,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [sph-output](tests/sph-output.csv) | 505 × 1/2/3/4/5/6/7/8/9/10/11/12/13/14/16/17/19/20/21/23/24/29/30/35/37/42/44/45/49/51/94/96/100/106/119/153/160/161/164/208/247/256/312/316/381/418/419/457/488/499/512/559/619/625/626/700/716/793/876/880/902/924/1049/1135/1217/1268/1596/1801 | Data types, definitions, output files and marker getters of the SPH module: enumerators, operator<< and printStruct, the 96 files of SaveAllCFD and SaveAllCRM at every OutputLevel, writeParticleFileCSV, the lines of SaveAllSolid, and GetMarkerRange with the getters of FsiDataManager for each MarkerGroup, explicit and implicit, FindParticlesInBox in 72 boxes, the names of the physics problem and of the integration schemes; texts byte for byte, numbers equal | [Rust](tests/sph_output.rs) · [Wasm](tests/sph_output.mjs) | [Generator](../src/tests/rust/sph-output.sh) |
 | [sph-logging](tests/sph-logging.csv) | 232 × 1/3/5/6/7/8/9/10/11/16/17/19/25/28/29/30/31/33/35/56/58/59/64/96/144/176/314/321/330/338/339/340/349/365/370/402/405/410/413/414/418/427/428/429/438/440/441/442/448/468/649/837 | CountLogger and QuantityLogger of the unchanged SphUtilsLogging.cuh, with PrintStats and PrintTimeSteps cut out of ChFsiFluidSystemSPH.cpp: counts, increments, set values, disabled and cleared loggers, statistics as numbers, text and JSON, value files and their messages, and the verbose text of SphForceISPH::ForceSPH from its own statements; texts byte for byte, numbers equal | [Rust](tests/sph_logging.rs) · [Wasm](tests/sph_logging.mjs) | [Generator](../src/tests/rust/sph-logging.sh) |
 | [sph-check](tests/sph-check.csv) | 735 × 4/5/10/14/26/45/47/49/50/52/56/60/66/77/78/80/100/102/106/111/129/131/132/136/146/147/148/152/270/273/277/280/296/297/368 | InitParams, CheckSPHParameters, SetContainerDim, GetContainerDim, the default limits of Initialize and AddBoxSPH cut out of ChFsiFluidSystemSPH.cpp: 99 settings with 19 messages of exceptions and 41 warnings byte for byte, six default domains, and the 557 points of eight boxes to 1e-15 m | [Rust](tests/sph_check.rs) · [Wasm](tests/sph_check.mjs) | [Generator](../src/tests/rust/sph-check.sh) |
+| [dem-speed](tests/dem-speed.csv) | 2 × 6 | Host replay of ChSystemDem_impl::get_max_vel on 513 grains at rest and with the last grain moving. Compare all 1,002 maximum-speed queries and unchanged checkpoints. CUDA allocation measurements remain open in #410. | [Rust](tests/dem_system.rs) · [Wasm](tests/dem_system.mjs) | [Generator](../src/tests/rust/dem-speed.sh) |
 | [dem-mesh-loads](tests/dem-mesh-loads.csv) | 44 × 16 | Host extraction of both frictionless DEM triangle force laws, including signed contact, exact coincidence, shared edges and per-family torque. The material accumulation now has paired replay evidence. GPU execution and atomic order remain unverified. | [Rust](tests/dem_meshes.rs) · [Wasm](tests/dem_meshes.mjs) | [Generator](../src/tests/rust/dem-contact-check.sh) |
 | [dem-mesh-seam](tests/dem-mesh-seam.csv) | 202 × 24/32/40 | Seam crossings and rolling decay on two facets in both input orders | [Rust](tests/dem_mesh_seam.rs) · [Wasm](tests/dem_mesh_seam.mjs) | [Generator](../src/tests/rust/dem-mesh-rolling.sh) |
 | [dem-json](tests/dem-json.csv) | 9 × 44 | ParseJSON of ChDemJsonParser.h on the five settings files of data/dem, comments and members of the wrong type, every enumeration name, an unknown name and a negative psi_T, which C++ wraps; the port leaves the parameters unchanged on a rejection | [Rust](tests/dem_json.rs) · [Wasm](tests/dem_json.mjs) | [Generator](../src/tests/rust/dem-json.sh) |
@@ -1345,6 +1612,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [vehicle-cosim-flexible-tire](tests/vehicle-cosim-flexible-tire.csv) | 230 × 3/4/5/8/9/11/12/13/14/16/21/23/32/92/176/224/248/296/440/488/704/776/872/1400/2504 | `ChVehicleCosimTireNodeFlexible` on rank 2 between scripted ranks that roll the spindle over a penalty floor, 5 cases with coarse meshes: the HMMWV tires of ANCF 3423 and ANCF 3833 shells (3 exchanges of one step), the Reissner tire of `cosim/tire`, the same with lugs whose tread collides with itself, and without tire pressure (3 exchanges of three steps of the HHT integrator); every MPI call, the mass, radius, width and type, the files of `OnOutputData` and the lines of `PrintLowestNode` and `PrintContactData`. Contact mesh and connectivity equal; positions within 1.3e-9 m, velocities within 1.0e-6 m/s, the spindle force within 1.5e-7 and its moment within 8.5e-6 of their size, native and Wasm (`createCosimReplay` with `flexibleTire`), below 74 MiB at the limit of 512 elements. The 8-node case replaces the sparse QR of the node by a sparse LU, because the QR drops columns of its matrix | [Rust](tests/vehicle_cosim_flexible_tire.rs) · [Wasm](tests/vehicle_cosim_flexible_tire.mjs) | [Generator](../src/tests/rust/vehicle-cosim-flexible-tire.sh) |
 | [vehicle-cosim-granular-rig](tests/vehicle-cosim-granular-rig.csv) | 1684 × 3/9/10/11/12/14/16/17/21/1844/3680 | MPI traffic of the rig, the granular OMP terrain (particles of 4 cm in 2 m x 0.6 m, settled for 0.02 s) and the rigid tire over 150 steps; contact from step 42 up to 0.8 kN with history overflows on the proxy. With `GranularOmpTerrain`, open loop every terrain message equal to the recorded one; closed loop with `TestRig` within 2.1e-13 m, 3.0e-10 m/s and 3.7e-7 N, native and Wasm. The PlainCoulomb spelling keeps the recorded Hertz law only with `compiled_quirks`. `GranularDemTerrain` in the closed loop touches 2 steps earlier, native and Wasm (`granularDemTerrain`) | [Rust](tests/vehicle_cosim_granular_rig.rs) · [Wasm](tests/vehicle_cosim_granular_rig.mjs) | [Generator](../src/tests/rust/vehicle-cosim-granular-omp.sh) |
 | [vehicle-cosim-tracked](tests/vehicle-cosim-tracked.csv) | 51 × 2/5/9/11/14/16/17/19/389/770/1659 | The [two-rank C++ checks](../src/tests/rust/vehicle-cosim-regression.sh) cover both substep schedules (#460), the MPI count bound and 381/1651/762 location, state and force values (#459). MPI traffic of `ChVehicleCosimTrackedVehicleNode` with the M113 single-pin vehicle of data/vehicle/M113 (no driver) beside the rigid terrain node, 3 steps of 1 ms. With `TrackedVehicleNode` over `InitialTrackedVehicle`, the initialization (census, 127 shoe locations, the ground contact geometry and mass of a shoe) and step 0 (the states of all shoes and the chassis position) within 1.8e-15, native and Wasm (`replayTrackedVehicle`). The line of `results.dat` (its wall-clock timers aside) and the frame file of `OnOutputData` after the initialization equal the compiled text (`tracked_results_line`, `tracked_frame_file`); `InitialTrackedVehicle` does not step, so the next step is refused; `SteppedTrackedVehicle` steps, see the next row | [Rust](tests/vehicle_cosim_tracked.rs) · [Wasm](tests/vehicle_cosim_tracked.mjs) | [Generator](../src/tests/rust/vehicle-cosim-tracked.sh) |
+| [vehicle-cosim-tracked-band](tests/vehicle-cosim-tracked-band.csv) | 28 × 9/11/14/16/17/19/641/1274/2751 | M113 band-bushing JSON and rigid terrain (#711). Both ranks exchange the ground pad, material, mass, 105 left and 106 right shoe locations and states, forces and chassis position. Rust and Wasm compare all 14 calls per rank within 1e-12 through the first synchronization. Only the C++ reference advances dynamics, with sparse LU. | [Rust](tests/vehicle_cosim_tracked.rs) · [Wasm](tests/vehicle_cosim_tracked.mjs) | [Generator](../src/tests/rust/vehicle-cosim-tracked.sh) |
 | [vehicle-cosim-tracked-json](tests/vehicle-cosim-tracked-json.csv) | 1014 × 9/10/16/17 | Three-file constructor of ChVehicleCosimTrackedVehicleNode with the single-pin M113 and its shafts powertrain. Replay four 0.5 ms steps from the C++ states, supplying wheel contacts and shoe forces from the two-rank run. Compare all 154 bodies and 8 shafts. | [Rust](tests/vehicle_cosim_tracked_steps.rs) · [Wasm](tests/vehicle_cosim_tracked_steps.mjs) | [Generator](../src/tests/rust/vehicle-cosim-tracked-steps.sh) |
 | [vehicle-cosim-tracked-shaft-engine](tests/vehicle-cosim-tracked-shaft-engine.csv) | 1012 × 6/9/10/16/17 | M113 shaft engine and simple-map automatic transmission. Four 0.5 ms steps from the two-rank states with recorded wheel contacts and terrain forces, 154 bodies and 4 shafts. | [Rust](tests/vehicle_cosim_tracked_steps.rs) · [Wasm](tests/vehicle_cosim_tracked_steps.mjs) | [Generator](../src/tests/rust/vehicle-cosim-tracked-steps.sh) |
 | [vehicle-cosim-tracked-map-engine](tests/vehicle-cosim-tracked-map-engine.csv) | 1012 × 8/9/10/16/17 | M113 simple-map engine and shaft automatic transmission. Four 0.5 ms steps from the two-rank states with recorded wheel contacts and terrain forces, 154 bodies and 6 shafts. | [Rust](tests/vehicle_cosim_tracked_steps.rs) · [Wasm](tests/vehicle_cosim_tracked_steps.mjs) | [Generator](../src/tests/rust/vehicle-cosim-tracked-steps.sh) |
@@ -1659,7 +1927,7 @@ adjustment. These comparisons used CPU Cycles in Blender 4.3.2.
 | [link-rsda](tests/link-rsda.csv) | 204 × 11/51/67/146 | ChLinkRSDA between two turning bodies in 6 cases of 25 updates through several full turns of both signs: the linear law and a torque functor, stiff and not, one frame, frames on the bodies and in world axes, a fixed body, a disabled link: every getter, the frames, the internal state, the residual, dQ/dx, dQ/dv and LoadKRMMatrices; and three quarter turns whose compiled angle is not a number | [Rust](tests/link_rsda.rs) · [Wasm](tests/link_rsda.mjs) | [Generator](../src/tests/rust/link-rsda.sh) |
 | [link-lock](tests/link-lock.csv) | 466 × 7/17/23/32/34/54 | ChLinkLock::Update of every lock type and of ChLinkLockLock with motion functions and angle sets, force and limit terms of each degree of freedom (each limit below, in both cushions and above), a locked E0 row, a FREE joint with limits, markers at one pose, SetDisabled and ChangeType on two moving bodies, and Lock(true) and Lock(false) of the 13 subclasses: relative coordinates, residuals, Jacobians, Ct, Qc, accumulated loads and the solver terms. Includes the stop moment (#792), FREE limit rows (#793) and every active quaternion multiplier (#794) | [Rust](tests/link_lock.rs) · [Wasm](tests/link_lock.mjs) | [Generator](../src/tests/rust/link-lock.sh) |
 | [link-lock-archive](tests/link-lock-archive.csv) | 9 × 32 | Nine reaction and generalized load records from C++ `e97a5df48` before the linear stop moment, empty mask Jacobian and scalar quaternion fixes. Replayed with compiled quirks. | [Rust](tests/link_lock.rs) · [Wasm](tests/link_lock.mjs) | [Generator](../src/tests/rust/link-lock-archive.sh) |
-| [link-lock-law](tests/link-lock-law.csv) | 273 × 26/122/135/170/178 | Historical C++ `47d2a9b0d1` with the case 2 HeldPulley control preserving the belt length and refreshing geometry on all five nonvisual steps (#507) for ChLinkLockPulley, ChLinkLockGear, ChLinkLockClearance and ChLinkLockBrake as standalone joints in 13 cases of 20 updates: belts with an enforced phase, the belt length held and lost, a limit; spur, internal and bevel gears with rigid and compliant teeth; a pin with friction and with a locked X row; a brake torque and a brake force, also disabled: every getter, residual, Jacobian, solver term and the values of the C++ checkpoint | [Rust](tests/link_lock_law.rs) · [Wasm](tests/link_lock_law.mjs) | [Generator](../src/tests/rust/link-lock-law.sh) |
+| [link-lock-law](tests/link-lock-law.csv) | 273 × 26/122/135/170/178 | Historical C++ `47d2a9b0d1` with the case 2 HeldPulley control preserving the belt length and refreshing geometry on all five nonvisual steps (#507) for ChLinkLockPulley, ChLinkLockGear, ChLinkLockClearance and ChLinkLockBrake as standalone joints in 13 cases of 20 updates: belts with an enforced phase, the belt length held and lost, a limit; spur, internal and bevel gears with rigid and compliant teeth; a pin with friction and with a locked X row; a brake torque and a brake force, also disabled: every getter, residual, Jacobian, solver term and the values of the C++ checkpoint. The separate gear archive test checks both tooth laws and a restored force of 3,830.828439 N against the C++ link limits regression (#785). | [Rust](tests/link_lock_law.rs) · [Wasm](tests/link_lock_law.mjs) | [Generator](../src/tests/rust/link-lock-law.sh) |
 | [link-direct](tests/link-direct.csv) | 109 × 14/20/114/144/159 | ChLinkRevolute, ChLinkRevoluteSpherical, ChLinkRevoluteTranslational and ChLinkUniversal as standalone joints: each form of Initialize, then eight poses of two turned bodies, the last with the joint disabled: counts, link frames, points and directions, the imposed and the current distance, the reactions on both bodies, and the violation, Jacobian and solver terms of each row. Includes a blank ChLinkDistance and the historical zero reactions of ChLinkRevoluteTranslational before #729 | [Rust](tests/link_direct.rs) · [Wasm](tests/link_direct.mjs) | [Generator](../src/tests/rust/link-direct.sh) |
 | [link-mate-archive](tests/link-mate-archive.csv) | 36 × 56/73/313 | Four historical ChLinkMotionImposed cases with the pre-#671 reaction arm. Replay with the standalone mate’s compiled quirks enabled. | [Rust](tests/link_mate.rs) · [Wasm](tests/link_mate.mjs) | [Generator](../src/tests/rust/link-mate-archive.sh) |
 | [link-mate](tests/link-mate.csv) | 108 × 56/73/265/297/313 | ChLinkMateGeneric, ChLinkMateRevolute and ChLinkMotionImposed as standalone joints: each form of Initialize, flipped hinges, and laws of position and angle in four sequences, at eight poses of two turned bodies, the last with the joint disabled: the link frames with the moving frame, the reactions on both bodies, the violation, rate, Jacobian and solver terms of each row, and the tangent stiffness | [Rust](tests/link_mate.rs) · [Wasm](tests/link_mate.mjs) | [Generator](../src/tests/rust/link-mate.sh) |
@@ -7181,6 +7449,14 @@ Run `bash src/tests/rust/body-speed.sh build out/body-speed dist-runtime` with t
 Across 1,856 samples the maximum component errors against C++ were below 2.78 × 10⁻¹⁷ m in position, 2.23 × 10⁻¹⁶ m/s in linear velocity, 1.10 × 10⁻¹² in quaternion components and 1.96 × 10⁻¹¹ rad/s in angular velocity. Native replay with 16 midpoint restarts matched Wasm angular velocity within 3.11 × 10⁻¹⁵ rad/s. A separate NSC check on all three axes in both body orders produced a 6 N s impulse and 1 m/s rebound for a 2 kg ball approaching at 10 m/s with a 2 m/s cap and 0.5 restitution. The tests do not establish constraint consistency when stored speeds are capped after solving a driven mechanism.
 
 ## Stiff smooth contact status
+
+The SMC callback regression in [#906](https://github.com/danielsimonjr/chrono-rs/issues/906)
+compares a centered contact and an oblique contact. The C++ [unit test](../src/tests/unit_tests/physics/utest_CH_smc_report.cpp)
+evaluates a custom law. [Rust](tests/core_contact_objects.rs) and
+[WebAssembly](tests/core_contact_objects.mjs) supply the same force and direct
+couple to a manual container. They check the contact frame, the two body
+residuals, slot reuse and the historical zero-couple report. System-wide
+registration of an arbitrary C++ contact law is outside this comparison.
 
 The C++ stiff-contact path now computes and inserts the stiffness and
 damping matrices directly. Use a solver that supports KRM blocks, such as

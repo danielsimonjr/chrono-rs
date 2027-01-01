@@ -176,6 +176,25 @@ for (const [c, { input, rows }] of cases.entries()) {
     }
 }
 
+// Same two archived tooth laws as LinkLimits.GearArchivePreservesToothLaw (#785).
+for (const [soft, stiffness, damping] of [[true, 43210, 12.5], [false, 5700, 8]]) {
+    const gear = await createLinkLockGear(source, { phase: -0.3 });
+    gear.setBodies(at([0, 0, 0]), at([0.6, 0, 0]));
+    gear.initialize(identity);
+    gear.setTeethCompliant(true, stiffness, damping);
+    if (!soft) gear.setTeethRigid();
+    gear.setEnforcePhase(soft);
+    const saved = await createLinkLockGear(source);
+    saved.setBodies(at([0, 0, 0]), at([0.6, 0, 0]));
+    saved.restore(gear.checkpoint());
+    assert.deepEqual([saved.isTeethCompliant(), saved.getTeethStiffness(), saved.getTeethDamping(),
+        saved.getEnforcePhase()], [soft, stiffness, damping, soft]);
+    saved.update(0);
+    const gap = soft ? 0.3 * Math.sin(0.3) : 0;
+    assert.ok(Math.abs(saved.rows()[0].c - gap) < 1e-12);
+    assert.ok(Math.abs(saved.getContactForce() - stiffness * gap) < 1e-8);
+}
+
 // A phase error of either sign is corrected the short way; the compiled classes turn an error below -PI the long way.
 for (const [phase, compiled, way] of [[4, false, 1], [-4, false, -1], [4 + TAU, false, 1], [4, true, -1], [-4, true, -1]]) {
     const p = await createLinkLockPulley(source, { radius1: 0.4, radius2: 0.4, phase, enforcePhase: true });

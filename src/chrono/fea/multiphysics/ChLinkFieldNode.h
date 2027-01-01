@@ -76,7 +76,7 @@ class ChApi ChLinkField : public ChLinkBase {
     std::shared_ptr<fea::ChNodeFEAbase> GetNode() const { return m_node; }
 
     /// Get the (scalar) reaction considered as applied to the node.
-    double GetReactionOnNode() const { return -react; }
+    double GetReactionOnNode() const { return +react; }
 
     /// Update all auxiliary data of the gear transmission at given time.
     virtual void Update(double time, UpdateFlags update_flags) override;

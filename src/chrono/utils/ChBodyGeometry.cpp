@@ -22,6 +22,7 @@
 #include "chrono/core/ChDataPath.h"
 
 #include "chrono/assets/ChVisualShapes.h"
+#include "chrono/collision/bullet/ChCollisionUtilsBullet.h"
 
 #include "chrono/utils/ChUtilsCreators.h"
 #include "chrono/utils/ChBodyGeometry.h"
@@ -204,6 +205,21 @@ void ChBodyGeometry::CreateVisualizationAssets(std::shared_ptr<ChBody> body, con
                     cone_shape->SetColor(cone.color);
             }
             body->AddVisualShape(cone_shape, frame * ChFramed(cone.pos, cone.rot));
+        }
+
+        for (const auto& hulls_group : coll_hulls) {
+            for (const auto& hull : hulls_group.hulls) {
+                auto trimesh = chrono_types::make_shared<ChTriangleMeshConnected>();
+                if (!bt_utils::ChConvexHullLibraryWrapper::ComputeHull(hull, *trimesh))
+                    continue;
+                auto trimesh_shape = chrono_types::make_shared<ChVisualShapeTriangleMesh>();
+                trimesh_shape->SetMesh(trimesh);
+                trimesh_shape->SetMutable(hulls_group.is_mutable);
+                if (create_materials) {
+                    trimesh_shape->AddMaterial(mesh_mat);
+                }
+                body->AddVisualShape(trimesh_shape, frame);
+            }
         }
 
         for (auto& mesh : coll_meshes) {
