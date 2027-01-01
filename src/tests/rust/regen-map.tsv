@@ -363,6 +363,7 @@ dem-subdomains.csv	dem-subdomains		dem-subdomains.csv
 dem-units.csv	dem-units		dem-units.csv
 dem-utilities.csv	dem-utilities		dem-utilities.csv
 dem-files.txt	dem-files		dem-files.txt
+dem-speed.csv	dem-speed		dem-speed.csv
 dem-memory.csv	dem-memory		dem-memory.csv
 dem-view.csv	dem-view		dem-view.csv
 direct-diagnostics.csv	direct-diagnostics		cpp.csv

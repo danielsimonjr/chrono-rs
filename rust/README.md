@@ -4657,7 +4657,15 @@ and animated material values for the host importer.
 the free surface. `meshContacts` and `particlesKineticEnergy` expose DEM
 contact witnesses and grain energy. `Dem::max_particle_speed()` (JS
 `maxParticleSpeed()`) returns the fastest grain's translational speed in
-m/s. Empty systems have no maximum and `createDem` requires a grain. For peridynamics,
+m/s. With zero grains the C++ query returns NaN, Rust returns `None` and
+`createDem` rejects the input. The [maximum-speed replay](tests/dem-speed.csv)
+starts with 513 stationary grains, then sets the last velocity to (3, 4, 0)
+m/s. The maximum stays at 5 m/s for 1,001 calls without a step. Each row
+gives the grain count, last velocity, observed maximum and query count.
+The reference uses the C++ query with a host allocator and reduction.
+CUDA memory measurements remain open in #410.
+
+For peridynamics,
 `contact.fragmentEnvelopes` configures node and wall detection distances
 and a box safety margin. The reference uses frictionless scalar contacts.
 
