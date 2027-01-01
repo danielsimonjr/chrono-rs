@@ -237,6 +237,7 @@ pub(crate) trait PositionDrive {
 #[derive(Default)]
 pub(crate) struct YamlDrives<'a> {
     pub(crate) slots: Vec<usize>,
+    pub(crate) descriptor_frames: bool,
     pub(crate) krylov: Option<crate::linear::IterativeLsOptions>,
     pub(crate) bb_diagonal: bool,
     pub(crate) linear_positions: Vec<usize>,
@@ -294,7 +295,7 @@ impl RigidWorld<'_> {
                 })
             }
             Joint::RotationSpeed(link)
-                if !self.drives.slots.is_empty()
+                if self.drives.descriptor_frames
                     && self.system.timestepper_type() == Type::EulerImplicitLinearized
                     && speed.is_some_and(|d| !d.linear) =>
             {
@@ -359,7 +360,7 @@ impl RigidWorld<'_> {
         }
         for group in rows.chunk_by_mut(|a, b| a.joint == b.joint) {
             let id = group[0].joint;
-            if !self.drives.slots.is_empty() {
+            if self.drives.descriptor_frames {
                 if let Some(guide) = self.motor_guide(id) {
                     guide
                         .link
@@ -450,7 +451,7 @@ impl Integrable for RigidWorld<'_> {
             Ok(state) if state.x.len() == x.len() && state.v.len() == v.len() => {
                 x.copy_from_slice(&state.x);
                 v.copy_from_slice(&state.v);
-                if !self.drives.slots.is_empty() {
+                if self.drives.descriptor_frames {
                     for (body, chunk) in self
                         .system
                         .bodies()
@@ -539,7 +540,7 @@ impl Integrable for RigidWorld<'_> {
             }
         }
         let result = self.system.state_scatter(x, v, time);
-        if result.is_ok() && !self.drives.slots.is_empty() {
+        if result.is_ok() && self.drives.descriptor_frames {
             for ((b, pos), vel) in self
                 .system
                 .bodies
@@ -599,7 +600,7 @@ impl Integrable for RigidWorld<'_> {
             r,
             c,
             self.scope != Scope::Rods,
-            !self.drives.slots.is_empty(),
+            self.drives.descriptor_frames,
         ));
     }
     fn load_residual_mv(&self, r: &mut [f64], w: &[f64], c: f64) {
@@ -793,7 +794,7 @@ impl Integrable for RigidWorld<'_> {
         if let Ok(next) = next {
             if next.len() == x_new.len() {
                 x_new.copy_from_slice(&next);
-                if !self.drives.slots.is_empty() {
+                if self.drives.descriptor_frames {
                     for ((out, old), delta) in x_new
                         .as_chunks_mut::<7>()
                         .0
@@ -851,7 +852,7 @@ impl Integrable for RigidWorld<'_> {
             // an exactly zero constraint RHS can leave its first update
             // orthogonal to the entire body block.
             let raw_locks = self.system.timestepper_type() == Type::EulerImplicitLinearized
-                && !self.drives.slots.is_empty();
+                && self.drives.descriptor_frames;
             let locks = match &self.scope {
                 Scope::Yaml { lock_masks, .. } if raw_locks || !self.mask.is_empty() => {
                     lock_masks.as_slice()

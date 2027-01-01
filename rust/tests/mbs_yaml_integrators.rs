@@ -351,6 +351,14 @@ fn implicit_apgd_matches_cpp() {
 }
 
 #[test]
+fn implicit_gmres_matches_cpp() {
+    replay(
+        include_str!("mbs-yaml-implicit-gmres.csv"),
+        History::ImplicitGmres,
+    );
+}
+
+#[test]
 fn implicit_minres_matches_cpp() {
     replay(
         include_str!("mbs-yaml-implicit-minres.csv"),
@@ -359,10 +367,20 @@ fn implicit_minres_matches_cpp() {
 }
 
 #[test]
-fn implicit_minres_observes_the_linear_iteration_budget() {
+fn implicit_krylov_observes_the_linear_iteration_budget() {
     // At the first locked step the converged velocities are close, but
     // limiting the correction to eight iterations changes the Newton count.
-    for (s, r, count) in [(13, 0, 5), (13, 1, 4), (14, 0, 10), (14, 1, 11)] {
+    for (s, r, count) in [
+        (13, 0, 5),
+        (13, 1, 4),
+        (14, 0, 10),
+        (14, 1, 11),
+        (17, 0, 5),
+        (17, 1, 4),
+        (18, 0, 9),
+        (18, 1, 9),
+        (21, 0, 14),
+    ] {
         let solver = settings(s, 1, r);
         let mut model = build(&solver, CASES[0], true).unwrap();
         model.try_step().unwrap();
@@ -374,16 +392,17 @@ fn implicit_minres_observes_the_linear_iteration_budget() {
         check_integrator(&ordinary, 1);
         ordinary.try_step().unwrap();
     }
-    let solver = settings(13, 1, 0);
-    let err = build(&solver, "bushing_lock", true).unwrap_err();
-    assert!(err.reason.contains("bushings"));
-    for (text, reason) in [
-        (include_str!("mbs-build-compound-model.yaml"), "collision"),
-        (include_str!("mbs-yaml-node-pair.yaml"), "finite elements"),
-    ] {
-        let files = BTreeMap::from([("model", text), ("solver", solver.as_str())]);
-        let err = Model::parse_with(SCENE, &files, true).unwrap_err();
-        assert!(err.reason.contains(reason));
+    for solver in [settings(13, 1, 0), settings(17, 1, 0)] {
+        let err = build(&solver, "bushing_lock", true).unwrap_err();
+        assert!(err.reason.contains("bushings"));
+        for (text, reason) in [
+            (include_str!("mbs-build-compound-model.yaml"), "collision"),
+            (include_str!("mbs-yaml-node-pair.yaml"), "finite elements"),
+        ] {
+            let files = BTreeMap::from([("model", text), ("solver", solver.as_str())]);
+            let err = Model::parse_with(SCENE, &files, true).unwrap_err();
+            assert!(err.reason.contains(reason));
+        }
     }
 }
 
@@ -622,7 +641,7 @@ fn gmres_fixed_guide_preserves_body_ids() {
                 }
             }
             model.push_str(&motor);
-            for m in [0, 2] {
+            for m in [0, 1, 2] {
                 let solver = settings(20, m, 1);
                 let files =
                     BTreeMap::from([("model", model.as_str()), ("solver", solver.as_str())]);
@@ -694,7 +713,7 @@ fn krylov_uses_the_requested_settings() {
         let err = build(&linearized, "bushing_lock", true).unwrap_err();
         assert!(err.reason.contains("bushings"));
     }
-    for (full, m, method) in [(13, 3, "MINRES"), (17, 1, "GMRES"), (17, 3, "GMRES")] {
+    for (full, m, method) in [(13, 3, "MINRES"), (17, 3, "GMRES")] {
         let err = build(&settings(full, m, 0), CASES[0], false).unwrap_err();
         assert_eq!(err.name, METHODS[m]);
         assert!(err.reason.contains(method));
@@ -704,6 +723,7 @@ fn krylov_uses_the_requested_settings() {
         (13, 1, "MINRES"),
         (13, 2, "MINRES"),
         (17, 0, "GMRES"),
+        (17, 1, "GMRES"),
         (17, 2, "GMRES"),
     ] {
         let solver = settings(full, m, 0);
@@ -763,8 +783,25 @@ enum History {
     LinearizedBicgstab,
     ImplicitBb,
     ImplicitMinres,
+    ImplicitGmres,
     HhtApgd,
     HhtBb,
+}
+
+// Extra Newton terminations in the C++ reference at 7–10 GMRES iterations.
+// Each tuple identifies the solver settings, model and step size.
+fn limited_gmres_stop(s: usize, c: usize, r: usize) -> bool {
+    matches!(
+        (s, c, r),
+        (18, 25..=29 | 31..=33 | 35..=37 | 39 | 50, _)
+            | (18, 34 | 38 | 40, 1)
+            | (21, 24..=40 | 50, _)
+            | (21, 8, 0)
+            | (21, 0 | 7 | 43 | 44, 1)
+            | (22, 26..=29 | 31 | 33 | 35..=37 | 39 | 50, _)
+            | (22, 32, 1)
+            | (23, 26, 1)
+    )
 }
 
 fn replay(reference: &str, history: History) {
@@ -793,6 +830,12 @@ fn replay(reference: &str, history: History) {
             2448,
             0,
             include_str!("mbs-yaml-projected-apgd-wrenches.csv"),
+        ),
+        History::ImplicitGmres => (
+            17..24,
+            3685,
+            126,
+            include_str!("mbs-yaml-implicit-gmres-wrenches.csv"),
         ),
         History::ImplicitMinres => (
             13..17,
@@ -880,7 +923,11 @@ fn replay(reference: &str, history: History) {
         for (m, method) in METHODS.iter().enumerate() {
             if matches!(
                 history,
-                History::ForceSeed | History::Apgd | History::ImplicitBb | History::ImplicitMinres
+                History::ForceSeed
+                    | History::Apgd
+                    | History::ImplicitBb
+                    | History::ImplicitMinres
+                    | History::ImplicitGmres
             ) {
                 if m != 1 {
                     continue;
@@ -954,6 +1001,8 @@ fn replay(reference: &str, history: History) {
                                         || (c == 25 && m == 3))
                                     || (s == 8 && (c == 50 || (c == 25 && m == 3)))
                                     || (history == History::ImplicitBb && s == 12 && c == 50)
+                                    || (history == History::ImplicitGmres
+                                        && limited_gmres_stop(s, c, r))
                                     || (history == History::ImplicitMinres
                                         && s == 14
                                         && (matches!(c, 25..=29 | 31 | 33 | 35..=37 | 39 | 50)
@@ -981,7 +1030,12 @@ fn replay(reference: &str, history: History) {
                             let failure = model.try_step().unwrap_err();
                             assert_eq!(failure.part, Part::Integrator);
                             assert_eq!(failure.name, *method);
-                            if c >= 26 || history == History::ImplicitMinres {
+                            if c >= 26
+                                || matches!(
+                                    history,
+                                    History::ImplicitMinres | History::ImplicitGmres
+                                )
+                            {
                                 // Rejected speed integrals and angle samples must not carry into a retry.
                                 assert_eq!(model.try_step().unwrap_err().name, *method);
                             }
