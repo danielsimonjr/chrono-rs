@@ -71,8 +71,10 @@ int main(int, char** argv) {
                                             "motor_rotation_force_polynomial", "motor_linear_force_polynomial",
                                             "motor_rotation_force_data", "motor_linear_force_data",
                                             "motor_rotation_force_repeat", "motor_linear_force_repeat",
-                                            "motor_rotation_force_ramp", "motor_linear_force_ramp"};
-    const std::vector<int> rows = {6, 5, 5, 5, 5, 5, 6, 6, 6, 6, 2, 1, 4, 5, 4, 5, 5, 5, 5, 5, 5, 5, 5};
+                                            "motor_rotation_force_ramp", "motor_linear_force_ramp",
+                                            "motor_linear_position_constant", "motor_rotation_position_constant",
+                                            "motor_linear_position_sine"};
+    const std::vector<int> rows = {6, 5, 5, 5, 5, 5, 6, 6, 6, 6, 2, 1, 4, 5, 4, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6};
     for (size_t s = 0; s < solvers.size(); ++s)
     for (size_t m = 0; m < methods.size(); ++m)
     for (size_t c = 0; c < cases.size(); ++c)
@@ -80,6 +82,9 @@ int main(int, char** argv) {
         // #582: 15 warm PSOR sweeps converge for both Euler variants.
         // At five warm sweeps the Newton outcome depends on the joint.
         if ((s == 2 && m != 1 && m != 2) || (s == 3 && m != 1))
+            continue;
+        // Prescribed positions here exercise the nonlinear steppers only.
+        if (c >= 23 && m == 0)
             continue;
         ChParserMbsYAML parser;
         parser.LoadSimData(YAML::Load("simulation:\n  end_time: 1\n  gravity: [0.5, -1, -9.81]\n"));
@@ -188,5 +193,5 @@ int main(int, char** argv) {
 CPP
 mbs_yaml_build
 ./reference "$out/mbs-yaml-integrators.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-joint-wrenches.csv"
-awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 3480) exit 1 }' "$out/mbs-yaml-integrators.csv"
+awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 3738) exit 1 }' "$out/mbs-yaml-integrators.csv"
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 288) exit 1 }' "$out/mbs-yaml-joint-wrenches.csv"

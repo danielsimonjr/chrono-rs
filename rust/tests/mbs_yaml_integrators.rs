@@ -20,7 +20,7 @@ const METHODS: [&str; 6] = [
     "HHT",
     "EULER_IMPLICIT",
 ];
-const CASES: [&str; 23] = [
+const CASES: [&str; 26] = [
     "joint_lock",
     "motor_rotation_force_constant",
     "motor_rotation_force_sine",
@@ -44,6 +44,9 @@ const CASES: [&str; 23] = [
     "motor_linear_force_repeat",
     "motor_rotation_force_ramp",
     "motor_linear_force_ramp",
+    "motor_linear_position_constant",
+    "motor_rotation_position_constant",
+    "motor_linear_position_sine",
 ];
 
 #[derive(Default)]
@@ -206,7 +209,7 @@ fn replay(reference: &str, legacy: bool) {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), if legacy { 208 } else { 3480 });
+    assert_eq!(rows.len(), if legacy { 208 } else { 3738 });
     let mut wrenches = include_str!("mbs-yaml-joint-wrenches.csv").lines();
     let mut worst = [0f64; 4];
     let mut failures = 0;
@@ -220,6 +223,10 @@ fn replay(reference: &str, legacy: bool) {
                 .iter()
                 .enumerate()
             {
+                // Prescribed positions here exercise the nonlinear steppers only.
+                if c >= 23 && m == 0 {
+                    continue;
+                }
                 for r in 0..2 {
                     let mut model = build(&settings(s, m, r), case, true).unwrap();
                     if legacy {
@@ -241,7 +248,12 @@ fn replay(reference: &str, legacy: bool) {
                         assert_eq!(row.len(), 48);
                         assert_eq!(&row[..4], [s as f64, m as f64, c as f64, r as f64]);
                         if row[4] < 0. {
-                            assert!(s == 3 || m == 5 || legacy && s == 1 && matches!(m, 3 | 4));
+                            assert!(
+                                s == 3
+                                    || m == 5
+                                    || legacy && s == 1 && matches!(m, 3 | 4)
+                                    || matches!((c, m), (23, 1 | 3 | 4) | (24, 3 | 4) | (25, 4))
+                            );
                             assert_eq!(row[4], if m == 4 { -1. } else { -2. });
                             let before = model.system().state_gather().unwrap();
                             let reactions = model.system().state_gather_reactions().unwrap();
@@ -368,7 +380,7 @@ fn replay(reference: &str, legacy: bool) {
     }
     assert_eq!(
         (index, failures),
-        (rows.len(), if legacy { 16 } else { 132 })
+        (rows.len(), if legacy { 16 } else { 174 })
     );
     if !legacy {
         assert!(wrenches.next().is_none());
@@ -433,7 +445,14 @@ fn substitution_and_settings_are_observable() {
     );
     // Corrected default PSOR honors HHT's mass factor. It converges to the direct result.
     for (c, case) in CASES.into_iter().enumerate() {
-        let methods: &[usize] = if c >= 10 { &[1, 2, 3, 4] } else { &[3] };
+        // Compare convergence only when both solvers accept the C++ step.
+        let methods: &[usize] = match c {
+            23 => &[2],
+            24 => &[1, 2],
+            25 => &[1, 2, 3],
+            10.. => &[1, 2, 3, 4],
+            _ => &[3],
+        };
         for &m in methods {
             let solve = |s| {
                 let mut model = build(&settings(s, m, 0), case, false).unwrap();
@@ -474,6 +493,8 @@ fn reject_invalid_settings_and_unsupported_models_by_method() {
         "motor_rotation_speed_revolute",
         "motor_rotation_speed_controller",
         "motor_linear_position_controller",
+        "motor_rotation_position_sine",
+        "motor_linear_speed_constant",
     ] {
         let err = build(&settings(0, 3, 0), case, false).unwrap_err();
         assert_eq!(err.part, Part::Integrator);
