@@ -12,10 +12,9 @@
 //!
 //! Chrono defects that are corrected by default (`compiled_quirks` gives the compiled
 //! result):
-//! - `TrackAssemblyBandANCF.cpp:214` passes the steel data of the file to
-//!   `SetRubberLayerMaterial`, so the steel layer keeps the defaults of the constructor
-//!   (`ChTrackAssemblyBandANCF.h:76` documents the setter of the steel layer). See
-//!   [AncfLayers::compiled].
+//! - Before #953, `TrackAssemblyBandANCF::Create` passed the steel data of the file to
+//!   `SetRubberLayerMaterial`, so the steel layer kept the defaults of the constructor. The
+//!   C++ now gives them to the steel layer. See [AncfLayers::compiled].
 //! - `ChTrackShoeBandANCF::UpdateInertiaProperties` (`ChTrackShoeBandANCF.cpp:353`) adds the
 //!   mesh of the whole belt to every shoe, and takes its inertia, which `ChMesh.h:189`
 //!   documents about the origin of the absolute frame, as the inertia about its centre of
@@ -254,8 +253,8 @@ impl AncfLayers {
         result.valid().then_some(result)
     }
 
-    /// The layers that the compiled `TrackAssemblyBandANCF::Create` leaves: the steel layer of
-    /// the file is lost (see the module documentation).
+    /// The layers that the compiled `TrackAssemblyBandANCF::Create` left before #953: the steel
+    /// layer of the file is lost (see the module documentation).
     pub fn compiled(self) -> Self {
         Self {
             steel: Self::default().steel,

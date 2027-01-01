@@ -527,6 +527,8 @@ documentation.
   elements. Previously, every call (including calls made during a simulation, for example to
   report the inertia properties of a Chrono::Vehicle FEA tire or ANCF track shoe) made the elements
   treat their current shape as stress free.
+- `TrackAssemblyBandANCF` gave the steel data of its JSON file to the rubber layer, so the steel layer
+  kept its default values. The steel layer now uses the data of the file.
 - Initialization runs in two phases, each across all items before the next one starts:
   `SetupInitial` (data allocation and reference configuration) and the new `SetupInitialState`
   (initial conditions). A physics item can override `SetupInitialState` to set initial conditions

@@ -1052,8 +1052,7 @@ int main(int, char** argv) {
         describe_vehicle("marder", "Marder_Vehicle", m, "Marder", "Marder_TrackAssemblySinglePin", "Marder_TrackShoeSinglePin");
     }
     // The assemblies of M113_Vehicle_BandANCF with the default shells of its constructor. Group 10 has the
-    // layers of the class. The C++ reader loses the steel of a file (TrackAssemblyBandANCF.cpp:214), which does not show
-    // here: M113 uses the default steel.
+    // layers of the class, not those of the M113 file: the class uses the default steel.
     for (int side = 0; side < 2; side++) {
         auto& a = *new M113_TrackAssemblyBandANCF(VehicleSide(side), BrakeType::SIMPLE, ChTrackShoeBandANCF::ElementType::ANCF_4,
                                                   false, 3, 4, false);

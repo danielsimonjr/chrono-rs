@@ -10,6 +10,9 @@
 #   group 0, case: element type, elements along and across, curvature flag, contact type (0 none, 1 nodes, 2 faces), the
 #     chassis pose (position, rotation), the location of the assembly in the chassis frame.
 #   group 1, layers: rubber and steel (density, E, nu, G), three angles, damping, contact material (mu, cr, kn, gn).
+#     The steel of the committed rows is historical: the reader lost the steel of the file (#953), and the tests check
+#     `compiled_quirks` with it. This script now writes the steel of the file, which also changes the motion of the ring
+#     (groups 9 and 10). Keep the committed rows of these groups when you regenerate the file.
 #   group 2, counts: elements, nodes, distinct mesh coordinates and constraints that Initialize prints.
 #   group 3, shoe s of the listed shoes: s, tread position and rotation, mass, COM and inertia (rows) in the tread frame.
 #   group 4, web nodes of shoe s: s, k, position, slope and curvature.
