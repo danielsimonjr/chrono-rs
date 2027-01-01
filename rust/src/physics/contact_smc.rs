@@ -133,7 +133,22 @@ impl SmcContact {
         self.force
     }
 
-    /// `GetContactTorqueAbs`: the couple on body B in world axes, zero for every contact law of Chrono.
+    // A caller can supply an evaluated non-stiff law for this contact.
+    // Never pair that sample with derivatives of a different force law.
+    pub(super) fn set_wrench(&mut self, force: Vec3, torque: Vec3) -> bool {
+        if self.jacobian.is_some()
+            || self.krm.is_some()
+            || !force.is_finite()
+            || !torque.is_finite()
+        {
+            return false;
+        }
+        self.force = force;
+        self.torque = torque;
+        true
+    }
+
+    /// `GetContactTorqueAbs`: the couple on body B in world axes, zero for the built-in laws.
     pub fn contact_torque_abs(&self) -> Vec3 {
         self.torque
     }
