@@ -173,6 +173,7 @@ The GitHub workflows run in three lanes: documentation, CPU and GPU. [docs/ci-la
 - A pull request that changes only C++ sources no longer runs the Rust and WebAssembly test suites, which do not compile them. The declaration audit against the C++ headers still runs.
 - Tests that need an NVIDIA GPU (CUDA, OptiX, Vulkan, WebGPU and WebGL) run on the runner with the label `cuda` when the repository variable `CUDA_RUNNER` is `on`.
 - Each job has a time limit. The C++ workflows also run once a week on the main branch.
+- The `ci-gate` status ignores GitHub dynamic agent runs, such as Copilot code review.
 
 ## [Fixed] Clutches, brakes and freewheels with linear solvers
 
@@ -1063,6 +1064,8 @@ Notable fixes since the 10.0.0 release:
 - Materials loaded from an MTL file are now stored in the order referenced by the associated OBJ
   file, and only materials actually referenced are retained.
 - FMU resource directories resolved to a relative path on POSIX systems.
+- `ChTrackAssembly::SaveCheckpoint` and `LoadCheckpoint` used the first track shoe for every shoe. They
+  now save and load each shoe.
 - `ChSystem::DoAssembly()` at the acceleration level reported the velocity increment of a small
   linearized step as the acceleration. That increment satisfies `Cq a = 0`, so it omitted the
   quadratic-velocity term (for a swinging pendulum, the entire centripetal acceleration) from both
