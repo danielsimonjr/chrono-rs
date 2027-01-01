@@ -182,6 +182,7 @@ With the Bullet collision system, two boundary nodes of a `ChPeridynamics` conta
 - The new virtual method `ChMatterPeriBase::HasIntactBond()` tells if a material joins two nodes with an intact bond. `ChMatterPeri` answers from its bonds.
 - The new virtual method `ChMatterDataPerBond::IsIntact()` returns true by default. Override it in the bond data of a custom material whose bonds can break.
 - The filter of a destroyed container no longer counts as installed for a new container at the same address.
+- A `ChPeridynamics` container that is removed from a system now takes the collision models of its nodes with it. Before, they stayed in the collision system, and the next collision detection crashed after the nodes were destroyed.
 - The Rust port already excluded this contact. `System::set_contact_quirks(true)` still reproduces the old C++ behaviour.
 
 ## [Fixed] Clutches, brakes and freewheels with linear solvers

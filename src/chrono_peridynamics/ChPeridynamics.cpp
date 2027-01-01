@@ -768,4 +768,13 @@ void ChPeridynamics::SyncCollisionModels() {
     }
 }
 
+void ChPeridynamics::RemoveCollisionModelsFromSystem(ChCollisionSystem* coll_sys) const {
+    for (const auto& node : vnodes) {
+        if (!node->is_colliding)
+            continue;
+        coll_sys->Remove(node->GetCollisionModel());
+        node->is_colliding = false;  // the materials add the model again if the container returns to a system
+    }
+}
+
 }  // end namespace chrono
