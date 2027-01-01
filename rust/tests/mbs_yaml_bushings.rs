@@ -1,6 +1,7 @@
 //! Elastic YAML bushings in ChParserMbsYAML::Populate and direct HHT and Euler solves (#582).
 use chrono_rs::mbs_yaml::{BuildError, Model, Part};
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 const MODEL: &str = include_str!("mbs-yaml-bushings.yaml");
 const SOLVER: &str = include_str!("mbs-yaml-bushing-solver.yaml");
@@ -20,13 +21,58 @@ fn build(case: usize, solver: &str) -> Result<Model, BuildError> {
 
 #[test]
 fn direct_bushing_blocks_match_cpp() {
-    compare_bushings("SPARSE_LU", include_str!("mbs-yaml-bushings.csv"), 4);
-    for solver in ["SPARSE_LU", "SPARSE_QR"] {
-        compare_bushings(solver, include_str!("mbs-yaml-bushings-both.csv"), 5);
-    }
+    let fixture = include_str!("mbs-yaml-bushings.csv");
+    assert_eq!(fixture.lines().count(), 312);
+    compare_bushings("SPARSE_LU", fixture, 0..4);
 }
 
-fn compare_bushings(solver: &str, fixture: &str, method_count: usize) {
+#[test]
+fn sparse_lu_hht_bushing_replay() {
+    compare_shared_bushings("SPARSE_LU", 0..2);
+}
+
+#[test]
+fn sparse_qr_hht_bushing_replay() {
+    compare_shared_bushings("SPARSE_QR", 0..2);
+}
+
+#[test]
+fn sparse_lu_euler_implicit_bushing_replay() {
+    compare_shared_bushings("SPARSE_LU", 2..3);
+}
+
+#[test]
+fn sparse_qr_euler_implicit_bushing_replay() {
+    compare_shared_bushings("SPARSE_QR", 2..3);
+}
+
+#[test]
+fn sparse_lu_euler_implicit_projected_bushing_replay() {
+    compare_shared_bushings("SPARSE_LU", 3..4);
+}
+
+#[test]
+fn sparse_qr_euler_implicit_projected_bushing_replay() {
+    compare_shared_bushings("SPARSE_QR", 3..4);
+}
+
+#[test]
+fn sparse_lu_euler_implicit_linearized_bushing_replay() {
+    compare_shared_bushings("SPARSE_LU", 4..5);
+}
+
+#[test]
+fn sparse_qr_euler_implicit_linearized_bushing_replay() {
+    compare_shared_bushings("SPARSE_QR", 4..5);
+}
+
+fn compare_shared_bushings(solver: &str, modes: Range<usize>) {
+    let fixture = include_str!("mbs-yaml-bushings-both.csv");
+    assert_eq!(fixture.lines().count(), 396);
+    compare_bushings(solver, fixture, modes);
+}
+
+fn compare_bushings(solver: &str, fixture: &str, modes: Range<usize>) {
     let methods = [
         "HHT",
         "HHT",
@@ -34,8 +80,12 @@ fn compare_bushings(solver: &str, fixture: &str, method_count: usize) {
         "EULER_IMPLICIT_PROJECTED",
         "EULER_IMPLICIT_LINEARIZED",
     ];
-    let mut rows = fixture.lines();
-    for (mode, method) in methods.into_iter().take(method_count).enumerate() {
+    for mode in modes {
+        let method = methods[mode];
+        let mode_column = mode.to_string();
+        let mut rows = fixture
+            .lines()
+            .filter(|row| row.split(',').nth(1) == Some(mode_column.as_str()));
         let count = if mode < 2 { 6 } else { 7 };
         for case in 0..count {
             for r in 0..2 {
@@ -114,16 +164,27 @@ fn compare_bushings(solver: &str, fixture: &str, method_count: usize) {
                 }
             }
         }
+        assert!(rows.next().is_none());
     }
-    assert!(rows.next().is_none());
+}
+
+#[test]
+fn psor_bushing_rejection() {
+    for method in ["HHT", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED"] {
+        let settings = SOLVER.replace("HHT", method).replace("SPARSE_LU", "PSOR");
+        let error = build(0, &settings).unwrap_err();
+        assert_eq!(error.part, Part::Integrator);
+        assert_eq!(error.name, method);
+        assert!(
+            error
+                .reason
+                .contains("bushings only under SPARSE_LU or SPARSE_QR")
+        );
+    }
 }
 
 #[test]
 fn failed_bushing_step_restores_state() {
-    for method in ["HHT", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED"] {
-        let settings = SOLVER.replace("HHT", method).replace("SPARSE_LU", "PSOR");
-        assert_eq!(build(0, &settings).unwrap_err().part, Part::Integrator);
-    }
     for (method, solver) in [
         ("HHT", "SPARSE_LU"),
         ("HHT", "SPARSE_QR"),

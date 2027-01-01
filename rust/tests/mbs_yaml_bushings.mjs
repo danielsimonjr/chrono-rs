@@ -1,6 +1,7 @@
 // HHT and Euler methods with direct solvers for elastic YAML bushings. See mbs_yaml_bushings.rs.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { test } from "node:test";
 import { parseMbsYaml } from "../web/chrono.mjs";
 
 const source = await WebAssembly.compile(await readFile(
@@ -14,11 +15,17 @@ const load = (i, solver) => parseMbsYaml(source, scene, {
     model: head + parts[i].slice(parts[i].indexOf("\n") + 1), solver,
 });
 const methods = ["HHT", "HHT", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED", "EULER_IMPLICIT_LINEARIZED"];
-async function compareBushings(kind, fixture, methodCount, rowCount) {
+async function readRows(fixture, rowCount) {
     const rows = (await read(fixture)).trim().split("\n").map(line => line.split(",").map(Number));
     assert.equal(rows.length, rowCount);
-    let index = 0;
-    for (const [mode, method] of methods.slice(0, methodCount).entries()) {
+    return rows;
+}
+
+async function compareBushings(kind, fixture, modes) {
+    for (const mode of modes) {
+        const method = methods[mode];
+        const rows = fixture.filter(row => row[1] === mode);
+        let index = 0;
         const count = mode < 2 ? 6 : 7;
         // Position, quaternion, velocity and spin. See the C++ solver cross-check.
         const bounds = mode === 4 ? [5e-11, 5e-11, 8e-8, 8e-8]
@@ -51,21 +58,32 @@ async function compareBushings(kind, fixture, methodCount, rowCount) {
                 }
             }
         }
+        assert.equal(index, rows.length);
     }
-    assert.equal(index, rows.length);
-    console.log("mbs_yaml_bushings:", kind, index, "C++ samples");
 }
-await compareBushings("SPARSE_LU", "mbs-yaml-bushings.csv", 4, 312);
+await test("direct_bushing_blocks_match_cpp", async () => {
+    const rows = await readRows("mbs-yaml-bushings.csv", 312);
+    await compareBushings("SPARSE_LU", rows, [0, 1, 2, 3]);
+});
+const sharedRows = await readRows("mbs-yaml-bushings-both.csv", 396);
 for (const kind of ["SPARSE_LU", "SPARSE_QR"]) {
-    await compareBushings(kind, "mbs-yaml-bushings-both.csv", 5, 396);
+    for (const modes of [[0, 1], [2], [3], [4]]) {
+        const method = methods[modes[0]];
+        const name = `${kind.toLowerCase()}_${method.toLowerCase()}_bushing_replay`;
+        await test(name, () => compareBushings(kind, sharedRows, modes));
+    }
 }
-for (const method of new Set(methods.slice(0, 4))) {
-    const psor = settings.replace("HHT", method).replace("SPARSE_LU", "PSOR");
-    await assert.rejects(load(0, psor), new RegExp(method));
-}
-for (const [method, kind] of [["HHT", "SPARSE_LU"], ["HHT", "SPARSE_QR"], ["EULER_IMPLICIT", "SPARSE_LU"], ["EULER_IMPLICIT", "SPARSE_QR"]]) {
-    const limited = await load(0, settings.replace("SPARSE_LU", kind).replace("HHT", method).replace("iterations: 16", "iterations: 1"));
-    const before = limited.state();
-    assert.throws(() => limited.step(), new RegExp(method));
-    assert.deepEqual(limited.state(), before);
-}
+await test("psor_bushing_rejection", async () => {
+    for (const method of ["HHT", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED"]) {
+        const psor = settings.replace("HHT", method).replace("SPARSE_LU", "PSOR");
+        await assert.rejects(load(0, psor), new RegExp(`${method}.*bushings only under SPARSE_LU or SPARSE_QR`));
+    }
+});
+await test("failed_bushing_step_restores_state", async () => {
+    for (const [method, kind] of [["HHT", "SPARSE_LU"], ["HHT", "SPARSE_QR"], ["EULER_IMPLICIT", "SPARSE_LU"], ["EULER_IMPLICIT", "SPARSE_QR"]]) {
+        const limited = await load(0, settings.replace("SPARSE_LU", kind).replace("HHT", method).replace("iterations: 16", "iterations: 1"));
+        const before = limited.state();
+        assert.throws(() => limited.step(), new RegExp(method));
+        assert.deepEqual(limited.state(), before);
+    }
+});

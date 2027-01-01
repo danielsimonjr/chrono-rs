@@ -1976,6 +1976,22 @@ adjustment. These comparisons used CPU Cycles in Blender 4.3.2.
 | [tapered-lumped](tests/tapered-lumped.csv) | 3 × 573 | Mass centers, section inertia, averaged stiffness and geometric matrices | [Rust](tests/tapered_fpm.rs) · [Wasm](tests/tapered_fpm.mjs) | [Generator](../src/tests/rust/tapered-fpm.sh) |
 | [track-powertrain](tests/track-powertrain.csv) | 64 × 392 | M113 engine, shifts, neutral, reverse and differential disconnection on a moving track pair | [Rust](tests/track_pair.rs) · [Wasm](tests/track_pair.mjs) | [Generator](../src/tests/rust/track-drive.sh) |
 
+#### Elastic bushings in implicit MBS YAML models
+
+The [native](tests/mbs_yaml_bushings.rs) and [Wasm](tests/mbs_yaml_bushings.mjs) drivers use the same test names.
+Each test compares that combination with the [396-row C++ reference](tests/mbs-yaml-bushings-both.csv).
+Both drivers keep the original bounds.
+
+| Integrator | `SPARSE_LU` replay | `SPARSE_QR` replay | Rows per solver |
+| --- | --- | --- | ---: |
+| HHT | `sparse_lu_hht_bushing_replay` | `sparse_qr_hht_bushing_replay` | 144 |
+| Euler implicit | `sparse_lu_euler_implicit_bushing_replay` | `sparse_qr_euler_implicit_bushing_replay` | 84 |
+| Euler implicit linearized | `sparse_lu_euler_implicit_linearized_bushing_replay` | `sparse_qr_euler_implicit_linearized_bushing_replay` | 84 |
+| Euler implicit projected | `sparse_lu_euler_implicit_projected_bushing_replay` | `sparse_qr_euler_implicit_projected_bushing_replay` | 84 |
+
+`direct_bushing_blocks_match_cpp` also checks the original [312-row LU reference](tests/mbs-yaml-bushings.csv).
+`psor_bushing_rejection` checks the direct-solver error for HHT, implicit Euler and projected implicit Euler.
+
 ## P0 verification
 
 1. **Standalone build.** From a full checkout, extract the output of `sh rust/package-source.sh` into a clean directory. Install the Rust Wasm target, then run the commands below there with a native linker, Node.js 20+ and a POSIX shell. On Linux also run `sh rust/check-portable.sh` to check offline compilation without the C++ toolchain and inspect runtime dependencies.
