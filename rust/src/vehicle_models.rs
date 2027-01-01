@@ -553,13 +553,13 @@ pub enum BrakeType {
 /// assembly of the M113 or Marder models chosen by `brake`.
 ///
 /// The constructors of `M113_TrackAssemblySinglePin`, `_DoublePin`,
-/// `_BandBushing` and `Marder_TrackAssemblySinglePin` take a `BrakeType` and
-/// ignore it: the M113 assemblies always build `M113_BrakeSimple` and the
-/// Marder assembly always builds `Marder_BrakeShafts`. The table, and so
+/// `_BandBushing` and `Marder_TrackAssemblySinglePin` take a `BrakeType`.
+/// Before #996 they ignored it: the M113 assemblies built `M113_BrakeSimple`
+/// and the Marder assembly `Marder_BrakeShafts`. The table, and so
 /// [json], names the brake of `BrakeType::SIMPLE`, the default of `M113` and
 /// `Marder`. By default the brake follows `brake`, as `M113::SetBrakeType` and
 /// `Marder::SetBrakeType` document; with `compiled_quirks` the description
-/// names the brake that the compiled classes build, whatever `brake` is.
+/// names the brake that the classes built before #996, whatever `brake` is.
 /// Other descriptions are returned unchanged; `None` for a name not in the table.
 pub fn tracked_json(class: &str, brake: BrakeType, compiled_quirks: bool) -> Option<String> {
     render(class, false, |r| {

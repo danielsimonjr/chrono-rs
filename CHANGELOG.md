@@ -1057,6 +1057,10 @@ Notable fixes since the 10.0.0 release:
   scaling were corrected in Irrlicht.
 - `ChObjectExplorer` leaked every `ChValue` allocated by a search, and an out-of-bounds access was
   fixed in the `ChVector3::GetDirectionAxes()` fallback.
+- The M113 and Marder track assemblies ignored their `BrakeType` argument: the M113 always had simple
+  brakes and the Marder always had shaft brakes. They now build the requested brake. The default of the
+  `Marder` wrapper is `BrakeType::SIMPLE`, so a default Marder now has simple brakes; call
+  `SetBrakeType(BrakeType::SHAFTS)` to keep the shaft brakes.
 - Point transformation from local to absolute frame was incorrect for `ChBodyAuxRef`, the `ChBox`
   constructor taking individual lengths was fixed, and the AABB calculation for `ChBodyGeometry` was
   corrected.

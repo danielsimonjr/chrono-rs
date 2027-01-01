@@ -195,6 +195,7 @@ int main(int argc, char** argv) {
     }
     {
         marder::Marder m;
+        m.SetBrakeType(BrakeType::SHAFTS);
         m.CreateTrack(false);
         m.SetInitPosition(ChCoordsys<>(ChVector3d(1, -2, 1.5), QuatFromAngleZ(0.4)));
         m.Initialize();

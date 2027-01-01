@@ -46185,8 +46185,8 @@ export async function createVehicleModels(source) {
             });
         },
         json(name) { return get(1, name); },
-        // The description with the track brake of brake ("shafts" or "simple"); the M113 and Marder
-        // assemblies build one brake whatever their brake type, which compiledQuirks gives.
+        // The description with the track brake of brake ("shafts" or "simple"). compiledQuirks gives the one
+        // brake that the M113 and Marder assemblies built before #996 whatever their brake type.
         trackedJson(name, brake, compiledQuirks = false) {
             check(brake === "shafts" || brake === "simple");
             check(typeof compiledQuirks === "boolean");
