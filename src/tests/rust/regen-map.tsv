@@ -1398,8 +1398,8 @@ models-truck-placement.csv	models-truck-logs		placement.csv
 models-truck-queries.csv	models-truck-logs		queries.csv
 models-truck-springs.txt	models-truck-logs		springs.txt
 models-truck-violations.csv	models-truck-logs		violations.csv
-models-trucks-configs.csv	models-trucks		configs.csv
-models-trucks-defaults.csv	models-trucks		defaults.csv
+models-trucks-configs.csv	models-trucks	--legacy-duro-defaults	configs.csv
+models-trucks-defaults.csv	models-trucks	--legacy-duro-defaults	defaults.csv
 models-trucks-springs.csv	models-trucks		springs.csv
 models-trucks-stabilizer.csv	models-trucks		stabilizer.csv
 core-body-update.csv	core-marker-force	--update	core-body-update.csv

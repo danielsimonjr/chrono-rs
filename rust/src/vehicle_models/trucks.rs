@@ -556,8 +556,8 @@ const TRUCK_DEFAULTS: ModelOptions = ModelOptions {
 /// The truck wrappers of [super::wrapper], data of [super::wrapper::VehicleModel]: `duro::Duro`, `unimog::U401`,
 /// `uaz::UAZBUS`, `uaz::UAZBUS_SAE`, `fmtv::LMTV`, `fmtv::MTV`, `mrole::mrole_Full` and `mrole::mrole_Reduced`. Each lists the
 /// classes that its `Initialize` builds as compiled. Duro builds only the shaft engine and the shaft automatic
-/// transmission (the simple-map and simple cases are commented out in Duro.cpp), so its default simple-map choice
-/// leaves the vehicle without powertrain; U401 and the UAZBUS build only the simple-map pair. A tire type that Duro
+/// transmission. The Rust port keeps the Duro defaults from before #1074, which install no powertrain.
+/// The C++ default now installs the shaft pair. U401 and the UAZBUS build only the simple-map pair. A tire type that Duro
 /// or U401 does not handle falls through to the TMsimple tire, one that the UAZBUS does not handle to its TMeasy
 /// tire; LMTV and mrole leave the wheels without tires, which their `Initialize` then calls: such a type is refused.
 ///

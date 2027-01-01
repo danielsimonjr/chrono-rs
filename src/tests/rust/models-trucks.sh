@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Usage: bash models-trucks.sh BUILD OUT (shared Chrono_core and Chrono_vehicle)
+# Usage: bash models-trucks.sh BUILD OUT [--legacy-duro-defaults] (shared Chrono_core and Chrono_vehicle)
+# Use --legacy-duro-defaults to reproduce the committed Duro defaults and configuration rows from before #1074.
 # Reads the truck wrapper classes Duro and U401 of chrono_models/vehicle, the roll stabilizer of Duro_Vehicle and the
 # suspension queries of the Duro, U401, Kraz and MTV vehicle classes, and writes into OUT (headerless CSV, 17 significant digits):
 #  - defaults.csv: the members of a wrapper as its constructor sets them, one row per wrapper: wrapper (0 Duro,
@@ -29,6 +30,10 @@
 #    system indexes of its two bodies) (13 columns, zero padded).
 # The program reads private members, so it is built with -fno-access-control; the model sources are compiled here.
 set -euo pipefail
+if [[ $# -gt 3 || ( $# -eq 3 && $3 != --legacy-duro-defaults ) ]]; then
+    echo "Usage: $0 BUILD OUT [--legacy-duro-defaults]" >&2
+    exit 2
+fi
 build=$(realpath "${1:?Provide the shared Chrono build directory with Chrono_vehicle}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
@@ -74,8 +79,17 @@ static int code(const std::string& t) {
 }
 
 template <typename W>
-static void defaults(FILE* f, int w) {
+static void set_reference_powertrain(W& model, bool legacy) {
+    if (legacy) {
+        model.SetEngineType(EngineModelType::SIMPLE_MAP);
+        model.SetTransmissionType(TransmissionModelType::AUTOMATIC_SIMPLE_MAP);
+    }
+}
+
+template <typename W>
+static void defaults(FILE* f, int w, bool legacy = false) {
     W m;
+    set_reference_powertrain(m, legacy);
     std::fprintf(f, "%d", w);
     for (double v : {(double)m.m_contactMethod, (double)m.m_collsysType, (double)m.m_chassisCollisionType,
                      (double)m.m_fixed, (double)m.m_engineType, (double)m.m_transmissionType, (double)m.m_brake_locking,
@@ -125,9 +139,10 @@ static void configure(W& m, int c) {
 constexpr int CONFIGS = 17;
 
 template <typename W>
-static void configs(FILE* f, int w) {
+static void configs(FILE* f, int w, bool legacy = false) {
     for (int c = 0; c < CONFIGS; c++) {
         W m;
+        set_reference_powertrain(m, legacy);
         configure(m, c);
         m.Initialize();
         auto& v = m.GetVehicle();
@@ -299,12 +314,13 @@ static void stabilizer(FILE* f) {
 
 int main(int argc, char** argv) {
     SetVehicleDataPath(std::string(argv[2]) + "/data/vehicle/");
+    const bool legacy_duro_defaults = argc > 3;
     FILE* f = file(argv[1], "defaults.csv");
-    defaults<duro::Duro>(f, 0);
+    defaults<duro::Duro>(f, 0, legacy_duro_defaults);
     defaults<unimog::U401>(f, 1);
     std::fclose(f);
     f = file(argv[1], "configs.csv");
-    configs<duro::Duro>(f, 0);
+    configs<duro::Duro>(f, 0, legacy_duro_defaults);
     configs<unimog::U401>(f, 1);
     std::fclose(f);
     f = file(argv[1], "springs.csv");
@@ -322,4 +338,4 @@ models="$root/src/chrono_models/vehicle"
     -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$tmp/main.cpp" \
     "$models"/duro/*.cpp "$models"/unimog/*.cpp "$models"/kraz/Kraz_t*.cpp "$models"/mtv/*.cpp "$models"/mtv/powertrain/*.cpp \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/run"
-"$tmp/run" "$out" "$root" > /dev/null
+"$tmp/run" "$out" "$root" "${@:3}" > /dev/null
