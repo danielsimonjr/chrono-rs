@@ -18,7 +18,7 @@ measure inventory status and cannot be converted to a completion percentage.
 ### Measured parity
 
 <!-- progress:start -->
-**Declaration coverage is 99.97%** (28,123 of 28,132 applicable entries).
+**Declaration coverage is 99.97%** (28,125 of 28,134 applicable entries).
 Rust covers **99.99%** of its applicable items and JavaScript covers **99.99%**.
 The audit has 9 open and 5,610 inapplicable entries.
 [Rust references](audits/README.md#rust-references) include 2 module-only and 0 mixed entries. Each declaration counts once.
@@ -547,12 +547,12 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 9 | 5610 | 28123 | 99.97% |
-| Rust items | 4 | 5615 | 28123 | 99.99% |
-| JavaScript items | 4 | 5646 | 28092 | 99.99% |
-| Tests | 9 | 5642 | 28091 | 99.97% |
+| Entries | 9 | 5610 | 28125 | 99.97% |
+| Rust items | 4 | 5615 | 28125 | 99.99% |
+| JavaScript items | 4 | 5646 | 28094 | 99.99% |
+| Tests | 9 | 5642 | 28093 | 99.97% |
 
-The 1607 audits have 33742 entries.
+The 1607 audits have 33744 entries.
 Individual audits cover 1505 headers and 100 CUDA files. Other source audits: 1. Embedded library folder audits: 1.
 <!-- audits:end -->
 
@@ -1609,6 +1609,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [vehicle-cosim-flexible-tire](tests/vehicle-cosim-flexible-tire.csv) | 230 × 3/4/5/8/9/11/12/13/14/16/21/23/32/92/176/224/248/296/440/488/704/776/872/1400/2504 | `ChVehicleCosimTireNodeFlexible` on rank 2 between scripted ranks that roll the spindle over a penalty floor, 5 cases with coarse meshes: the HMMWV tires of ANCF 3423 and ANCF 3833 shells (3 exchanges of one step), the Reissner tire of `cosim/tire`, the same with lugs whose tread collides with itself, and without tire pressure (3 exchanges of three steps of the HHT integrator); every MPI call, the mass, radius, width and type, the files of `OnOutputData` and the lines of `PrintLowestNode` and `PrintContactData`. Contact mesh and connectivity equal; positions within 1.3e-9 m, velocities within 1.0e-6 m/s, the spindle force within 1.5e-7 and its moment within 8.5e-6 of their size, native and Wasm (`createCosimReplay` with `flexibleTire`), below 74 MiB at the limit of 512 elements. The 8-node case replaces the sparse QR of the node by a sparse LU, because the QR drops columns of its matrix | [Rust](tests/vehicle_cosim_flexible_tire.rs) · [Wasm](tests/vehicle_cosim_flexible_tire.mjs) | [Generator](../src/tests/rust/vehicle-cosim-flexible-tire.sh) |
 | [vehicle-cosim-granular-rig](tests/vehicle-cosim-granular-rig.csv) | 1684 × 3/9/10/11/12/14/16/17/21/1844/3680 | MPI traffic of the rig, the granular OMP terrain (particles of 4 cm in 2 m x 0.6 m, settled for 0.02 s) and the rigid tire over 150 steps; contact from step 42 up to 0.8 kN with history overflows on the proxy. With `GranularOmpTerrain`, open loop every terrain message equal to the recorded one; closed loop with `TestRig` within 2.1e-13 m, 3.0e-10 m/s and 3.7e-7 N, native and Wasm. The PlainCoulomb spelling keeps the recorded Hertz law only with `compiled_quirks`. `GranularDemTerrain` in the closed loop touches 2 steps earlier, native and Wasm (`granularDemTerrain`) | [Rust](tests/vehicle_cosim_granular_rig.rs) · [Wasm](tests/vehicle_cosim_granular_rig.mjs) | [Generator](../src/tests/rust/vehicle-cosim-granular-omp.sh) |
 | [vehicle-cosim-tracked](tests/vehicle-cosim-tracked.csv) | 51 × 2/5/9/11/14/16/17/19/389/770/1659 | The [two-rank C++ checks](../src/tests/rust/vehicle-cosim-regression.sh) cover both substep schedules (#460), the MPI count bound and 381/1651/762 location, state and force values (#459). MPI traffic of `ChVehicleCosimTrackedVehicleNode` with the M113 single-pin vehicle of data/vehicle/M113 (no driver) beside the rigid terrain node, 3 steps of 1 ms. With `TrackedVehicleNode` over `InitialTrackedVehicle`, the initialization (census, 127 shoe locations, the ground contact geometry and mass of a shoe) and step 0 (the states of all shoes and the chassis position) within 1.8e-15, native and Wasm (`replayTrackedVehicle`). The line of `results.dat` (its wall-clock timers aside) and the frame file of `OnOutputData` after the initialization equal the compiled text (`tracked_results_line`, `tracked_frame_file`); `InitialTrackedVehicle` does not step, so the next step is refused; `SteppedTrackedVehicle` steps, see the next row | [Rust](tests/vehicle_cosim_tracked.rs) · [Wasm](tests/vehicle_cosim_tracked.mjs) | [Generator](../src/tests/rust/vehicle-cosim-tracked.sh) |
+| [vehicle-cosim-tracked-band](tests/vehicle-cosim-tracked-band.csv) | 28 × 9/11/14/16/17/19/641/1274/2751 | M113 band-bushing JSON and rigid terrain (#711). Both ranks exchange the ground pad, material, mass, 105 left and 106 right shoe locations and states, forces and chassis position. Rust and Wasm compare all 14 calls per rank within 1e-12 through the first synchronization. Only the C++ reference advances dynamics, with sparse LU. | [Rust](tests/vehicle_cosim_tracked.rs) · [Wasm](tests/vehicle_cosim_tracked.mjs) | [Generator](../src/tests/rust/vehicle-cosim-tracked.sh) |
 | [vehicle-cosim-tracked-json](tests/vehicle-cosim-tracked-json.csv) | 1014 × 9/10/16/17 | Three-file constructor of ChVehicleCosimTrackedVehicleNode with the single-pin M113 and its shafts powertrain. Replay four 0.5 ms steps from the C++ states, supplying wheel contacts and shoe forces from the two-rank run. Compare all 154 bodies and 8 shafts. | [Rust](tests/vehicle_cosim_tracked_steps.rs) · [Wasm](tests/vehicle_cosim_tracked_steps.mjs) | [Generator](../src/tests/rust/vehicle-cosim-tracked-steps.sh) |
 | [vehicle-cosim-tracked-shaft-engine](tests/vehicle-cosim-tracked-shaft-engine.csv) | 1012 × 6/9/10/16/17 | M113 shaft engine and simple-map automatic transmission. Four 0.5 ms steps from the two-rank states with recorded wheel contacts and terrain forces, 154 bodies and 4 shafts. | [Rust](tests/vehicle_cosim_tracked_steps.rs) · [Wasm](tests/vehicle_cosim_tracked_steps.mjs) | [Generator](../src/tests/rust/vehicle-cosim-tracked-steps.sh) |
 | [vehicle-cosim-tracked-map-engine](tests/vehicle-cosim-tracked-map-engine.csv) | 1012 × 8/9/10/16/17 | M113 simple-map engine and shaft automatic transmission. Four 0.5 ms steps from the two-rank states with recorded wheel contacts and terrain forces, 154 bodies and 6 shafts. | [Rust](tests/vehicle_cosim_tracked_steps.rs) · [Wasm](tests/vehicle_cosim_tracked_steps.mjs) | [Generator](../src/tests/rust/vehicle-cosim-tracked-steps.sh) |

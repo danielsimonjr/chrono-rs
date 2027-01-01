@@ -6,6 +6,7 @@ set(TESTS
     utest_VEH_driveline_4wd_inertia
     utest_VEH_track_rig_files
     utest_VEH_track_wheel_visuals
+    utest_VEH_band_ground_geometry
     utest_VEH_wheel_rack
     utest_VEH_tire_contact
     utest_VEH_scm_backend
@@ -34,6 +35,7 @@ target_compile_definitions(utest_VEH_track_checkpoint_roadwheel PRIVATE CH_TRACK
 target_compile_definitions(utest_VEH_driveline_4wd_inertia PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 target_compile_definitions(utest_VEH_track_rig_files PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 target_compile_definitions(utest_VEH_track_wheel_visuals PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
+target_compile_definitions(utest_VEH_band_ground_geometry PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/vehicle/")
 
 if(TARGET utest_VEH_ancf_teardown)
     target_compile_definitions(utest_VEH_ancf_teardown PRIVATE
