@@ -59,21 +59,33 @@ impl System {
                 _ => (),
             }
         }
-        // The tracked node installs independent world loads for each force
-        // and moment. A delayed terrain force still acts at its original point.
+        // The tracked node installs separate loads for each force and moment.
+        // A delayed terrain force keeps its world point. Chassis loads use
+        // the current body frame.
         for l in &self.loads {
-            if l.local || l.point_local || l.reaction.is_some() || l.compiled_frame.is_some() {
+            if l.reaction.is_some() || l.compiled_frame.is_some() {
                 return None;
             }
             let i = l.body;
             let b = &self.bodies[i];
-            let v = l.vector * l.modulation.value(self.time)?;
+            let rotation = basis(b)?;
+            let direction = if l.local {
+                rotation * l.vector
+            } else {
+                l.vector
+            };
+            let v = direction * l.modulation.value(self.time)?;
             let (f, t) = if let Some(p) = l.point {
+                let p = if l.point_local {
+                    b.position + rotation * p
+                } else {
+                    p
+                };
                 (v, (p - b.position).cross(v))
             } else {
                 (Vec3::ZERO, v)
             };
-            add(&mut r, i, f, basis(b)?.transpose() * t);
+            add(&mut r, i, f, rotation.transpose() * t);
         }
         for (i, b) in self.bodies.iter().enumerate() {
             for slot in &b.accumulators {

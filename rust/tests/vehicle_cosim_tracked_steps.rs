@@ -142,6 +142,34 @@ fn replay_step(
 }
 
 #[test]
+fn stepped_m113_applies_aerodynamic_drag() {
+    let make_node = |drag| {
+        let mut model = TrackedModel::new("M113").unwrap();
+        assert!(model.set_init_fwd_vel(10.));
+        if drag {
+            assert!(model.set_aerodynamic_drag(1., 10., 1.2));
+        }
+        let mut node = TrackedVehicleNode::new(SteppedTrackedVehicle::new(model).unwrap());
+        node.init_loc = Vec3::new(5., 0., 0.59);
+        node.init_yaw = std::f64::consts::FRAC_PI_2;
+        node.initialize_mbs([20., 5.], 0.05, &[]).unwrap();
+        node
+    };
+    let mut control = make_node(false);
+    let mut with_drag = make_node(true);
+    let speed = |node: &TrackedVehicleNode<SteppedTrackedVehicle>| {
+        node.vehicle.state().unwrap().bodies[0].lin_vel.y
+    };
+    assert_eq!(speed(&control), speed(&with_drag));
+    assert!(speed(&control) > 9.);
+    for _ in 0..3 {
+        control.advance(STEP).unwrap();
+        with_drag.advance(STEP).unwrap();
+    }
+    assert!(speed(&control) - speed(&with_drag) > 1e-5);
+}
+
+#[test]
 fn stationary_sprocket_reports_the_force_through_the_contact_plane() {
     // Keep the step-23 geometry but remove slip and damping. For the left
     // gear's inner plane ChDefaultContactForceTorqueSMC gives 994.9312314238472 N
