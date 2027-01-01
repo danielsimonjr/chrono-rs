@@ -45,6 +45,8 @@ const settings = (s, m, r) => {
         ["GMRES", 7, false], ["GMRES", 9, false], ["GMRES", 10, false],
         ["BICGSTAB", 100, false], ["BICGSTAB", 100, false, false],
         ["BICGSTAB", 100, false], ["BICGSTAB", 1, false],
+        ["MINRES", 100, true], ["MINRES", 8, true],
+        ["MINRES", 100, true, false], ["MINRES", 100, true],
     ][s];
     return `chrono-version: 11.0
 contact_method: NSC
@@ -59,7 +61,7 @@ integrator:
   use_modified_newton: ${m === 4}
 solver:
   type: ${solver}
-  max_iterations: ${sweeps}${warm ? "\n  warm_start: true" : ""}${s > 13 && s !== 17 && s !== 24 ? "\n  tolerance: 1e-13" : ""}${diagonal ? "" : "\n  enable_diagonal_preconditioner: false"}
+  max_iterations: ${sweeps}${warm ? "\n  warm_start: true" : ""}${s > 13 && s !== 17 && s !== 24 && s !== 28 ? "\n  tolerance: 1e-13" : ""}${diagonal ? "" : "\n  enable_diagonal_preconditioner: false"}
 `;
 };
 const section = name => name.endsWith("_ramp")
@@ -113,6 +115,7 @@ await replay(await table("mbs-yaml-implicit-apgd.csv"), "apgd", await table("mbs
 await replay(await table("mbs-yaml-projected-apgd.csv"), "projectedApgd", await table("mbs-yaml-projected-apgd-wrenches.csv"));
 await replay(await table("mbs-yaml-projected-minres.csv"), "projectedMinres", await table("mbs-yaml-projected-minres-wrenches.csv"));
 await replay(await table("mbs-yaml-linearized-minres.csv"), "linearizedMinres", await table("mbs-yaml-linearized-minres-wrenches.csv"));
+await replay(await table("mbs-yaml-linearized-minres-warm.csv"), "linearizedMinresWarm", await table("mbs-yaml-linearized-minres-warm-wrenches.csv"));
 await replay(await table("mbs-yaml-projected-gmres.csv"), "projectedGmres", await table("mbs-yaml-projected-gmres-wrenches.csv"));
 await replay(await table("mbs-yaml-linearized-gmres.csv"), "linearizedGmres", await table("mbs-yaml-linearized-gmres-wrenches.csv"));
 await replay(await table("mbs-yaml-linearized-bicgstab.csv"), "linearizedBicgstab", await table("mbs-yaml-linearized-bicgstab-wrenches.csv"));
@@ -134,7 +137,7 @@ function limitedGmresStop(s, c, r) {
 }
 
 async function replay(rows, history, wrenches) {
-    const linearizedKrylov = ["linearizedBicgstab", "linearizedMinres", "linearizedGmres"].includes(history);
+    const linearizedKrylov = ["linearizedBicgstab", "linearizedMinres", "linearizedMinresWarm", "linearizedGmres"].includes(history);
     const forceSeed = history === "forceSeed";
     const legacy = history === "archive", warmHht = history === "warmHht";
     const [solvers, records, stops] = {
@@ -147,6 +150,7 @@ async function replay(rows, history, wrenches) {
         projectedBb: [[9, 10, 11, 12], 2448, 0],
         projectedMinres: [[13, 14, 15, 16], 2448, 0],
         linearizedMinres: [[13, 14, 15, 16], 2448, 0],
+        linearizedMinresWarm: [[28, 29, 30, 31], 2448, 0],
         projectedGmres: [[17, 18, 19, 20, 21, 22, 23], 4284, 0],
         linearizedGmres: [[17, 18, 19, 20, 21, 22, 23], 4284, 0],
         linearizedBicgstab: [[24, 25, 26, 27], 1938, 0],
@@ -527,7 +531,17 @@ for (const [s, vx] of [[13, 0.02910802692989692], [14, 0.03397951025167981],
         assert.ok(Math.abs(sim.state().bodies[1].velocity[0] - vx) <= bounds[1]);
     }
 }
-for (const [s, contact] of [[13, /MINRES.*contact/], [17, /GMRES.*contact/]]) {
+// The second solve also uses the previous reaction impulse.
+for (const [s, expected] of [[14, [0.03397951025167981, 0.018011525101491458]], [29, [0.03203434290036614, 0.02483051872650139]]]) {
+    const solver = settings(s, 0, 0);
+    const sim = await load(solver, cases[0]);
+    for (const vx of expected) {
+        sim.step();
+        assert.ok(Math.abs(sim.state().bodies[1].velocity[0] - vx) <= bounds[1]);
+    }
+    (await load(solver, cases[0], false)).step();
+}
+for (const [s, contact] of [[13, /MINRES.*contact/], [28, /MINRES.*contact/], [17, /GMRES.*contact/]]) {
     const solver = settings(s, 0, 0);
     await assert.rejects(load(solver, "bushing_lock"), /bushings/);
     const collision = await read("mbs-build-compound-model.yaml");
@@ -549,9 +563,10 @@ for (const solver of [settings(13, 1, 0), settings(17, 1, 0)]) {
 }
 for (const [full, m, method] of [[13, 3, /MINRES/], [17, 3, /GMRES/]])
     await assert.rejects(load(settings(full, m, 0), cases[0], false), method);
-for (const [full, kind, method] of [[13, 0, /MINRES/], [13, 1, /MINRES/], [13, 2, /MINRES/], [17, 0, /GMRES/], [17, 1, /GMRES/], [17, 2, /GMRES/]]) {
+for (const [full, kind, method] of [[13, 0, /MINRES/], [28, 0, /MINRES/], [13, 1, /MINRES/], [13, 2, /MINRES/], [17, 0, /GMRES/], [17, 1, /GMRES/], [17, 2, /GMRES/]]) {
     const solver = settings(full, kind, 0);
-    await assert.rejects(load(solver + "  warm_start: true\n", cases[0]), /cold start/);
+    if (kind !== 0 || full === 17)
+        await assert.rejects(load(solver + "  warm_start: true\n", cases[0]), /cold start/);
     for (const invalid of [solver.replace("iterations: 100", "iterations: 0"),
         solver.replace("iterations: 100", "iterations: 100001"), solver + "  tolerance: -1\n"])
         await assert.rejects(load(invalid, cases[0], false), method);

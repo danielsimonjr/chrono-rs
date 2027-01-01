@@ -153,8 +153,12 @@ fn settings(s: usize, m: usize, r: usize) -> String {
         ("BICGSTAB", 100, false, false),
         ("BICGSTAB", 100, false, true),
         ("BICGSTAB", 1, false, true),
+        ("MINRES", 100, true, true),
+        ("MINRES", 8, true, true),
+        ("MINRES", 100, true, false),
+        ("MINRES", 100, true, true),
     ][s];
-    let tolerance = if matches!(s, 14..=16 | 18..=23 | 25..=27) {
+    let tolerance = if matches!(s, 14..=16 | 18..=23 | 25..=27 | 29..=31) {
         "\n  tolerance: 1e-13"
     } else {
         ""
@@ -525,6 +529,34 @@ fn linearized_minres_matches_cpp() {
 }
 
 #[test]
+fn linearized_minres_warm_matches_cpp() {
+    replay(
+        include_str!("mbs-yaml-linearized-minres-warm.csv"),
+        History::LinearizedMinresWarm,
+    );
+}
+
+#[test]
+fn linearized_minres_warm_uses_velocity_then_impulse() {
+    // The first solve has nonzero velocities but zero initial multipliers.
+    // The second also seeds the previous reactions scaled by the step size.
+    for (s, expected) in [
+        (14, [0.03397951025167981, 0.018011525101491458]),
+        (29, [0.03203434290036614, 0.02483051872650139]),
+    ] {
+        let solver = settings(s, 0, 0);
+        let mut model = build(&solver, CASES[0], true).unwrap();
+        assert_eq!(model.max_iterations(), Some(8));
+        for vx in expected {
+            model.try_step().unwrap();
+            assert!((model.system().bodies()[1].velocity.x - vx).abs() <= BOUNDS[1]);
+        }
+        let mut ordinary = build(&solver, CASES[0], false).unwrap();
+        ordinary.try_step().unwrap();
+    }
+}
+
+#[test]
 fn linearized_bicgstab_matches_cpp() {
     replay(
         include_str!("mbs-yaml-linearized-bicgstab.csv"),
@@ -699,7 +731,7 @@ fn krylov_uses_the_requested_settings() {
             assert!((model.system().bodies()[1].velocity.x - vx).abs() <= BOUNDS[1]);
         }
     }
-    for (solver, name) in [(13, "MINRES"), (17, "GMRES")] {
+    for (solver, name) in [(13, "MINRES"), (28, "MINRES"), (17, "GMRES")] {
         let linearized = settings(solver, 0, 0);
         let collision = include_str!("mbs-build-compound-model.yaml");
         let files = BTreeMap::from([("model", collision), ("solver", linearized.as_str())]);
@@ -720,6 +752,7 @@ fn krylov_uses_the_requested_settings() {
     }
     for (full, m, method) in [
         (13, 0, "MINRES"),
+        (28, 0, "MINRES"),
         (13, 1, "MINRES"),
         (13, 2, "MINRES"),
         (17, 0, "GMRES"),
@@ -727,10 +760,12 @@ fn krylov_uses_the_requested_settings() {
         (17, 2, "GMRES"),
     ] {
         let solver = settings(full, m, 0);
-        let warm = format!("{solver}  warm_start: true\n");
-        let err = build(&warm, CASES[0], true).unwrap_err();
-        assert_eq!(err.name, METHODS[m]);
-        assert!(err.reason.contains("cold start"));
+        if !matches!((full, m), (13 | 28, 0)) {
+            let warm = format!("{solver}  warm_start: true\n");
+            let err = build(&warm, CASES[0], true).unwrap_err();
+            assert_eq!(err.name, METHODS[m]);
+            assert!(err.reason.contains("cold start"));
+        }
         for invalid in [
             solver.replace("iterations: 100", "iterations: 0"),
             solver.replace("iterations: 100", "iterations: 100001"),
@@ -778,6 +813,7 @@ enum History {
     ProjectedBb,
     ProjectedMinres,
     LinearizedMinres,
+    LinearizedMinresWarm,
     ProjectedGmres,
     LinearizedGmres,
     LinearizedBicgstab,
@@ -867,6 +903,12 @@ fn replay(reference: &str, history: History) {
             0,
             include_str!("mbs-yaml-linearized-minres-wrenches.csv"),
         ),
+        History::LinearizedMinresWarm => (
+            28..32,
+            2448,
+            0,
+            include_str!("mbs-yaml-linearized-minres-warm-wrenches.csv"),
+        ),
         History::LinearizedBicgstab => (
             24..28,
             1938,
@@ -915,7 +957,10 @@ fn replay(reference: &str, history: History) {
     let mut failures = 0;
     let linearized_krylov = matches!(
         history,
-        History::LinearizedBicgstab | History::LinearizedMinres | History::LinearizedGmres
+        History::LinearizedBicgstab
+            | History::LinearizedMinresWarm
+            | History::LinearizedMinres
+            | History::LinearizedGmres
     );
     let mut point_line_steps = 0;
     let mut index = 0;

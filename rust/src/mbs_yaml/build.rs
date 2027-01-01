@@ -629,7 +629,9 @@ impl Builder<'_> {
         let solver = &self.d.sim.solver;
         let krylov = rigid_krylov(kind, solver.kind);
         if krylov.is_some() {
-            if solver.warm_start {
+            if solver.warm_start
+                && !(kind == Type::EulerImplicitLinearized && solver.kind == SolverType::Minres)
+            {
                 return refuse(
                     Part::Integrator,
                     kind.name(),
@@ -2200,6 +2202,7 @@ impl Model {
                 krylov: rigid_krylov(system.timestepper_type(), solver.kind).map(|method| {
                     crate::linear::IterativeLsOptions {
                         method,
+                        warm_start: solver.warm_start,
                         max_iterations: Some(solver.max_iterations as usize),
                         // ChIterativeSolverLS keeps Eigen's machine epsilon when the YAML tolerance is zero.
                         tolerance: (solver.tolerance > 0.).then_some(solver.tolerance),
