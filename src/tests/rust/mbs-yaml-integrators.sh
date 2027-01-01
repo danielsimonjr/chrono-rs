@@ -95,7 +95,7 @@ int main(int, char** argv) {
     for (int r = 0; r < 2; ++r) {
         // #582: 15 warm PSOR sweeps converge for both Euler variants.
         // At five warm sweeps the Newton outcome depends on the joint.
-        if ((s == 4 && m == 0) || (s == 2 && m != 1 && m != 2) || (s == 3 && m != 1))
+        if ((s == 2 && m != 1 && m != 2) || (s == 3 && m != 1))
             continue;
         ChParserMbsYAML parser;
         parser.LoadSimData(YAML::Load("simulation:\n  end_time: 1\n  gravity: [0.5, -1, -9.81]\n"));
@@ -205,5 +205,5 @@ int main(int, char** argv) {
 CPP
 mbs_yaml_build
 ./reference "$out/mbs-yaml-integrators.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-joint-wrenches.csv"
-awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 9932) exit 1 }' "$out/mbs-yaml-integrators.csv"
-awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 384) exit 1 }' "$out/mbs-yaml-joint-wrenches.csv"
+awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 10544) exit 1 }' "$out/mbs-yaml-integrators.csv"
+awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 408) exit 1 }' "$out/mbs-yaml-joint-wrenches.csv"

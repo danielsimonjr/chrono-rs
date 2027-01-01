@@ -2915,7 +2915,7 @@ impl System {
         dt: f64,
         scaled: bool,
         warm_start: bool,
-        direct_bilateral: bool,
+        direct_bilateral: crate::joints::DirectBilateral,
     ) -> Result<(), Error> {
         let saved = self.solver_settings;
         self.solver_settings.direct_bilateral = direct_bilateral;

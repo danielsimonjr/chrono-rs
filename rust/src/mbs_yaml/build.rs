@@ -646,14 +646,7 @@ impl Builder<'_> {
     /// The implicit view supports bilateral models and, with a direct solve, elastic bushings.
     fn check_implicit_model(&self) -> Result<(), BuildError> {
         let kind = self.system.timestepper_type();
-        if kind == Type::EulerImplicitLinearized {
-            if self.d.sim.solver.kind == SolverType::SparseQr {
-                return refuse(
-                    Part::Integrator,
-                    kind.name(),
-                    "SPARSE_QR requires implicit Euler, projected Euler or HHT",
-                );
-            }
+        if kind == Type::EulerImplicitLinearized && self.d.sim.solver.kind != SolverType::SparseQr {
             return Ok(());
         }
         let stiff = matches!(
@@ -828,6 +821,13 @@ impl Builder<'_> {
             + g.coll_hulls.len();
         if count == 0 {
             return Ok(());
+        }
+        if self.d.sim.solver.kind == SolverType::SparseQr {
+            return refuse(
+                Part::Solver,
+                "SPARSE_QR",
+                "requires rigid bilateral rows without collision geometry",
+            );
         }
         let kind = self.system.timestepper_type();
         if kind != Type::EulerImplicitLinearized {
@@ -1740,11 +1740,14 @@ impl Model {
             ..
         } = b;
         system.force_update();
-        if system.implicit_stepper().is_some()
-            && self.description.sim.solver.kind == SolverType::SparseQr
-            && system.check_implicit_qr().is_err()
+        if self.description.sim.solver.kind == SolverType::SparseQr
+            && system.check_rigid_qr().is_err()
         {
-            return refuse(Part::Solver, "SPARSE_QR", "implicit corrections require a full-rank rigid system within sparse storage limits");
+            return refuse(
+                Part::Solver,
+                "SPARSE_QR",
+                "corrections require a full-rank rigid system within sparse storage limits",
+            );
         }
         for (i, m) in motors.iter_mut().enumerate() {
             m.track_angle(system.bodies());
@@ -2030,7 +2033,11 @@ impl Model {
                 dt,
                 solver.enable_diagonal_preconditioner,
                 solver.warm_start,
-                solver.kind == SolverType::SparseLu,
+                match solver.kind {
+                    SolverType::SparseLu => crate::joints::DirectBilateral::Schur,
+                    SolverType::SparseQr => crate::joints::DirectBilateral::SparseQr,
+                    _ => crate::joints::DirectBilateral::None,
+                },
             )
             .ok()?;
         // Linearized Euler solves at the start with sample_function's
