@@ -244,7 +244,7 @@ class ChApi ChLinkLockGear : public ChLinkLock {
     virtual void ArchiveIn(ChArchiveIn& archive_in) override;
 };
 
-CH_CLASS_VERSION(ChLinkLockGear, 0)
+CH_CLASS_VERSION(ChLinkLockGear, 1)
 
 }  // end namespace chrono
 

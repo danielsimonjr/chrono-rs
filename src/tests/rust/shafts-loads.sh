@@ -4,8 +4,8 @@
 # kind (0 ChShaftsTorsionSpringDamper, 1 ChShaftsElasticGear), stiffness, damping, rest phase, Ra, ratio (Ra and
 # ratio 0 for kind 0), rot1, rot2, rot1_dt, rot2_dt, GetTorque (kind 0) or GetContactForce (kind 1), Q1, Q2,
 # GetGearRadius1, GetGearRadius2 (0 for kind 0). Kind 2 rows check SetTransmissionRatioFromRadii: Ra, Rb, internal,
-# then GetTransmissionRatio, GetGearRadius1, GetGearRadius2, padded with zeros. The kind 3 row has the kind 1
-# columns for a zero ratio: C++ divides by it.
+# then GetTransmissionRatio, GetGearRadius1, GetGearRadius2, padded with zeros. Kind 3 gives a rejected zero-ratio
+# request (columns 1-9), counts of rejected constructors, direct edits and radius pairs, then both valid radii.
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -15,7 +15,10 @@ root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 cat > "$out/loads.cpp" <<'CPP'
+#include <array>
 #include <iomanip>
+#include <limits>
+#include <stdexcept>
 #include <iostream>
 #include <memory>
 #include <vector>
@@ -96,12 +99,45 @@ int main() {
         print({2, ra, rb, double(internal), gear.GetTransmissionRatio(), gear.GetGearRadius1(),
                gear.GetGearRadius2(), 0, 0, 0, 0, 0, 0, 0, 0});
     }
-    // Ratio zero: 1 / m_ratio is infinite (no check in C++).
-    Gear zero(s1, s2, 1e5, 10, 0.1, 0);
-    s1->SetPos(0.1), s2->SetPos(0.2), s1->SetPosDt(0), s2->SetPosDt(0);
-    zero.ComputeQ(nullptr, nullptr);
-    print({3, 1e5, 10, 0, 0.1, 0, 0.1, 0.2, 0, 0, zero.GetContactForce(), zero.load_Q(0), zero.load_Q(1),
-           zero.GetGearRadius1(), zero.GetGearRadius2()});
+    // Invalid requests must leave a working gear intact, including the load calculation.
+    gear.SetTransmissionRatioAndRadiusA(0.5, 0.125);
+    s1->SetPos(0.25);
+    s2->SetPos(-0.125);
+    s1->SetPosDt(1);
+    s2->SetPosDt(-0.5);
+    auto snapshot = [&]() {
+        gear.ComputeQ(nullptr, nullptr);
+        return std::array<double, 6>{gear.GetTransmissionRatio(), gear.GetGearRadius1(), gear.GetGearRadius2(),
+                                     gear.GetContactForce(), gear.load_Q(0), gear.load_Q(1)};
+    };
+    const auto before = snapshot();
+    auto reject = [&](auto operation) {
+        try {
+            operation();
+        } catch (const std::invalid_argument&) {
+            if (snapshot() != before)
+                throw std::runtime_error("Rejected edit changed the gear");
+            return 1.0;
+        }
+        throw std::runtime_error("Invalid gear geometry accepted");
+    };
+    const double inf = std::numeric_limits<double>::infinity();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    double constructors = 0, direct = 0, radii = 0;
+    for (const auto& setting : std::vector<std::pair<double, double>>{
+             {0, 1}, {inf, 1}, {nan, 1}, {0.125, 0}, {0.125, inf}, {0.125, nan},
+             {1e-310, 1e-310}, {1e200, 1e-200}, {1e-200, 1e200}}) {
+        constructors += reject([&]() { Gear invalid(s1, s2, 1, 0, setting.first, setting.second); });
+        direct += reject([&]() { gear.SetTransmissionRatioAndRadiusA(setting.second, setting.first); });
+    }
+    for (const auto& pair : std::vector<std::pair<double, double>>{
+             {0, 1}, {1, 0}, {inf, 1}, {1, inf}, {nan, 1}, {1, nan}, {1e-310, 1}, {1e200, 1e-200}, {1e-200, 1e200}})
+        radii += reject([&]() { gear.SetTransmissionRatioFromRadii(pair.first, pair.second); });
+    gear.SetTransmissionRatioFromRadii(0.25, 0.5, true);
+    if (gear.GetTransmissionRatio() != -0.5)
+        throw std::runtime_error("Valid edit failed after rejection");
+    print({3, 1, 0, 0, 0.125, 0, 0.25, -0.125, 1, -0.5, constructors, direct, radii,
+           gear.GetGearRadius1(), gear.GetGearRadius2()});
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" \
