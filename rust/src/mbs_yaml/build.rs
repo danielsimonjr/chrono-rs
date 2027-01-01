@@ -735,10 +735,14 @@ impl Builder<'_> {
             self.d.sim.solver.kind,
             SolverType::SparseLu | SolverType::SparseQr
         );
-        if (!stiff && self.d.joints.iter().any(|(_, j)| j.bushing.is_some()))
-            || !self.d.fea_beams.is_empty()
-            || !self.d.fea_constraints.is_empty()
-        {
+        if !self.d.fea_beams.is_empty() || !self.d.fea_constraints.is_empty() {
+            return refuse(
+                Part::Integrator,
+                kind.name(),
+                "finite elements are unsupported for this solver and integrator",
+            );
+        }
+        if !stiff && self.d.joints.iter().any(|(_, j)| j.bushing.is_some()) {
             return refuse(
                 Part::Integrator,
                 kind.name(),
