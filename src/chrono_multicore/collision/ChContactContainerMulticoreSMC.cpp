@@ -139,9 +139,8 @@ void ChContactContainerMulticoreSMC::AddContact(int index, int b1, int s1, int b
     // Allow user to override composite material
     if (data_manager->add_contact_callback) {
         const real3& vN = cd_data->norm_rigid_rigid[index];
-        //// TODO:  check this!!!  Why do we add the body position?!?
-        real3 vpA = cd_data->cpta_rigid_rigid[index] + data_manager->host_data.pos_rigid[b1];
-        real3 vpB = cd_data->cptb_rigid_rigid[index] + data_manager->host_data.pos_rigid[b2];
+        const real3& vpA = cd_data->cpta_rigid_rigid[index];
+        const real3& vpB = cd_data->cptb_rigid_rigid[index];
 
         chrono::ChCollisionInfo cinfo;
         cinfo.modelA = blist[b1]->GetCollisionModel().get();
