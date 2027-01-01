@@ -353,7 +353,11 @@ double ChWheeledVehicle::GetSteeringAngle(int axle, VehicleSide side) const {
 // Estimate the maximum steering angle based on a bicycle model, from the vehicle minimum turning radius, the wheelbase,
 // and the track of the front suspension.
 double ChWheeledVehicle::GetMaxSteeringAngle() const {
-    return std::asin(GetWheelbase() / (GetMinTurningRadius() - 0.5 * GetWheeltrack(0)));
+    double denom = GetMinTurningRadius() - 0.5 * GetWheeltrack(0);
+    if (denom <= 0.0)
+        return CH_PI_2;
+    double ratio = GetWheelbase() / denom;
+    return std::asin(ChClamp(ratio, -1.0, 1.0));
 }
 
 // -----------------------------------------------------------------------------
