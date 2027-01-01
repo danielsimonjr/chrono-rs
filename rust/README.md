@@ -713,9 +713,13 @@ returned iterate. After 500 iterations on a loop with a redundant joint,
 C++ GMRES reports error 0 and success for unknowns near 1e29, whose
 residual is above 1e12. By default such a solve is not `converged`: the
 measured residual must also be at most the tolerance or 2^-26.
-`compiledQuirks` gives the C++ result. A non-finite iterate is rejected
-unless `compiledQuirks` is set: C++ returns NaN for MINRES on compliant
-rows, whose preconditioner is negative.
+`compiledQuirks` gives the Eigen result. A non-finite iterate leaves both
+the variables and the multipliers unchanged. C++ throws before scatter.
+The Rust and WebAssembly defaults also reject the solve. For historical
+comparisons, `compiledQuirks` reports the NaN estimate and iteration count.
+The table contains 34 MINRES breakdowns with a negative preconditioner
+and five BiCGSTAB breakdowns. A separate constraint-only load checks
+that the same descriptor can be retried with GMRES after a failed solve.
 
 ### Exchanging ADMM solver settings
 
