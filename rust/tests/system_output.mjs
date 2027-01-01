@@ -219,3 +219,41 @@ for (const [moving, legacy] of [[false, false], [true, false], [true, true]]) {
     }
     assert.equal(rows.join("\n") + "\n", await readFile(new URL("system-output-identities.csv", import.meta.url), "utf8"));
 }
+
+// Both frames from ChSystem::WriteOutput. Gravity changes at each
+// advance, then acceleration and mounting edits precede the next update.
+{
+    const world = await createSystem(await readFile(process.argv[2]));
+    const id = world.addBody({});
+    world.setReferenceToCom(id, { position: [1, 0, 0] });
+    const data = await readFile(new URL("system-output-auxref.csv", import.meta.url), "utf8");
+    const rows = data.trimEnd().split("\n");
+    assert.equal(rows.length, 6);
+    for (const [frame, row] of rows.entries()) {
+        if (frame < 3) {
+            world.setGravity([0, 0, [-2, 4, 0][frame]]);
+            world.step(0.125);
+        } else if (frame === 3) {
+            world.setVelocity(id, [1, 2, 3]);
+            world.setAngularVelocity(id, [0, 0, 2]);
+            world.setAcceleration(id, [4, 5, 6]);
+            world.setAngularAcceleration(id, [0, 0, 3]);
+        } else if (frame === 4) {
+            world.restore(world.checkpoint());
+            world.setReferenceToCom(id, { position: [0, 2, 0], orientation: [0, 1, 0, 0] });
+        } else {
+            world.setReferenceToCom(id, {});
+        }
+        world.openOutput({ format: "ascii" });
+        assert.equal(world.writeOutput(frame), true);
+        const ascii = world.finishOutput();
+        const values = [frame];
+        for (const match of ascii.matchAll(/^  (?:COM|REF) (?:frame|vel|acc): +(.+)$/gm)) {
+            values.push(...match[1].split(/[ |]+/).filter(Boolean).map(Number));
+        }
+        const expected = row.split(",").map(Number);
+        assert.equal(expected.length, 39);
+        assert.equal(values.length, 39);
+        assert.ok(values.every((v, i) => v === expected[i]), `auxiliary frame ${frame}: ${values}`);
+    }
+}
