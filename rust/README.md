@@ -7223,8 +7223,8 @@ The previous element-local total is available from `AncfBelt::element_coordinate
 
 By default the steel layer is that of the file, a shoe has the inertia of its own web, and
 the tension is the sum over the edge. `compiled_quirks` gives the numbers of the C++
-library: the default steel, the web of the whole belt in each shoe, and the force of the
-first node. In JavaScript call `world.trackAncfBelt(json, parts, options)`,
+library before #990: the default steel, the web of the whole belt in each shoe, and the
+force of the first node. In JavaScript call `world.trackAncfBelt(json, parts, options)`,
 `world.trackAncfMotion(json, parts, { shoes, timeStep, steps })` and
 `world.trackAncfShapes(type)`. `src/tests/rust/track-ancf.sh` writes the compiled belts.
 

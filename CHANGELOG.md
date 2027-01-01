@@ -527,6 +527,9 @@ documentation.
   elements. Previously, every call (including calls made during a simulation, for example to
   report the inertia properties of a Chrono::Vehicle FEA tire or ANCF track shoe) made the elements
   treat their current shape as stress free.
+- `ChTrackShoeBandANCF` added the mesh of the whole belt to the centre of mass and inertia of every
+  shoe, and `GetTension` returned the force of one edge node. Each shoe now uses only the nodes of its
+  own web, and the tension is the sum over the edge.
 - Initialization runs in two phases, each across all items before the next one starts:
   `SetupInitial` (data allocation and reference configuration) and the new `SetupInitialState`
   (initial conditions). A physics item can override `SetupInitialState` to set initial conditions
