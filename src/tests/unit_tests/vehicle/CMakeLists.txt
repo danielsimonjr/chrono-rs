@@ -4,6 +4,7 @@ set(TESTS
     utest_VEH_band_bushing_components
     utest_VEH_track_checkpoint_roadwheel
     utest_VEH_driveline_4wd_inertia
+    utest_VEH_driveline_4wd_disconnect
     utest_VEH_driveline_6wd_params
     utest_VEH_track_rig_files
     utest_VEH_translational_damper_report
@@ -37,6 +38,7 @@ target_compile_definitions(utest_VEH_connector_inertia PRIVATE CH_TRACK_DATA="${
 target_compile_definitions(utest_VEH_band_bushing_components PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 target_compile_definitions(utest_VEH_track_checkpoint_roadwheel PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 target_compile_definitions(utest_VEH_driveline_4wd_inertia PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
+target_compile_definitions(utest_VEH_driveline_4wd_disconnect PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 target_compile_definitions(utest_VEH_driveline_6wd_params PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 target_compile_definitions(utest_VEH_track_rig_files PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 target_compile_definitions(utest_VEH_translational_damper_report PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
