@@ -627,8 +627,8 @@ fn mixed(rule: HorizonRule, rank: &[usize]) -> (Vec<(usize, usize)>, Vec<Node>) 
     (bonds, rank.iter().map(|&r| model.nodes()[r]).collect())
 }
 
-/// ChMatterPeridynamics.h:246 compares with the horizon of the node of lower
-/// address. The mean rule gives the same bonds and motion in every order.
+/// ChMatterPeri::AddProximity compared with the horizon of the node of lower
+/// address before it used the mean. The mean rule gives the same bonds and motion in every order.
 #[test]
 fn the_mean_horizon_does_not_depend_on_the_node_order() {
     let orders = [[0, 1, 2, 3, 4, 5], [5, 4, 3, 2, 1, 0], [2, 0, 5, 1, 3, 4]];

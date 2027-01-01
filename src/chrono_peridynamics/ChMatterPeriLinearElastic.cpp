@@ -57,7 +57,7 @@ void ChMatterPeriLinearElastic::SetupInitial() {
         ChMatterDataPerBondLinearElastic& mbond = bond.second;
         ChVector3d old_vdist = mbond.nodeB->GetX0() - mbond.nodeA->GetX0();
         double     old_sdist = old_vdist.Length();
-        double horizon = mbond.nodeA->GetHorizonRadius();
+        double horizon = 0.5 * (mbond.nodeA->GetHorizonRadius() + mbond.nodeB->GetHorizonRadius());
         double omega = this->InfluenceFunction(old_sdist, horizon);
         ChMatterDataPerNodeLinearElastic& mnodedataA = this->nodes[mbond.nodeA];
         ChMatterDataPerNodeLinearElastic& mnodedataB = this->nodes[mbond.nodeB];
@@ -81,7 +81,7 @@ void ChMatterPeriLinearElastic::ComputeForces() {
             ChVector3d old_vdist = mbond.nodeB->GetX0() - mbond.nodeA->GetX0();
             double old_sdist = old_vdist.Length();
 
-            double horizon = mbond.nodeA->GetHorizonRadius();
+            double horizon = 0.5 * (mbond.nodeA->GetHorizonRadius() + mbond.nodeB->GetHorizonRadius());
             double omega = this->InfluenceFunction(old_sdist, horizon);
 
             ChMatterDataPerNodeLinearElastic& mnodedataA = this->nodes[mbond.nodeA];
@@ -101,7 +101,7 @@ void ChMatterPeriLinearElastic::ComputeForces() {
             double old_sdist = old_vdist.Length();
             double sdist = vdist.Length();
 
-            double horizon = mbond.nodeA->GetHorizonRadius();
+            double horizon = 0.5 * (mbond.nodeA->GetHorizonRadius() + mbond.nodeB->GetHorizonRadius());
             double omega = this->InfluenceFunction(old_sdist, horizon);
 
             ChMatterDataPerNodeLinearElastic& mnodedataA = this->nodes[mbond.nodeA];
@@ -128,7 +128,7 @@ void ChMatterPeriLinearElastic::ComputeForces() {
 
         double e = sdist - old_sdist;
 
-        double horizon = mbond.nodeA->GetHorizonRadius();
+        double horizon = 0.5 * (mbond.nodeA->GetHorizonRadius() + mbond.nodeB->GetHorizonRadius());
         double omega = this->InfluenceFunction(old_sdist, horizon);
 
         ChMatterDataPerNodeLinearElastic& mnodedataA = this->nodes[mbond.nodeA];

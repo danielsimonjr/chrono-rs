@@ -11,10 +11,10 @@ pub enum HorizonRule {
     /// distance along an axis.
     #[default]
     Mean,
-    /// ChMatterPeri::AddProximity as compiled (ChMatterPeridynamics.h:246):
+    /// ChMatterPeri::AddProximity before it compared with the mean horizon:
     /// the horizon of the node with the lower address, for which the index
-    /// stands here, within the broadphase boxes. In C++ the bonds depend on
-    /// the allocation order.
+    /// stands here, within the broadphase boxes. In that C++ the bonds
+    /// depended on the allocation order.
     Compiled,
 }
 

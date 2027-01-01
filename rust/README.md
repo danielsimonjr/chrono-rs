@@ -10940,7 +10940,7 @@ In Rust, call `system.set_normalization(Normalization::Reference)` before steppi
 
 `removeNode(node, { part })` (Rust `System::remove_node`) takes a node out of a part of a composite system together with its bonds there, and the node goes on as a free particle. The compiled `ChMatterPeri::RemoveNode` leaves the bonds, and the force of the node then adds up from step to step. `compiledQuirks: true` reproduces this, except in linear elastic and liquid parts, where the C++ crashes, and before the first step, where it reads uninitialized memory.
 
-With a `horizon` on every node, a pair is bonded within the mean of its two horizons, so the order of the nodes does not matter. C++ takes the horizon of the node with the lower address: `compiledHorizons: true` (Rust `HorizonRule::Compiled`) takes that of the lower index. `surfaces()` returns the contact surface of each part.
+With a `horizon` on every node, a pair is bonded within the mean of its two horizons, so the order of the nodes does not matter. C++ now uses the same mean. It took the horizon of the node with the lower address before: `compiledHorizons: true` (Rust `HorizonRule::Compiled`) takes that of the lower index. `surfaces()` returns the contact surface of each part.
 
 #### Checkpoints of a cloud
 

@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 # Usage: bash peri-horizons.sh BUILD OUT [chrono_rs.wasm]
+# The committed table is historical: ChMatterPeri::AddProximity,
+# ChMatterPeriLinearElastic and ChMatterPeriLiquid now use the mean of the two
+# horizons. The table checks HorizonRule::Compiled. This script now gives the
+# same bond set in both runs, which differs from the table. Keep the committed
+# table, or use a core from before that change to replay it.
 # Nodes of two horizons in one matter: ChPeridynamics::Fill puts three
 # points with horizon 0.6 m (spacing 0.5, horizon factor 1.2) and five with
 # horizon 1.2 m (factor 2.4) into one ChMatterPeriLinearElastic (E 2e3 Pa,
 # Poisson 0.25), each Fill with mass 1 kg per node and volume 0.1 m³ per
-# node and collision factor 0.2. ChMatterPeri::AddProximity bonds a pair
-# when the distance is at most the horizon of the node with the lower
-# address (ChMatterPeridynamics.h:254) and the Bullet broadphase reported
+# node and collision factor 0.2. ChMatterPeri::AddProximity bonded a pair
+# when the distance was at most the horizon of the node with the lower
+# address and the Bullet broadphase reported
 # it, which needs the boxes of half size horizon/2 to overlap on every
 # axis. Run 0 fills the small horizons first, run 1 the large ones first;
 # the allocator decides the addresses, and the two bond sets differ: a pair
