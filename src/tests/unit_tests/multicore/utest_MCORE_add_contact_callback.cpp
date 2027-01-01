@@ -19,6 +19,7 @@
 #include <gtest/gtest.h>
 
 #include "chrono/physics/ChBodyEasy.h"
+#include "chrono_multicore/collision/ChContactContainerMulticoreNSC.h"
 #include "chrono_multicore/physics/ChSystemMulticore.h"
 
 using namespace chrono;
@@ -61,7 +62,17 @@ class CaptureReportContact : public ChContactContainer::ReportContactCallback {
     }
 };
 
-template <typename SystemT, typename MaterialT>
+class AssemblyContactContainer : public ChContactContainerMulticoreNSC {
+  public:
+    using ChContactContainerMulticoreNSC::ChContactContainerMulticoreNSC;
+    using ChContactContainerMulticoreNSC::AddContact;
+
+    void AddContact(const ChCollisionInfo&) override {
+        ADD_FAILURE() << "Assembly must not reinsert a contact reported by collision detection";
+    }
+};
+
+template <typename SystemT, typename MaterialT, bool assemble = false>
 void VerifyTranslatedContactPoints() {
     SystemT sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::MULTICORE);
@@ -83,34 +94,53 @@ void VerifyTranslatedContactPoints() {
     bodyB->SetPos(posB);
     sys.AddBody(bodyB);
 
+    if constexpr (assemble) {
+        sys.SetContactContainer(chrono_types::make_shared<AssemblyContactContainer>(sys.data_manager));
+        sys.Initialize();
+        ASSERT_EQ(sys.GetContactContainer()->GetNumContacts(), 1);
+    }
+
     auto add_cb = chrono_types::make_shared<CaptureAddContact>();
     sys.GetContactContainer()->RegisterAddContactCallback(add_cb);
 
-    sys.DoStepDynamics(1e-4);
-
-    auto report_cb = chrono_types::make_shared<CaptureReportContact>();
-    sys.GetContactContainer()->ReportAllContacts(report_cb);
+    if constexpr (assemble) {
+        sys.AssembleSystem();
+        EXPECT_EQ(sys.GetContactContainer()->GetNumContacts(), 1);
+    } else {
+        sys.DoStepDynamics(1e-4);
+    }
 
     ASSERT_EQ(add_cb->count, 1);
-    ASSERT_EQ(report_cb->count, 1);
+    if constexpr (!assemble) {
+        auto report_cb = chrono_types::make_shared<CaptureReportContact>();
+        sys.GetContactContainer()->ReportAllContacts(report_cb);
+        ASSERT_EQ(report_cb->count, 1);
 
-    EXPECT_NEAR(add_cb->vpA.x(), report_cb->pA.x(), 1e-6);
-    EXPECT_NEAR(add_cb->vpA.y(), report_cb->pA.y(), 1e-6);
-    EXPECT_NEAR(add_cb->vpA.z(), report_cb->pA.z(), 1e-6);
+        EXPECT_NEAR(add_cb->vpA.x(), report_cb->pA.x(), 1e-6);
+        EXPECT_NEAR(add_cb->vpA.y(), report_cb->pA.y(), 1e-6);
+        EXPECT_NEAR(add_cb->vpA.z(), report_cb->pA.z(), 1e-6);
 
-    EXPECT_NEAR(add_cb->vpB.x(), report_cb->pB.x(), 1e-6);
-    EXPECT_NEAR(add_cb->vpB.y(), report_cb->pB.y(), 1e-6);
-    EXPECT_NEAR(add_cb->vpB.z(), report_cb->pB.z(), 1e-6);
+        EXPECT_NEAR(add_cb->vpB.x(), report_cb->pB.x(), 1e-6);
+        EXPECT_NEAR(add_cb->vpB.y(), report_cb->pB.y(), 1e-6);
+        EXPECT_NEAR(add_cb->vpB.z(), report_cb->pB.z(), 1e-6);
+    }
 
     EXPECT_NEAR(add_cb->vpA.x(), 10.0, 1e-3);
     EXPECT_NEAR(add_cb->vpA.y(), 20.0, 1e-3);
     EXPECT_NEAR(add_cb->vpA.z(), 30.5, 0.05);
+    EXPECT_NEAR(add_cb->vpB.x(), posB.x(), 1e-3);
+    EXPECT_NEAR(add_cb->vpB.y(), posB.y(), 1e-3);
+    EXPECT_NEAR(add_cb->vpB.z(), posB.z() - radius, 0.05);
 }
 
 }  // namespace
 
 TEST(MulticoreAddContactCallback, WorldSpacePointsNSC) {
     VerifyTranslatedContactPoints<ChSystemMulticoreNSC, ChContactMaterialNSC>();
+}
+
+TEST(MulticoreAddContactCallback, AssemblyUsesReportedWorldSpacePoints) {
+    VerifyTranslatedContactPoints<ChSystemMulticoreNSC, ChContactMaterialNSC, true>();
 }
 
 TEST(MulticoreAddContactCallback, WorldSpacePointsSMC) {

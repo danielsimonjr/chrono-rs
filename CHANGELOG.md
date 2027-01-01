@@ -169,6 +169,7 @@ Change Log
 ## [Fixed] Multicore contact callback points
 
 Callback in multicore now receives world-space contact points; callbacks that subtracted the body position should drop that correction.
+Multicore NSC assembly processes each reported contact once.
 
 ## [Changed] Continuous integration lanes
 
