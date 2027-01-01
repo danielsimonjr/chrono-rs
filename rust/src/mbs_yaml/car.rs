@@ -20,7 +20,7 @@ use crate::joints::Solver;
 use crate::kinematics::MovingFrame;
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::{BbContactSettings, CompiledQuirks, System};
-use crate::powertrain::{ConfiguredPowertrain, ShaftPowertrainSpec};
+use crate::powertrain::{ConfiguredPowertrain, Mixed, PowertrainQueries, ShaftPowertrainSpec};
 use crate::shaft::checkpoint::Train;
 use crate::surface::ConnectedAsset;
 use crate::terrain::Terrain;
@@ -331,22 +331,32 @@ impl VehicleParser {
             VehicleKind::Wheeled => {
                 let car = {
                     let shafts = ShaftPowertrainSpec::from_json(engine, transmission);
-                    let simple = match shafts {
-                        Some(_) => None,
-                        None => match ConfiguredPowertrain::from_json(engine, transmission) {
-                            Some(p) => Some(p),
-                            None => {
-                                let reason = "the engine and the transmission make no powertrain";
-                                return refuse(Part::Input, &m.engine_json, reason);
-                            }
-                        },
-                    };
                     let systems = (&mut world, &mut train, &mut links);
-                    let car = wheeled(manifest, files, shafts.as_ref(), systems, frame, quirks);
-                    let car = car.and_then(|mut car| {
-                        if let Some(p) = simple {
-                            car.initialize_simple_powertrain(p)?;
+                    let mut car = wheeled(manifest, files, shafts.as_ref(), systems, frame, quirks);
+                    if let (None, Some(car)) = (&shafts, &mut car) {
+                        let installed = if let Some(power) =
+                            ConfiguredPowertrain::from_json(engine, transmission)
+                        {
+                            car.initialize_simple_powertrain(power)
+                        } else {
+                            // Mixed shaft/map components exchange the previous outputs at synchronization.
+                            car.initialize_mixed(engine, transmission, &mut train, &mut links)
+                        };
+                        // The mixed shaft-transmission lag model requires a torque converter.
+                        if installed.is_none()
+                            || matches!(
+                                car.mixed,
+                                Some(Mixed::ShaftTransmission {
+                                    converter: None,
+                                    ..
+                                })
+                            )
+                        {
+                            let reason = "the engine and the transmission make no powertrain";
+                            return refuse(Part::Input, &m.engine_json, reason);
                         }
+                    }
+                    let car = car.and_then(|mut car| {
                         car.set_brake_lag(&mut world, quirks)?;
                         car.set_powertrain_lag(quirks);
                         car.set_steering_lag(&mut world, quirks)?;
@@ -550,14 +560,19 @@ impl CreatedVehicle {
     /// The state of the vehicle; None for IDs that do not match the systems.
     pub fn report(&self) -> Option<VehicleReport> {
         let (world, train) = (&self.world, &self.train);
+        let rates = |p: PowertrainQueries| (p.motor_speed, p.motorshaft_speed, p.gear);
         let (frame, speed, output_torque, power, driveshaft_speed, mass) = match &self.vehicle {
             ParsedVehicle::Wheeled(car) => (
                 car.ref_frame(world)?.frame,
                 car.speed(world)?,
                 car.powertrain_output_torque(train)?,
-                match car.simple_powertrain() {
-                    Some(p) => p.queries(),
-                    None => car.power.as_ref()?.queries(train, &self.links)?,
+                if let Some(mixed) = &car.mixed {
+                    let (engine, motor) = mixed.speeds(train)?;
+                    (engine, motor, mixed.gear(train)?)
+                } else if let Some(p) = car.simple_powertrain() {
+                    rates(p.queries())
+                } else {
+                    rates(car.power.as_ref()?.queries(train, &self.links)?)
                 },
                 car.driveshaft_speed(train)?,
                 car.mass(world)?,
@@ -568,20 +583,21 @@ impl CreatedVehicle {
                     chassis.reference_frame(world)?,
                     chassis.kinematics(world)?.speed(),
                     car.powertrain_torque(train)?,
-                    car.powertrain_queries(train, &self.links)?,
+                    rates(car.powertrain_queries(train, &self.links)?),
                     car.driveshaft_speed(train)?,
                     car.inertia(world)?.mass,
                 )
             }
         };
+        let (motor_speed, motorshaft_speed, gear) = power;
         Some(VehicleReport {
             time: world.time(),
             frame,
             speed,
             output_torque,
-            motor_speed: power.motor_speed,
-            motorshaft_speed: power.motorshaft_speed,
-            gear: power.gear,
+            motor_speed,
+            motorshaft_speed,
+            gear,
             driveshaft_speed,
             mass,
         })
