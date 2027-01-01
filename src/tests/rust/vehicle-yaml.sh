@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash vehicle-yaml.sh BUILD OUT (shared Chrono_core, Chrono_vehicle and Chrono_parsers with YAML and FEA)
+# Usage: bash vehicle-yaml.sh BUILD OUT [--mixed] (shared Chrono_core, Chrono_vehicle and Chrono_parsers with YAML and FEA)
 # CreateVehicle, GetVehicle, GetTerrain, HasModelData and PrintOutputFileInfo of the real ChParserVehicleYAML. The YAML files
 # are the sections of rust/tests/vehicle-yaml-scenes.txt; a JSON file has a name relative to data/. The vehicle is stepped
 # as in demo_YAML_vehicle.cpp: Synchronize(time, inputs, terrain), without the terrain if there is none, then Advance and
@@ -24,6 +24,8 @@
 #   4, case, point xyz, GetHeight, GetNormal xyz, GetCoefficientFriction after the last step (a mesh patch
 #      answers from the first step on)
 #   5, case, whether chassis, each axle or track assembly, each steering and the driveline give output, as counts
+# vehicle-yaml-mixed.csv uses rows 0, 1 and 2 of the same format for two 200-step variants of case 1:
+#   8 shaft engine and map transmission, 9 map engine and shaft transmission. --mixed runs only these.
 # vehicle-yaml-band.csv uses rows 1 and 2 of scene 3 with the BandANCF vehicle, zero driver inputs and two
 # 10 microsecond steps with SMC. The case column is 10 * web elements along the belt + elements across it.
 # Every fourth body is sampled before stepping and after each step.
@@ -204,6 +206,14 @@ int main(int argc, char** argv) {
     std::string scenes = argv[1], out = argv[2];
     SetChronoDataPath("");
     SetVehicleDataPath("vehicle/");
+    if (argc == 4 && std::string(argv[3]) == "--mixed") {
+        numbers = std::fopen((out + "/vehicle-yaml-mixed.csv").c_str(), "w");
+        std::cout.setstate(std::ios_base::failbit);
+        run(scenes, 8, 200);
+        run(scenes, 9, 200);
+        std::fclose(numbers);
+        return 0;
+    }
     if (argc == 4) {
         int resolution = std::stoi(argv[3]);
         size_t length = resolution / 10;
@@ -251,6 +261,16 @@ awk -v dir="$tmp/scenes" '/^=== /{file = dir "/" $2; next} {print > file}' "$roo
     -isystem "$eigen" "$tmp/car.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_parsers -lChrono_vehicle \
     -lChrono_core -lyaml-cpp -o "$tmp/car"
 cd "$root/data"
+# In case 1 change exactly one component file name. Keep the shafts driveline and the driver trace.
+for n in 8 9; do
+    sed "s/hmmwv.yaml/hmmwv-$n.yaml/" "$tmp/scenes/1.yaml" > "$tmp/scenes/$n.yaml"
+done
+sed 's/AutomaticTransmissionShafts/AutomaticTransmissionSimpleMap/' "$tmp/scenes/hmmwv.yaml" > "$tmp/scenes/hmmwv-8.yaml"
+sed 's/EngineShafts/EngineSimpleMap/' "$tmp/scenes/hmmwv.yaml" > "$tmp/scenes/hmmwv-9.yaml"
+OMP_NUM_THREADS=1 "$tmp/car" "$tmp/scenes" "$tmp" --mixed
+grep -E '^[012],' "$tmp/vehicle-yaml-mixed.csv" > "$out/vehicle-yaml-mixed.csv"
+test "$(wc -l < "$out/vehicle-yaml-mixed.csv")" = 48
+if [[ ${3:-} == --mixed ]]; then exit 0; fi
 "$tmp/car" "$tmp/scenes" "$out"
 
 # Keep the shipped geometry intact. Change only the shell resolution in a temporary data directory.

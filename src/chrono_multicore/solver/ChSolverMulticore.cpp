@@ -49,13 +49,10 @@ void ChSolverMulticore::ComputeSRhs(custom_vector<real>& gamma,
     // rigid_rigid->ComputeS(rhs, vel_data, omg_data, b);
 }
 
-bool init_eigen_vec = 0;
-
 real ChSolverMulticore::LargestEigenValue(ChSchurProduct& SchurProduct, VectorType& temp, real lambda) {
-    eigen_vec.resize(temp.size());
-    if (init_eigen_vec == 0) {
+    if (eigen_vec.size() != temp.size() || eigen_vec.squaredNorm() == 0) {
+        eigen_vec.resize(temp.size());
         eigen_vec.setOnes();
-        init_eigen_vec = 1;
     }
 
     if (lambda != 0) {

@@ -6,9 +6,8 @@ import { createShaftSystem } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
-const parse = x => x.endsWith("nan") ? NaN : x.endsWith("inf") ? (x[0] === "-" ? -Infinity : Infinity) : Number(x);
 const rows = (await readFile(new URL("shafts-loads.csv", import.meta.url), "utf8"))
-    .trim().split("\n").map(line => line.split(",").map(parse));
+    .trim().split("\n").map(line => line.split(",").map(Number));
 // Same tolerance as shafts_loads.rs: 1e-11 relative to max(1, |value|).
 const TOLERANCE = 1e-11;
 let worst = 0;
@@ -59,8 +58,9 @@ for (const r of rows) {
         close(state.torques[0], r[11]);
         close(state.torques[1], r[12]);
     } else {
-        // Ratio zero gives NaN loads in C++; the port rejects it and adds no link.
-        assert.ok(Number.isNaN(r[11]));
+        // C++ rejected all invalid requests and accepted the next valid pair.
+        assert.deepEqual(r.slice(10), [9, 9, 9, 0.25, 0.5]);
+        assert.equal(train.elasticGearRatio(r[13], r[14], true), -0.5);
         assert.throws(() => train.addElasticGear(a, b, r[1], r[2], r[4], r[5], r[3]));
         assert.throws(() => train.elasticGearState(0, r[4]));
     }
@@ -70,7 +70,13 @@ const train = await createShaftSystem(module);
 const a = train.addShaft(), b = train.addShaft();
 const torsion = train.addTorsion(a, b, 1, 0);
 assert.throws(() => train.elasticGearState(torsion, 0.1));
+for (const [ra, ratio] of [[1e-310, 1e-310], [1e200, 1e-200], [1e-200, 1e200]])
+    assert.throws(() => train.addElasticGear(a, b, 1e5, 1, ra, ratio), RangeError);
+for (const [ra, rb] of [[1e-310, 1], [1e200, 1e-200], [1e-200, 1e200]])
+    for (const internal of [true, false])
+        assert.throws(() => train.elasticGearRatio(ra, rb, internal), RangeError);
 const gear = train.addElasticGear(a, b, 1e5, 1, 0.1);
+assert.equal(gear, torsion + 1);
 assert.throws(() => train.elasticGearState(gear, 0));
 assert.throws(() => train.addElasticGear(a, b, -1, 1, 0.1));
 assert.throws(() => train.addElasticGear(a, b, 1e5, 1, 0.1, 0));
