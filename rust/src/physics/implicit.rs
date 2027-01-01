@@ -1175,3 +1175,86 @@ impl System {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod rsda_tests {
+    use super::*;
+    use crate::{force_functors::ForceFunctor, math::Quat, physics::Body};
+
+    #[test]
+    fn rsda_samples_the_restored_descriptor_trial() {
+        let mut system = System::new(Vec3::ZERO);
+        let tilt = Quat::from_axis_angle(Vec3::X, 0.6);
+        let mut base = Body::new(1., Vec3::ZERO).unwrap();
+        base.fixed = true;
+        base.orientation = tilt;
+        let base = system.add_body(base);
+        let mut moving = Body::new(1., Vec3::ZERO).unwrap();
+        moving.orientation = tilt;
+        // The ordinary scatter caps the speed before the descriptor restores it.
+        moving.limit_speed = true;
+        moving.max_angular_speed = 1.;
+        let moving = system.add_body(moving);
+        let axis = tilt.rotate(Vec3::Z);
+        system
+            .add_torsion(base, moving, axis, 0., 0., 0.)
+            .unwrap();
+        let law = ForceFunctor::linear_spring_damper(5., 2., 1.).unwrap();
+        let rest = 0.1;
+        let time = 0.05;
+        let angle = 0.4;
+        let q = tilt * Quat::from_axis_angle(Vec3::Z, angle);
+        let local_spin = Vec3::new(1., -2., 3.);
+        let world_spin = q.rotate(local_spin);
+        let expected = law
+            .evaluate(time, rest, angle, axis.dot(world_spin))
+            .unwrap();
+        let curves = [(0, rest, law)];
+        let mut world = RigidWorld::new(&mut system, Scope::Rods).unwrap();
+        world.drives = YamlDrives {
+            descriptor_frames: true,
+            curves: &curves,
+            ..YamlDrives::default()
+        };
+        let x = [0., 0., 0., q.w, q.x, q.y, q.z];
+        let v = [0., 0., 0., local_spin.x, local_spin.y, local_spin.z];
+
+        world.state_scatter(&x, &v, time, false);
+
+        assert_eq!(world.error.get(), None);
+        let current = &world.system.bodies()[moving];
+        assert!((current.angular_velocity - world_spin).norm() < 1e-12);
+        let [torque, _, _] = world
+            .system
+            .torsion(0)
+            .unwrap()
+            .state(world.system.bodies())
+            .unwrap();
+        assert!((torque - expected).abs() < 1e-12, "{torque} vs {expected}");
+    }
+
+    #[test]
+    fn invalid_rsda_torque_propagates_from_state_scatter() {
+        let mut system = System::new(Vec3::ZERO);
+        let mut base = Body::new(1., Vec3::ZERO).unwrap();
+        base.fixed = true;
+        let base = system.add_body(base);
+        let moving = system.add_body(Body::new(1., Vec3::ZERO).unwrap());
+        system
+            .add_torsion(base, moving, Vec3::Z, 0., 0., 0.)
+            .unwrap();
+        system.set_timestepper_type(Type::EulerImplicit).unwrap();
+        let law = ForceFunctor::linear_spring(f64::MAX, 0.).unwrap();
+        let curves = [(0, -2., law)];
+        let drives = YamlDrives {
+            descriptor_frames: true,
+            curves: &curves,
+            ..YamlDrives::default()
+        };
+
+        assert_eq!(
+            system.advance_yaml_implicit(0.01, Vec::new(), false, false, Vec::new(), drives),
+            Err(Error::InvalidSpring)
+        );
+    }
+}
