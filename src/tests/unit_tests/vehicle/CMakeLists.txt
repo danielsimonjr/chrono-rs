@@ -3,6 +3,7 @@ set(TESTS
     utest_VEH_connector_inertia
     utest_VEH_driveline_init_speeds
     utest_VEH_track_checkpoint_roadwheel
+    utest_VEH_driveline_4wd_inertia
     utest_VEH_track_rig_files
     utest_VEH_track_wheel_visuals
     utest_VEH_wheel_rack
@@ -11,10 +12,11 @@ set(TESTS
     utest_VEH_scm
     utest_VEH_scm_gpu_fallback
     utest_VEH_track_driveline_bds_inputs
+    utest_VEH_max_steering_angle
 )
 
 if(CH_ENABLE_MODULE_FEA)
-    list(APPEND TESTS utest_VEH_fea_tires utest_VEH_ancf_teardown)
+    list(APPEND TESTS utest_VEH_fea_tires utest_VEH_ancf_teardown utest_VEH_ancf_assembly_guards)
 endif()
 
 set(UTILS
@@ -29,12 +31,17 @@ target_compile_definitions(utest_VEH_wheel_rack PRIVATE CH_WHEEL_RACK_DATA="${CM
 target_compile_definitions(utest_VEH_connector_inertia PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 target_compile_definitions(utest_VEH_driveline_init_speeds PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 target_compile_definitions(utest_VEH_track_checkpoint_roadwheel PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
+target_compile_definitions(utest_VEH_driveline_4wd_inertia PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 target_compile_definitions(utest_VEH_track_rig_files PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 target_compile_definitions(utest_VEH_track_wheel_visuals PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 
 if(TARGET utest_VEH_ancf_teardown)
     target_compile_definitions(utest_VEH_ancf_teardown PRIVATE
         CH_ANCF_SHOE_JSON="${CMAKE_SOURCE_DIR}/data/vehicle/M113/track_shoe/M113_TrackShoeBandANCF.json")
+endif()
+
+if(TARGET utest_VEH_ancf_assembly_guards)
+    target_compile_definitions(utest_VEH_ancf_assembly_guards PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 endif()
 
 # Run the SCM backend tests a second time with every GPU hidden. A library built with GPU support must then
