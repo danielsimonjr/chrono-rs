@@ -146,6 +146,7 @@ system-output-gear.csv	system-output-connectors	--gear	cpp.csv
 system-output-clearance.csv	system-output-connectors	--clearance	cpp.csv
 system-output-prismatic.csv	system-output-connectors	--prismatic	cpp.csv
 system-output-weld.csv	system-output-connectors	--weld	cpp.csv
+system-output-torsion.csv	system-output-torsion		cpp.csv
 system-output-motor.csv	system-output-motor		cpp.csv
 system-output-setpoint.csv	motor-setpoint-substeps	--output	cpp.csv
 system-items.csv	system-items		system-items.csv

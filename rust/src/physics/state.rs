@@ -135,7 +135,19 @@ impl System {
     /// Scatter a complete x,v at the requested nonnegative simulation time.
     /// Validate on trial bodies first. Existing loads and solver history stay
     /// associated with the same bodies and no dynamics step is taken.
+    /// Commit rotational spring turns at the accepted pose. Consecutive
+    /// relative rotations must differ by less than pi radians.
     pub fn state_scatter(&mut self, x: &[f64], v: &[f64], time: f64) -> Result<(), Error> {
+        self.scatter_motion(x, v, time)?;
+        for link in &mut self.torsion {
+            link.track(&self.bodies);
+        }
+        Ok(())
+    }
+
+    // Solver stages and checkpoint restoration manage winding history
+    // separately. A trial pose must never commit a spring revolution.
+    pub(crate) fn scatter_motion(&mut self, x: &[f64], v: &[f64], time: f64) -> Result<(), Error> {
         self.refuse_spring_ode()?;
         let n = self.active_count();
         if x.len() != 7 * n || v.len() != 6 * n || !nonnegative(time) {

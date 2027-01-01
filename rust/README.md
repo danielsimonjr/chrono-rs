@@ -2086,8 +2086,18 @@ and requires an updated reader.
 in its body's axes. The second torque uses the actual displacement
 between the markers even when the prescribed point wraps to the start
 of the line. Other joints without a stored pair still use world axes.
-Rack coordinate output still needs a C++ comparison. See
-`tests/system_output.rs` and `tests/system_output.mjs`.
+
+[Rack output](tests/steering-rack-output.csv) includes the signed actuator
+gap and both marker reactions. The [second replay](tests/steering-rack-stale-output.csv)
+uses the previous command during the solve and the current command at output.
+
+`System::state_scatter` and `state_scatter_packed` (JavaScript `stateScatter`
+and `stateScatterPacked`) preserve full turns of rotational springs across
+successive accepted poses. Supply each relative rotation in increments
+smaller than π radians. The [rotor replay](tests/system-output-torsion.csv)
+uses only state transfer and output. It records continuous angle, relative
+rate and torque through direction changes and a full turn on each side
+of zero. Internal solver trials leave the turn count alone.
 
 `exchange_povray::PovRay` writes the ChPovRay files: the main script, the
 ini file, the asset file with materials and shapes (spheres, ellipsoids,
