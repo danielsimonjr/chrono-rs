@@ -24,7 +24,11 @@ const cases = ["joint_lock", "motor_rotation_force_constant", "motor_rotation_fo
     "motor_linear_speed_polynomial", "motor_rotation_speed_polynomial",
     "motor_linear_speed_data", "motor_rotation_speed_data",
     "motor_linear_speed_repeat", "motor_rotation_speed_repeat",
-    "motor_linear_speed_ramp", "motor_rotation_speed_ramp"];
+    "motor_linear_speed_ramp", "motor_rotation_speed_ramp",
+    "motor_linear_position_polynomial", "motor_rotation_position_polynomial",
+    "motor_linear_position_data", "motor_rotation_position_data",
+    "motor_linear_position_repeat", "motor_rotation_position_repeat",
+    "motor_linear_position_prismatic", "motor_rotation_position_revolute"];
 const methods = ["EULER_IMPLICIT_LINEARIZED", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED", "HHT", "HHT", "EULER_IMPLICIT"];
 const settings = (s, m, r) => `chrono-version: 11.0
 contact_method: NSC
@@ -179,7 +183,7 @@ async function replay(rows, legacy) {
                 }
             }
         }
-    assert.deepEqual([index, failures], legacy ? [208, 16] : [6060, 264]);
+    assert.deepEqual([index, failures], legacy ? [208, 16] : [7260, 312]);
     assert.equal(rows.length, index);
     if (!legacy) assert.equal(output, wrenches.length);
 }
@@ -219,7 +223,8 @@ for (const [m, current, compiled] of [[0, 0.31, 0.28], [1, 0.31, 0.31], [2, 0.31
     }
 
 // A finite initial command can have a non-finite slope on the next segment.
-for (const name of ["motor_linear_force_data", "motor_linear_speed_data", "motor_rotation_speed_data"]) {
+for (const name of ["motor_linear_force_data", "motor_linear_speed_data", "motor_rotation_speed_data",
+    "motor_linear_position_data", "motor_rotation_position_data"]) {
     const model = modelText(name)
         .replace("[0.0055,", "[0.0005,")
         .replace("[0.03, 0.02]", "[0.0015, 1e308]");
@@ -258,6 +263,6 @@ for (const m of [1, 3]) for (const [from, to] of [
     ["iterations: 16", "iterations: 100001"], ["PSOR", "APGD"], ["PSOR", "APGD\n  warm_start: true"],
 ]) await assert.rejects(load(settings(1, m, 0).replace(from, to), cases[0], false), new RegExp(methods[m]));
 await assert.rejects(load(settings(2, 3, 0), cases[0], false), /HHT/);
-for (const name of ["motor_linear_position_controller", "motor_rotation_position_polynomial"])
+for (const name of ["motor_linear_position_controller", "motor_rotation_position_controller"])
     await assert.rejects(load(settings(0, 3, 0), name, false), /HHT/);
 console.log("MBS YAML integrators, pose, velocity, gap, multiplier errors", worst);
