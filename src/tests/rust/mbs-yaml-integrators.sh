@@ -43,7 +43,8 @@ struct Drive : ChMotorController, ChLoadController {
 int main(int argc, char** argv) {
     const bool warm_hht = argc == 5 && std::string(argv[4]) == "--warm-hht";
     const bool projected_apgd = argc == 5 && std::string(argv[4]) == "--projected-apgd";
-    const bool apgd = projected_apgd || (argc == 5 && std::string(argv[4]) == "--apgd");
+    const bool hht_apgd = argc == 5 && std::string(argv[4]) == "--hht-apgd";
+    const bool apgd = projected_apgd || hht_apgd || (argc == 5 && std::string(argv[4]) == "--apgd");
     std::ofstream out(argv[1]);
     out << std::setprecision(17);
     std::ofstream wrenches(argv[3]);
@@ -109,7 +110,7 @@ int main(int argc, char** argv) {
         if (apgd != (solver.name == "APGD"))
             continue;
         if (apgd) {
-            if (m != (projected_apgd ? 2 : 1))
+            if (hht_apgd ? (m != 3 && m != 4) : m != (projected_apgd ? 2 : 1))
                 continue;
         } else if (warm_hht) {
             // Keep the existing solver IDs for the 15- and 5-sweep runs.
@@ -242,3 +243,6 @@ awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 96) exit 1 }' "$out/mb
 ./reference "$out/mbs-yaml-projected-apgd.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-projected-apgd-wrenches.csv" --projected-apgd
 awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 2448) exit 1 }' "$out/mbs-yaml-projected-apgd.csv"
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 96) exit 1 }' "$out/mbs-yaml-projected-apgd-wrenches.csv"
+./reference "$out/mbs-yaml-hht-apgd.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-hht-apgd-wrenches.csv" --hht-apgd
+awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 4616) exit 1 }' "$out/mbs-yaml-hht-apgd.csv"
+awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 192) exit 1 }' "$out/mbs-yaml-hht-apgd-wrenches.csv"

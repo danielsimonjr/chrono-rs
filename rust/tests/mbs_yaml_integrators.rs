@@ -361,6 +361,31 @@ fn projected_apgd_matches_cpp() {
     );
 }
 
+// The lock distinguishes warm APGD at 15 iterations from the cold
+// solve and both 100-iteration controls. Modified Newton reuses its setup.
+#[test]
+fn hht_apgd_observes_solver_settings() {
+    for (s, iterations) in [(5, 8), (6, 8), (7, 8), (8, 10)] {
+        for (m, setups) in [(3, iterations), (4, 1)] {
+            let solver = settings(s, m, 0);
+            let mut ordinary = build(&solver, CASES[0], false).unwrap();
+            check_integrator(&ordinary, m);
+            ordinary.try_step().unwrap();
+            let mut model = build(&solver, CASES[0], true).unwrap();
+            model.try_step().unwrap();
+            assert_eq!(
+                model.system().implicit_stepper().unwrap().step_counts(),
+                [iterations, setups, iterations]
+            );
+        }
+    }
+}
+
+#[test]
+fn hht_apgd_matches_cpp() {
+    replay(include_str!("mbs-yaml-hht-apgd.csv"), History::HhtApgd);
+}
+
 #[derive(PartialEq)]
 enum History {
     Current,
@@ -369,6 +394,7 @@ enum History {
     ForceSeed,
     Apgd,
     ProjectedApgd,
+    HhtApgd,
 }
 
 fn replay(reference: &str, history: History) {
@@ -398,6 +424,12 @@ fn replay(reference: &str, history: History) {
             0,
             include_str!("mbs-yaml-projected-apgd-wrenches.csv"),
         ),
+        History::HhtApgd => (
+            5..9,
+            4616,
+            57,
+            include_str!("mbs-yaml-hht-apgd-wrenches.csv"),
+        ),
         History::Archived => (0..2, 208, 16, ""),
         History::WarmHht => (
             2..4,
@@ -414,6 +446,7 @@ fn replay(reference: &str, history: History) {
     let mut wrenches = output.lines();
     let mut worst = [0f64; 4];
     let mut failures = 0;
+    let mut earlier = 0;
     let mut index = 0;
     for s in solvers {
         for (m, method) in METHODS.iter().enumerate() {
@@ -425,7 +458,7 @@ fn replay(reference: &str, history: History) {
                 if m != 2 {
                     continue;
                 }
-            } else if history == History::WarmHht {
+            } else if matches!(history, History::WarmHht | History::HhtApgd) {
                 if !matches!(m, 3 | 4) {
                     continue;
                 }
@@ -475,7 +508,7 @@ fn replay(reference: &str, history: History) {
                                     && (history == History::ForceSeed
                                         || c == 50
                                         || (c == 25 && m == 3))
-                                    || (s == 8 && c == 50)
+                                    || (s == 8 && (c == 50 || (c == 25 && m == 3)))
                                     || m == 5
                                     || legacy && s == 1 && matches!(m, 3 | 4)
                                     || matches!(
@@ -540,11 +573,22 @@ fn replay(reference: &str, history: History) {
                         let system = model.system();
                         assert_eq!(system.time(), row[5]);
                         if let Some(it) = system.implicit_stepper() {
-                            assert_eq!(
-                                it.step_counts(),
-                                [row[6] as usize, row[7] as usize, row[8] as usize],
-                                "row {index}"
-                            );
+                            let cpp = [row[6] as usize, row[7] as usize, row[8] as usize];
+                            // #582: six first steps cross the HHT stopping threshold
+                            // one correction earlier. Pin both counts, including setups.
+                            let observed = match (history == History::HhtApgd, s, *case, r, step) {
+                                (true, 7 | 8, "joint_point_line", 1, 1) => Some((7, 6)),
+                                (true, 8, "motor_linear_position_data", 0, 1) => Some((15, 14)),
+                                _ => None,
+                            };
+                            if let Some((reference, port)) = observed {
+                                earlier += 1;
+                                let counts = |n| [n, if m == 4 { 1 } else { n }, n];
+                                assert_eq!(cpp, counts(reference), "row {index}");
+                                assert_eq!(it.step_counts(), counts(port), "row {index}");
+                            } else {
+                                assert_eq!(it.step_counts(), cpp, "row {index}");
+                            }
                         }
                         let mut check = |group: usize, value: f64, col: usize| {
                             let err = (value - row[col]).abs();
@@ -614,6 +658,7 @@ fn replay(reference: &str, history: History) {
             }
         }
     }
+    assert_eq!(earlier, if history == History::HhtApgd { 6 } else { 0 });
     assert_eq!((index, failures), (rows.len(), stops));
     assert!(wrenches.next().is_none());
     println!("pose, velocity, gap, multiplier errors {worst:?}");
@@ -713,14 +758,6 @@ fn reject_invalid_settings_and_unsupported_models_by_method() {
             let err = build(&settings(1, m, 0).replace(from, to), CASES[0], false).unwrap_err();
             assert_eq!(err.part, Part::Integrator);
             assert_eq!(err.name, METHODS[m]);
-        }
-    }
-    for m in [3, 4] {
-        for s in [5, 6] {
-            let err = build(&settings(s, m, 0), CASES[0], false).unwrap_err();
-            assert_eq!(err.part, Part::Integrator);
-            assert_eq!(err.name, METHODS[m]);
-            assert!(err.reason.contains("APGD"));
         }
     }
     let err = build(&settings(4, 3, 0), "bushing_lock", false).unwrap_err();
