@@ -1059,7 +1059,8 @@ Notable fixes since the 10.0.0 release:
 - `ChObjectExplorer` leaked every `ChValue` allocated by a search, and an out-of-bounds access was
   fixed in the `ChVector3::GetDirectionAxes()` fallback.
 - The default engine and transmission types of the `Duro` wrapper had no implementation, so a default
-  Duro had no powertrain. The defaults are now `SHAFTS` and `AUTOMATIC_SHAFTS`.
+  Duro had no powertrain. The defaults are now `SHAFTS` and `AUTOMATIC_SHAFTS`. A unit test checks that
+  the engine of both constructors responds to the throttle.
 - Point transformation from local to absolute frame was incorrect for `ChBodyAuxRef`, the `ChBox`
   constructor taking individual lengths was fixed, and the AABB calculation for `ChBodyGeometry` was
   corrected.

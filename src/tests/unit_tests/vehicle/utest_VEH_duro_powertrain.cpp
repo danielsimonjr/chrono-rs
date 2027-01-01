@@ -26,8 +26,8 @@ using namespace chrono;
 using namespace chrono::vehicle;
 using namespace chrono::vehicle::duro;
 
-// Get the engine speed after 10 steps with the given throttle.
-static void RunEngine(Duro& veh, double throttle, double& speed) {
+// Get the engine speed after 10 steps with the given throttle. The caller steps an external system.
+static void RunEngine(Duro& veh, ChSystem* external, double throttle, double& speed) {
     veh.SetChassisFixed(true);
     veh.Initialize();
 
@@ -42,6 +42,8 @@ static void RunEngine(Duro& veh, double throttle, double& speed) {
         double t = i * 0.002;
         veh.Synchronize(t, inputs, terrain);
         veh.Advance(0.002);
+        if (external)
+            external->DoStepDynamics(0.002);
     }
     speed = pt->GetEngine()->GetMotorSpeed();
 }
@@ -50,7 +52,7 @@ TEST(DuroDefaultPowertrain, DefaultConstructorRespondsToThrottle) {
     double speed[2] = {0, 0};
     for (int k = 0; k < 2; k++) {
         Duro veh;
-        ASSERT_NO_FATAL_FAILURE(RunEngine(veh, 0.5 * k, speed[k]));
+        ASSERT_NO_FATAL_FAILURE(RunEngine(veh, nullptr, 0.5 * k, speed[k]));
     }
     EXPECT_GT(speed[1], speed[0] + 1e-3);
 }
@@ -60,7 +62,7 @@ TEST(DuroDefaultPowertrain, SystemConstructorRespondsToThrottle) {
     for (int k = 0; k < 2; k++) {
         ChSystemNSC sys;
         Duro veh(&sys);
-        ASSERT_NO_FATAL_FAILURE(RunEngine(veh, 0.5 * k, speed[k]));
+        ASSERT_NO_FATAL_FAILURE(RunEngine(veh, &sys, 0.5 * k, speed[k]));
     }
     EXPECT_GT(speed[1], speed[0] + 1e-3);
 }
