@@ -739,6 +739,7 @@ class CH_FSI_API ChFsiFluidSystemSPH : public ChFsiFluidSystem {
         std::vector<ChVector3d> bce_coords;   ///< local BCE coordinates: (u, v, z) in triangle frame
         std::vector<ChVector3i> bce_ids;      ///< BCE identification (mesh ID, local face ID, global face ID)
         bool check_embedded;                  ///< if true, check for overlapping SPH particles
+        bool missing_center;                  ///< the registered centered layers omit the surface itself
     };
 #endif
 
