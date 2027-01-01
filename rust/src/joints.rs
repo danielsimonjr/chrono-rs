@@ -1364,9 +1364,10 @@ pub(crate) async fn project_phases(
             friction.push(coefficients);
         }
     }
-    if settings.direct_bilateral == DirectBilateral::SparseQr
+    let rigid_qr = settings.direct_bilateral == DirectBilateral::SparseQr;
+    if rigid_qr
         && (shafts.is_some()
-            || stiffness.is_some()
+            || block.is_some()
             || contact_start != constraints.len()
             || constraints
                 .iter()
@@ -1407,7 +1408,9 @@ pub(crate) async fn project_phases(
         )?),
         _ => None,
     };
-    let mut reduced = match stiffness.filter(|_| block.is_none()) {
+    // QR includes the stiffness in the full descriptor. Reducing it here
+    // would factor the bushing block twice and change the right hand side.
+    let mut reduced = match stiffness.filter(|_| block.is_none() && !rigid_qr) {
         Some(stiffness) => Some(
             stiffness
                 .reduce(&inv, &mut free, &mut constraints, contact_start)
@@ -1431,9 +1434,9 @@ pub(crate) async fn project_phases(
     // directly, using the same factorization as the stalled-solve correction.
     // Only the Schur path retains a fallback. A QR request uses the full
     // velocity descriptor and must fail if the system cannot be factored.
-    let direct = if settings.direct_bilateral == DirectBilateral::SparseQr {
+    let direct = if rigid_qr {
         Some(
-            crate::physics::System::solve_linearized_qr(&inv, &free, rows)
+            crate::physics::System::solve_linearized_qr(&inv, &free, rows, stiffness)
                 .map_err(|_| StepFailure::SingularSystem)?,
         )
     } else if settings.direct_bilateral == DirectBilateral::Schur
@@ -1446,10 +1449,12 @@ pub(crate) async fn project_phases(
     } else {
         None
     };
-    let (mut velocity, stats) = if rows.is_empty() {
-        (free, None)
-    } else if let Some(velocity) = direct {
+    // A bushing without a guide has no constraint rows, but still needs
+    // the velocity computed from the stiffness and damping blocks.
+    let (mut velocity, stats) = if let Some(velocity) = direct {
         (velocity, None)
+    } else if rows.is_empty() {
+        (free, None)
     } else if let Solver::Krylov(method) = solver {
         (krylov::solve(method, &inv, &free, rows)?, None)
     } else if solver == Solver::Apgd {

@@ -1,4 +1,4 @@
-// HHT and both Euler methods with SPARSE_LU for elastic YAML bushings. See mbs_yaml_bushings.rs.
+// HHT and Euler with direct solvers for elastic YAML bushings. See mbs_yaml_bushings.rs.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { parseMbsYaml } from "../web/chrono.mjs";
@@ -13,21 +13,22 @@ const settings = await read("mbs-yaml-bushing-solver.yaml");
 const load = (i, solver) => parseMbsYaml(source, scene, {
     model: head + parts[i].slice(parts[i].indexOf("\n") + 1), solver,
 });
-const methods = ["HHT", "HHT", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED"];
-async function compareBushings(kind, fixture, methodCount) {
+const methods = ["HHT", "HHT", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED", "EULER_IMPLICIT_LINEARIZED"];
+async function compareBushings(kind, fixture, modes) {
     const rows = (await read(fixture)).trim().split("\n").map(line => line.split(",").map(Number));
     let index = 0;
-    for (const [mode, method] of methods.slice(0, methodCount).entries()) {
+    for (const mode of modes) {
+        const method = methods[mode];
         const count = mode < 2 ? 6 : 7;
         // Position, quaternion, velocity and spin. See the C++ solver cross-check.
-        const bounds = mode === 3 ? [2.5e-11, 6e-11, 1.2e-8, 7e-8] : [1e-12, 1e-12, 1e-12, mode === 2 ? 5e-12 : 1e-12];
+        const bounds = mode === 4 ? [5e-11, 5e-11, 8e-8, 8e-8] : mode === 3 ? [2.5e-11, 6e-11, 1.2e-8, 7e-8] : [1e-12, 1e-12, 1e-12, mode === 2 ? 5e-12 : 1e-12];
         for (let i = 0; i < count; ++i) {
             for (const r of [0, 1]) {
                 const solver = settings.replace("SPARSE_LU", kind).replace("HHT", method).replaceAll("false", String(mode === 1)).replace("1e-3", r ? "5e-4" : "1e-3");
                 const sim = await load(i, solver);
                 // Keep current bushing loads at build time and use the last
                 // ChLinkLock setup for the reaction residual during the step.
-                sim.setCompiledQuirks(true);
+                if (mode !== 4) sim.setCompiledQuirks(true);
                 assert.equal(sim.integrator().type, method);
                 for (let step = 1; step <= (4 << r); ++step) {
                     const row = rows[index++];
@@ -35,7 +36,8 @@ async function compareBushings(kind, fixture, methodCount) {
                     assert.equal(row.length, 34);
                     assert.equal(state.bodies.length, 3);
                     assert.deepEqual(row.slice(0, 5), [i, mode, r, step, state.time]);
-                    assert.deepEqual(sim.integrator().counts, { iterations: row[5], setups: row[6], solves: row[7] });
+                    if (mode === 4) assert.deepEqual(row.slice(5, 8), [1, 1, 1]);
+                    else assert.deepEqual(sim.integrator().counts, { iterations: row[5], setups: row[6], solves: row[7] });
                     for (const [id, b] of state.bodies.slice(1).entries()) {
                         const values = [...b.position, ...b.rotation, ...b.velocity, ...b.angularVelocity];
                         values.forEach((v, k) => {
@@ -50,9 +52,9 @@ async function compareBushings(kind, fixture, methodCount) {
         assert.equal(index, rows.length);
     console.log("mbs_yaml_bushings:", kind, index, "C++ samples");
 }
-await compareBushings("SPARSE_LU", "mbs-yaml-bushings.csv", 4);
+await compareBushings("SPARSE_LU", "mbs-yaml-bushings.csv", [0, 1, 2, 3]);
 for (const kind of ["SPARSE_LU", "SPARSE_QR"]) {
-    await compareBushings(kind, "mbs-yaml-bushings-both.csv", 2);
+    await compareBushings(kind, "mbs-yaml-bushings-both.csv", [0, 1, 4]);
 }
     const limited = await load(0, input.replace("iterations: 16", "iterations: 1"));
     const before = limited.state();

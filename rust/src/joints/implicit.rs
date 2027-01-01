@@ -71,6 +71,26 @@ impl Stiffness {
         self.entries.is_empty() && self.block.is_none()
     }
 
+    /// Add the same linearized load blocks as the LU reduction to a direct
+    /// velocity solve. The full system numbers six coordinates per body,
+    /// while the descriptor omits the fixed bodies.
+    pub(crate) fn append_to_descriptor(
+        &self,
+        columns: &[Option<usize>],
+        momentum: &mut [f64],
+        entries: &mut Vec<(usize, usize, f64)>,
+    ) -> Option<()> {
+        for (&(i, j), &value) in &self.entries {
+            if value != 0. {
+                entries.push((columns[i]?, columns[j]?, value));
+            }
+        }
+        for (&i, &value) in &self.momentum {
+            momentum[columns[i]?] += value;
+        }
+        Some(())
+    }
+
     /// Bodies with stiff loads in the order of elimination. The body with the fewest remaining neighbours comes first (minimum
     /// degree), so a hub with many bushings comes last and the factors stay sparse.
     fn order(&self) -> Vec<usize> {

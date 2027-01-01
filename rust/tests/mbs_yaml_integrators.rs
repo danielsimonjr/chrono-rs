@@ -1398,9 +1398,9 @@ fn sparse_qr_requires_independent_rows_and_uses_its_own_factors() {
     let files = BTreeMap::from([("model", cables), ("solver", linearized.as_str())]);
     let err = Model::parse_with(SCENE, &files, true).unwrap_err();
     assert!(err.reason.contains("finite elements"));
-    let err = build(&linearized, "bushing_lock", true).unwrap_err();
-    assert_eq!(err.part, Part::Integrator);
-    assert!(err.reason.contains("bushings"));
+    let mut elastic = build(&linearized, "bushing_lock", true).unwrap();
+    elastic.try_step().unwrap();
+    assert_eq!(elastic.system().time(), 1e-3);
     let collision = include_str!("mbs-build-compound-model.yaml");
     let files = BTreeMap::from([("model", collision), ("solver", linearized.as_str())]);
     let err = Model::parse_with(SCENE, &files, true).unwrap_err();

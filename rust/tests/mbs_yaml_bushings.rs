@@ -19,16 +19,23 @@ fn build(case: usize, solver: &str) -> Result<Model, BuildError> {
 
 #[test]
 fn direct_bushing_blocks_match_cpp() {
-    compare_bushings("SPARSE_LU", include_str!("mbs-yaml-bushings.csv"), 4);
+    compare_bushings("SPARSE_LU", include_str!("mbs-yaml-bushings.csv"), &[0, 1, 2, 3]);
     for solver in ["SPARSE_LU", "SPARSE_QR"] {
-        compare_bushings(solver, include_str!("mbs-yaml-bushings-both.csv"), 2);
+        compare_bushings(solver, include_str!("mbs-yaml-bushings-both.csv"), &[0, 1, 4]);
     }
 }
 
-fn compare_bushings(solver: &str, fixture: &str, method_count: usize) {
+fn compare_bushings(solver: &str, fixture: &str, modes: &[usize]) {
     let mut rows = fixture.lines();
-    let methods = ["HHT", "HHT", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED"];
-    for (mode, method) in methods.iter().take(method_count).enumerate() {
+    let methods = [
+        "HHT",
+        "HHT",
+        "EULER_IMPLICIT",
+        "EULER_IMPLICIT_PROJECTED",
+        "EULER_IMPLICIT_LINEARIZED",
+    ];
+    for &mode in modes {
+        let method = methods[mode];
         let count = if mode < 2 { 6 } else { 7 };
         for case in 0..count {
             for r in 0..2 {
@@ -42,9 +49,9 @@ fn compare_bushings(solver: &str, fixture: &str, method_count: usize) {
                 // the step ChLinkLock reuses the last setup Jacobian for CqᵀL.
                 // The build-time compatibility switch would also enable
                 // the archived velocity perturbation from before 62ea45934.
-                model.compiled_quirks = true;
+                model.compiled_quirks = mode != 4;
                 assert!(!model.system().bushing(0).unwrap().compiled_quirks);
-                assert_eq!(model.system().timestepper_type().name(), *method);
+                assert_eq!(model.system().timestepper_type().name(), method);
                 assert_eq!(model.system().bodies().len(), 3);
                 for step in 1..=(4 << r) {
                     let row: Vec<f64> = rows
@@ -60,13 +67,18 @@ fn compare_bushings(solver: &str, fixture: &str, method_count: usize) {
                         row[..5],
                         [case as f64, mode as f64, r as f64, step as f64, sys.time()]
                     );
-                    assert_eq!(
-                        row[5..8],
-                        sys.implicit_stepper()
-                            .unwrap()
-                            .step_counts()
-                            .map(|x| x as f64)
-                    );
+                    if mode == 4 {
+                        assert!(sys.implicit_stepper().is_none());
+                        assert_eq!(row[5..8], [1.; 3]);
+                    } else {
+                        assert_eq!(
+                            row[5..8],
+                            sys.implicit_stepper()
+                                .unwrap()
+                                .step_counts()
+                                .map(|x| x as f64)
+                        );
+                    }
                     for (id, body) in sys.bodies()[1..].iter().enumerate() {
                         let (p, q, v, w) = (
                             body.position,
@@ -89,6 +101,8 @@ fn compare_bushings(solver: &str, fixture: &str, method_count: usize) {
                                 (3, 3..=6) => 6e-11,
                                 (3, 7..=9) => 1.2e-8,
                                 (3, 10..=12) => 7e-8,
+                                (4, 0..=6) => 5e-11,
+                                (4, _) => 8e-8,
                                 _ => 1e-12,
                             };
                             assert!(
