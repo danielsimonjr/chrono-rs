@@ -157,8 +157,15 @@ fn settings(s: usize, m: usize, r: usize) -> String {
         ("MINRES", 8, true, true),
         ("MINRES", 100, true, false),
         ("MINRES", 100, true, true),
+        ("GMRES", 100, true, true),
+        ("GMRES", 8, true, true),
+        ("GMRES", 100, true, false),
+        ("GMRES", 100, true, true),
+        ("GMRES", 7, true, true),
+        ("GMRES", 9, true, true),
+        ("GMRES", 10, true, true),
     ][s];
-    let tolerance = if matches!(s, 14..=16 | 18..=23 | 25..=27 | 29..=31) {
+    let tolerance = if matches!(s, 14..=16 | 18..=23 | 25..=27 | 29..=31 | 33..=38) {
         "\n  tolerance: 1e-13"
     } else {
         ""
@@ -537,12 +544,22 @@ fn linearized_minres_warm_matches_cpp() {
 }
 
 #[test]
-fn linearized_minres_warm_uses_velocity_then_impulse() {
+fn linearized_gmres_warm_matches_cpp() {
+    replay(
+        include_str!("mbs-yaml-linearized-gmres-warm.csv"),
+        History::LinearizedGmresWarm,
+    );
+}
+
+#[test]
+fn linearized_krylov_warm_uses_velocity_then_impulse() {
     // The first solve has nonzero velocities but zero initial multipliers.
     // The second also seeds the previous reactions scaled by the step size.
     for (s, expected) in [
         (14, [0.03397951025167981, 0.018011525101491458]),
         (29, [0.03203434290036614, 0.02483051872650139]),
+        (18, [0.036134145795467434, 0.01874167778926152]),
+        (33, [0.0320340479031022, 0.02465556956265282]),
     ] {
         let solver = settings(s, 0, 0);
         let mut model = build(&solver, CASES[0], true).unwrap();
@@ -731,7 +748,7 @@ fn krylov_uses_the_requested_settings() {
             assert!((model.system().bodies()[1].velocity.x - vx).abs() <= BOUNDS[1]);
         }
     }
-    for (solver, name) in [(13, "MINRES"), (28, "MINRES"), (17, "GMRES")] {
+    for (solver, name) in [(13, "MINRES"), (28, "MINRES"), (17, "GMRES"), (32, "GMRES")] {
         let linearized = settings(solver, 0, 0);
         let collision = include_str!("mbs-build-compound-model.yaml");
         let files = BTreeMap::from([("model", collision), ("solver", linearized.as_str())]);
@@ -756,11 +773,12 @@ fn krylov_uses_the_requested_settings() {
         (13, 1, "MINRES"),
         (13, 2, "MINRES"),
         (17, 0, "GMRES"),
+        (32, 0, "GMRES"),
         (17, 1, "GMRES"),
         (17, 2, "GMRES"),
     ] {
         let solver = settings(full, m, 0);
-        if !matches!((full, m), (13 | 28, 0)) {
+        if m != 0 {
             let warm = format!("{solver}  warm_start: true\n");
             let err = build(&warm, CASES[0], true).unwrap_err();
             assert_eq!(err.name, METHODS[m]);
@@ -814,6 +832,7 @@ enum History {
     ProjectedMinres,
     LinearizedMinres,
     LinearizedMinresWarm,
+    LinearizedGmresWarm,
     ProjectedGmres,
     LinearizedGmres,
     LinearizedBicgstab,
@@ -909,6 +928,12 @@ fn replay(reference: &str, history: History) {
             0,
             include_str!("mbs-yaml-linearized-minres-warm-wrenches.csv"),
         ),
+        History::LinearizedGmresWarm => (
+            32..39,
+            4284,
+            0,
+            include_str!("mbs-yaml-linearized-gmres-warm-wrenches.csv"),
+        ),
         History::LinearizedBicgstab => (
             24..28,
             1938,
@@ -959,6 +984,7 @@ fn replay(reference: &str, history: History) {
         history,
         History::LinearizedBicgstab
             | History::LinearizedMinresWarm
+            | History::LinearizedGmresWarm
             | History::LinearizedMinres
             | History::LinearizedGmres
     );

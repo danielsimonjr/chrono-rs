@@ -413,7 +413,24 @@ impl RigidWorld<'_> {
                 y[i] = diagonal[i] * x[i];
             }
             for (i, row) in rows.iter().enumerate() {
-                y[n + i] = row.product(x);
+                y[n + i] = if options.warm_start
+                    && options.method == crate::linear::IterativeLsMethod::Gmres
+                {
+                    // ChConstraintTwoBodies accumulates one fixed-size Eigen
+                    // product per active body. Each six-entry block reduces
+                    // the even and odd lanes separately before adding them.
+                    let (blocks, tail) = row.jacobian.as_chunks::<6>();
+                    debug_assert!(tail.is_empty());
+                    blocks
+                        .iter()
+                        .map(|block| {
+                            let p = |k: usize| block[k].1 * x[block[k].0];
+                            p(0) + (p(2) + p(4)) + (p(1) + (p(3) + p(5)))
+                        })
+                        .sum()
+                } else {
+                    row.product(x)
+                };
                 for &(column, value) in &row.jacobian {
                     y[column] += value * x[n + i];
                 }

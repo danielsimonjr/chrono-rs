@@ -629,9 +629,9 @@ impl Builder<'_> {
         let solver = &self.d.sim.solver;
         let krylov = rigid_krylov(kind, solver.kind);
         if krylov.is_some() {
-            if solver.warm_start
-                && !(kind == Type::EulerImplicitLinearized && solver.kind == SolverType::Minres)
-            {
+            let can_seed = kind == Type::EulerImplicitLinearized
+                && matches!(solver.kind, SolverType::Minres | SolverType::Gmres);
+            if solver.warm_start && !can_seed {
                 return refuse(
                     Part::Integrator,
                     kind.name(),
@@ -695,7 +695,7 @@ impl Builder<'_> {
                     Part::Integrator,
                     kind.name(),
                     format!(
-                        "{} requires implicit, linearized or projected Euler with a cold start",
+                        "{} requires linearized Euler or a cold start with implicit or projected Euler",
                         solver.kind.name()
                     ),
                 );

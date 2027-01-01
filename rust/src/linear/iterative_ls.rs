@@ -8,6 +8,7 @@
 //! estimates replay the compiled classes. The unknowns are `[q; -lambda]`.
 use super::{dot, LinearError};
 use crate::descriptor::SystemDescriptor;
+use crate::utils_validation::eigen_dot;
 use LinearError::{InvalidInput, NumericalBreakdown};
 
 /// Largest iteration budget that a caller can set. The default, twice the
@@ -175,7 +176,7 @@ impl IterativeLsOptions {
             tolerance,
         };
         let (iterations, error) = match self.method {
-            IterativeLsMethod::Gmres => problem.gmres(&mut x, self.restart)?,
+            IterativeLsMethod::Gmres => problem.gmres(&mut x, self.restart, guess.is_some())?,
             IterativeLsMethod::Bicgstab => problem.bicgstab(&mut x)?,
             IterativeLsMethod::Minres => problem.minres(&mut x)?,
         };
@@ -240,12 +241,14 @@ struct Problem<'a, 'b> {
     tolerance: f64,
 }
 
+type HouseholderDot = fn(&[f64], &[f64]) -> f64;
+
 /// Eigen MatrixBase::makeHouseholder for a real vector: returns tau and
 /// beta and writes the essential part.
-fn make_householder(v: &[f64], essential: &mut [f64]) -> (f64, f64) {
+fn make_householder(product: HouseholderDot, v: &[f64], essential: &mut [f64]) -> (f64, f64) {
     let c0 = v[0];
     let tail = &v[1..];
-    let tail_sq = dot(tail, tail);
+    let tail_sq = product(tail, tail);
     if tail_sq <= f64::MIN_POSITIVE {
         essential.fill(0.);
         (0., c0)
@@ -262,12 +265,12 @@ fn make_householder(v: &[f64], essential: &mut [f64]) -> (f64, f64) {
 }
 
 /// Eigen MatrixBase::applyHouseholderOnTheLeft on a column segment.
-fn apply_householder(v: &mut [f64], essential: &[f64], tau: f64) {
+fn apply_householder(product: HouseholderDot, v: &mut [f64], essential: &[f64], tau: f64) {
     if v.len() == 1 {
         v[0] *= 1. - tau;
     } else if tau != 0. {
         let (head, bottom) = v.split_at_mut(1);
-        let tmp = dot(essential, bottom) + head[0];
+        let tmp = product(essential, bottom) + head[0];
         head[0] -= tau * tmp;
         for (b, e) in bottom.iter_mut().zip(essential) {
             *b -= tau * e * tmp;
@@ -352,7 +355,16 @@ impl Problem<'_, '_> {
 
     /// Eigen::internal::gmres. A zero right-hand side keeps the iteration
     /// count at its maximum, as Eigen does not reset it on that branch.
-    fn gmres(&mut self, x: &mut [f64], restart: usize) -> Result<(usize, f64), LinearError> {
+    fn gmres(
+        &mut self,
+        x: &mut [f64],
+        restart: usize,
+        warm: bool,
+    ) -> Result<(usize, f64), LinearError> {
+        // The next warm guess carries rounding from the previous Arnoldi basis.
+        // Match Eigen's dynamic vector reduction for solveWithGuess. Keep the
+        // cold reduction order, which also affects Newton stopping decisions.
+        let product: HouseholderDot = if warm { eigen_dot } else { dot };
         let m = x.len();
         if norm(self.rhs) <= f64::MIN_POSITIVE {
             x.fill(0.);
@@ -379,7 +391,7 @@ impl Problem<'_, '_> {
         let mut t = vec![0.; m];
         let mut x_new = vec![0.; m];
         let start = |r0: &[f64], h: &mut [f64], tau: &mut [f64], w: &mut [f64]| {
-            let (t0, beta) = make_householder(r0, &mut h[1..m]);
+            let (t0, beta) = make_householder(product, r0, &mut h[1..m]);
             tau[0] = t0;
             w[0] = beta;
         };
@@ -391,17 +403,18 @@ impl Problem<'_, '_> {
             v.fill(0.);
             v[k - 1] = 1.;
             for i in (0..k).rev() {
-                apply_householder(&mut v[i..], &h[i * m + i + 1..(i + 1) * m], tau[i]);
+                apply_householder(product, &mut v[i..], &h[i * m + i + 1..(i + 1) * m], tau[i]);
             }
             (self.apply)(&v, &mut t)?;
             self.precondition(&t, &mut v);
             for i in 0..k {
-                apply_householder(&mut v[i..], &h[i * m + i + 1..(i + 1) * m], tau[i]);
+                apply_householder(product, &mut v[i..], &h[i * m + i + 1..(i + 1) * m], tau[i]);
             }
             if k < m && norm(&v[k..]) != 0. {
-                let (tk, _) = make_householder(&v[k..], &mut h[k * m + k + 1..(k + 1) * m]);
+                let (tk, _) =
+                    make_householder(product, &v[k..], &mut h[k * m + k + 1..(k + 1) * m]);
                 tau[k] = tk;
-                apply_householder(&mut v[k..], &h[k * m + k + 1..(k + 1) * m], tau[k]);
+                apply_householder(product, &mut v[k..], &h[k * m + k + 1..(k + 1) * m], tau[k]);
             }
             for (i, &g) in givens.iter().enumerate().take(k - 1) {
                 rotate(&mut v, i, g);
@@ -428,7 +441,12 @@ impl Problem<'_, '_> {
                 x_new.fill(0.);
                 for i in (0..k).rev() {
                     x_new[i] += y[i];
-                    apply_householder(&mut x_new[i..], &h[i * m + i + 1..(i + 1) * m], tau[i]);
+                    apply_householder(
+                        product,
+                        &mut x_new[i..],
+                        &h[i * m + i + 1..(i + 1) * m],
+                        tau[i],
+                    );
                 }
                 for (x, d) in x.iter_mut().zip(&x_new) {
                     *x += d;
@@ -599,11 +617,11 @@ mod tests {
     #[test]
     fn householder_and_givens_follow_eigen_signs() {
         let mut e = [0.; 2];
-        let (tau, beta) = make_householder(&[3., 4., 0.], &mut e);
+        let (tau, beta) = make_householder(dot, &[3., 4., 0.], &mut e);
         assert_eq!(beta, -5.);
         assert!((tau - 1.6).abs() < 1e-15 && (e[0] - 0.5).abs() < 1e-15);
         let mut v = [3., 4., 0.];
-        apply_householder(&mut v, &e, tau);
+        apply_householder(dot, &mut v, &e, tau);
         assert!((v[0] + 5.).abs() < 1e-14 && v[1].abs() < 1e-14);
         assert_eq!(make_givens(-2., 0.), (-1., 0.));
         assert_eq!(make_givens(0., -2.), (0., 1.));
@@ -617,7 +635,7 @@ mod tests {
     fn eigen_sign_conventions_at_zero_and_negative_pivots() {
         // makeHouseholder: c0 = 0 counts as nonnegative, so beta = -|v|.
         let mut e = [0.; 2];
-        assert_eq!(make_householder(&[0., 3., 4.], &mut e), (1., -5.));
+        assert_eq!(make_householder(dot, &[0., 3., 4.], &mut e), (1., -5.));
         assert_eq!(e, [0.6, 0.8]);
         // makeGivens with p < 0 and |p| > |q|: u = -sqrt(1 + t^2), so c < 0.
         let (c, s) = make_givens(-4., 3.);
