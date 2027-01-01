@@ -175,11 +175,9 @@ fn psor_bushing_rejection() {
         let error = build(0, &settings).unwrap_err();
         assert_eq!(error.part, Part::Integrator);
         assert_eq!(error.name, method);
-        assert!(
-            error
-                .reason
-                .contains("bushings only under SPARSE_LU or SPARSE_QR")
-        );
+        assert!(error
+            .reason
+            .contains("bushings only under SPARSE_LU or SPARSE_QR"));
     }
 }
 
