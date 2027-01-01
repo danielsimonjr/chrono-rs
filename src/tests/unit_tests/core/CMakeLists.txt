@@ -17,6 +17,7 @@ set(TESTS
     utest_CH_body_geometry_hulls
     utest_CH_visual_mesh
     utest_CH_sparsematrix
+    utest_CH_iterative_solver_ls
     utest_CH_psor_mass
     utest_CH_schur_mass
     utest_CH_ISO2631

@@ -312,7 +312,7 @@ impl System {
         }
         let restore = scatter || (penalty.is_none() && !self.joints.is_empty());
         if restore {
-            self.state_scatter(x, v, time)?;
+            self.scatter_motion(x, v, time)?;
         }
         let result = (|| {
             if scatter {

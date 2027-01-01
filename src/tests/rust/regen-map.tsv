@@ -146,6 +146,7 @@ system-output-gear.csv	system-output-connectors	--gear	cpp.csv
 system-output-clearance.csv	system-output-connectors	--clearance	cpp.csv
 system-output-prismatic.csv	system-output-connectors	--prismatic	cpp.csv
 system-output-weld.csv	system-output-connectors	--weld	cpp.csv
+system-output-torsion.csv	system-output-torsion		cpp.csv
 system-output-motor.csv	system-output-motor		cpp.csv
 system-output-setpoint.csv	motor-setpoint-substeps	--output	cpp.csv
 system-items.csv	system-items		system-items.csv
@@ -363,6 +364,7 @@ dem-subdomains.csv	dem-subdomains		dem-subdomains.csv
 dem-units.csv	dem-units		dem-units.csv
 dem-utilities.csv	dem-utilities		dem-utilities.csv
 dem-files.txt	dem-files		dem-files.txt
+dem-speed.csv	dem-speed		dem-speed.csv
 dem-memory.csv	dem-memory		dem-memory.csv
 dem-view.csv	dem-view		dem-view.csv
 direct-diagnostics.csv	direct-diagnostics		cpp.csv
@@ -933,6 +935,7 @@ mbs-yaml-compound.csv	mbs-yaml-compound		mbs-yaml-compound.csv
 mbs-yaml-obj.csv	mbs-yaml-compound		mbs-yaml-obj.csv
 mbs-yaml-proxies.csv	mbs-yaml-compound		mbs-yaml-proxies.csv
 mbs-yaml-instances.csv	mbs-yaml-instances		mbs-yaml-instances.csv
+vehicle-yaml-mixed.csv	vehicle-yaml		vehicle-yaml-mixed.csv
 wheel-rig-crm.csv	wheel-rig-crm		wheel-rig-crm.csv
 wheel-rig-yaml.csv	wheel-rig-yaml		wheel-rig-yaml.csv
 vehicle-yaml-band.csv	vehicle-yaml		vehicle-yaml-band.csv
@@ -1353,6 +1356,7 @@ vehicle-cosim-granular-nsc-rig.csv	vehicle-cosim-granular-omp		vehicle-cosim-gra
 vehicle-cosim-granular-omp.csv	vehicle-cosim-granular-omp		vehicle-cosim-granular-omp.csv
 vehicle-cosim-granular-rig.csv	vehicle-cosim-granular-omp		vehicle-cosim-granular-rig.csv
 vehicle-cosim-tracked.csv	vehicle-cosim-tracked		vehicle-cosim-tracked.csv
+vehicle-cosim-tracked-band.csv	vehicle-cosim-tracked		vehicle-cosim-tracked-band.csv
 vehicle-cosim-tracked-json.csv	vehicle-cosim-tracked-steps	--json	vehicle-cosim-tracked-json.csv
 vehicle-cosim-tracked-rollers.csv	vehicle-cosim-tracked-steps	--rollers	vehicle-cosim-tracked-rollers.csv
 vehicle-cosim-tracked-double-pin.csv	vehicle-cosim-tracked-steps	--double-pin	vehicle-cosim-tracked-double-pin.csv

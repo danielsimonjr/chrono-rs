@@ -567,7 +567,7 @@ impl Integrable for RigidWorld<'_> {
                 return;
             }
         }
-        let result = self.system.state_scatter(x, v, time);
+        let result = self.system.scatter_motion(x, v, time);
         if result.is_ok() && self.drives.descriptor_frames {
             for ((b, pos), vel) in self
                 .system

@@ -6287,6 +6287,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 supportsCheckpoint: () => itemArchive.supportsCheckpoint(0, handle),
                 // InjectKRMMatrices of stiff contacts: the two bodies and the row-major 12x12 matrix of each.
                 ...(method === "smc" ? {
+                    // One evaluated law for a non-stiff manual contact. The vectors
+                    // are the world force and direct couple on B, without the lever arm.
+                    setSmcWrench(index, force, torque) {
+                        run(49, [vector(force), vector(torque)], index);
+                    },
                     injectKrm() {
                         const d = Array.from(run(48));
                         return Array.from({ length: d.length / 146 }, (_, i) =>

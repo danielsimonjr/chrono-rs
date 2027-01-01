@@ -142,7 +142,7 @@ void ChShaftsDriveline4WD::Initialize(std::shared_ptr<ChChassis> chassis,
     // Create a 1 d.o.f. object: a 'shaft' with rotational inertia.
     // This represents the inertia of the rotating box of the differential.
     m_front_differentialbox = chrono_types::make_shared<ChShaft>();
-    m_front_differentialbox->SetInertia(GetRearDifferentialBoxInertia());
+    m_front_differentialbox->SetInertia(GetFrontDifferentialBoxInertia());
     sys->AddShaft(m_front_differentialbox);
 
     // Create an angled gearbox, i.e a transmission ratio constraint between two
@@ -257,8 +257,10 @@ double ChShaftsDriveline4WD::GetSpindleTorque(int axle, VehicleSide side) const 
 void ChShaftsDriveline4WD::Disconnect() {
     m_front_differential->SetDisabled(true);
     m_rear_differential->SetDisabled(true);
+    m_central_differential->SetDisabled(true);
     m_front_clutch->SetDisabled(true);
     m_rear_clutch->SetDisabled(true);
+    m_central_clutch->SetDisabled(true);
 }
 
 }  // end namespace vehicle
