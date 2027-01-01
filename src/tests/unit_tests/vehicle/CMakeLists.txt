@@ -61,4 +61,5 @@ endif()
 
 if(TARGET ChronoModels_vehicle)
     build_utests(YES "utest_VEH_duro_driven_axles" "vehicle" "${LIBS};ChronoModels_vehicle")
+    build_utests(YES "utest_VEH_u401_driven_axles" "vehicle" "${LIBS};ChronoModels_vehicle")
 endif()
