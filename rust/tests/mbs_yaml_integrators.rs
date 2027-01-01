@@ -538,7 +538,7 @@ fn replay(reference: &str, history: History) {
     let mut wrenches = output.lines();
     let mut worst = [0f64; 4];
     let mut failures = 0;
-    let mut earlier = 0;
+    let mut point_line_steps = 0;
     let mut index = 0;
     for s in solvers {
         for (m, method) in METHODS.iter().enumerate() {
@@ -673,21 +673,19 @@ fn replay(reference: &str, history: History) {
                         assert_eq!(system.time(), row[5]);
                         if let Some(it) = system.implicit_stepper() {
                             let cpp = [row[6] as usize, row[7] as usize, row[8] as usize];
-                            // #582: four first steps on the point-line joint still
-                            // cross the HHT stopping threshold one correction earlier.
+                            // The point-line solve at 0.5 ms needs its seventh correction
+                            // with both cold and warm starts, even in modified Newton.
                             if history == History::HhtApgd
                                 && matches!(s, 7 | 8)
                                 && *case == "joint_point_line"
                                 && r == 1
                                 && step == 1
                             {
-                                earlier += 1;
+                                point_line_steps += 1;
                                 let counts = |n| [n, if m == 4 { 1 } else { n }, n];
                                 assert_eq!(cpp, counts(7), "row {index}");
-                                assert_eq!(it.step_counts(), counts(6), "row {index}");
-                            } else {
-                                assert_eq!(it.step_counts(), cpp, "row {index}");
                             }
+                            assert_eq!(it.step_counts(), cpp, "row {index}");
                         }
                         let mut check = |group: usize, value: f64, col: usize| {
                             let err = (value - row[col]).abs();
@@ -757,7 +755,10 @@ fn replay(reference: &str, history: History) {
             }
         }
     }
-    assert_eq!(earlier, if history == History::HhtApgd { 4 } else { 0 });
+    assert_eq!(
+        point_line_steps,
+        if history == History::HhtApgd { 4 } else { 0 }
+    );
     assert_eq!((index, failures), (rows.len(), stops));
     assert!(wrenches.next().is_none());
     println!("pose, velocity, gap, multiplier errors {worst:?}");
