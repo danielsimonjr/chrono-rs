@@ -101,6 +101,8 @@ class ChApi ChShaftsTorsionSpringDamper : public ChShaftsLoad {
 };
 
 /// Elastic gear coupling between two shafts.
+/// Construction and ratio setters throw std::invalid_argument for zero or nonfinite radii, ratio,
+/// or reciprocal ratio, including derived values. Rejected edits leave the previous geometry unchanged.
 class ChApi ChShaftsElasticGear : public ChLoadCustomMultiple {
   public:
     ChShaftsElasticGear(
