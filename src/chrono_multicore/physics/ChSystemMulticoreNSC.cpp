@@ -159,8 +159,8 @@ void ChSystemMulticoreNSC::AssembleSystem() {
         icontact.modelA = GetBodies()[cd_pair.x]->GetCollisionModel().get();
         icontact.modelB = GetBodies()[cd_pair.y]->GetCollisionModel().get();
         icontact.vN = ToChVector(data_manager->cd_data->norm_rigid_rigid[i]);
-        icontact.vpA = ToChVector(data_manager->cd_data->cpta_rigid_rigid[i] + data_manager->host_data.pos_rigid[cd_pair.x]);
-        icontact.vpB = ToChVector(data_manager->cd_data->cptb_rigid_rigid[i] + data_manager->host_data.pos_rigid[cd_pair.y]);
+        icontact.vpA = ToChVector(data_manager->cd_data->cpta_rigid_rigid[i]);
+        icontact.vpB = ToChVector(data_manager->cd_data->cptb_rigid_rigid[i]);
         icontact.distance = data_manager->cd_data->dpth_rigid_rigid[i];
         icontact.eff_radius = data_manager->cd_data->erad_rigid_rigid[i];
         contact_container->AddContact(icontact);
