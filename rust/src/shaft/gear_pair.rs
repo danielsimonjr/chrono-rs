@@ -29,9 +29,9 @@ impl GearState {
 
 /// The parameters of ChShaftsElasticGear (`src/chrono/physics/ChShaftsLoads.h`): tooth stiffness and damping along
 /// the tangent of the primitive circles, the primitive radius of gear A, the signed ratio `w2 / w1` and the rest phase
-/// of shaft A. The C++ constructor comment calls a negative ratio an outer gear (`ChShaftsLoads.h:112`), but
+/// of shaft A. The C++ constructor comment calls a negative ratio an outer gear (`ChShaftsLoads.h`), but
 /// `SetTransmissionRatioFromRadii` gives a positive ratio for an outer pair and a negative one for an inner pair
-/// (`ChShaftsLoads.cpp:112-117`); [ElasticGear::ratio_from_radii] follows that code.
+/// (`ChShaftsLoads.cpp`); [ElasticGear::ratio_from_radii] follows that code.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ElasticGear {
     /// `SetTeethStiffness`, in N/m.
@@ -55,17 +55,19 @@ pub struct ElasticGear {
 }
 
 impl ElasticGear {
+    // GetGearRadius2 and ComputeQ form the inverse first. A finite quotient
+    // ra / ratio alone can hide an overflowing reciprocal.
+    fn valid_geometry(ra: f64, ratio: f64) -> bool {
+        let inverse = ratio.recip();
+        let rb = ra * inverse;
+        ratio.is_finite() && inverse.is_finite() && rb.is_finite() && rb != 0.
+    }
+
     /// `SetTransmissionRatioFromRadii`: the ratio `|ra / rb|`, negated for an internal gear, with `ra` kept as the
-    /// radius of A. Rejects a radius that is zero or not finite (C++ divides by `rb` and later by the ratio).
+    /// radius of A. Both radii, the ratio and the reciprocal must be finite and nonzero.
     pub fn ratio_from_radii(ra: f64, rb: f64, internal: bool) -> Option<f64> {
         let ratio = (ra / rb).abs();
-        (ra.is_finite()
-            && ra != 0.
-            && rb.is_finite()
-            && rb != 0.
-            && ratio.is_finite()
-            && ratio != 0.)
-            .then_some(if internal { -ratio } else { ratio })
+        Self::valid_geometry(ra, ratio).then_some(if internal { -ratio } else { ratio })
     }
 
     /// The ChShaftsElasticGear behind a compliant gear of [Link::elastic_gear]: `GetTeethStiffness`, `GetTeethDamping`,
@@ -95,7 +97,7 @@ impl ElasticGear {
             rest: phase_a,
             compiled_quirks,
         };
-        (radius_a.is_finite()
+        (Self::valid_geometry(radius_a, ratio)
             && radius_a > 0.
             && phase_b == 0.
             && gear.stiffness.is_finite()
@@ -121,7 +123,7 @@ impl Link {
     /// and damping `d (Ra / ratio)²` on the side of B, phase `rest` on A and zero on B. The generalized loads are
     /// those of `ChShaftsElasticGear::ComputeQ`: `ratio · T` on A and `-T` on B for the tooth torque T of
     /// [Link::compliant_gear_state]. The stepping is the backward Euler row of the compliant gear. Rejects a ratio or
-    /// radius of zero (where C++ returns infinite loads), negative or non-finite coefficients, a zero stiffness, and
+    /// radius of zero, unrepresentable geometry, negative or non-finite coefficients, two zero coefficients, and
     /// shaft indices that are equal or out of range.
     pub fn elastic_gear(a: usize, b: usize, gear: ElasticGear, shafts: &[Shaft]) -> Option<Self> {
         let lever = gear.radius_a / gear.ratio;
@@ -136,7 +138,7 @@ impl Link {
             phase_b: 0.,
             compiled_quirks: gear.compiled_quirks,
         };
-        (gear.radius_a.is_finite()
+        (ElasticGear::valid_geometry(gear.radius_a, gear.ratio)
             && gear.radius_a > 0.
             && gear.rest.is_finite()
             && gear.damping >= 0.)

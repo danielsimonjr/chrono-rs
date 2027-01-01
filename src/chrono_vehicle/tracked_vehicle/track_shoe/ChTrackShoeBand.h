@@ -47,6 +47,9 @@ class CH_VEHICLE_API ChTrackShoeBand : public ChTrackShoe {
     /// This quantity must agree with the pitch of the sprocket gear.
     virtual double GetPitch() const override;
 
+    /// The pad is the only tread shape used by the terrain co-simulation proxy.
+    virtual utils::ChBodyGeometry GetGroundContactGeometry() const override;
+
     /// Construct this track shoe subsystem.
     /// The track shoe is created within the specified system and initialized
     /// at the specified location and orientation (expressed in the global frame).
@@ -116,6 +119,9 @@ class CH_VEHICLE_API ChTrackShoeBand : public ChTrackShoe {
 
     /// Specify the name assigned to the procedurally-generated tread body visualization mesh.
     virtual const std::string& GetTreadVisualizationMeshName() const = 0;
+
+    /// Ground-facing pad in the tread frame, with material index 0 in the proxy.
+    utils::ChBodyGeometry::BoxShape GetPadBox() const;
 
     /// Add contact geometry for the tread body.
     /// Note that this is for contact with wheels, idler, and ground only.

@@ -121,16 +121,21 @@ int main() {
     std::puts("Host lifecycle simulation only, 4096 scratch bytes per query. Device checks require --cuda.");
 #endif
     ChSystemDem_impl sys;
-    assert(sys.get_max_vel() == 0);
+    const float stationary = sys.get_max_vel();
+    assert(stationary == 0);
     sys.pos_X_dt.values[count-1] = 3;
     sys.pos_Y_dt.values[count-1] = 4;
-    assert(sys.get_max_vel() == 5);
+    const float moving = sys.get_max_vel();
+    assert(moving == 5);
     const bool control = std::getenv("DEM_SPEED_CONTROL") != nullptr;
     std::puts(control ? "Idle control after warm-up" : "Repeated maximum queries");
     sample(0);
-    for (int i = 1; i <= 1000; ++i) {
-        if (!control)
-            assert(sys.get_max_vel() == 5);
+    constexpr int repeats = 1000;
+    for (int i = 1; i <= repeats; ++i) {
+        if (!control) {
+            const float current = sys.get_max_vel();
+            assert(current == moving);
+        }
         if (i % 100 == 0)
             sample(i);
     }
@@ -141,6 +146,11 @@ int main() {
     }
     if (!live.empty() || allocated != released)
         return 1;
+    // Count, last velocity (all others are zero), observed maximum and
+    // number of identical queries including the warm-up.
+    std::printf("speed,%u,0,0,0,%g,1\n", count, stationary);
+    std::printf("speed,%u,%g,%g,%g,%g,%d\n", count, sys.pos_X_dt.values[count - 1], sys.pos_Y_dt.values[count - 1],
+                sys.pos_Z_dt.values[count - 1], moving, control ? 1 : repeats + 1);
     sys.nSpheres = 0;
     assert(std::isnan(sys.get_max_vel()));
     assert(live.empty());

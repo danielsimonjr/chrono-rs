@@ -119,6 +119,19 @@ ChVector3d ChTrackShoeBand::GetLateralContactPoint() const {
 }
 
 // -----------------------------------------------------------------------------
+utils::ChBodyGeometry::BoxShape ChTrackShoeBand::GetPadBox() const {
+    ChVector3d dims(GetTreadLength(), GetBeltWidth(), GetTreadThickness());
+    ChVector3d pos(0, 0, (-GetWebThickness() - GetTreadThickness()) / 2);
+    return {pos, QUNIT, dims, 0};
+}
+
+utils::ChBodyGeometry ChTrackShoeBand::GetGroundContactGeometry() const {
+    utils::ChBodyGeometry geometry;
+    geometry.materials.push_back(m_pad_matinfo);
+    geometry.coll_boxes.push_back(GetPadBox());
+    return geometry;
+}
+
 void ChTrackShoeBand::AddShoeContact(ChContactMethod contact_method) {
     // Create contact materials
     auto pad_material = m_pad_matinfo.CreateMaterial(contact_method);
@@ -138,10 +151,9 @@ void ChTrackShoeBand::AddShoeContact(ChContactMethod contact_method) {
     m_shoe->AddCollisionShape(b_shape, ChFrame<>(b_loc, QUNIT));
 
     // Pad box
-    ChVector3d t_dims(GetTreadLength(), GetBeltWidth(), GetTreadThickness());
-    ChVector3d t_loc(0, 0, (-GetWebThickness() - GetTreadThickness()) / 2);
-    auto t_shape = chrono_types::make_shared<ChCollisionShapeBox>(pad_material, t_dims.x(), t_dims.y(), t_dims.z());
-    m_shoe->AddCollisionShape(t_shape, ChFrame<>(t_loc, QUNIT));
+    auto pad = GetPadBox();
+    auto t_shape = chrono_types::make_shared<ChCollisionShapeBox>(pad_material, pad.dims.x(), pad.dims.y(), pad.dims.z());
+    m_shoe->AddCollisionShape(t_shape, ChFrame<>(pad.pos, pad.rot));
 
     m_shoe->GetCollisionModel()->SetFamily(VehicleCollisionFamily::SHOE_FAMILY);
     m_shoe->GetCollisionModel()->DisallowCollisionsWith(VehicleCollisionFamily::SHOE_FAMILY);
