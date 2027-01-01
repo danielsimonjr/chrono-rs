@@ -431,3 +431,31 @@ fn the_reference_accelerations_lag_only_when_compiled() {
         assert!((first(&mbs).reference.lin_acc.y + 10.).abs() < 1e-12);
     }
 }
+
+#[test]
+fn implicit_speed_motor_requires_state_outside_the_coupling_checkpoint() {
+    // The rotor in case 0 runs with linearized Euler. Its speed integral
+    // under HHT would be lost when restoring a coupling window.
+    let solver = text("yaml-solver.yaml")
+        .replace("Euler_implicit_linearized", "HHT")
+        .replace("Barzilai_Borwein", "SPARSE_LU");
+    let input = text("yaml-mbs.yaml");
+    let model = text("yaml-model.yaml");
+    let points = bytes("yaml-rotor.obj");
+    let ball = bytes("yaml-ball.txt");
+    let files: YamlFiles = [
+        ("yaml-solver.yaml", solver.as_bytes()),
+        ("yaml-model.yaml", model.as_bytes()),
+        ("yaml-rotor.obj", points.as_slice()),
+        ("yaml-ball.txt", ball.as_slice()),
+    ]
+    .into();
+    let parse =
+        |f: &YamlFiles| Mbs::from_yaml::<ScriptedPartner>(&text("mbs.xml"), &input, f, false).err();
+    assert_eq!(parse(&files), Some(Error::Model));
+    // The same method and coupled bodies with a torque drive need no such state.
+    let torque = model.replace("actuation_type: SPEED", "actuation_type: FORCE");
+    let mut control = files;
+    control.insert("yaml-model.yaml", torque.as_bytes());
+    assert_eq!(parse(&control), None);
+}

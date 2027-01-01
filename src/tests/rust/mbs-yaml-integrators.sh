@@ -73,8 +73,10 @@ int main(int, char** argv) {
                                             "motor_rotation_force_repeat", "motor_linear_force_repeat",
                                             "motor_rotation_force_ramp", "motor_linear_force_ramp",
                                             "motor_linear_position_constant", "motor_rotation_position_constant",
-                                            "motor_linear_position_sine"};
-    const std::vector<int> rows = {6, 5, 5, 5, 5, 5, 6, 6, 6, 6, 2, 1, 4, 5, 4, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6};
+                                            "motor_linear_position_sine",
+                                            "motor_linear_speed_constant", "motor_rotation_speed_constant",
+                                            "motor_linear_speed_sine", "motor_rotation_speed_sine"};
+    const std::vector<int> rows = {6, 5, 5, 5, 5, 5, 6, 6, 6, 6, 2, 1, 4, 5, 4, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6};
     for (size_t s = 0; s < solvers.size(); ++s)
     for (size_t m = 0; m < methods.size(); ++m)
     for (size_t c = 0; c < cases.size(); ++c)
@@ -190,5 +192,5 @@ int main(int, char** argv) {
 CPP
 mbs_yaml_build
 ./reference "$out/mbs-yaml-integrators.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-joint-wrenches.csv"
-awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 3810) exit 1 }' "$out/mbs-yaml-integrators.csv"
+awk -F, 'NF != 48 || /nan|inf/ { exit 1 } END { if (NR != 4410) exit 1 }' "$out/mbs-yaml-integrators.csv"
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 } END { if (NR != 288) exit 1 }' "$out/mbs-yaml-joint-wrenches.csv"

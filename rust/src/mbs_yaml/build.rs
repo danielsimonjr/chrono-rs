@@ -35,7 +35,7 @@ use crate::joints::{
 use crate::links::TorsionCurve;
 use crate::loads::{Bushing, LoadFunction, Modulation};
 use crate::math::{Frame, Quat, Vec3};
-use crate::physics::{BbContactSettings, Body, Smc, System};
+use crate::physics::{BbContactSettings, Body, Smc, SpeedDrive, System, YamlDrives};
 use crate::rotation_spline::{from_rot_vec, rot_vec};
 use crate::setpoint::Setpoint;
 use crate::shaft::MotorFunction;
@@ -241,6 +241,8 @@ pub struct BuiltMotor {
     pub(super) history: Setpoint,
     /// The setpoint at the end of the previous step (see [`Model::compiled_quirks`]).
     previous: Option<f64>,
+    // Integrated command and its last scattered derivative for implicit speed drives.
+    speed_state: [f64; 2],
 }
 
 impl BuiltMotor {
@@ -624,7 +626,11 @@ impl Builder<'_> {
                     matches!(motor.function, FunctionSpec::Constant(_))
                         || (motor.linear && matches!(motor.function, FunctionSpec::Sine { .. }))
                 }
-                MotorActuation::Speed | MotorActuation::None => false,
+                MotorActuation::Speed => matches!(
+                    motor.function,
+                    FunctionSpec::Constant(_) | FunctionSpec::Sine { .. }
+                ),
+                MotorActuation::None => false,
             };
             if !supported {
                 return refuse(
@@ -1313,6 +1319,7 @@ impl Builder<'_> {
                 angle: 0.,
                 history: Setpoint::default(),
                 previous: None,
+                speed_state: [0.; 2],
             });
         }
         Ok(out)
@@ -1832,11 +1839,12 @@ impl Model {
             c.drive(&mut trial, self.compiled_quirks)?;
         }
         self.drive(&mut trial)?;
-        if self.singular {
+        let speeds = if self.singular {
             drift(&mut trial, self.timestep)?;
+            Vec::new()
         } else {
-            self.solve(&mut trial, self.timestep)?;
-        }
+            self.solve(&mut trial, self.timestep)?
+        };
         for (_, id) in &self.tsdas {
             trial.spring_state(*id)?;
         }
@@ -1844,6 +1852,9 @@ impl Model {
             self.stale = self.system.bodies().iter().map(accelerations).collect();
         }
         self.system = trial;
+        for drive in speeds {
+            self.motors[drive.motor].speed_state = drive.state;
+        }
         self.stepped = self.starts.len();
         for c in &mut self.controllers {
             c.remember();
@@ -1865,7 +1876,7 @@ impl Model {
     }
 
     /// `ChSystem::DoStepDynamics` of `system` with the solver of the solver file.
-    pub(crate) fn solve(&self, system: &mut System, dt: f64) -> Option<()> {
+    pub(crate) fn solve(&self, system: &mut System, dt: f64) -> Option<Vec<SpeedDrive>> {
         let solver = &self.description.sim.solver;
         if system.implicit_stepper().is_some() {
             // The trial starts with the previous body loads in compiled mode.
@@ -1896,7 +1907,20 @@ impl Model {
             // The compact modulation handles constants, ramps and sines directly.
             // The remaining prescribed functions live only for this trial solve.
             let mut motor_functions = Vec::new();
-            for motor in &self.motors {
+            let mut speeds = Vec::new();
+            for (id, motor) in self.motors.iter().enumerate() {
+                if matches!(
+                    motor.kind,
+                    MotorKind::LinearSpeed | MotorKind::RotationSpeed
+                ) {
+                    speeds.push(SpeedDrive {
+                        motor: id,
+                        joint: motor.joint?,
+                        linear: motor.linear,
+                        command: modulation(&motor.function)?,
+                        state: motor.speed_state,
+                    });
+                }
                 if motor.load.is_some()
                     && motor.function != FunctionSpec::Controller
                     && modulation(&motor.function).is_none()
@@ -1906,16 +1930,15 @@ impl Model {
                     motor_functions.push((motor.load?, LoadFunction::new(value)));
                 }
             }
-            return system
-                .advance_yaml_implicit(
-                    dt,
-                    lock_masks,
-                    solver.warm_start,
-                    pending,
-                    motor_functions,
-                    &self.curves,
-                )
-                .ok();
+            let drives = YamlDrives {
+                functions: motor_functions,
+                speeds: &mut speeds,
+                curves: &self.curves,
+            };
+            system
+                .advance_yaml_implicit(dt, lock_masks, solver.warm_start, pending, drives)
+                .ok()?;
+            return Some(speeds);
         }
         system
             .step_yaml(
@@ -1935,7 +1958,7 @@ impl Model {
                 motor.drive(system, self.compiled_quirks)?;
             }
         }
-        Some(())
+        Some(Vec::new())
     }
 }
 
