@@ -294,6 +294,11 @@ class CH_VEHICLE_API ChWheeledVehicle : public ChVehicle {
     std::vector<OutputData> m_out_subchassis;
     std::vector<OutputData> m_out_steering;
     std::vector<OutputData> m_out_axles;
+
+  public:
+    /// A copy would share the axles, and the destructor of one copy would remove the tires of the other.
+    ChWheeledVehicle(const ChWheeledVehicle&) = delete;
+    ChWheeledVehicle& operator=(const ChWheeledVehicle&) = delete;
 };
 
 /// @} vehicle_wheeled

@@ -17,6 +17,7 @@
 // =============================================================================
 
 #include <memory>
+#include <type_traits>
 
 #include "gtest/gtest.h"
 #include "chrono/physics/ChSystemSMC.h"
@@ -388,6 +389,12 @@ TEST(ChronoVehicle, mounted_tires_owned_system) {
     CheckMountedTires(nullptr, false);
     CheckMountedTires(nullptr, true);
 }
+
+// A copy would share the axles, so the destructor of one copy would remove the tires of the other.
+static_assert(!std::is_copy_constructible<WheeledVehicle>::value, "a wheeled vehicle must not be copyable");
+static_assert(!std::is_copy_assignable<WheeledVehicle>::value, "a wheeled vehicle must not be assignable");
+static_assert(!std::is_copy_constructible<WheeledTrailer>::value, "a wheeled trailer must not be copyable");
+static_assert(!std::is_copy_assignable<WheeledTrailer>::value, "a wheeled trailer must not be assignable");
 
 TEST(ChronoVehicle, mounted_trailer_tire) {
     WheeledVehicle vehicle(GetVehicleDataFile("hmmwv/vehicle/HMMWV_Vehicle.json"), ChContactMethod::SMC, false, false);

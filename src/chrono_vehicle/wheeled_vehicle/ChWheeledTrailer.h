@@ -117,6 +117,11 @@ class CH_VEHICLE_API ChWheeledTrailer {
     std::shared_ptr<ChChassisRear> m_chassis;         ///< trailer chassis
     std::shared_ptr<ChChassisConnector> m_connector;  ///< connector to pulling vehicle
     chrono::vehicle::ChAxleList m_axles;              ///< list of axle subsystems
+
+  public:
+    /// A copy would share the axles, and the destructor of one copy would remove the tires of the other.
+    ChWheeledTrailer(const ChWheeledTrailer&) = delete;
+    ChWheeledTrailer& operator=(const ChWheeledTrailer&) = delete;
 };
 
 /// @} vehicle_wheeled
