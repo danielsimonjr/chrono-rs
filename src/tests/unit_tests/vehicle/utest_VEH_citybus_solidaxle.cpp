@@ -20,6 +20,7 @@
 
 #include "gtest/gtest.h"
 
+#include "chrono/assets/ChVisualShapeCylinder.h"
 #include "chrono/physics/ChSystemNSC.h"
 #include "chrono_models/vehicle/citybus/CityBus_Chassis.h"
 #include "chrono_models/vehicle/citybus/CityBus_RotaryArm.h"
@@ -80,8 +81,16 @@ void VerifySolidAxleInitializesAndSteps(std::shared_ptr<ChSolidAxle> susp,
     EXPECT_GT(trackbar->GetInertiaXX().x(), 0.0);
     EXPECT_GT(trackbar->GetInertiaXX().y(), 0.0);
     EXPECT_GT(trackbar->GetInertiaXX().z(), 0.0);
-    ASSERT_NE(trackbar->GetVisualModel(), nullptr);
-    EXPECT_GT(trackbar->GetVisualModel()->GetNumShapes(), 0u);
+    const auto visual = trackbar->GetVisualModel();
+    ASSERT_NE(visual, nullptr);
+    ASSERT_EQ(visual->GetNumShapes(), 1u);
+    const auto cylinder = std::dynamic_pointer_cast<ChVisualShapeCylinder>(visual->GetShape(0));
+    ASSERT_NE(cylinder, nullptr);
+    EXPECT_TRUE(std::isfinite(cylinder->GetHeight()));
+    EXPECT_GT(cylinder->GetHeight(), 0.0);
+    const auto& frame = visual->GetShapeFrame(0);
+    EXPECT_TRUE(std::isfinite(frame.GetPos().Length()));
+    EXPECT_TRUE(std::isfinite(frame.GetRot().Length()));
 
     EXPECT_GT(susp->GetTrack(), 1.5);
 
