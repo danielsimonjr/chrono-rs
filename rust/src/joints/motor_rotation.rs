@@ -292,7 +292,15 @@ pub(super) fn append(
     if !link.valid() || !(link.target + link.speed * dt).is_finite() {
         return Err(());
     }
-    motion_imposed::append(link.mate, previous, time, dt, recovery_speed, constraints)?;
+    motion_imposed::append(
+        link.mate,
+        previous,
+        time,
+        dt,
+        recovery_speed,
+        split,
+        constraints,
+    )?;
     let (first, second) = super::pair(link.mate.a, link.mate.b, previous).ok_or(())?;
     let (q_a, q_b) = (first.frame().rotation, second.frame().rotation);
     let (q1, q2) = link.frames(previous).ok_or(())?;

@@ -353,12 +353,32 @@ fn implicit_bb_observes_solver_settings() {
         let mut ordinary = build(&solver, CASES[26], false).unwrap();
         check_integrator(&ordinary, 1);
         ordinary.try_step().unwrap();
-        for m in [3, 4] {
-            let err = build(&settings(s, m, 0), CASES[26], false).unwrap_err();
-            assert_eq!(err.part, Part::Integrator);
-            assert_eq!(err.name, "HHT");
+    }
+}
+
+#[test]
+fn hht_bb_observes_solver_settings() {
+    // The same speed input requires more corrections with HHT. The
+    // modified Newton path still performs just one setup per step.
+    for (s, count) in [(9, 6), (10, 6), (11, 7), (12, 8)] {
+        for (m, setups) in [(3, count), (4, 1)] {
+            let solver = settings(s, m, 0);
+            let mut model = build(&solver, CASES[26], true).unwrap();
+            model.try_step().unwrap();
+            assert_eq!(
+                model.system().implicit_stepper().unwrap().step_counts(),
+                [count, setups, count]
+            );
+            let mut ordinary = build(&solver, CASES[26], false).unwrap();
+            check_integrator(&ordinary, m);
+            ordinary.try_step().unwrap();
         }
     }
+}
+
+#[test]
+fn hht_bb_matches_cpp() {
+    replay(include_str!("mbs-yaml-hht-bb.csv"), History::HhtBb);
 }
 
 // Both projected Euler solves start with zero multipliers. For the
@@ -448,6 +468,7 @@ enum History {
     ProjectedBb,
     ImplicitBb,
     HhtApgd,
+    HhtBb,
 }
 
 fn replay(reference: &str, history: History) {
@@ -489,6 +510,12 @@ fn replay(reference: &str, history: History) {
             0,
             include_str!("mbs-yaml-projected-bb-wrenches.csv"),
         ),
+        History::HhtBb => (
+            9..13,
+            4648,
+            52,
+            include_str!("mbs-yaml-hht-bb-wrenches.csv"),
+        ),
         History::HhtApgd => (
             5..9,
             4616,
@@ -526,7 +553,10 @@ fn replay(reference: &str, history: History) {
                 if m != 2 {
                     continue;
                 }
-            } else if matches!(history, History::WarmHht | History::HhtApgd) {
+            } else if matches!(
+                history,
+                History::WarmHht | History::HhtApgd | History::HhtBb
+            ) {
                 if !matches!(m, 3 | 4) {
                     continue;
                 }
@@ -643,18 +673,18 @@ fn replay(reference: &str, history: History) {
                         assert_eq!(system.time(), row[5]);
                         if let Some(it) = system.implicit_stepper() {
                             let cpp = [row[6] as usize, row[7] as usize, row[8] as usize];
-                            // #582: six first steps cross the HHT stopping threshold
-                            // one correction earlier. Pin both counts, including setups.
-                            let observed = match (history == History::HhtApgd, s, *case, r, step) {
-                                (true, 7 | 8, "joint_point_line", 1, 1) => Some((7, 6)),
-                                (true, 8, "motor_linear_position_data", 0, 1) => Some((15, 14)),
-                                _ => None,
-                            };
-                            if let Some((reference, port)) = observed {
+                            // #582: four first steps on the point-line joint still
+                            // cross the HHT stopping threshold one correction earlier.
+                            if history == History::HhtApgd
+                                && matches!(s, 7 | 8)
+                                && *case == "joint_point_line"
+                                && r == 1
+                                && step == 1
+                            {
                                 earlier += 1;
                                 let counts = |n| [n, if m == 4 { 1 } else { n }, n];
-                                assert_eq!(cpp, counts(reference), "row {index}");
-                                assert_eq!(it.step_counts(), counts(port), "row {index}");
+                                assert_eq!(cpp, counts(7), "row {index}");
+                                assert_eq!(it.step_counts(), counts(6), "row {index}");
                             } else {
                                 assert_eq!(it.step_counts(), cpp, "row {index}");
                             }
@@ -727,7 +757,7 @@ fn replay(reference: &str, history: History) {
             }
         }
     }
-    assert_eq!(earlier, if history == History::HhtApgd { 6 } else { 0 });
+    assert_eq!(earlier, if history == History::HhtApgd { 4 } else { 0 });
     assert_eq!((index, failures), (rows.len(), stops));
     assert!(wrenches.next().is_none());
     println!("pose, velocity, gap, multiplier errors {worst:?}");

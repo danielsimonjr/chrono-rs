@@ -35,6 +35,7 @@ on:
       - 'rust/tests/mbs-yaml-projected-apgd*.csv'
       - 'rust/tests/mbs-yaml-projected-bb*.csv'
       - 'rust/tests/mbs-yaml-implicit-bb*.csv'
+      - 'rust/tests/mbs-yaml-hht-bb*.csv'
       - 'rust/tests/mbs-yaml-hht-apgd*.csv'
       - 'rust/tests/mbs-yaml-joint-wrenches.csv'
       - 'rust/tests/mbs-yaml-kinds-models.yaml'
@@ -64,6 +65,23 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Match the CPU target of the Eigen reference tables
+        run: |
+          # Recent Ubuntu compilers can target x86-64-v3 by default. Eigen
+          # then reduces doubles in wider packets than the SSE2 references.
+          # Use one compiler for the shared core and all its test drivers.
+          compiler=g++
+          if [ "$(uname -m)" = x86_64 ]; then
+            compiler="$RUNNER_TEMP/reference-cxx"
+            cat > "$compiler" <<'SH'
+          #!/bin/sh
+          exec g++ -march=x86-64 -ffp-contract=off "$@"
+          SH
+            chmod +x "$compiler"
+          fi
+          "$compiler" -dumpfullversion
+          "$compiler" -Q --help=target | grep -E 'march=|mcpu=|mtune='
+          echo "CXX=$compiler" >> "$GITHUB_ENV"
       - name: Build the shared C++ core
         run: |
           bash "$GITHUB_WORKSPACE/.github/scripts/install-apt.sh" libeigen3-dev libgtest-dev ninja-build
@@ -76,7 +94,7 @@ jobs:
           cmake --build "$RUNNER_TEMP/cpp" --target Chrono_core --parallel 3
       - name: Exercise class withdrawal with an initially empty registry
         run: |
-          g++ -std=c++17 -g -O0 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie \
+          "$CXX" -std=c++17 -g -O0 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie \
             -Isrc -I"$RUNNER_TEMP/cpp" -isystem /usr/include/eigen3 \
             src/tests/unit_tests/core/utest_CH_factory_lifetime.cpp src/chrono/core/ChClassFactory.cpp \
             -lgtest_main -lgtest -pthread -o "$RUNNER_TEMP/test-factory"
@@ -119,7 +137,7 @@ jobs:
           PYTHON
       - name: Check mass, compliance, warm starts, friction and invalid factors
         run: |
-          g++ -std=c++17 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -Isrc -I"$RUNNER_TEMP/cpp" \
+          "$CXX" -std=c++17 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -Isrc -I"$RUNNER_TEMP/cpp" \
             -Isrc/chrono/collision/bullet -Isrc/chrono_thirdparty/yaml-cpp/include -isystem /usr/include/eigen3 \
             src/tests/unit_tests/core/utest_CH_factory_lifetime.cpp \
             src/tests/unit_tests/core/utest_CH_psor_mass.cpp \
@@ -184,11 +202,13 @@ jobs:
           compare('mbs-yaml-projected-apgd.csv', bounds)
           compare('mbs-yaml-projected-bb.csv', bounds)
           compare('mbs-yaml-implicit-bb.csv', bounds)
+          compare('mbs-yaml-hht-bb.csv', bounds)
           compare('mbs-yaml-hht-apgd.csv', bounds)
           compare('mbs-yaml-implicit-apgd-wrenches.csv', [0] * 5 + [2e-6] * 12)
           compare('mbs-yaml-projected-apgd-wrenches.csv', [0] * 5 + [2e-6] * 12)
           compare('mbs-yaml-projected-bb-wrenches.csv', [0] * 5 + [2e-6] * 12)
           compare('mbs-yaml-implicit-bb-wrenches.csv', [0] * 5 + [2e-6] * 12)
+          compare('mbs-yaml-hht-bb-wrenches.csv', [0] * 5 + [2e-6] * 12)
           compare('mbs-yaml-hht-apgd-wrenches.csv', [0] * 5 + [2e-6] * 12)
           compare('mbs-yaml-hht-warm.csv', bounds)
           compare('mbs-yaml-hht-warm-wrenches.csv', [0] * 5 + [2e-6] * 12)

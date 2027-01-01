@@ -106,6 +106,7 @@ await replay(await table("mbs-yaml-implicit-apgd.csv"), "apgd", await table("mbs
 await replay(await table("mbs-yaml-projected-apgd.csv"), "projectedApgd", await table("mbs-yaml-projected-apgd-wrenches.csv"));
 await replay(await table("mbs-yaml-projected-bb.csv"), "projectedBb", await table("mbs-yaml-projected-bb-wrenches.csv"));
 await replay(await table("mbs-yaml-implicit-bb.csv"), "implicitBb", await table("mbs-yaml-implicit-bb-wrenches.csv"));
+await replay(await table("mbs-yaml-hht-bb.csv"), "hhtBb", await table("mbs-yaml-hht-bb-wrenches.csv"));
 await replay(await table("mbs-yaml-hht-apgd.csv"), "hhtApgd", await table("mbs-yaml-hht-apgd-wrenches.csv"));
 async function replay(rows, history, wrenches) {
     const forceSeed = history === "forceSeed";
@@ -119,6 +120,7 @@ async function replay(rows, history, wrenches) {
         projectedApgd: [[5, 6, 7, 8], 2448, 0],
         projectedBb: [[9, 10, 11, 12], 2448, 0],
         implicitBb: [[9, 10, 11, 12], 2355, 21],
+        hhtBb: [[9, 10, 11, 12], 4648, 52],
         hhtApgd: [[5, 6, 7, 8], 4616, 57],
     }[history];
     let index = 0, failures = 0, output = 0, earlier = 0;
@@ -128,7 +130,7 @@ async function replay(rows, history, wrenches) {
                 if (m !== 1) continue;
             } else if (history === "projectedApgd" || history === "projectedBb") {
                 if (m !== 2) continue;
-            } else if (warmHht || history === "hhtApgd") {
+            } else if (warmHht || history === "hhtApgd" || history === "hhtBb") {
                 if (m !== 3 && m !== 4) continue;
             } else if ((s === 2 && m !== 1 && m !== 2) || (s === 3 && m !== 1)) continue;
             if ((s === 0 || s === 4) && m === 4 && name === "motor_rotation_position_controller") {
@@ -210,17 +212,12 @@ async function replay(rows, history, wrenches) {
                 }
                 if (m) {
                     const cpp = { iterations: row[6], setups: row[7], solves: row[8] };
-                    // #582: pin both sides of the six first-step HHT count differences.
-                    let observed;
-                    if (history === "hhtApgd" && step === 1) {
-                        if ((s === 7 || s === 8) && name === "joint_point_line" && r === 1) observed = [7, 6];
-                        if (s === 8 && name === "motor_linear_position_data" && r === 0) observed = [15, 14];
-                    }
-                    if (observed) {
+                    // #582: four first-step HHT count differences remain on the point-line joint.
+                    if (history === "hhtApgd" && step === 1 && (s === 7 || s === 8) && name === "joint_point_line" && r === 1) {
                         ++earlier;
                         const counts = n => ({ iterations: n, setups: m === 4 ? 1 : n, solves: n });
-                        assert.deepEqual(cpp, counts(observed[0]));
-                        assert.deepEqual(sim.integrator().counts, counts(observed[1]));
+                        assert.deepEqual(cpp, counts(7));
+                        assert.deepEqual(sim.integrator().counts, counts(6));
                     } else assert.deepEqual(sim.integrator().counts, cpp);
                 }
                 const check = (group, value, col) => {
@@ -249,7 +246,7 @@ async function replay(rows, history, wrenches) {
                 }
             }
         }
-    assert.equal(earlier, history === "hhtApgd" ? 6 : 0);
+    assert.equal(earlier, history === "hhtApgd" ? 4 : 0);
     assert.deepEqual([index, failures], [records, stops]);
     assert.equal(rows.length, index);
     assert.equal(output, wrenches.length);
@@ -363,7 +360,18 @@ for (const [s, count] of [[9, 4], [10, 4], [11, 5], [12, 6]]) {
     const ordinary = await load(solver, cases[26], false);
     checkMethod(ordinary, 1);
     ordinary.step();
-    for (const m of [3, 4]) await assert.rejects(load(settings(s, m, 0), cases[26], false), /HHT/);
+}
+// The same speed input with HHT requires more Newton corrections.
+for (const [s, count] of [[9, 6], [10, 6], [11, 7], [12, 8]]) {
+    for (const [m, setups] of [[3, count], [4, 1]]) {
+        const solver = settings(s, m, 0);
+        const sim = await load(solver, cases[26]);
+        sim.step();
+        assert.deepEqual(sim.integrator().counts, { iterations: count, setups, solves: count });
+        const ordinary = await load(solver, cases[26], false);
+        checkMethod(ordinary, m);
+        ordinary.step();
+    }
 }
 // Projected Euler starts both solves at zero. Budget and BB scaling affect the
 // velocity and the stored reaction, independent of the warm-start flag.

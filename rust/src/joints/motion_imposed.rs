@@ -37,6 +37,28 @@ pub struct MotionImposedLink {
 }
 
 impl MotionImposedLink {
+    /// ChLinkMotorLinearPosition::Update measures the two unshifted
+    /// markers in frame 2 before subtracting the imposed Z coordinate.
+    /// Shifting marker 2 in world axes first rounds all three rows.
+    pub(crate) fn linear_position_gaps(
+        &self,
+        bodies: &[crate::physics::Body],
+        time: f64,
+    ) -> impl Iterator<Item = f64> {
+        use crate::mbd_matrix::Matrix;
+        let rotation = |q| Matrix(crate::rotation::raw_quat_matrix(q));
+        let a = &bodies[self.a];
+        let b = &bodies[self.b];
+        let p1 = a.position + rotation(a.orientation) * self.p1;
+        let p2 = b.position + rotation(b.orientation) * self.p2;
+        let gap = rotation(b.orientation * self.q2).transpose() * (p1 - p2);
+        let target = sample(self.position[2], time)[0];
+        [gap.x, gap.y, gap.z - target]
+            .into_iter()
+            .zip(self.mask)
+            .filter_map(|(value, active)| active.then_some(value))
+    }
+
     /// The fixed marker axes of a YAML mate at the projected pose.
     pub(crate) fn marker_axes(&self, bodies: &[crate::physics::Body]) -> Option<[Quat; 2]> {
         Some([
@@ -346,6 +368,7 @@ pub(super) fn append(
     time: f64,
     dt: f64,
     speed: f64,
+    split: bool,
     constraints: &mut Vec<Constraint>,
 ) -> Result<(), ()> {
     if !link.valid() {
@@ -373,7 +396,10 @@ pub(super) fn append(
             jac.extend(row(link.b, part(7)));
         }
         jac.extend(components(6 * link.b + 3, part(10)));
-        let bias = (r[0] / dt).clamp(-speed, speed) + rates[i];
+        // rows() requests C alone at full recovery speed and Ct alone
+        // at zero. The ordinary velocity solve still needs both terms.
+        let rate = if split && speed > 0. { 0. } else { rates[i] };
+        let bias = (r[0] / dt).clamp(-speed, speed) + rate;
         if !bias.is_finite() {
             return Err(());
         }
