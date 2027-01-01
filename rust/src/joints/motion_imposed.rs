@@ -37,9 +37,10 @@ pub struct MotionImposedLink {
 }
 
 impl MotionImposedLink {
-    /// ChLinkMateGeneric::Initialize uses the transpose of the cached body matrix.
-    /// Roundoff in the projected drive gap is scaled by the inverse time step.
-    pub(crate) fn set_motor_frame(&mut self, bodies: &[crate::physics::Body], frame: Frame) {
+    /// ChLinkMateGeneric::Initialize and ChMarker::ImposeAbsoluteTransform
+    /// use the transpose of the cached body matrix. Roundoff in the gap is
+    /// scaled by the inverse time step.
+    pub(crate) fn set_marker_frame(&mut self, bodies: &[crate::physics::Body], frame: Frame) {
         use crate::{joints::lock::cross_q, mbd_matrix::Matrix, rotation::raw_quat_matrix};
         let local = |index: usize| {
             let b = &bodies[index];
@@ -153,13 +154,21 @@ impl MotionImposedLink {
         &self,
         bodies: &[crate::physics::Body],
         motor_time: Option<f64>,
+        raw: bool,
     ) -> impl Iterator<Item = f64> {
         use crate::mbd_matrix::Matrix;
         let rotation = |q| Matrix(crate::rotation::raw_quat_matrix(q));
         let a = &bodies[self.a];
         let b = &bodies[self.b];
-        let p1 = a.position + rotation(a.orientation) * self.p1;
-        let p2 = b.position + rotation(b.orientation) * self.p2;
+        let orientation = |body: &crate::physics::Body| {
+            if raw {
+                body.raw_quaternion().unwrap_or(body.orientation)
+            } else {
+                body.orientation
+            }
+        };
+        let p1 = a.position + rotation(orientation(a)) * self.p1;
+        let p2 = b.position + rotation(orientation(b)) * self.p2;
         let gap = if let Some(time) = motor_time {
             // ChLinkMotorLinearPosition::Update subtracts the prescribed
             // translation from the measured distance along frame 2's Z.
@@ -169,7 +178,7 @@ impl MotionImposedLink {
         } else {
             // ChLinkMarkers::UpdateRelMarkerCoords transforms the world
             // separation to body 2, then to the local marker axes.
-            let local = rotation(b.orientation).transpose() * (p1 - p2);
+            let local = rotation(orientation(b)).transpose() * (p1 - p2);
             rotation(self.q2).transpose() * local
         };
         [gap.x, gap.y, gap.z]

@@ -579,7 +579,7 @@ impl Model {
         solve: fn(&mut Self) -> Option<()>,
     ) -> Option<()> {
         let mut advanced = [0; 2];
-        let implicit = self.system().implicit_stepper().is_some();
+        let implicit = self.rolls_back_controllers();
         let loads = (implicit && !self.load_controllers.0.is_empty())
             .then(|| self.controllers.iter().map(|c| c.value).collect::<Vec<_>>());
         // One motor controller can write to all instances in compiled mode.

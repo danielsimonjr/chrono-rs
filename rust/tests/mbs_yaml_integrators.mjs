@@ -43,6 +43,8 @@ const settings = (s, m, r) => {
         ["GMRES", 100, false], ["GMRES", 8, false],
         ["GMRES", 100, false, false], ["GMRES", 100, false],
         ["GMRES", 7, false], ["GMRES", 9, false], ["GMRES", 10, false],
+        ["BICGSTAB", 100, false], ["BICGSTAB", 100, false, false],
+        ["BICGSTAB", 100, false], ["BICGSTAB", 1, false],
     ][s];
     return `chrono-version: 11.0
 contact_method: NSC
@@ -57,7 +59,7 @@ integrator:
   use_modified_newton: ${m === 4}
 solver:
   type: ${solver}
-  max_iterations: ${sweeps}${warm ? "\n  warm_start: true" : ""}${s > 13 && s !== 17 ? "\n  tolerance: 1e-13" : ""}${diagonal ? "" : "\n  enable_diagonal_preconditioner: false"}
+  max_iterations: ${sweeps}${warm ? "\n  warm_start: true" : ""}${s > 13 && s !== 17 && s !== 24 ? "\n  tolerance: 1e-13" : ""}${diagonal ? "" : "\n  enable_diagonal_preconditioner: false"}
 `;
 };
 const section = name => name.endsWith("_ramp")
@@ -111,6 +113,7 @@ await replay(await table("mbs-yaml-implicit-apgd.csv"), "apgd", await table("mbs
 await replay(await table("mbs-yaml-projected-apgd.csv"), "projectedApgd", await table("mbs-yaml-projected-apgd-wrenches.csv"));
 await replay(await table("mbs-yaml-projected-minres.csv"), "projectedMinres", await table("mbs-yaml-projected-minres-wrenches.csv"));
 await replay(await table("mbs-yaml-projected-gmres.csv"), "projectedGmres", await table("mbs-yaml-projected-gmres-wrenches.csv"));
+await replay(await table("mbs-yaml-linearized-bicgstab.csv"), "linearizedBicgstab", await table("mbs-yaml-linearized-bicgstab-wrenches.csv"));
 await replay(await table("mbs-yaml-projected-bb.csv"), "projectedBb", await table("mbs-yaml-projected-bb-wrenches.csv"));
 await replay(await table("mbs-yaml-implicit-bb.csv"), "implicitBb", await table("mbs-yaml-implicit-bb-wrenches.csv"));
 await replay(await table("mbs-yaml-hht-bb.csv"), "hhtBb", await table("mbs-yaml-hht-bb-wrenches.csv"));
@@ -128,6 +131,7 @@ async function replay(rows, history, wrenches) {
         projectedBb: [[9, 10, 11, 12], 2448, 0],
         projectedMinres: [[13, 14, 15, 16], 2448, 0],
         projectedGmres: [[17, 18, 19, 20, 21, 22, 23], 4284, 0],
+        linearizedBicgstab: [[24, 25, 26, 27], 1938, 0],
         implicitBb: [[9, 10, 11, 12], 2355, 21],
         hhtBb: [[9, 10, 11, 12], 4648, 52],
         hhtApgd: [[5, 6, 7, 8], 4616, 57],
@@ -141,6 +145,8 @@ async function replay(rows, history, wrenches) {
                 if (m !== 2) continue;
             } else if (warmHht || history === "hhtApgd" || history === "hhtBb") {
                 if (m !== 3 && m !== 4) continue;
+            } else if (history === "linearizedBicgstab") {
+                if (m !== 0) continue;
             } else if ((s === 2 && m !== 1 && m !== 2) || (s === 3 && m !== 1)) continue;
             if ((s === 0 || s === 4) && m === 4 && name === "motor_rotation_position_controller") {
                 const solver = settings(s, m, r);
@@ -166,7 +172,7 @@ async function replay(rows, history, wrenches) {
                 if (name.startsWith("controller_")) attached.attachLoadController(drive, "c", 0);
                 else attached.attachMotorController(drive, "m", 0);
             }
-            for (let step = 1; step <= (4 << r); ++step) {
+            for (let step = 1; step <= (s === 27 ? 1 : 4 << r); ++step) {
                 const row = rows[index++];
                 assert.equal(row.length, 48);
                 assert.deepEqual(row.slice(0, 4), [s, m, c, r]);
@@ -205,7 +211,7 @@ async function replay(rows, history, wrenches) {
                 const state = sim.step();
                 assert.equal(state.time, row[5]);
                 if (attached) {
-                    if (m > 0 && start === 0.002) {
+                    if ((m > 0 || history === "linearizedBicgstab") && start === 0.002) {
                         const before = attached.state();
                         drive.invalid = true;
                         assert.throws(() => attached.step(), RangeError);
@@ -439,9 +445,48 @@ for (const [a, b, speed] of [["ground", "tip", -1.5], ["tip", "ground", 1.5]]) {
         order.forEach((name, id) => assert.ok(Math.abs(state.bodies[id].velocity[0] - expected[name]) <= bounds[1]));
     }
 }
+{
+    const solver = settings(24, 0, 0);
+    for (const [id, expected] of [[24, 0.029108026929896946], [27, 0.10049999999999794]]) {
+        const sim = await load(settings(id, 0, 0), cases[0]);
+        sim.step();
+        assert.ok(Math.abs(sim.state().bodies[1].velocity[0] - expected) <= bounds[1]);
+    }
+    for (const m of [1, 2, 3]) await assert.rejects(load(settings(24, m, 0), cases[0], false), /BICGSTAB/);
+    await assert.rejects(load(solver + "  warm_start: true\n", cases[0]), /cold start/);
+    for (const invalid of [solver.replace("iterations: 100", "iterations: 0"),
+        solver.replace("iterations: 100", "iterations: 100001"), solver + "  tolerance: -1\n"])
+        await assert.rejects(load(invalid, cases[0], false), /BICGSTAB/);
+    await assert.rejects(load(solver, "bushing_lock"), /bushings/);
+    const collision = await read("mbs-build-compound-model.yaml");
+    await assert.rejects(parseMbsYaml(source, scene, { model: collision, solver }), /BICGSTAB.*contact/);
+}
+// A centered lock with a unit X velocity breaks down after one BiCGSTAB update.
+{
+    const lock = section("joint_lock").replace("[0.4, 0.12, 0.33]", "[0, 0, 0]");
+    const model = head.split("    - name: ground")[0] + `    - name: arm
+      location: [0, 0, 0]
+      initial_linear_velocity: [1, 0, 0]
+      mass: 1
+      inertia:
+        moments: [1, 1, 1]
+    - name: tip
+      location: [0, 0, 0]
+      fixed: true
+` + lock;
+    const sim = await parseMbsYaml(source, scene.replace("[0.5, -1, -9.81]", "[0, 0, 0]"),
+        { model, solver: settings(24, 0, 0) }, { compiledQuirks: true });
+    const before = sim.state(), rows = sim.constraintState();
+    for (let i = 0; i < 2; i++) {
+        assert.throws(() => sim.step(), /EULER_IMPLICIT_LINEARIZED/);
+        assert.deepEqual(sim.state(), before);
+        assert.deepEqual(sim.constraintState(), rows);
+    }
+}
 // Projected Krylov settings must not change the linearized motor frames.
-for (const solver of [13, 17]) {
-    const control = await load(settings(13, 0, 1).replace("MINRES", "BICGSTAB"), "motor_linear_speed_constant");
+{
+    const solver = 17;
+    const control = await load(settings(13, 0, 1), "motor_linear_speed_constant");
     const model = await load(settings(solver, 0, 1), "motor_linear_speed_constant");
     assert.deepEqual(model.constraintState(), control.constraintState());
     control.step();

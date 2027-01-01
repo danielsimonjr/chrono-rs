@@ -317,7 +317,7 @@ impl BuiltMotor {
     pub(crate) fn drive(&self, system: &mut System, compiled_quirks: bool) -> Option<()> {
         let t = system.time();
         let [mut value, rate] = self.sample(t)?;
-        let implicit = system.implicit_stepper().is_some();
+        let implicit = uses_implicit_corrections(system);
         // Analytic forces are evaluated at each trial time. ChFunctionSetpoint
         // holds the controller command for all corrections of the outer step.
         let law = if implicit && self.function != FunctionSpec::Controller {
@@ -550,11 +550,22 @@ struct Builder<'a> {
     first_meshes: &'a [(String, usize)],
 }
 
-fn projected_krylov(kind: SolverType) -> Option<crate::linear::IterativeLsMethod> {
+// A linearized BiCGSTAB step enters RigidWorld once without installing
+// a persistent Newton stepper. It needs the same trial commands and rollback.
+fn uses_implicit_corrections(system: &System) -> bool {
+    system.implicit_stepper().is_some()
+        || matches!(
+            system.joint_solver,
+            Solver::Krylov(crate::linear::IterativeLsMethod::Bicgstab)
+        )
+}
+
+fn rigid_krylov(integrator: Type, kind: SolverType) -> Option<crate::linear::IterativeLsMethod> {
     use crate::linear::IterativeLsMethod;
-    match kind {
-        SolverType::Minres => Some(IterativeLsMethod::Minres),
-        SolverType::Gmres => Some(IterativeLsMethod::Gmres),
+    match (integrator, kind) {
+        (Type::EulerImplicitLinearized, SolverType::Bicgstab) => Some(IterativeLsMethod::Bicgstab),
+        (Type::EulerImplicitProjected, SolverType::Minres) => Some(IterativeLsMethod::Minres),
+        (Type::EulerImplicitProjected, SolverType::Gmres) => Some(IterativeLsMethod::Gmres),
         _ => None,
     }
 }
@@ -608,6 +619,34 @@ impl Builder<'_> {
             );
         }
         self.system.set_timestepper_type(kind).map_err(invalid)?;
+        let solver = &self.d.sim.solver;
+        let krylov = rigid_krylov(kind, solver.kind);
+        if krylov.is_some() {
+            if solver.warm_start {
+                return refuse(
+                    Part::Integrator,
+                    kind.name(),
+                    format!("{} requires a cold start", solver.kind.name()),
+                );
+            }
+            if !(1..=crate::linear::ITERATIVE_LS_MAX_ITERATIONS as i32)
+                .contains(&solver.max_iterations)
+                || !solver.tolerance.is_finite()
+                || solver.tolerance < 0.
+            {
+                return refuse(
+                    Part::Solver,
+                    solver.kind.name(),
+                    "requires max_iterations in 1..=100000 and a nonnegative finite tolerance",
+                );
+            }
+        } else if solver.kind == SolverType::Bicgstab {
+            return refuse(
+                Part::Integrator,
+                kind.name(),
+                "BICGSTAB requires linearized Euler with a cold start",
+            );
+        }
         let Some(stepper) = self.system.implicit_stepper() else {
             return Ok(());
         };
@@ -638,24 +677,16 @@ impl Builder<'_> {
         self.system
             .set_implicit_stepper(stepper.kind, controls)
             .map_err(invalid)?;
-        let solver = &self.d.sim.solver;
         match solver.kind {
             SolverType::Psor | SolverType::Apgd | SolverType::BarzilaiBorwein => {}
             SolverType::SparseLu | SolverType::SparseQr if !solver.warm_start => {}
+            _ if krylov.is_some() => {}
             SolverType::Minres | SolverType::Gmres => {
-                if kind != Type::EulerImplicitProjected || solver.warm_start {
-                    return refuse(
-                        Part::Integrator,
-                        kind.name(),
-                        format!("{} requires projected Euler with a cold start", solver.kind.name()),
-                    );
-                }
-                if !(1..=crate::linear::ITERATIVE_LS_MAX_ITERATIONS as i32).contains(&solver.max_iterations)
-                    || !solver.tolerance.is_finite() || solver.tolerance < 0.
-                {
-                    return refuse(Part::Solver, solver.kind.name(),
-                        "requires max_iterations in 1..=100000 and a nonnegative finite tolerance");
-                }
+                return refuse(
+                    Part::Integrator,
+                    kind.name(),
+                    format!("{} requires projected Euler with a cold start", solver.kind.name()),
+                );
             }
             _ => {
                 return refuse(
@@ -671,7 +702,12 @@ impl Builder<'_> {
     /// The implicit view supports bilateral models and, with a direct solve, elastic bushings.
     fn check_implicit_model(&self) -> Result<(), BuildError> {
         let kind = self.system.timestepper_type();
-        if kind == Type::EulerImplicitLinearized && self.d.sim.solver.kind != SolverType::SparseQr {
+        if kind == Type::EulerImplicitLinearized
+            && !matches!(
+                self.d.sim.solver.kind,
+                SolverType::SparseQr | SolverType::Bicgstab
+            )
+        {
             return Ok(());
         }
         let stiff = matches!(
@@ -700,8 +736,8 @@ impl Builder<'_> {
         Ok(())
     }
 
-    /// The step size and the iterations of BARZILAI_BORWEIN, PSOR or APGD. The linear solvers have no iterations: one linear system
-    /// without inequalities has one solution, which the port solves directly.
+    /// The step size and the requested iteration budget, if the selected method
+    /// uses an iterative solver for this model.
     fn simulation(&mut self) -> Result<(f64, Option<usize>), BuildError> {
         self.set_integrator()?;
         let s = &self.d.sim;
@@ -728,9 +764,7 @@ impl Builder<'_> {
         {
             return refuse(Part::Simulation, "contact_method", "SMC settings rejected");
         }
-        if let Some(method) =
-            projected_krylov(v.kind).filter(|_| i.kind == IntegratorType::EulerImplicitProjected)
-        {
+        if let Some(method) = rigid_krylov(self.system.timestepper_type(), v.kind) {
             self.system.joint_solver = Solver::Krylov(method);
             return Ok((i.time_step, Some(v.max_iterations as usize)));
         }
@@ -738,8 +772,7 @@ impl Builder<'_> {
             SolverType::SparseLu
             | SolverType::SparseQr
             | SolverType::Minres
-            | SolverType::Gmres
-            | SolverType::Bicgstab => {
+            | SolverType::Gmres => {
                 self.system.joint_solver = Solver::Psor;
                 return Ok((i.time_step, None));
             }
@@ -848,6 +881,13 @@ impl Builder<'_> {
                 "collision geometry requires linearized Euler",
             );
         }
+        if self.d.sim.solver.kind == SolverType::Bicgstab {
+            return refuse(
+                Part::Solver,
+                "BICGSTAB",
+                "linearized BICGSTAB requires a contact-free bilateral model",
+            );
+        }
         use crate::collision::ModelDefaults;
         use crate::physics::contact_material::ContactMethod;
         let method = match self.d.sim.contact_method {
@@ -921,21 +961,21 @@ impl Builder<'_> {
         Ok(())
     }
 
-    fn uses_projected_krylov(&self) -> bool {
-        self.system.timestepper_type() == Type::EulerImplicitProjected
-            && projected_krylov(self.d.sim.solver.kind).is_some()
+    fn uses_rigid_krylov(&self) -> bool {
+        rigid_krylov(self.system.timestepper_type(), self.d.sim.solver.kind).is_some()
     }
 
     fn bodies(&mut self, assets: &BTreeMap<String, Arc<str>>) -> Result<Vec<String>, BuildError> {
         let mut names = Vec::new();
-        let speed_guide = self.quirks
-            && self.uses_projected_krylov()
-            && self.d.sim.solver.kind == SolverType::Gmres
-            && self
-                .d
-                .motors
-                .iter()
-                .any(|(_, m)| m.linear && m.actuation == MotorActuation::Speed);
+        let descriptor_frames = self.quirks
+            && self.uses_rigid_krylov()
+            && (self.d.sim.solver.kind == SolverType::Bicgstab
+                || self.d.sim.solver.kind == SolverType::Gmres
+                    && self
+                        .d
+                        .motors
+                        .iter()
+                        .any(|(_, m)| m.linear && m.actuation == MotorActuation::Speed));
         for (name, b) in &self.d.bodies {
             let invalid = |reason: &str| refuse::<Body>(Part::Body, name, reason);
             if !b.fixed
@@ -955,8 +995,8 @@ impl Builder<'_> {
             let reference = self.frame * Frame::new(b.pos, b.rot);
             // ChBodyAuxRef::SetFrameCOMToRef stores the inverse, then
             // SetFrameRefToAbs inverts it again. Preserve the two products
-            // and raw ChFrame rotation for small projected constraint gaps.
-            let (com, inverse) = if speed_guide
+            // and raw ChFrame rotation for small constraint gaps.
+            let (com, inverse) = if descriptor_frames
                 && (b.rot.norm() - 1.).abs() <= 1e-12
                 && (b.com.rotation.norm() - 1.).abs() <= 1e-12
             {
@@ -999,7 +1039,7 @@ impl Builder<'_> {
             if !b.fixed && self.quirks {
                 body.velocity = b.lin_vel;
                 body.angular_velocity = com.rotation.rotate(b.ang_vel);
-                if speed_guide && b.inertia_products == Vec3::ZERO {
+                if descriptor_frames && b.inertia_products == Vec3::ZERO {
                     let w = b.ang_vel * 0.5;
                     let q = body.orientation;
                     let derivative = crate::joints::lock::cross_q(q, Quat::new(0., w.x, w.y, w.z));
@@ -1110,9 +1150,14 @@ impl Builder<'_> {
                     bodies,
                 ),
             };
-            let Some(joint) = joint else {
+            let Some(mut joint) = joint else {
                 return refuse(Part::Joint, name, "invalid joint geometry");
             };
+            if self.quirks && self.d.sim.solver.kind == SolverType::Bicgstab {
+                if let Joint::MotionImposed(link) = &mut joint {
+                    link.set_marker_frame(bodies, f);
+                }
+            }
             let states = [a, b].map(|i| lock_state(&bodies[i]));
             let Some(mount) = WrapperJoint::new(j.kind, &full, states, f, None) else {
                 return refuse(Part::Joint, name, "invalid joint geometry");
@@ -1399,12 +1444,9 @@ impl Builder<'_> {
             };
             let joint = match joint {
                 Some(Some(mut joint)) => {
-                    if kind == MotorKind::LinearSpeed
-                        && self.system.timestepper_type() == Type::EulerImplicitProjected
-                        && projected_krylov(self.d.sim.solver.kind).is_some()
-                    {
+                    if kind == MotorKind::LinearSpeed && self.uses_rigid_krylov() {
                         if let Joint::MotionImposed(link) = &mut joint {
-                            link.set_motor_frame(bodies, frame);
+                            link.set_marker_frame(bodies, frame);
                         }
                     }
                     self.system.joints.push(joint);
@@ -1947,6 +1989,10 @@ impl Model {
         self.system.set_compiled_quirks(quirks);
     }
 
+    pub(crate) fn rolls_back_controllers(&self) -> bool {
+        uses_implicit_corrections(self.system())
+    }
+
     /// Like [Self::step], reporting the selected integrator on failure. A failed solve cannot publish a trial state.
     pub fn try_step(&mut self) -> Result<(), BuildError> {
         if self.step().is_none() {
@@ -2016,7 +2062,7 @@ impl Model {
     /// `ChSystem::DoStepDynamics` of `system` with the solver of the solver file.
     pub(crate) fn solve(&self, system: &mut System, dt: f64) -> Option<Vec<SpeedDrive>> {
         let solver = &self.description.sim.solver;
-        if system.implicit_stepper().is_some() {
+        if uses_implicit_corrections(system) {
             // The trial starts with the previous body loads in compiled mode.
             // Publish the new commands at the first scatter, once per outer step.
             let pending = self
@@ -2091,8 +2137,8 @@ impl Model {
             // each public body index and the declared order of instances.
             let mut slots = Vec::new();
             if self.compiled_quirks
-                && solver.kind == SolverType::Gmres
-                && speeds.iter().any(|d| d.linear)
+                && (solver.kind == SolverType::Bicgstab
+                    || solver.kind == SolverType::Gmres && speeds.iter().any(|d| d.linear))
             {
                 let order = crate::gnu_order::string_order(
                     self.description
@@ -2119,7 +2165,7 @@ impl Model {
             }
             let drives = YamlDrives {
                 slots,
-                krylov: projected_krylov(solver.kind).map(|method| {
+                krylov: rigid_krylov(system.timestepper_type(), solver.kind).map(|method| {
                     crate::linear::IterativeLsOptions {
                         method,
                         max_iterations: Some(solver.max_iterations as usize),

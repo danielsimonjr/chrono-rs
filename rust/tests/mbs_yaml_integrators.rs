@@ -149,8 +149,12 @@ fn settings(s: usize, m: usize, r: usize) -> String {
         ("GMRES", 7, false, true),
         ("GMRES", 9, false, true),
         ("GMRES", 10, false, true),
+        ("BICGSTAB", 100, false, true),
+        ("BICGSTAB", 100, false, false),
+        ("BICGSTAB", 100, false, true),
+        ("BICGSTAB", 1, false, true),
     ][s];
-    let tolerance = if matches!(s, 14..=16 | 18..=23) {
+    let tolerance = if matches!(s, 14..=16 | 18..=23 | 25..=27) {
         "\n  tolerance: 1e-13"
     } else {
         ""
@@ -457,6 +461,81 @@ fn projected_minres_matches_cpp() {
 }
 
 #[test]
+fn linearized_bicgstab_matches_cpp() {
+    replay(
+        include_str!("mbs-yaml-linearized-bicgstab.csv"),
+        History::LinearizedBicgstab,
+    );
+}
+
+#[test]
+fn linearized_bicgstab_checks_the_requested_configuration() {
+    let solver = settings(24, 0, 0);
+    for (id, expected) in [(24, 0.029108026929896946), (27, 0.10049999999999794)] {
+        let mut model = build(&settings(id, 0, 0), CASES[0], true).unwrap();
+        assert_eq!(model.max_iterations(), Some(if id == 27 { 1 } else { 100 }));
+        model.try_step().unwrap();
+        assert!((model.system().bodies()[1].velocity.x - expected).abs() <= BOUNDS[1]);
+    }
+    for m in [1, 2, 3] {
+        let err = build(&settings(24, m, 0), CASES[0], false).unwrap_err();
+        assert_eq!(err.name, METHODS[m]);
+        assert!(err.reason.contains("BICGSTAB"));
+    }
+    let warm = build(&format!("{solver}  warm_start: true\n"), CASES[0], true).unwrap_err();
+    assert!(warm.reason.contains("cold start"));
+    for invalid in [
+        solver.replace("iterations: 100", "iterations: 0"),
+        solver.replace("iterations: 100", "iterations: 100001"),
+        format!("{solver}  tolerance: -1\n"),
+    ] {
+        let err = build(&invalid, CASES[0], false).unwrap_err();
+        assert_eq!(err.part, Part::Solver);
+        assert_eq!(err.name, "BICGSTAB");
+    }
+    let files = BTreeMap::from([
+        ("model", include_str!("mbs-build-compound-model.yaml")),
+        ("solver", solver.as_str()),
+    ]);
+    let err = Model::parse_with(SCENE, &files, true).unwrap_err();
+    assert_eq!(err.part, Part::Solver);
+    assert_eq!(err.name, "BICGSTAB");
+    let bushing = build(&solver, "bushing_lock", true).unwrap_err();
+    assert!(bushing.reason.contains("bushings"));
+}
+
+// A centered lock and a unit X velocity leave a pure constraint residual
+// after the first BiCGSTAB update. The next denominator is zero.
+#[test]
+fn linearized_bicgstab_breakdown_keeps_the_original_state() {
+    let scene = SCENE.replace("[0.5, -1, -9.81]", "[0, 0, 0]");
+    let header = MODELS.split_once("    - name: ground").unwrap().0;
+    let solver = settings(24, 0, 0);
+    let lock = section("joint_lock").replace("[0.4, 0.12, 0.33]", "[0, 0, 0]");
+    let model = format!(
+        "{header}    - name: arm
+      location: [0, 0, 0]
+      initial_linear_velocity: [1, 0, 0]
+      mass: 1
+      inertia:
+        moments: [1, 1, 1]
+    - name: tip
+      location: [0, 0, 0]
+      fixed: true
+{lock}"
+    );
+    let files = BTreeMap::from([("model", model.as_str()), ("solver", solver.as_str())]);
+    let mut sim = Model::parse_with(&scene, &files, true).unwrap();
+    let before = sim.system().state_gather().unwrap();
+    let rows = sim.constraint_state().unwrap();
+    for _ in 0..2 {
+        assert_eq!(sim.try_step().unwrap_err().name, METHODS[0]);
+        assert_eq!(sim.system().state_gather().unwrap(), before);
+        assert_eq!(sim.constraint_state().unwrap(), rows);
+    }
+}
+
+#[test]
 fn projected_gmres_matches_cpp() {
     replay(
         include_str!("mbs-yaml-projected-gmres.csv"),
@@ -510,23 +589,21 @@ fn projected_gmres_fixed_guide_preserves_body_ids() {
 #[test]
 fn linearized_motor_frames_are_independent_of_projected_solver_settings() {
     let case = "motor_linear_speed_constant";
-    // BiCGSTAB shares the pre-existing linearized fallback without using the projected path.
-    let baseline = settings(13, 0, 1).replace("MINRES", "BICGSTAB");
-    for solver in [13, 17] {
-        let mut control = build(&baseline, case, true).unwrap();
-        let mut model = build(&settings(solver, 0, 1), case, true).unwrap();
-        assert_eq!(model.system().joints, control.system().joints);
-        assert_eq!(
-            model.constraint_state().unwrap(),
-            control.constraint_state().unwrap()
-        );
-        control.try_step().unwrap();
-        model.try_step().unwrap();
-        assert_eq!(
-            model.constraint_state().unwrap(),
-            control.constraint_state().unwrap()
-        );
-    }
+    let baseline = settings(13, 0, 1);
+    let solver = 17;
+    let mut control = build(&baseline, case, true).unwrap();
+    let mut model = build(&settings(solver, 0, 1), case, true).unwrap();
+    assert_eq!(model.system().joints, control.system().joints);
+    assert_eq!(
+        model.constraint_state().unwrap(),
+        control.constraint_state().unwrap()
+    );
+    control.try_step().unwrap();
+    model.try_step().unwrap();
+    assert_eq!(
+        model.constraint_state().unwrap(),
+        control.constraint_state().unwrap()
+    );
 }
 
 #[test]
@@ -603,6 +680,7 @@ enum History {
     ProjectedBb,
     ProjectedMinres,
     ProjectedGmres,
+    LinearizedBicgstab,
     ImplicitBb,
     HhtApgd,
     HhtBb,
@@ -652,6 +730,12 @@ fn replay(reference: &str, history: History) {
             2448,
             0,
             include_str!("mbs-yaml-projected-minres-wrenches.csv"),
+        ),
+        History::LinearizedBicgstab => (
+            24..28,
+            1938,
+            0,
+            include_str!("mbs-yaml-linearized-bicgstab-wrenches.csv"),
         ),
         History::ProjectedGmres => (
             17..24,
@@ -715,6 +799,10 @@ fn replay(reference: &str, history: History) {
                 if !matches!(m, 3 | 4) {
                     continue;
                 }
+            } else if history == History::LinearizedBicgstab {
+                if m != 0 {
+                    continue;
+                }
             } else if (s == 2 && !matches!(m, 1 | 2)) || (s == 3 && m != 1) {
                 continue;
             }
@@ -750,7 +838,7 @@ fn replay(reference: &str, history: History) {
                             .attach_motor_controller(drive.clone(), "m", 0)
                             .unwrap();
                     }
-                    for step in 1..=(4 << r) {
+                    for step in 1..=if s == 27 { 1 } else { 4 << r } {
                         let row = &rows[index];
                         index += 1;
                         assert_eq!(row.len(), 48);
@@ -801,7 +889,10 @@ fn replay(reference: &str, history: History) {
                         assert_eq!(row[4], step as f64);
                         // Reject a bad command just before the reversal, then retry
                         // against the original C++ row with the same controller.
-                        if controller && m > 0 && model.system().time() == 0.002 {
+                        if controller
+                            && (m > 0 || history == History::LinearizedBicgstab)
+                            && model.system().time() == 0.002
+                        {
                             let command =
                                 |model: &Model| model.motor("m").and_then(|m| model.command(m, 0.));
                             let before = command(&model);

@@ -146,7 +146,7 @@ pub extern "C" fn mbs_parser_info() -> isize {
         out.extend([
             m.system().time(),
             m.timestep(),
-            flag(m.system().implicit_stepper().is_some()),
+            flag(m.rolls_back_controllers()),
         ]);
         out.extend(first);
         let size = out.len();
