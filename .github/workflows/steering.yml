@@ -95,7 +95,8 @@ jobs:
         if: runner.os == 'Linux' && runner.environment == 'self-hosted'
         shell: bash
         run: |
-          ldd --version | head -1
+          libc_version="$(ldd --version 2>&1)"
+          printf '%s\n' "${libc_version%%$'\n'*}"
           rustc --version
           ccache --show-stats || true
       - name: Compare the ordinary and compiled rows against the same C++ fixtures
