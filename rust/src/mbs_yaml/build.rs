@@ -263,6 +263,23 @@ impl BuiltMotor {
         Some([value, rate])
     }
 
+    fn sine_command(&self) -> Option<MotorFunction> {
+        match self.function {
+            FunctionSpec::Sine {
+                amplitude,
+                frequency,
+                phase,
+                shift,
+            } => Some(MotorFunction::Sine {
+                amplitude,
+                frequency_hz: frequency,
+                phase,
+                shift,
+            }),
+            _ => None,
+        }
+    }
+
     /// Apply this command at the start of one multibody step, including an FSI substep.
     pub(crate) fn drive(&self, system: &mut System, compiled_quirks: bool) -> Option<()> {
         let t = system.time();
@@ -288,23 +305,13 @@ impl BuiltMotor {
                         .unwrap_or(value);
                 }
                 if self.linear {
-                    let command = match self.function {
-                        FunctionSpec::Sine {
-                            amplitude,
-                            frequency,
-                            phase,
-                            shift,
-                        } if implicit => MotorFunction::Sine {
-                            amplitude,
-                            frequency_hz: frequency,
-                            phase,
-                            shift,
-                        },
-                        _ => MotorFunction::Ramp {
-                            intercept: value - rate * t,
-                            slope: rate,
-                        },
-                    };
+                    let command =
+                        self.sine_command()
+                            .filter(|_| implicit)
+                            .unwrap_or(MotorFunction::Ramp {
+                                intercept: value - rate * t,
+                                slope: rate,
+                            });
                     joint?.set_z_position(command)
                 } else {
                     joint?.set_rotation_angle(value, rate)
@@ -622,11 +629,7 @@ impl Builder<'_> {
         for (_, motor) in &self.d.motors {
             let supported = match motor.actuation {
                 MotorActuation::Force => true,
-                MotorActuation::Position => {
-                    matches!(motor.function, FunctionSpec::Constant(_))
-                        || (motor.linear && matches!(motor.function, FunctionSpec::Sine { .. }))
-                }
-                MotorActuation::Speed => matches!(
+                MotorActuation::Position | MotorActuation::Speed => matches!(
                     motor.function,
                     FunctionSpec::Constant(_) | FunctionSpec::Sine { .. }
                 ),
@@ -1907,8 +1910,14 @@ impl Model {
             // The compact modulation handles constants, ramps and sines directly.
             // The remaining prescribed functions live only for this trial solve.
             let mut motor_functions = Vec::new();
+            let mut angles = Vec::new();
             let mut speeds = Vec::new();
             for (id, motor) in self.motors.iter().enumerate() {
+                if motor.kind == MotorKind::RotationAngle {
+                    if let Some(command) = motor.sine_command() {
+                        angles.push((motor.joint?, command));
+                    }
+                }
                 if matches!(
                     motor.kind,
                     MotorKind::LinearSpeed | MotorKind::RotationSpeed
@@ -1931,6 +1940,7 @@ impl Model {
                 }
             }
             let drives = YamlDrives {
+                angles: &angles,
                 functions: motor_functions,
                 speeds: &mut speeds,
                 curves: &self.curves,
@@ -1952,8 +1962,10 @@ impl Model {
         // portable sine. Even one ulp can change the BB iterate. Resample
         // at the accepted time so output sees the sine, not the old tangent.
         for motor in &self.motors {
-            if motor.kind == MotorKind::LinearPosition
-                && matches!(motor.function, FunctionSpec::Sine { .. })
+            if matches!(
+                motor.kind,
+                MotorKind::LinearPosition | MotorKind::RotationAngle
+            ) && matches!(motor.function, FunctionSpec::Sine { .. })
             {
                 motor.drive(system, self.compiled_quirks)?;
             }

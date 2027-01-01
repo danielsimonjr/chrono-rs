@@ -227,6 +227,7 @@ pub(crate) struct SpeedDrive {
 pub(crate) struct YamlDrives<'a> {
     pub(crate) functions: Vec<(usize, LoadFunction)>,
     pub(crate) speeds: &'a mut [SpeedDrive],
+    pub(crate) angles: &'a [(usize, crate::shaft::MotorFunction)],
     pub(crate) curves: &'a [TorsionCurve],
 }
 
@@ -303,6 +304,18 @@ impl Integrable for RigidWorld<'_> {
     fn state_scatter(&mut self, x: &[f64], v: &[f64], time: f64, _full: bool) {
         for (id, vector) in self.pending_loads.drain(..) {
             self.system.loads[id].vector = vector;
+        }
+        // A prescribed angle uses the same constraint rows as a speed drive
+        // but samples both the angle and rate without an auxiliary coordinate.
+        for &(id, command) in self.drives.angles {
+            let Some([value, rate]) = command.sample(time) else {
+                self.error.set(Some(Error::ConstraintFailure));
+                return;
+            };
+            if !self.system.joints[id].set_rotation_angle(value, rate) {
+                self.error.set(Some(Error::ConstraintFailure));
+                return;
+            }
         }
         for (id, function) in &self.drives.functions {
             let Some(value) = function.value(time) else {

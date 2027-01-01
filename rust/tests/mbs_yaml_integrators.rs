@@ -20,7 +20,7 @@ const METHODS: [&str; 6] = [
     "HHT",
     "EULER_IMPLICIT",
 ];
-const CASES: [&str; 30] = [
+const CASES: [&str; 31] = [
     "joint_lock",
     "motor_rotation_force_constant",
     "motor_rotation_force_sine",
@@ -51,6 +51,7 @@ const CASES: [&str; 30] = [
     "motor_rotation_speed_constant",
     "motor_linear_speed_sine",
     "motor_rotation_speed_sine",
+    "motor_rotation_position_sine",
 ];
 
 #[derive(Default)]
@@ -213,7 +214,7 @@ fn replay(reference: &str, legacy: bool) {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), if legacy { 208 } else { 4410 });
+    assert_eq!(rows.len(), if legacy { 208 } else { 4560 });
     let mut wrenches = include_str!("mbs-yaml-joint-wrenches.csv").lines();
     let mut worst = [0f64; 4];
     let mut failures = 0;
@@ -257,15 +258,17 @@ fn replay(reference: &str, legacy: bool) {
                             assert_eq!(row[4], if m == 4 { -1. } else { -2. });
                             let before = model.system().state_gather().unwrap();
                             let reactions = model.system().state_gather_reactions().unwrap();
+                            let gaps = model.constraint_state().unwrap().0;
                             let failure = model.try_step().unwrap_err();
                             assert_eq!(failure.part, Part::Integrator);
                             assert_eq!(failure.name, *method);
                             if c >= 26 {
-                                // The rejected auxiliary state must not carry into a retry.
+                                // Rejected speed integrals and angle samples must not carry into a retry.
                                 assert_eq!(model.try_step().unwrap_err().name, *method);
                             }
                             assert_eq!(before, model.system().state_gather().unwrap());
                             assert_eq!(reactions, model.system().state_gather_reactions().unwrap());
+                            assert_eq!(gaps, model.constraint_state().unwrap().0);
                             if controller {
                                 let d = drive.borrow();
                                 assert_eq!((d.calls, d.elapsed), (0, 0.));
@@ -384,7 +387,7 @@ fn replay(reference: &str, legacy: bool) {
     }
     assert_eq!(
         (index, failures),
-        (rows.len(), if legacy { 16 } else { 198 })
+        (rows.len(), if legacy { 16 } else { 204 })
     );
     if !legacy {
         assert!(wrenches.next().is_none());
@@ -499,7 +502,7 @@ fn reject_invalid_settings_and_unsupported_models_by_method() {
         "motor_rotation_speed_data",
         "motor_rotation_speed_controller",
         "motor_linear_position_controller",
-        "motor_rotation_position_sine",
+        "motor_rotation_position_polynomial",
     ] {
         let err = build(&settings(0, 3, 0), case, false).unwrap_err();
         assert_eq!(err.part, Part::Integrator);
