@@ -13,9 +13,12 @@ on:
       - 'src/chrono_vehicle/wheeled_vehicle/ChTire.*'
       - 'src/chrono_vehicle/wheeled_vehicle/tire/**'
       - 'src/chrono_vehicle/wheeled_vehicle/wheel/**'
+      - 'src/chrono_vehicle/tracked_vehicle/track_assembly/ChTrackAssemblyBandANCF.*'
+      - 'src/tests/unit_tests/vehicle/utest_VEH_ancf_assembly_guards.cpp'
       - 'data/vehicle/**/tire/**'
       - 'data/vehicle/**/wheel/**'
-      - 'src/tests/unit_tests/vehicle/CMakeLists.txt'
+      # src/tests/unit_tests/vehicle/CMakeLists.txt is shared by every vehicle unit test, so it is not a trigger.
+      # The weekly schedule and manual runs still build the tire tests through it.
       - 'src/tests/unit_tests/vehicle/utest_VEH_fea_tires.cpp'
       - 'src/tests/rust/tire-fea.sh'
       - 'src/tests/rust/tire-fea-links.sh'
@@ -65,6 +68,15 @@ jobs:
           # The default Chrono::Vehicle data path is ../data/vehicle.
           cd "$GITHUB_WORKSPACE/src"
           "$RUNNER_TEMP/test-tires"
+      - name: Test ANCF track assembly guards
+        run: |
+          g++ -std=c++17 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -Isrc -I"$RUNNER_TEMP/cpp" \
+            -Isrc/chrono/collision/bullet -Isrc/chrono_thirdparty/yaml-cpp/include -isystem /usr/include/eigen3 \
+            "-DCH_TRACK_DATA=\"$GITHUB_WORKSPACE/data/\"" \
+            src/tests/unit_tests/vehicle/utest_VEH_ancf_assembly_guards.cpp \
+            -L"$RUNNER_TEMP/cpp/lib" -Wl,-rpath,"$RUNNER_TEMP/cpp/lib" \
+            -lChrono_vehicle -lChrono_core -lgtest_main -lgtest -pthread -o "$RUNNER_TEMP/test-ancf-assembly-guards"
+          "$RUNNER_TEMP/test-ancf-assembly-guards"
       - name: Regenerate the shared Rust and WebAssembly tire reference
         env:
           CPLUS_INCLUDE_PATH: ${{ github.workspace }}/src/chrono_thirdparty/yaml-cpp/include

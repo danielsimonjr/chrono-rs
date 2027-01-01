@@ -78,7 +78,7 @@ extern "C" __global__ void __intersection__nvdb_vol_intersect() {
 
     //nanovdb::NanoGrid<nanovdb::Point>* grid = params.handle_ptr;
     nanovdb::NanoGrid<BuildT>* grid = params.handle_ptr;
-   
+    if (!grid) return;
     // Get grid accessor
     
     nanovdb::DefaultReadAccessor<BuildT> acc = grid->tree().getAccessor();
@@ -102,10 +102,7 @@ extern "C" __global__ void __intersection__nvdb_vol_intersect() {
     
     if (ZeroCrossingPoint(iRay, acc, ijk, v, t0)) {
         float wT0 = t0 * float(grid->voxelSize()[0]);
-        printf("ray intersects grid\n");
-        printf("ijk: %d %d %d\n", ijk[0], ijk[1], ijk[2]);
-        printf("v: %f\n", v);
-        printf("wT0: %d\n", wT0);
+        optixReportIntersection(wT0, 0);
     } else {
         //printf("ray does not intersect grid\n");
     }
