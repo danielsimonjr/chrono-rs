@@ -7,6 +7,7 @@ Change Log
 - [Unreleased (development branch)](#unreleased-development-branch)
   - [\[Changed\] Continuous integration lanes](#changed-continuous-integration-lanes)
   - [\[Fixed\] Clutches, brakes and freewheels with linear solvers](#fixed-clutches-brakes-and-freewheels-with-linear-solvers)
+  - [\[Fixed\] Neutral gear of shaft transmissions](#fixed-neutral-gear-of-shaft-transmissions)
   - [\[Added\] Sparse matrices in PyChrono](#added-sparse-matrices-in-pychrono)
   - [\[Changed\] Versions and labels of the PyChrono conda packages](#changed-versions-and-labels-of-the-pychrono-conda-packages)
   - [\[Added\] Python and C# wrappers for Chrono::Multicore](#added-python-and-c-wrappers-for-chronomulticore)
@@ -189,6 +190,13 @@ The freewheel also changed with every solver:
 - `Initialize()` keeps a free direction (`SetFreeBackward()`) and a phase set before it, and a copied or deserialized freewheel keeps its one-sided bounds (it had the two-sided default bounds -1 and 1).
 - `GetConstraintViolation()` returns the rotation past the last tooth passed (it always returned zero).
 - A system with a freewheel can be saved in a checkpoint (before, saving failed).
+
+## [Fixed] Neutral gear of shaft transmissions
+
+In neutral, `ChAutomaticTransmissionShafts` and `ChManualTransmissionShafts` now remove the gearbox constraint from the system. Before, they set a transmission ratio of 1e20, which locked the input shaft of the gearbox.
+
+- The driveshaft torque is zero in neutral. It stays zero after the next gear engagement until a step computes a new reaction.
+- `ChAutomaticTransmissionSimpleMap` also returns zero driveshaft torque and zero motorshaft speed in neutral.
 
 ## [Added] Sparse matrices in PyChrono
 

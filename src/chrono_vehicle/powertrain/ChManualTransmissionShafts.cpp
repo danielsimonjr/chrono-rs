@@ -104,6 +104,9 @@ void ChManualTransmissionShafts::OnGearShift() {
 void ChManualTransmissionShafts::OnNeutralShift() {
     if (m_gears && m_gears->GetSystem()) {
         m_gears->GetSystem()->Remove(m_gears);
+        // The gearbox keeps its last reaction while it is detached. Clear it, so that the driveshaft torque is zero
+        // after the next gear engagement until a step computes a new reaction.
+        std::static_pointer_cast<ChPhysicsItem>(m_gears)->ConstraintsFetch_react(0);
     }
 }
 

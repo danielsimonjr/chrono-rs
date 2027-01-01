@@ -76,6 +76,15 @@ TEST(TransmissionNeutralTest, AutomaticShaftsDecouplesTurbineInNeutral) {
     }
     EXPECT_GT(std::abs(trans->GetOutputDriveshaftTorque()), 10.0);
 
+    // A gearbox that was loaded before neutral must not return its old torque when it is engaged again.
+    trans->SetDriveMode(ChAutomaticTransmission::DriveMode::NEUTRAL);
+    sys.DoStepDynamics(dt);
+    trans->SetDriveMode(ChAutomaticTransmission::DriveMode::FORWARD);
+    ASSERT_EQ(trans->GetCurrentGear(), 1);
+    EXPECT_DOUBLE_EQ(trans->GetOutputDriveshaftTorque(), 0.0);
+    sys.DoStepDynamics(dt);
+    EXPECT_GT(std::abs(trans->GetOutputDriveshaftTorque()), 0.0);
+
     // Shift back to neutral before destruction to ensure clean teardown when detached.
     trans->SetDriveMode(ChAutomaticTransmission::DriveMode::NEUTRAL);
 }
@@ -115,6 +124,15 @@ TEST(TransmissionNeutralTest, ManualShaftsDecouplesInNeutral) {
         powertrain.Advance(dt);
     }
     EXPECT_GT(std::abs(trans->GetOutputDriveshaftTorque()), 10.0);
+
+    // A gearbox that was loaded before neutral must not return its old torque when it is engaged again.
+    trans->SetGear(0);
+    sys.DoStepDynamics(dt);
+    trans->SetGear(1);
+    ASSERT_EQ(trans->GetCurrentGear(), 1);
+    EXPECT_DOUBLE_EQ(trans->GetOutputDriveshaftTorque(), 0.0);
+    sys.DoStepDynamics(dt);
+    EXPECT_GT(std::abs(trans->GetOutputDriveshaftTorque()), 0.0);
 
     // Leave in neutral at teardown.
     trans->SetGear(0);
