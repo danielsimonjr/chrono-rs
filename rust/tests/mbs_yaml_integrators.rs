@@ -138,14 +138,19 @@ fn settings(s: usize, m: usize, r: usize) -> String {
         ("BARZILAI_BORWEIN", 15, false, true),
         ("BARZILAI_BORWEIN", 15, true, true),
         ("BARZILAI_BORWEIN", 15, true, false),
+        ("MINRES", 100, false, true),
+        ("MINRES", 8, false, true),
+        ("MINRES", 100, false, false),
+        ("MINRES", 100, false, true),
     ][s];
+    let tolerance = if s > 13 { "\n  tolerance: 1e-13" } else { "" };
     let scaling = if !diagonal {
         "\n  enable_diagonal_preconditioner: false"
     } else {
         ""
     };
     let warm = if warm { "\n  warm_start: true" } else { "" };
-    format!("chrono-version: 11.0\ncontact_method: NSC\nintegrator:\n  type: {method}\n  time_step: {step}\n  max_iterations: {limit}\n  rel_tolerance: 1e-6\n  abs_tolerance_states: 1e-9\n  abs_tolerance_multipliers: 1e-7\n  use_stepsize_control: {modified}\n  use_modified_newton: {modified}\nsolver:\n  type: {solver}\n  max_iterations: {sweeps}{warm}{scaling}\n")
+    format!("chrono-version: 11.0\ncontact_method: NSC\nintegrator:\n  type: {method}\n  time_step: {step}\n  max_iterations: {limit}\n  rel_tolerance: 1e-6\n  abs_tolerance_states: 1e-9\n  abs_tolerance_multipliers: 1e-7\n  use_stepsize_control: {modified}\n  use_modified_newton: {modified}\nsolver:\n  type: {solver}\n  max_iterations: {sweeps}{warm}{tolerance}{scaling}\n")
 }
 
 fn section(case: &str) -> &'static str {
@@ -432,6 +437,43 @@ fn projected_bb_matches_cpp() {
     );
 }
 
+#[test]
+fn projected_minres_matches_cpp() {
+    replay(
+        include_str!("mbs-yaml-projected-minres.csv"),
+        History::ProjectedMinres,
+    );
+}
+
+#[test]
+fn projected_minres_uses_the_requested_settings() {
+    for (s, vx) in [(13, 0.02910802692989692), (14, 0.03397951025167981)] {
+        let mut model = build(&settings(s, 2, 0), CASES[0], true).unwrap();
+        assert_eq!(model.max_iterations(), Some(if s == 14 { 8 } else { 100 }));
+        model.try_step().unwrap();
+        assert!((model.system().bodies()[1].velocity.x - vx).abs() <= BOUNDS[1]);
+    }
+    for m in [1, 3] {
+        let err = build(&settings(13, m, 0), CASES[0], false).unwrap_err();
+        assert_eq!(err.name, METHODS[m]);
+        assert!(err.reason.contains("MINRES"));
+    }
+    let solver = settings(13, 2, 0);
+    let warm = format!("{solver}  warm_start: true\n");
+    let err = build(&warm, CASES[0], true).unwrap_err();
+    assert_eq!(err.name, METHODS[2]);
+    assert!(err.reason.contains("cold start"));
+    for invalid in [
+        solver.replace("iterations: 100", "iterations: 0"),
+        solver.replace("iterations: 100", "iterations: 100001"),
+        format!("{solver}  tolerance: -1\n"),
+    ] {
+        let err = build(&invalid, CASES[0], false).unwrap_err();
+        assert_eq!(err.part, Part::Solver);
+        assert_eq!(err.name, "MINRES");
+    }
+}
+
 // The lock distinguishes warm APGD at 15 iterations from the cold
 // solve and both 100-iteration controls. Modified Newton reuses its setup.
 #[test]
@@ -466,6 +508,7 @@ enum History {
     Apgd,
     ProjectedApgd,
     ProjectedBb,
+    ProjectedMinres,
     ImplicitBb,
     HhtApgd,
     HhtBb,
@@ -510,6 +553,12 @@ fn replay(reference: &str, history: History) {
             0,
             include_str!("mbs-yaml-projected-bb-wrenches.csv"),
         ),
+        History::ProjectedMinres => (
+            13..17,
+            2448,
+            0,
+            include_str!("mbs-yaml-projected-minres-wrenches.csv"),
+        ),
         History::HhtBb => (
             9..13,
             4648,
@@ -549,7 +598,10 @@ fn replay(reference: &str, history: History) {
                 if m != 1 {
                     continue;
                 }
-            } else if matches!(history, History::ProjectedApgd | History::ProjectedBb) {
+            } else if matches!(
+                history,
+                History::ProjectedApgd | History::ProjectedBb | History::ProjectedMinres
+            ) {
                 if m != 2 {
                     continue;
                 }
