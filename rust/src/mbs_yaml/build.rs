@@ -727,10 +727,14 @@ impl Builder<'_> {
         }
         let stiff = matches!(
             kind,
-            Type::Hht | Type::EulerImplicit | Type::EulerImplicitProjected
-        ) && self.d.sim.solver.kind == SolverType::SparseLu
-            || matches!(kind, Type::Hht | Type::EulerImplicitLinearized)
-                && self.d.sim.solver.kind == SolverType::SparseQr;
+            Type::Hht
+                | Type::EulerImplicit
+                | Type::EulerImplicitProjected
+                | Type::EulerImplicitLinearized
+        ) && matches!(
+            self.d.sim.solver.kind,
+            SolverType::SparseLu | SolverType::SparseQr
+        );
         if (!stiff && self.d.joints.iter().any(|(_, j)| j.bushing.is_some()))
             || !self.d.fea_beams.is_empty()
             || !self.d.fea_constraints.is_empty()
@@ -738,7 +742,7 @@ impl Builder<'_> {
             return refuse(
                 Part::Integrator,
                 kind.name(),
-                "requires rigid bodies, with elastic bushings only with a supported sparse direct solver",
+                "requires rigid bodies, with bushings only under SPARSE_LU or SPARSE_QR",
             );
         }
         for (_, motor) in &self.d.motors {

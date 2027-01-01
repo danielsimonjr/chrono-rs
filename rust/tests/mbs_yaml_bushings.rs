@@ -11,22 +11,22 @@ fn build(case: usize, solver: &str) -> Result<Model, BuildError> {
     let head = parts.next().unwrap();
     let (_, joint) = parts.nth(case).unwrap().split_once('\n').unwrap();
     let text = format!("{head}\n{joint}\n");
-    Model::parse(
+    Model::parse_with(
         SCENE,
         &BTreeMap::from([("model", text.as_str()), ("solver", solver)]),
+        false,
     )
 }
 
 #[test]
 fn direct_bushing_blocks_match_cpp() {
-    compare_bushings("SPARSE_LU", include_str!("mbs-yaml-bushings.csv"), &[0, 1, 2, 3]);
+    compare_bushings("SPARSE_LU", include_str!("mbs-yaml-bushings.csv"), 4);
     for solver in ["SPARSE_LU", "SPARSE_QR"] {
-        compare_bushings(solver, include_str!("mbs-yaml-bushings-both.csv"), &[0, 1, 4]);
+        compare_bushings(solver, include_str!("mbs-yaml-bushings-both.csv"), 5);
     }
 }
 
-fn compare_bushings(solver: &str, fixture: &str, modes: &[usize]) {
-    let mut rows = fixture.lines();
+fn compare_bushings(solver: &str, fixture: &str, method_count: usize) {
     let methods = [
         "HHT",
         "HHT",
@@ -34,8 +34,8 @@ fn compare_bushings(solver: &str, fixture: &str, modes: &[usize]) {
         "EULER_IMPLICIT_PROJECTED",
         "EULER_IMPLICIT_LINEARIZED",
     ];
-    for &mode in modes {
-        let method = methods[mode];
+    let mut rows = fixture.lines();
+    for (mode, method) in methods.into_iter().take(method_count).enumerate() {
         let count = if mode < 2 { 6 } else { 7 };
         for case in 0..count {
             for r in 0..2 {
@@ -107,7 +107,7 @@ fn compare_bushings(solver: &str, fixture: &str, modes: &[usize]) {
                             };
                             assert!(
                                 (value - expected).abs() <= bound,
-                                "{method} case {case} step {step} body {id} field {k}: {value} vs {expected}"
+                                "{solver} {method} case {case} step {step} body {id} field {k}: {value} vs {expected}"
                             );
                         }
                     }
@@ -128,10 +128,11 @@ fn failed_bushing_step_restores_state() {
         ("HHT", "SPARSE_LU"),
         ("HHT", "SPARSE_QR"),
         ("EULER_IMPLICIT", "SPARSE_LU"),
+        ("EULER_IMPLICIT", "SPARSE_QR"),
     ] {
         let settings = SOLVER
-            .replace("HHT", method)
             .replace("SPARSE_LU", solver)
+            .replace("HHT", method)
             .replace("iterations: 16", "iterations: 1");
         let mut model = build(0, &settings).unwrap();
         let state = model.system().state_gather().unwrap();
