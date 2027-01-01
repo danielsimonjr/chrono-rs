@@ -1059,7 +1059,7 @@ Notable fixes since the 10.0.0 release:
 - `ChObjectExplorer` leaked every `ChValue` allocated by a search, and an out-of-bounds access was
   fixed in the `ChVector3::GetDirectionAxes()` fallback.
 - `TrackAssemblyBandANCF` gave the steel data of its JSON file to the rubber layer, so the steel layer
-  kept its default values. The steel layer now uses the data of the file.
+  kept its default values. The steel layer now uses the data of the file. A unit test checks the layers.
 - Point transformation from local to absolute frame was incorrect for `ChBodyAuxRef`, the `ChBox`
   constructor taking individual lengths was fixed, and the AABB calculation for `ChBodyGeometry` was
   corrected.

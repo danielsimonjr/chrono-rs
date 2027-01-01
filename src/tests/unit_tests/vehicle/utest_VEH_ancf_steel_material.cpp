@@ -88,7 +88,10 @@ BuiltBelt BuildAssemblyWithMaterials(double steel_rho,
 
 double ElementElasticForceNorm(const std::shared_ptr<ChElementBase>& elem) {
     auto node0 = std::dynamic_pointer_cast<ChNodeFEAxyzD>(elem->GetNode(0));
-    EXPECT_NE(node0, nullptr);
+    if (!node0) {
+        ADD_FAILURE() << "The first node of the element is not a ChNodeFEAxyzD";
+        return 0.0;
+    }
     const ChVector3d orig = node0->GetPos();
     node0->SetPos(orig + ChVector3d(1e-4, 0.0, 0.0));
     ChVectorDynamic<> F(elem->GetNumCoordsPosLevel());
