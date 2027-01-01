@@ -32,6 +32,13 @@ ChWheeledVehicle::ChWheeledVehicle(const std::string& name, ChContactMethod cont
 
 ChWheeledVehicle::ChWheeledVehicle(const std::string& name, ChSystem* system) : ChVehicle(name, system), m_parking_on(false) {}
 
+ChWheeledVehicle::~ChWheeledVehicle() {
+    for (const auto& axle : m_axles) {
+        if (axle)
+            axle->ReleaseTires();
+    }
+}
+
 // Initialize a tire and attach it to one of the vehicle's wheels.
 void ChWheeledVehicle::InitializeTire(std::shared_ptr<ChTire> tire, std::shared_ptr<ChWheel> wheel, VisualizationType tire_vis, ChTire::CollisionType tire_coll) {
     wheel->m_tire = tire;

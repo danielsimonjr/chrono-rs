@@ -1060,6 +1060,9 @@ Notable fixes since the 10.0.0 release:
   scaling were corrected in Irrlicht.
 - `ChObjectExplorer` leaked every `ChValue` allocated by a search, and an out-of-bounds access was
   fixed in the `ChVector3::GetDirectionAxes()` fallback.
+- Wheeled vehicles and trailers kept their mounted tires, and the physics items of the tires, after their
+  destruction. The destructors of `ChWheeledVehicle` and `ChWheeledTrailer` now release the tires. Both classes
+  can no longer be copied, because a copy shared the axles of the original (#874).
 - Point transformation from local to absolute frame was incorrect for `ChBodyAuxRef`, the `ChBox`
   constructor taking individual lengths was fixed, and the AABB calculation for `ChBodyGeometry` was
   corrected.
