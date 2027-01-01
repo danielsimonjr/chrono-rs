@@ -10,8 +10,12 @@
 //
 // =============================================================================
 
+#include <cmath>
+#include <vector>
+
 #include "gtest/gtest.h"
 
+#include "chrono/fea/ChLinkNodeFrame.h"
 #include "chrono/fea/ChMaterialShellANCF.h"
 #include "chrono/fea/ChMesh.h"
 #include "chrono/physics/ChSystemSMC.h"
@@ -69,7 +73,17 @@ class ChTrackShoeBandANCFTest : public ChTrackShoeBandANCF {
     void ConnectTo(std::shared_ptr<ChTrackShoe> next, ChChassis* chassis) { Connect(next, nullptr, chassis, true); }
 
     ChVector3d FirstConnectionForce() const { return m_connections[0]->GetReaction2().force; }
-    size_t NumConnections() const { return m_connections.size(); }
+
+    // Forces on this shoe body from the web nodes that are attached to it, one for each node across the width.
+    std::vector<ChVector3d> ShoeSideForces() const {
+        std::vector<ChVector3d> forces;
+        for (const auto& connection : m_connections) {
+            auto link = std::dynamic_pointer_cast<fea::ChLinkNodeFrame>(connection);
+            if (link && link->GetConstrainedBodyFrame() == m_shoe)
+                forces.push_back(link->GetReactionOnBody());
+        }
+        return forces;
+    }
 
   private:
     unsigned int m_n_len;
@@ -200,4 +214,14 @@ TEST(ANCFTrackShoeTest, GetTensionSumsAllWidthConnections) {
     // and therefore significantly exceed the single edge node reaction.
     EXPECT_GT(std::abs(first_node.x()), 1.0);
     EXPECT_GT(std::abs(total_tension.x()), 2.0 * std::abs(first_node.x()));
+
+    // The total is the sum over exactly the nodes attached to this shoe: no node is missing and none is extra.
+    const auto forces = shoe0->ShoeSideForces();
+    ASSERT_EQ(forces.size(), 3u);
+    ChVector3d sum(0);
+    for (const auto& force : forces) {
+        EXPECT_GT(std::abs(force.x()), 1.0);
+        sum += force;
+    }
+    EXPECT_NEAR((total_tension - sum).Length(), 0.0, 1e-9 * sum.Length());
 }

@@ -1065,7 +1065,7 @@ Notable fixes since the 10.0.0 release:
   file, and only materials actually referenced are retained.
 - `ChTrackShoeBandANCF` added the mesh of the whole belt to the centre of mass and inertia of every
   shoe, and `GetTension` returned the force of one edge node. Each shoe now uses only the nodes of its
-  own web, and the tension is the sum over the edge.
+  own web, and the tension is the sum over the edge. A unit test checks the sum node by node.
 - FMU resource directories resolved to a relative path on POSIX systems.
 - `ChSystem::DoAssembly()` at the acceleration level reported the velocity increment of a small
   linearized step as the acceleration. That increment satisfies `Cq a = 0`, so it omitted the
