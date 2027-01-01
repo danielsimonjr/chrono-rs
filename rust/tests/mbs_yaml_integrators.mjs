@@ -117,6 +117,7 @@ await replay(await table("mbs-yaml-projected-gmres.csv"), "projectedGmres", awai
 await replay(await table("mbs-yaml-linearized-gmres.csv"), "linearizedGmres", await table("mbs-yaml-linearized-gmres-wrenches.csv"));
 await replay(await table("mbs-yaml-linearized-bicgstab.csv"), "linearizedBicgstab", await table("mbs-yaml-linearized-bicgstab-wrenches.csv"));
 await replay(await table("mbs-yaml-projected-bb.csv"), "projectedBb", await table("mbs-yaml-projected-bb-wrenches.csv"));
+await replay(await table("mbs-yaml-implicit-minres.csv"), "implicitMinres", await table("mbs-yaml-implicit-minres-wrenches.csv"));
 await replay(await table("mbs-yaml-implicit-bb.csv"), "implicitBb", await table("mbs-yaml-implicit-bb-wrenches.csv"));
 await replay(await table("mbs-yaml-hht-bb.csv"), "hhtBb", await table("mbs-yaml-hht-bb-wrenches.csv"));
 await replay(await table("mbs-yaml-hht-apgd.csv"), "hhtApgd", await table("mbs-yaml-hht-apgd-wrenches.csv"));
@@ -137,6 +138,7 @@ async function replay(rows, history, wrenches) {
         projectedGmres: [[17, 18, 19, 20, 21, 22, 23], 4284, 0],
         linearizedGmres: [[17, 18, 19, 20, 21, 22, 23], 4284, 0],
         linearizedBicgstab: [[24, 25, 26, 27], 1938, 0],
+        implicitMinres: [[13, 14, 15, 16], 2234, 45],
         implicitBb: [[9, 10, 11, 12], 2355, 21],
         hhtBb: [[9, 10, 11, 12], 4648, 52],
         hhtApgd: [[5, 6, 7, 8], 4616, 57],
@@ -144,7 +146,7 @@ async function replay(rows, history, wrenches) {
     let index = 0, failures = 0, output = 0, pointLineSteps = 0;
     for (const s of solvers) for (const [m, method] of methods.entries())
         for (const [c, name] of (legacy ? cases.slice(0, 2) : cases).entries()) for (const r of [0, 1]) {
-            if (forceSeed || history === "apgd" || history === "implicitBb") {
+            if (forceSeed || history === "apgd" || history === "implicitBb" || history === "implicitMinres") {
                 if (m !== 1) continue;
             } else if (history === "projectedApgd" || history === "projectedBb" || history === "projectedMinres" || history === "projectedGmres") {
                 if (m !== 2) continue;
@@ -190,6 +192,8 @@ async function replay(rows, history, wrenches) {
                 if (row[4] < 0) {
                     assert.ok((s === 3 && (forceSeed || c === 50 || (c === 25 && m === 3))) ||
                         (history === "implicitBb" && s === 12 && c === 50) ||
+                        (history === "implicitMinres" && s === 14 && ([25, 26, 27, 28, 29, 31, 33, 35, 36, 37, 39, 50].includes(c)
+                            || (r === 1 && [24, 43].includes(c)))) ||
                         (s === 8 && (c === 50 || (c === 25 && m === 3))) || m === 5 || (legacy && s === 1 && (m === 3 || m === 4)) ||
                         (c === 23 && [1, 3, 4].includes(m)) || (c === 24 && [3, 4].includes(m)) ||
                         (c === 25 && m === 4) || (c === 49 && [1, 3, 4].includes(m)) ||
@@ -197,7 +201,7 @@ async function replay(rows, history, wrenches) {
                     assert.equal(row[4], m === 4 ? -1 : -2);
                     const state = sim.state(), constraints = sim.constraintState();
                     assert.throws(() => sim.step(), new RegExp(method));
-                    if (c >= 26) assert.throws(() => sim.step(), new RegExp(method));
+                    if (c >= 26 || history === "implicitMinres") assert.throws(() => sim.step(), new RegExp(method));
                     assert.deepEqual(sim.state(), state);
                     assert.deepEqual(sim.constraintState(), constraints);
                     if (attached) {
@@ -517,10 +521,22 @@ for (const [s, contact] of [[13, /MINRES.*contact/], [17, /GMRES.*contact/]]) {
     const cables = await read("mbs-yaml-node-pair.yaml");
     await assert.rejects(parseMbsYaml(source, scene, { model: cables, solver }), /finite elements/);
 }
-for (const [full, method] of [[13, /MINRES/], [17, /GMRES/]]) {
-    for (const m of [1, 3]) await assert.rejects(load(settings(full, m, 0), cases[0], false), method);
+for (const [s, r, count] of [[13, 0, 5], [13, 1, 4], [14, 0, 10], [14, 1, 11]]) {
+    const solver = settings(s, 1, r);
+    const sim = await load(solver, cases[0]);
+    sim.step();
+    assert.deepEqual(sim.integrator().counts, { iterations: count, setups: count, solves: count });
+    (await load(solver, cases[0], false)).step();
 }
-for (const [full, kind, method] of [[13, 0, /MINRES/], [13, 2, /MINRES/], [17, 0, /GMRES/], [17, 2, /GMRES/]]) {
+{
+    const solver = settings(13, 1, 0);
+    await assert.rejects(load(solver, "bushing_lock"), /bushings/);
+    for (const [file, reason] of [["mbs-build-compound-model.yaml", /collision/], ["mbs-yaml-node-pair.yaml", /finite elements/]])
+        await assert.rejects(parseMbsYaml(source, scene, { model: await read(file), solver }), reason);
+}
+for (const [full, m, method] of [[13, 3, /MINRES/], [17, 1, /GMRES/], [17, 3, /GMRES/]])
+    await assert.rejects(load(settings(full, m, 0), cases[0], false), method);
+for (const [full, kind, method] of [[13, 0, /MINRES/], [13, 1, /MINRES/], [13, 2, /MINRES/], [17, 0, /GMRES/], [17, 2, /GMRES/]]) {
     const solver = settings(full, kind, 0);
     await assert.rejects(load(solver + "  warm_start: true\n", cases[0]), /cold start/);
     for (const invalid of [solver.replace("iterations: 100", "iterations: 0"),
