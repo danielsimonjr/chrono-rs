@@ -1347,3 +1347,96 @@ fn a_short_residual_keeps_its_values() {
     }
     assert!(contact.load_residual_f(&world, &mut [0.5; 12], 1.).is_ok());
 }
+
+// Same two contacts and external law as utest_CH_smc_report.cpp (#906).
+#[test]
+fn smc_reports_direct_couple_and_loads_the_force_moment_separately() {
+    let mut world = System::default();
+    assert!(world.set_smc(Some(Smc::default())));
+    let a = world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    let mut body = Body::new(1., v(0., 1.99, 0.)).unwrap();
+    body.angular_velocity = v(-2., 0., 3.);
+    let b = world.add_body(body);
+    let mut list = ContactContainer::new(&world).unwrap();
+    let hit = |point_a: Vec3, normal: Vec3| Hit {
+        a,
+        b,
+        contact: Contact {
+            point_a,
+            point_b: point_a - normal * 0.01,
+            normal,
+            depth: -0.01,
+            effective_radius: 0.5,
+        },
+    };
+    let centered = hit(Vec3::Y, Vec3::Y);
+    let oblique = hit(v(0.5, 1., 0.), v(0.6, 0.8, 0.));
+    let force = v(0., 8., 0.);
+    let couple = v(2., 0., -3.);
+    for item in [centered, oblique] {
+        list.begin_add_contact();
+        assert!(list.add_contact(&world, 0.01, item, None).unwrap());
+        list.end_add_contact();
+        assert!(list.set_smc_wrench(0, force, couple));
+        assert!(!list.set_smc_wrench(1, force, couple));
+        assert!(!list.set_smc_wrench(0, Vec3::ZERO, v(f64::NAN, 0., 1.)));
+        let mut seen = 0;
+        list.report_all_contacts(|r| {
+            seen += 1;
+            assert_eq!(r.hit, item);
+            assert_eq!(r.constraint_offset, -1);
+            let [n, u, t] = r.plane;
+            let global = |x: Vec3| n * x.x + u * x.y + t * x.z;
+            assert!((global(r.force) - force).norm() < 1e-12);
+            assert!((global(r.torque) - couple).norm() < 1e-12);
+            true
+        });
+        assert_eq!(seen, 1);
+        let mut residual = [0.; 12];
+        list.load_residual_f(&world, &mut residual, 1.).unwrap();
+        let c = item.contact;
+        let expected = [
+            0.,
+            -8.,
+            0.,
+            -2.,
+            0.,
+            3. - 8. * c.point_a.x,
+            0.,
+            8.,
+            0.,
+            2.,
+            0.,
+            -3. + 8. * c.point_b.x,
+        ];
+        for (got, want) in residual.into_iter().zip(expected) {
+            assert!((got - want).abs() < 1e-12);
+        }
+        list.set_compiled_quirks(true);
+        list.report_all_contacts(|r| {
+            assert_eq!(r.torque, Vec3::ZERO);
+            true
+        });
+        list.set_compiled_quirks(false);
+    }
+    list.begin_add_contact();
+    for item in [centered, oblique] {
+        assert!(list.add_contact(&world, 0.01, item, None).unwrap());
+    }
+    list.end_add_contact();
+    let mut seen = Vec::new();
+    list.report_all_contacts(|r| {
+        seen.push(r.hit);
+        false
+    });
+    assert_eq!(seen, [centered]);
+    list.report_all_contacts(|r| {
+        assert_eq!(r.torque, Vec3::ZERO);
+        true
+    });
+    world.set_contact_stiff(true);
+    list.begin_add_contact();
+    assert!(list.add_contact(&world, 0.01, centered, None).unwrap());
+    list.end_add_contact();
+    assert!(!list.set_smc_wrench(0, force, couple));
+}

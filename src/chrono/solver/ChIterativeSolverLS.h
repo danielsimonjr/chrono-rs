@@ -75,8 +75,8 @@ class ChApi ChIterativeSolverLS : public ChIterativeSolver, public ChSolverLS {
     /// Chrono system).
     virtual bool Setup(ChSystemDescriptor& sysd, bool analyze) override;
 
-    /// Perform the solution of the problem.
-    /// Returns the maximum constraint violation after termination.
+    /// Scatter a finite solution and return 1 for success or 0 for a finite unconverged iterate.
+    /// Throw std::runtime_error before scattering a nonfinite solution.
     virtual double Solve(ChSystemDescriptor& sysd) override;
 
   protected:

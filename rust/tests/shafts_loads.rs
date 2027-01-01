@@ -10,19 +10,7 @@ const TOLERANCE: f64 = 1e-11;
 fn rows() -> Vec<Vec<f64>> {
     include_str!("shafts-loads.csv")
         .lines()
-        .map(|line| {
-            line.split(',')
-                .map(|x| {
-                    x.parse().unwrap_or_else(|_| {
-                        if x.ends_with("nan") {
-                            f64::NAN
-                        } else {
-                            panic!("{x}")
-                        }
-                    })
-                })
-                .collect()
-        })
+        .map(|line| line.split(',').map(|x| x.parse().unwrap()).collect())
         .collect()
 }
 
@@ -100,8 +88,12 @@ fn replay_compute_q() {
                 worst = worst.max(close(gear.radius_b(), row[6]));
             }
             _ => {
-                // Ratio zero: C++ divides by it and returns NaN loads and an infinite radius 2. The port rejects it.
-                assert!(row[10].is_nan() && row[11].is_nan() && row[14].is_infinite());
+                // Rejected constructors, direct edits and radius pairs, followed by a successful edit.
+                assert_eq!(row[10..], [9., 9., 9., 0.25, 0.5]);
+                assert_eq!(
+                    ElasticGear::ratio_from_radii(row[13], row[14], true),
+                    Some(-0.5)
+                );
                 assert!(Link::elastic_gear(0, 1, gear(row), &shafts(row)).is_none());
             }
         }
@@ -149,6 +141,19 @@ fn rejections_keep_the_input() {
     }
     assert!(Link::elastic_gear(0, 0, valid, &shafts).is_none());
     assert!(Link::elastic_gear(0, 2, valid, &shafts).is_none());
+    for (ra, ratio) in [(1e-310, 1e-310), (1e200, 1e-200), (1e-200, 1e200)] {
+        let bad = ElasticGear {
+            radius_a: ra,
+            ratio,
+            ..valid
+        };
+        assert!(Link::elastic_gear(0, 1, bad, &shafts).is_none());
+    }
+    for (ra, rb) in [(1e-310, 1.), (1e200, 1e-200), (1e-200, 1e200)] {
+        for internal in [true, false] {
+            assert_eq!(ElasticGear::ratio_from_radii(ra, rb, internal), None);
+        }
+    }
     assert_eq!(ElasticGear::ratio_from_radii(0.1, 0., false), None);
     assert_eq!(ElasticGear::ratio_from_radii(0., 0.1, true), None);
 }

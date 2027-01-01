@@ -16,7 +16,8 @@ failing jobs in the status description. A typical evaluation costs 1 API call
 to list runs, plus 1 call per failed run it describes, plus 1 call to post the
 status.
 
-The gate's own runs are excluded. Allowed-failure checks: none.
+The gate's own runs are excluded. Allowed-failure checks: none. GitHub dynamic
+agent runs, such as Copilot review, are ignored.
 
 Environment: GH_TOKEN, REPO (owner/name), SHA, EVENT_NAME, GRACE_SECONDS, RUN_URL.
 Uses only the Python standard library.
@@ -82,7 +83,12 @@ def newest_runs():
             break
     best = {}
     for run in runs:
-        if run.get("path", "").split("@")[0] == GATE_PATH:
+        # The cleanup workflow is not a build or test, and must not count as one if
+        # a pull request is reopened.
+        if run.get("path", "").split("@")[0] in (GATE_PATH, ".github/workflows/cancel-closed-pr-runs.yml"):
+            continue
+        # GitHub starts dynamic agent runs, such as Copilot review. They are not CI.
+        if run.get("path", "").startswith("dynamic/") or run.get("event") == "dynamic":
             continue
         key = run["workflow_id"]
         rank = (run.get("run_number", 0), run.get("run_attempt", 0))
@@ -224,7 +230,56 @@ def set_status(state, description):
     print(f"ci-gate={state}: {description}")
 
 
+def closed_pull_request():
+    """Number of the closed pull request being evaluated, or None. Main is never skipped."""
+    if EVENT not in ("pull_request", "workflow_run"):
+        return None
+    event_path = os.environ.get("GITHUB_EVENT_PATH")
+    if not event_path or not os.path.exists(event_path):
+        return None
+    with open(event_path) as fh:
+        event = json.load(fh)
+    numbers = []
+    if EVENT == "pull_request":
+        number = (event.get("pull_request") or {}).get("number")
+        if number is not None:
+            numbers.append(number)
+    else:
+        run = event.get("workflow_run") or {}
+        # Main is also evaluated through workflow_run, and its commits are associated
+        # with merged pull requests. Only runs started by a pull request can be skipped.
+        if run.get("event") != "pull_request":
+            return None
+        for pr in run.get("pull_requests") or []:
+            if (pr.get("head") or {}).get("sha") == SHA and pr.get("number") is not None:
+                numbers.append(pr["number"])
+    # Fork pull requests have no pull_requests in workflow_run events: look them up by commit.
+    if not numbers:
+        prs = api(f"/repos/{REPO}/commits/{SHA}/pulls") or []
+        numbers = [pr["number"] for pr in prs if (pr.get("head") or {}).get("sha") == SHA]
+    if not numbers:
+        return None
+    # Read the current state: the event payload can be stale, and a reopened pull
+    # request, or another open one on the same commit, still needs its status.
+    for number in numbers:
+        pr = api(f"/repos/{REPO}/pulls/{number}")
+        if pr.get("state") != "closed":
+            return None
+    return numbers[0]
+
+
 def main():
+    # Closed or merged pull requests do not need another ci-gate status. Exit before
+    # waiting or evaluating, and leave any existing status untouched.
+    try:
+        closed = closed_pull_request()
+    except Exception as err:
+        # If the lookup fails, keep the previous evaluation rather than skipping it.
+        print(f"could not check whether the pull request is closed: {err}")
+        closed = None
+    if closed is not None:
+        print(f"pull request #{closed} is closed; ci-gate status for {SHA} left unchanged")
+        sys.exit(0)
     if EVENT in ("pull_request", "merge_group"):
         # Give the path-filtered workflows time to register their runs. There is
         # no polling loop: every later workflow_run completion re-evaluates.
