@@ -33,7 +33,7 @@ TEST(TrackBendingFunctor, WrapsNegativeAnglesSymmetrically) {
     ExposedBending::TrackBendingFunctor functor(k, c, preload);
     ChLinkRSDA dummy_link;
 
-    // Angles below -pi must wrap by +2*pi (into [-pi, pi]).
+    // Angles below -pi receive a single +2*pi adjustment.
     for (double angle : {-4.0, -CH_PI - 0.25, -CH_2PI + 0.3}) {
         const double vel = 1.2;
         const double wrapped = angle + CH_2PI;

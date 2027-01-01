@@ -43,7 +43,7 @@ double ChTrackAssemblySegmented::TrackBendingFunctor::evaluate(double time,
                                                                double angle,
                                                                double vel,
                                                                const ChLinkRSDA& link) {
-    // Clamp angle in [-pi, +pi]
+    // Adjust angles outside [-pi, pi] by one revolution.
     if (angle < -CH_PI)
         angle = angle + CH_2PI;
     else if (angle > CH_PI)

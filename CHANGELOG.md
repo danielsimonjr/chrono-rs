@@ -1031,8 +1031,8 @@ Notable fixes since the 10.0.0 release:
   relative configuration.
 - Several mesh-mesh collision issues were fixed in the Bullet-based collision system, and
   uninitialized memory was fixed in the Chrono::Multicore MINRES solver.
-- The track bending stiffness of segmented track assemblies wrapped a relative angle below `-pi` to
-  `2*pi - angle`. It now uses `2*pi + angle`, which is in the range `[-pi, pi]`, as the Rust port does.
+- Segmented track bending now adds one revolution to relative angles below `-pi`.
+  This matches the Rust port.
 - In Chrono::FSI-SPH: an fp32 overflow in the MCC plastic return mapping that poisoned the
   consolidation pressure and produced NaN particle densities; a mu(I) cohesion term that destabilized
   statics and bearing response (now with a zero-tension cutoff); the normalization factor of the

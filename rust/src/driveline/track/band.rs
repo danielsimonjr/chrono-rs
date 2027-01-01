@@ -467,8 +467,8 @@ impl BandShoe {
 
 /// The torsional spring-damper that models the bending stiffness of a segmented
 /// track (ChTrackAssemblySegmented::TrackBendingFunctor):
-/// `preload - stiffness * angle - damping * rate`, with the angle wrapped into
-/// [-π, π] once.
+/// `preload - stiffness * angle - damping * rate`. Adjust angles outside
+/// [-π, π] by one revolution before computing torque.
 ///
 /// Chrono does the same. Before #1038 it wrapped an angle below -π with
 /// `2π - angle`, and the next test then subtracted 2π again. The net result
