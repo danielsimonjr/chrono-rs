@@ -271,7 +271,8 @@ macro_rules! hook {
 /// nothing or two materials, giving 1, or 0 for a contact that is not added; 44 the reports of ReportAllContacts whose
 /// callback returns false at the contact `index` (1 is the first, 0 never), 29 numbers each: the hit, the plane, the
 /// force, the torque and the offset; 45 ComputeContactForces; 46 the force and torque of body `index`; 47 the state of
-/// the contact `index`; 48 the blocks of InjectKRMMatrices: the bodies and the matrix (146) of each.
+/// the contact `index`. Operation 48 returns the bodies and matrix of each KRM block.
+/// Operation 49 supplies one external SMC sample as world force and direct torque on B.
 #[no_mangle]
 pub extern "C" fn contact_object(handle: usize, operation: u32, index: usize) -> i32 {
     OBJECTS.with_borrow_mut(|all| {
@@ -463,7 +464,7 @@ fn run(
                 _ => return None,
             }
         }
-        40..=48 => {
+        40..=49 => {
             let Object::List(c) = object else {
                 return None;
             };
@@ -480,6 +481,11 @@ fn run(
                     }
                     let added = c.add_contact(world, step, hit, materials).ok()?;
                     out.push(f64::from(u8::from(added)));
+                }
+                49 => {
+                    if d.len() != 6 || !c.set_smc_wrench(index, vec3(d), vec3(&d[3..])) {
+                        return None;
+                    }
                 }
                 44 => out = write_reports(|f| c.report_all_contacts(f), index),
                 45 => c.compute_contact_forces(world).ok()?,
