@@ -144,6 +144,10 @@ bool ChTrackAssemblyBandANCF::Assemble(std::shared_ptr<ChChassis> chassis) {
     // Only SMC contact is currently possible with FEA
     assert(chassis->GetSystem()->GetContactMethod() == ChContactMethod::SMC);
 
+    if (m_shoes.empty()) {
+        return true;
+    }
+
     // Number of track shoes
     int num_shoes = static_cast<int>(m_shoes.size());
 
@@ -232,8 +236,10 @@ bool ChTrackAssemblyBandANCF::Assemble(std::shared_ptr<ChChassis> chassis) {
     }
 
     // Create and register the custom broadphase callback.
-    m_callback = chrono_types::make_shared<BroadphaseCulling>(this);
-    chassis->GetSystem()->GetCollisionSystem()->RegisterBroadphaseCallback(m_callback);
+    if (auto coll_sys = chassis->GetSystem()->GetCollisionSystem()) {
+        m_callback = chrono_types::make_shared<BroadphaseCulling>(this);
+        coll_sys->RegisterBroadphaseCallback(m_callback);
+    }
 
     return ccw;
 }
@@ -248,6 +254,10 @@ void ChTrackAssemblyBandANCF::Initialize(std::shared_ptr<ChChassis> chassis,
                                          const ChVector3d& location,
                                          bool create_shoes) {
     ChTrackAssembly::Initialize(chassis, location, create_shoes);
+
+    if (m_shoes.empty() || !m_track_mesh) {
+        return;
+    }
 
     auto element_type = m_shoes[0]->GetElementType();
     // Count stored coordinates before constraints. Adjacent shells share nodes.
@@ -275,7 +285,7 @@ void ChTrackAssemblyBandANCF::Initialize(std::shared_ptr<ChChassis> chassis,
 // -----------------------------------------------------------------------------
 
 void ChTrackAssemblyBandANCF::AddVisualizationAssets(VisualizationType vis) {
-    if (vis == VisualizationType::NONE)
+    if (vis == VisualizationType::NONE || !m_track_mesh)
         return;
 
     auto mvisualizemesh = chrono_types::make_shared<ChVisualShapeFEA>();
@@ -299,6 +309,8 @@ void ChTrackAssemblyBandANCF::AddVisualizationAssets(VisualizationType vis) {
 }
 
 void ChTrackAssemblyBandANCF::RemoveVisualizationAssets() {
+    if (!m_track_mesh)
+        return;
     ChPart::RemoveVisualizationAssets(m_track_mesh);
 }
 
