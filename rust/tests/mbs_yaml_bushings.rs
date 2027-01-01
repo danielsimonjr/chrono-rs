@@ -19,13 +19,21 @@ fn build(case: usize, solver: &str) -> Result<Model, BuildError> {
 
 #[test]
 fn direct_bushing_blocks_match_cpp() {
-    let mut rows = include_str!("mbs-yaml-bushings.csv").lines();
+    compare_bushings("SPARSE_LU", include_str!("mbs-yaml-bushings.csv"), 4);
+    for solver in ["SPARSE_LU", "SPARSE_QR"] {
+        compare_bushings(solver, include_str!("mbs-yaml-bushings-both.csv"), 2);
+    }
+}
+
+fn compare_bushings(solver: &str, fixture: &str, method_count: usize) {
+    let mut rows = fixture.lines();
     let methods = ["HHT", "HHT", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED"];
-    for (mode, method) in methods.iter().enumerate() {
+    for (mode, method) in methods.iter().take(method_count).enumerate() {
         let count = if mode < 2 { 6 } else { 7 };
         for case in 0..count {
             for r in 0..2 {
                 let settings = SOLVER
+                    .replace("SPARSE_LU", solver)
                     .replace("HHT", method)
                     .replace("false", if mode == 1 { "true" } else { "false" })
                     .replace("1e-3", if r == 1 { "5e-4" } else { "1e-3" });
@@ -102,9 +110,14 @@ fn failed_bushing_step_restores_state() {
         let settings = SOLVER.replace("HHT", method).replace("SPARSE_LU", "PSOR");
         assert_eq!(build(0, &settings).unwrap_err().part, Part::Integrator);
     }
-    for method in ["HHT", "EULER_IMPLICIT"] {
+    for (method, solver) in [
+        ("HHT", "SPARSE_LU"),
+        ("HHT", "SPARSE_QR"),
+        ("EULER_IMPLICIT", "SPARSE_LU"),
+    ] {
         let settings = SOLVER
             .replace("HHT", method)
+            .replace("SPARSE_LU", solver)
             .replace("iterations: 16", "iterations: 1");
         let mut model = build(0, &settings).unwrap();
         let state = model.system().state_gather().unwrap();

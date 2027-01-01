@@ -597,7 +597,7 @@ for (const [full, kind, method] of [[13, 0, /MINRES/], [28, 0, /MINRES/], [13, 1
         solver.replace("iterations: 100", "iterations: 100001"), solver + "  tolerance: -1\n"])
         await assert.rejects(load(invalid, cases[0], false), method);
 }
-await assert.rejects(load(settings(4, 3, 0), "bushing_lock", false), /HHT/);
+assert.equal((await load(settings(4, 3, 0), "bushing_lock", false)).step().time, 1e-3);
 {
     await assert.rejects(load(settings(4, 0, 0), "bushing_lock"), /EULER_IMPLICIT_LINEARIZED.*bushings/);
     const collision = await read("mbs-build-compound-model.yaml");

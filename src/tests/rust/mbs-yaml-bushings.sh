@@ -7,8 +7,8 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/mbs-yaml-prelude.sh"
 mbs_yaml_init "$@"
 case "${3:-}" in
-    "") solver=SPARSE_LU; table=mbs-yaml-bushings.csv ;;
-    --qr) solver=SPARSE_QR; table=mbs-yaml-bushings-qr.csv ;;
+    "") solver=SPARSE_LU; table=mbs-yaml-bushings.csv; methods=4; rows=312 ;;
+    --qr) solver=SPARSE_QR; table=mbs-yaml-bushings-qr.csv; methods=2; rows=144 ;;
     *) echo "Expected --qr or no third argument" >&2; exit 1 ;;
 esac
 cat > reference.cpp <<'CPP'
@@ -22,9 +22,10 @@ using namespace chrono;
 using namespace chrono::parsers;
 
 int main(int argc, char** argv) {
-    if (argc != 4)
+    if (argc != 5)
         return 1;
     const std::string solver = argv[3];
+    const size_t method_count = std::stoul(argv[4]);
     std::ofstream out(argv[1]);
     out << std::setprecision(17);
     std::ifstream file(argv[2]);
@@ -39,7 +40,7 @@ int main(int argc, char** argv) {
     const std::vector<std::string> cases = {"bushing_lock", "bushing_revolute", "bushing_spherical", "bushing_universal", "fixed_a", "fixed_b", "guided_arm"};
     const std::vector<std::string> methods = {"HHT", "HHT", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED"};
     // Keep the original 144 HHT rows first. The Euler cases also exercise a nonempty projection.
-    for (size_t m = 0; m < methods.size(); ++m)
+    for (size_t m = 0; m < method_count; ++m)
     for (size_t c = 0; c < (m < 2 ? 6 : cases.size()); ++c)
     for (int r = 0; r < 2; ++r) {
         ChParserMbsYAML parser;
@@ -77,5 +78,5 @@ int main(int argc, char** argv) {
 }
 CPP
 mbs_yaml_build
-./reference "$out/$table" "$root/rust/tests/mbs-yaml-bushings.yaml" "$solver"
-awk -F, 'NF != 34 || /nan|inf/ { exit 1 } END { if (NR != 312) exit 1 }' "$out/$table"
+./reference "$out/$table" "$root/rust/tests/mbs-yaml-bushings.yaml" "$solver" "$methods"
+awk -v rows="$rows" -F, 'NF != 34 || /nan|inf/ { exit 1 } END { if (NR != rows) exit 1 }' "$out/$table"

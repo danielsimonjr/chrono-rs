@@ -1385,13 +1385,13 @@ fn reject_invalid_settings_and_unsupported_models_by_method() {
             assert_eq!(err.name, METHODS[m]);
         }
     }
-    let err = build(&settings(4, 3, 0), "bushing_lock", false).unwrap_err();
-    assert_eq!(err.part, Part::Integrator);
-    assert_eq!(err.name, "HHT");
 }
 
 #[test]
 fn sparse_qr_requires_independent_rows_and_uses_its_own_factors() {
+    let mut qr = build(&settings(4, 3, 0), "bushing_lock", false).unwrap();
+    qr.step().unwrap();
+    assert_eq!(qr.system().time(), 1e-3);
     let (head, _) = MODELS.split_once("\n# case ").unwrap();
     let linearized = settings(4, 0, 0);
     let cables = include_str!("mbs-yaml-node-pair.yaml");
