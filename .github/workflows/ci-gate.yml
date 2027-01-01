@@ -78,7 +78,8 @@ permissions:
 jobs:
   evaluate-ci-gate:
     name: evaluate-ci-gate
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || fromJSON('["self-hosted","a10-gate"]') }}
+    # CI_GATE_RUNNER names a self-hosted runner label. Without it, and for a fork, the job is hosted.
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || vars.CI_GATE_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     concurrency:
       # One evaluation at a time per commit, so a stale result cannot overwrite a newer one.

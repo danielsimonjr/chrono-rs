@@ -24,6 +24,7 @@ set(TESTS
     utest_FEA_ANCFhexa_3813_9
     utest_FEA_node_accumulators
     utest_FEA_stiffness_matrix
+    utest_FEA_tetra_face_state
     utest_FEA_ffrf
 )
 
@@ -32,6 +33,7 @@ if(CH_ENABLE_MODULE_FEA_MULTIPHYSICS)
     utest_FEA_domain_deformation
     utest_FEA_field_pressure
     utest_FEA_link_field
+    utest_FEA_surface_of_model
   )
 endif()
 

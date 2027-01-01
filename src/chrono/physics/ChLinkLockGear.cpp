@@ -419,12 +419,15 @@ void ChLinkLockGear::ArchiveOut(ChArchiveOut& archive_out) {
     archive_out << CHNVP(r2);
     archive_out << CHNVP(local_shaft1);
     archive_out << CHNVP(local_shaft2);
+    archive_out << CHNVP(is_compliant);
+    archive_out << CHNVP(teeth_stiffness);
+    archive_out << CHNVP(teeth_damping);
 }
 
 /// Method to allow de serialization of transient data from archives.
 void ChLinkLockGear::ArchiveIn(ChArchiveIn& archive_in) {
     // version number
-    /*int version =*/archive_in.VersionRead<ChLinkLockGear>();
+    const int version = archive_in.VersionRead<ChLinkLockGear>();
 
     // deserialize parent class
     ChLinkLock::ArchiveIn(archive_in);
@@ -443,6 +446,17 @@ void ChLinkLockGear::ArchiveIn(ChArchiveIn& archive_in) {
     archive_in >> CHNVP(r2);
     archive_in >> CHNVP(local_shaft1);
     archive_in >> CHNVP(local_shaft2);
+    if (version >= 1) {
+        // Preserve checkphase independently. SetTeethCompliant would enable it.
+        archive_in >> CHNVP(is_compliant);
+        archive_in >> CHNVP(teeth_stiffness);
+        archive_in >> CHNVP(teeth_damping);
+    } else {
+        // Version 0 did not save the tooth law, even for a compliant gear.
+        is_compliant = false;
+        teeth_stiffness = 1e4;
+        teeth_damping = 1.;
+    }
 
     mask.SetTwoBodiesVariables(&m_body1->Variables(), &m_body2->Variables());
     BuildLink();

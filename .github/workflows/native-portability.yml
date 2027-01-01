@@ -105,9 +105,9 @@ jobs:
           rustc --version
           ccache --show-stats || true
       - name: Exercise the report parser and failure path in an isolated crate
-        run: python -B rust/ci/test_portability.py
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B rust/ci/test_portability.py
       - name: Run native tests and retain Cargo exit status
-        run: python -B rust/ci/portability.py run results ${{ inputs.full && '--full' || '' }}
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B rust/ci/portability.py run results ${{ inputs.full && '--full' || '' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -134,7 +134,7 @@ jobs:
           pattern: native-*
           path: results
       - name: Compare executable exits and test results by target and name
-        run: python -B rust/ci/portability.py compare results/native-{ubuntu,windows}-latest/native.json
+        run: python3 -B rust/ci/portability.py compare results/native-{ubuntu,windows}-latest/native.json
 
   wasm-build:
     if: inputs.full
