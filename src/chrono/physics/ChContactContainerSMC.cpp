@@ -170,7 +170,7 @@ void ChContactContainerSMC::ReportAllContacts(std::shared_ptr<ReportContactCallb
             callback->OnReportContact((*iter)->GetContactP1(), (*iter)->GetContactP2(),                       //
                                       (*iter)->GetContactPlane(),                                             //
                                       (*iter)->GetContactDistance(), (*iter)->GetEffectiveCurvatureRadius(),  //
-                                      (*iter)->GetContactForce(), VNULL,                                      //
+                                      (*iter)->GetContactForce(), (*iter)->GetContactTorque(),                //
                                       (*iter)->GetObjA(), (*iter)->GetObjB(),                                 //
                                       -1);
         if (!proceed)

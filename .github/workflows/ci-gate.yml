@@ -1,0 +1,123 @@
+name: CI gate
+
+# Always-running gate for branch protection. Every other chrono-rs workflow is
+# path-filtered, so requiring any one of them by name would block pull requests
+# that do not trigger it. This workflow runs on every pull request and publishes
+# the commit status "ci-gate", which is the required check on main.
+#
+# ci-gate is a commit status, not this job's check run, because a job's check run
+# completes when the job ends and cannot stay pending afterwards. The gate looks
+# at the newest run of every other workflow on the commit:
+#   failure  any newest run concluded failure, cancelled, timed_out,
+#            action_required or startup_failure
+#   pending  any newest run has not completed
+#   success  every newest run completed with success, skipped or neutral, or no
+#            path-filtered workflow ran for this change
+# It evaluates at run level, so one evaluation normally costs one API call to
+# list the runs plus one to post the status. Jobs are read only for failed runs,
+# to name them. Allowed-failure checks: none.
+#
+# The pull_request run waits two minutes for the other workflows to register and
+# evaluates once. It does not poll: every time another workflow completes, the
+# workflow_run trigger evaluates the commit again and updates the same status.
+# See docs/ci-lanes.md.
+
+on:
+  pull_request:
+  merge_group:
+  workflow_run:
+    # workflow_run name filters are glob patterns, so a literal '+' (as in
+    # "C++") must be escaped as '\+'. Unescaped, GitHub rejects the trigger and
+    # every workflow_run event ends in startup_failure.
+    workflows:
+      - 'C\+\+ APGD solver'
+      - 'C\+\+ controlled brake release'
+      - 'C\+\+ FEA contact segments'
+      - 'C\+\+ contact regressions'
+      - "Vehicle co-simulation MPI regressions"
+      - "CUDA tests"
+      - "DEM host contact and allocation regressions"
+      - "Documentation and declaration audits"
+      - 'Drawbar rig C\+\+ regressions'
+      - 'C\+\+ FEA beam section queries'
+      - 'C\+\+ FEA tire mounts and pressure'
+      - "FEDA tire and ride height regressions"
+      - 'C\+\+ moving field link'
+      - 'C\+\+ field pressure'
+      - 'C\+\+ shared thermal assembly'
+      - 'C\+\+ GPS route regressions'
+      - "Vulkan GPU tests"
+      - "WebGPU and WebGL GPU tests"
+      - 'C\+\+ link limits and clearance'
+      - 'C\+\+ load assembly'
+      - "YAML model instance ownership"
+      - "YAML multibody trajectory"
+      - 'C\+\+ modal damping and mass'
+      - 'C\+\+ multicore math regressions'
+      - "Measure native compiler caching"
+      - "Native portability diagnostics"
+      - 'C\+\+ and Rust output schemas'
+      - 'C\+\+ Pac02 tire regression'
+      - 'C\+\+ projected solver mass scaling'
+      - "Rust and WebAssembly"
+      - 'C\+\+ SCM ray-cast tests'
+      - 'C\+\+ dynamic sensor frames and sample timing'
+      - "SparseLU regression tests"
+      - "HMMWV Pitman steering comparisons"
+      - 'C\+\+ system mesh sensitivity'
+      - 'C\+\+ and Wasm tire checkpoint exchange'
+      - "Vulkan device lifecycle"
+      - "Wheel rig steering rack tests"
+      - "YAML session and SPH settings tests"
+      - "workflow-lint"
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate-ci-gate:
+    name: evaluate-ci-gate
+    # CI_GATE_RUNNER names a self-hosted runner label. Without it, and for a fork, the job is hosted.
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || vars.CI_GATE_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    concurrency:
+      # One evaluation at a time per commit, so a stale result cannot overwrite a newer one.
+      group: ci-gate-${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      statuses: write
+    steps:
+      # Always run the default branch's copy of the script. Older pull request
+      # branches do not contain it, and a pull request must not be able to swap
+      # in its own script while the job holds statuses: write.
+      - name: Check out the trusted gate script from the default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+          path: ci-gate-trusted
+
+      - name: Evaluate ci-gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.event.workflow_run.head_sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          GRACE_SECONDS: "120"
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          script=ci-gate-trusted/.github/scripts/ci-gate.py
+          if [ ! -f "$script" ]; then
+            echo "::error::No ci-gate.py on the default branch; posting ci-gate=error for $SHA"
+            curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "$GITHUB_API_URL/repos/$REPO/statuses/$SHA" \
+              -d "{\"state\":\"error\",\"context\":\"ci-gate\",\"description\":\"gate script missing on the default branch\",\"target_url\":\"$RUN_URL\"}"
+            exit 1
+          fi
+          echo "Using the default branch copy of ci-gate.py"
+          python3 "$script"

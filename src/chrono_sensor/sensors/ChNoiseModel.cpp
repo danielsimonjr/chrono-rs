@@ -75,18 +75,7 @@ ChNoiseRandomWalks::ChNoiseRandomWalks(float mean,
                                        float sigma,
                                        float noise_model_update_rate,
                                        ChVector3d gps_reference)
-    : m_mean(mean),
-      m_sigma(sigma),
-      m_step_size((float)1 /
-                  noise_model_update_rate),  // Note: noise_model_update_rate likely differs from GPS update rate.
-      m_max_velocity(0.03),
-      m_max_acceleration(0.005),
-      m_gps_reference(gps_reference),
-      m_last_updated_ch_time(0),
-      ChNoiseModel() {
-    m_generator =
-        std::minstd_rand((unsigned int)(std::chrono::high_resolution_clock::now().time_since_epoch().count()));
-}
+    : ChNoiseRandomWalks(mean, sigma, noise_model_update_rate, 0.03, 0.005, gps_reference) {}
 
 // RandomWalks class constructor with custom parameters
 ChNoiseRandomWalks::ChNoiseRandomWalks(float mean,

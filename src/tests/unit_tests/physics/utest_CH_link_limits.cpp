@@ -24,6 +24,7 @@
 #include "chrono/physics/ChLinkLockLinActuator.h"
 #include "chrono/physics/ChLinkLockPulley.h"
 #include "chrono/physics/ChSystemNSC.h"
+#include "chrono/serialization/ChArchiveBinary.h"
 #include "chrono/serialization/ChArchiveJSON.h"
 
 using namespace chrono;
@@ -51,6 +52,71 @@ struct Pair {
         sys.Update();
     }
 };
+
+TEST(DistanceLink, ChangesBetweenSteps) {
+    using Mode = ChLinkDistance::Mode;
+    enum class Edit { None, Max, Min, Length, FirstRel, FirstAbs, SecondRel, SecondAbs };
+    for (auto edit : {Edit::None, Edit::Max, Edit::Min, Edit::Length, Edit::FirstRel, Edit::FirstAbs, Edit::SecondRel,
+                      Edit::SecondAbs}) {
+        SCOPED_TRACE(static_cast<int>(edit));
+        for (bool force_update : {false, true}) {
+            SCOPED_TRACE(force_update);
+            Pair pair;
+            pair.sys.SetGravitationalAcceleration(ChVector3d(2, 0, 0));
+            pair.sys.SetTimestepperType(ChTimestepper::Type::EULER_IMPLICIT_LINEARIZED);
+            pair.sys.SetSolverType(ChSolver::Type::PSOR);
+            pair.sys.GetSolver()->AsIterative()->SetMaxIterations(30);
+            pair.sys.GetSolver()->AsIterative()->SetTolerance(0);
+            pair.pin->SetMass(1);
+            pair.pin->SetPos(VECT_X);
+            auto link = chrono_types::make_shared<ChLinkDistance>();
+            link->Initialize(pair.base, pair.pin, true, VNULL, VNULL, false, 1, Mode::BILATERAL);
+            pair.sys.AddLink(link);
+            pair.sys.DoStepDynamics(0.125);
+            ASSERT_NEAR(pair.pin->GetPos().x(), 1, 1e-10);
+            ASSERT_NEAR(link->GetReaction2().force.x(), 2, 1e-10);
+
+            switch (edit) {
+                case Edit::None:
+                    break;
+                case Edit::Max:
+                    link->SetMode(Mode::UNILATERAL_MAXDISTANCE);
+                    break;
+                case Edit::Min:
+                    link->SetMode(Mode::UNILATERAL_MINDISTANCE);
+                    break;
+                case Edit::Length:
+                    link->SetImposedDistance(1.03125);
+                    break;
+                case Edit::FirstRel:
+                    link->SetEndPoint1Rel(0.03125 * VECT_X);
+                    break;
+                case Edit::FirstAbs:
+                    link->SetEndPoint1Abs(0.03125 * VECT_X);
+                    break;
+                case Edit::SecondRel:
+                    link->SetEndPoint2Rel(-0.03125 * VECT_X);
+                    break;
+                case Edit::SecondAbs:
+                    link->SetEndPoint2Abs(0.96875 * VECT_X);
+                    break;
+            }
+
+            // The previous solve is still the last accepted sample until the next update.
+            EXPECT_NEAR(link->GetConstraintViolation()(0), 0, 1e-10);
+            EXPECT_NEAR(link->GetReaction2().force.x(), 2, 1e-10);
+            if (force_update)
+                pair.sys.ForceUpdate();
+            pair.sys.DoStepDynamics(0.125);
+            bool held = edit == Edit::None || edit == Edit::Max;
+            EXPECT_NEAR(pair.pin->GetPos().x(), held ? 1 : 1.03125, 1e-10);
+            EXPECT_NEAR(pair.pin->GetPosDt().x(), held ? 0 : 0.25, 1e-10);
+            EXPECT_NEAR(link->GetConstraintViolation()(0), edit == Edit::Min ? 0.03125 : 0, 1e-10);
+            EXPECT_NEAR(link->GetReaction1().force.x(), held ? 2 : 0, 1e-10);
+            EXPECT_NEAR(link->GetReaction2().force.x(), held ? 2 : 0, 1e-10);
+        }
+    }
+}
 
 TEST(LinearActuator, InitialDirectionAndStroke) {
     const auto tilt = QuatFromAngleZ(0.6) * QuatFromAngleY(-0.05) * QuatFromAngleX(0.05);
@@ -646,6 +712,97 @@ TEST(LinkLimits, UnilateralMaskAndLimitsShareDescriptorOrder) {
     item.IntLoadResidual_CqL(1, r, loads, 1.);
     EXPECT_NEAR(r(0), -2, 1e-12);
     EXPECT_NEAR(r(1), 7, 1e-12);
+}
+
+template <class Out, class In>
+void CheckGearArchive() {
+    std::stringstream stream;
+    {
+        auto a = chrono_types::make_shared<ChBody>();
+        auto b = chrono_types::make_shared<ChBody>();
+        b->SetFixed(true);
+        b->SetPos(0.6 * VECT_X);
+        auto soft = chrono_types::make_shared<ChLinkLockGear>();
+        auto rigid = chrono_types::make_shared<ChLinkLockGear>();
+        for (auto& gear : {soft, rigid}) {
+            gear->Initialize(a, b, ChFramed());
+            gear->SetPhase(-0.3);
+        }
+        soft->SetTeethCompliant(true, 43210., 12.5);
+        rigid->SetTeethCompliant(true, 5700., 8.);
+        rigid->SetTeethRigid();
+        rigid->SetEnforcePhase(false);
+        int tail = 2026;
+        Out out(stream);
+        out << CHNVP(a) << CHNVP(b) << CHNVP(soft) << CHNVP(rigid) << CHNVP(tail);
+    }
+
+    std::shared_ptr<ChBody> a, b;
+    std::shared_ptr<ChLinkLockGear> soft, rigid;
+    int tail = 0;
+    In in(stream);
+    in >> CHNVP(a) >> CHNVP(b) >> CHNVP(soft) >> CHNVP(rigid) >> CHNVP(tail);
+    ASSERT_TRUE(soft && rigid);
+    EXPECT_EQ(tail, 2026);
+    EXPECT_TRUE(soft->IsTeethCompliant());
+    EXPECT_DOUBLE_EQ(soft->GetTeethStiffness(), 43210.);
+    EXPECT_DOUBLE_EQ(soft->GetTeethDamping(), 12.5);
+    EXPECT_TRUE(soft->GetEnforcePhase());
+    soft->Update(0., UpdateFlags::UPDATE_ALL);
+    const double gap = 0.3 * std::sin(0.3);
+    EXPECT_NEAR(soft->GetConstraintViolation()(0), gap, 1e-12);
+    EXPECT_NEAR(soft->GetContactForce(), 43210. * gap, 1e-8);
+    EXPECT_FALSE(rigid->IsTeethCompliant());
+    EXPECT_DOUBLE_EQ(rigid->GetTeethStiffness(), 5700.);
+    EXPECT_DOUBLE_EQ(rigid->GetTeethDamping(), 8.);
+    EXPECT_FALSE(rigid->GetEnforcePhase());
+}
+
+TEST(LinkLimits, GearArchivePreservesToothLaw) {
+    CheckGearArchive<ChArchiveOutBinary, ChArchiveInBinary>();
+    CheckGearArchive<ChArchiveOutJSON, ChArchiveInJSON>();
+}
+
+// Write the old positional layout without relying on the current gear writer.
+struct VersionZeroGear : ChLinkLockGear {
+    void Write(ChArchiveOutBinary& out) {
+        out.VersionWrite(0);
+        ChLinkLock::ArchiveOut(out);
+        out << CHNVP(tau) << CHNVP(alpha) << CHNVP(beta) << CHNVP(phase) << CHNVP(checkphase) << CHNVP(epicyclic)
+            << CHNVP(phase_setup_needed) << CHNVP(a1) << CHNVP(a2) << CHNVP(r1) << CHNVP(r2) << CHNVP(local_shaft1)
+            << CHNVP(local_shaft2);
+    }
+};
+
+TEST(LinkLimits, GearVersionZeroRestoresRigidDefaults) {
+    std::stringstream stream;
+    {
+        auto a = chrono_types::make_shared<ChBody>();
+        auto b = chrono_types::make_shared<ChBody>();
+        b->SetPos(0.6 * VECT_X);
+        VersionZeroGear old;
+        old.Initialize(a, b, ChFramed());
+        old.SetPhase(0.125);
+        ChArchiveOutBinary out(stream);
+        out << CHNVP(a) << CHNVP(b);
+        old.Write(out);
+        int tail = 2026;
+        out << CHNVP(tail);
+    }
+    std::shared_ptr<ChBody> a, b;
+    ChLinkLockGear gear;
+    gear.SetTeethCompliant(true, 99., 7.);
+    ChArchiveInBinary in(stream);
+    in >> CHNVP(a) >> CHNVP(b);
+    gear.ArchiveIn(in);
+    int tail = 0;
+    in >> CHNVP(tail);
+    EXPECT_EQ(tail, 2026);
+    EXPECT_DOUBLE_EQ(gear.GetPhase(), 0.125);
+    EXPECT_FALSE(gear.GetEnforcePhase());
+    EXPECT_FALSE(gear.IsTeethCompliant());
+    EXPECT_DOUBLE_EQ(gear.GetTeethStiffness(), 1e4);
+    EXPECT_DOUBLE_EQ(gear.GetTeethDamping(), 1.);
 }
 
 TEST(LinkLimits, GearPhaseUsesTheShortestCorrectionBeforeClamping) {

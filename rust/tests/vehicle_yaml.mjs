@@ -129,6 +129,32 @@ function compare(p, heads, parts, steps, inputs, bodies) {
     return worst;
 }
 
+// Repeat case 1 with one shaft component and one simple map.
+const mixed = (await text("vehicle-yaml-mixed.csv")).trim().split("\n").map(l => l.split(",").map(Number));
+for (const [k, component, invalid] of [
+    [8, "AutomaticTransmission", "vehicle/hmmwv/powertrain/HMMWV_AutomaticTransmissionSimpleCVT.json"],
+    [9, "Engine", "vehicle/sedan/powertrain/Sedan_ManualTransmissionShafts.json"],
+]) {
+    const model = scenes["hmmwv.yaml"].replace(component + "Shafts", component + "SimpleMap");
+    const files = await filesOf(1, model), extra = { "hmmwv.yaml": model };
+    const p = await open(1, files, extra);
+    p.createVehicle();
+    const records = kind => mixed.filter(r => r[0] === kind && r[1] === k);
+    assert.deepEqual([records(1).length, records(2).length], [11, 12]);
+    assert.equal(p.info().timestep, records(0)[0][7]);
+    const worst = compare(p, records(1), records(2), STEPS[1], n => driver(1, n), 0);
+    worst.forEach((w, g) => assert.ok(w <= TOLERANCES[1][g], `mixed case ${k} error ${g}: ${w}`));
+    // The map gearbox upshifts on this trace. The shaft gearbox stays in first.
+    const final = p.vehicle();
+    assert.equal(final.gear, k === 8 ? 2 : 1);
+    assert.notEqual(final.motorSpeed, final.motorshaftSpeed);
+    const transmission = Object.keys(files).find(name => name.includes("AutomaticTransmission"));
+    files[transmission] = await data(invalid);
+    const rejected = await open(1, files, extra);
+    assert.throws(() => rejected.createVehicle(), /powertrain/);
+    assert.equal(rejected.info().hasVehicle, false);
+}
+
 // Case 3 with the complete ANCF band vehicle. Each shell has four nodes.
 const band = (await text("vehicle-yaml-band.csv")).trim().split("\n").map(l => l.split(",").map(Number));
 for (const [length, width] of [[1, 1], [2, 1], [1, 2], [2, 2], [3, 1], [4, 1], [1, 3]]) {
