@@ -20,7 +20,8 @@ use crate::{
 /// Most meshes that one system holds, removed ones included.
 pub const MAX_MESHES: usize = 256;
 /// Most links between mesh nodes and bodies of one system, removed ones included.
-pub const MAX_MESH_LINKS: usize = 4096;
+/// Two edges, five nodes per edge and two links per node on 211 M113 treads.
+pub const MAX_MESH_LINKS: usize = 211 * 2 * 5 * 2;
 
 #[derive(Debug)]
 struct MeshItem {
@@ -66,6 +67,18 @@ pub(super) struct MeshItems {
     meshes: Vec<Option<MeshItem>>,
     // None at the index of a removed link.
     links: Vec<Option<MeshLink>>,
+}
+
+impl MeshItems {
+    fn push_link(&mut self, link: MeshLink) -> usize {
+        let id = self.links.len();
+        // Keep the final allocation bounded instead of doubling 4096 slots.
+        if id == self.links.capacity() && id > MAX_MESH_LINKS / 2 {
+            self.links.reserve_exact(MAX_MESH_LINKS - id);
+        }
+        self.links.push(Some(link));
+        id
+    }
 }
 
 impl Clone for MeshItems {
@@ -260,12 +273,11 @@ impl System {
         if !valid || repeated || items.links.len() >= MAX_MESH_LINKS {
             return None;
         }
-        items.links.push(Some(MeshLink {
+        let id = items.push_link(MeshLink {
             mesh,
             link: Connection::Body(link),
             reaction: vec![0.; Mesh::link_rows(&link)],
-        }));
-        let id = items.links.len() - 1;
+        });
         self.mark_link(LinkKind::Mesh);
         Some(id)
     }
@@ -288,15 +300,14 @@ impl System {
         {
             return None;
         }
-        let id = items.links.len();
-        items.links.push(Some(MeshLink {
+        let id = items.push_link(MeshLink {
             mesh: a.0,
             link: Connection::NodePair {
                 node: a.1,
                 other: b,
             },
             reaction: vec![0.; 3],
-        }));
+        });
         self.mark_link(LinkKind::Mesh);
         Some(id)
     }
