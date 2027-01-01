@@ -20,7 +20,7 @@ const METHODS: [&str; 6] = [
     "HHT",
     "EULER_IMPLICIT",
 ];
-const CASES: [&str; 31] = [
+const CASES: [&str; 41] = [
     "joint_lock",
     "motor_rotation_force_constant",
     "motor_rotation_force_sine",
@@ -52,6 +52,16 @@ const CASES: [&str; 31] = [
     "motor_linear_speed_sine",
     "motor_rotation_speed_sine",
     "motor_rotation_position_sine",
+    "motor_linear_speed_controller",
+    "motor_rotation_speed_controller",
+    "motor_linear_speed_polynomial",
+    "motor_rotation_speed_polynomial",
+    "motor_linear_speed_data",
+    "motor_rotation_speed_data",
+    "motor_linear_speed_repeat",
+    "motor_rotation_speed_repeat",
+    "motor_linear_speed_ramp",
+    "motor_rotation_speed_ramp",
 ];
 
 #[derive(Default)]
@@ -187,19 +197,25 @@ fn nonfinite_trial_motor_sample_leaves_state_unchanged() {
     // The first segment has a finite slope. The second overflows at the
     // implicit trial time, after accepting the sample at t = 0.
     let (head, _) = MODELS.split_once("\n# case ").unwrap();
-    let data = section("motor_linear_force_data")
-        .replace("[0.0055, 6]", "[0.0005, 6]")
-        .replace("[0.03, 0.02]", "[0.0015, 1e308]");
-    let model = format!("{head}\n{data}");
-    let solver = settings(0, 1, 0);
-    let files = BTreeMap::from([("model", model.as_str()), ("solver", solver.as_str())]);
-    let mut sim = Model::parse_with(SCENE, &files, false).unwrap();
-    let before = sim.system().state_gather().unwrap();
-    let reactions = sim.system().state_gather_reactions().unwrap();
-    for _ in 0..2 {
-        assert_eq!(sim.try_step().unwrap_err().part, Part::Integrator);
-        assert_eq!(sim.system().state_gather().unwrap(), before);
-        assert_eq!(sim.system().state_gather_reactions().unwrap(), reactions);
+    for name in [
+        "motor_linear_force_data",
+        "motor_linear_speed_data",
+        "motor_rotation_speed_data",
+    ] {
+        let data = section(name)
+            .replace("[0.0055,", "[0.0005,")
+            .replace("[0.03, 0.02]", "[0.0015, 1e308]");
+        let model = format!("{head}\n{data}");
+        let solver = settings(0, 1, 0);
+        let files = BTreeMap::from([("model", model.as_str()), ("solver", solver.as_str())]);
+        let mut sim = Model::parse_with(SCENE, &files, false).unwrap();
+        let before = sim.system().state_gather().unwrap();
+        let reactions = sim.system().state_gather_reactions().unwrap();
+        for _ in 0..2 {
+            assert_eq!(sim.try_step().unwrap_err().part, Part::Integrator);
+            assert_eq!(sim.system().state_gather().unwrap(), before);
+            assert_eq!(sim.system().state_gather_reactions().unwrap(), reactions);
+        }
     }
 }
 
@@ -214,7 +230,7 @@ fn replay(reference: &str, legacy: bool) {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), if legacy { 208 } else { 4560 });
+    assert_eq!(rows.len(), if legacy { 208 } else { 6060 });
     let mut wrenches = include_str!("mbs-yaml-joint-wrenches.csv").lines();
     let mut worst = [0f64; 4];
     let mut failures = 0;
@@ -235,8 +251,9 @@ fn replay(reference: &str, legacy: bool) {
                     }
                     check_integrator(&model, m);
                     let drive = Rc::new(RefCell::new(Drive::default()));
-                    let controller = (4..10).contains(&c);
-                    if controller && c >= 6 {
+                    let controller = case.contains("controller");
+                    let body_controller = case.starts_with("controller_");
+                    if body_controller {
                         model.attach_load_controller(drive.clone(), "c", 0).unwrap();
                     } else if controller {
                         model
@@ -272,7 +289,7 @@ fn replay(reference: &str, legacy: bool) {
                             if controller {
                                 let d = drive.borrow();
                                 assert_eq!((d.calls, d.elapsed), (0, 0.));
-                                if c < 6 {
+                                if !body_controller {
                                     assert_eq!(
                                         model.command(model.motor("m").unwrap(), 0.),
                                         Some(0.)
@@ -301,7 +318,7 @@ fn replay(reference: &str, legacy: bool) {
                         if controller {
                             let d = drive.borrow();
                             assert_eq!((d.calls, d.start, d.elapsed), (step, start, row[5]));
-                            if c < 6 {
+                            if !body_controller {
                                 assert_eq!(
                                     model.command(model.motor("m").unwrap(), start),
                                     Some(d.actuation())
@@ -387,7 +404,7 @@ fn replay(reference: &str, legacy: bool) {
     }
     assert_eq!(
         (index, failures),
-        (rows.len(), if legacy { 16 } else { 204 })
+        (rows.len(), if legacy { 16 } else { 264 })
     );
     if !legacy {
         assert!(wrenches.next().is_none());
@@ -497,10 +514,6 @@ fn reject_invalid_settings_and_unsupported_models_by_method() {
         Part::Integrator
     );
     for case in [
-        "motor_linear_speed_controller",
-        "motor_linear_speed_polynomial",
-        "motor_rotation_speed_data",
-        "motor_rotation_speed_controller",
         "motor_linear_position_controller",
         "motor_rotation_position_polynomial",
     ] {
