@@ -527,9 +527,6 @@ documentation.
   elements. Previously, every call (including calls made during a simulation, for example to
   report the inertia properties of a Chrono::Vehicle FEA tire or ANCF track shoe) made the elements
   treat their current shape as stress free.
-- `ChTrackShoeBandANCF` added the mesh of the whole belt to the centre of mass and inertia of every
-  shoe, and `GetTension` returned the force of one edge node. Each shoe now uses only the nodes of its
-  own web, and the tension is the sum over the edge.
 - Initialization runs in two phases, each across all items before the next one starts:
   `SetupInitial` (data allocation and reference configuration) and the new `SetupInitialState`
   (initial conditions). A physics item can override `SetupInitialState` to set initial conditions
@@ -1066,6 +1063,9 @@ Notable fixes since the 10.0.0 release:
   corrected.
 - Materials loaded from an MTL file are now stored in the order referenced by the associated OBJ
   file, and only materials actually referenced are retained.
+- `ChTrackShoeBandANCF` added the mesh of the whole belt to the centre of mass and inertia of every
+  shoe, and `GetTension` returned the force of one edge node. Each shoe now uses only the nodes of its
+  own web, and the tension is the sum over the edge.
 - FMU resource directories resolved to a relative path on POSIX systems.
 - `ChSystem::DoAssembly()` at the acceleration level reported the velocity increment of a small
   linearized step as the acceleration. That increment satisfies `Cq a = 0`, so it omitted the
