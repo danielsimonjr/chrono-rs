@@ -173,6 +173,7 @@ The GitHub workflows run in three lanes: documentation, CPU and GPU. [docs/ci-la
 - A pull request that changes only C++ sources no longer runs the Rust and WebAssembly test suites, which do not compile them. The declaration audit against the C++ headers still runs.
 - Tests that need an NVIDIA GPU (CUDA, OptiX, Vulkan, WebGPU and WebGL) run on the runner with the label `cuda` when the repository variable `CUDA_RUNNER` is `on`.
 - Each job has a time limit. The C++ workflows also run once a week on the main branch.
+- The `ci-gate` status ignores GitHub dynamic agent runs, such as Copilot code review.
 
 ## [Fixed] Clutches, brakes and freewheels with linear solvers
 
@@ -1028,6 +1029,8 @@ Notable fixes since the 10.0.0 release:
   of the previous 5-tetrahedra decomposition, which was not conformal on interior faces.
 - The joint locking feature (link-lock formulation) now correctly keeps the bodies in their current
   relative configuration.
+- With a rotational damper, `ChTranslationalDamperSuspension::ReportSuspensionForce` added the arm
+  angle and angular velocity twice. It now reports each value one time.
 - Several mesh-mesh collision issues were fixed in the Bullet-based collision system, and
   uninitialized memory was fixed in the Chrono::Multicore MINRES solver.
 - In Chrono::FSI-SPH: an fp32 overflow in the MCC plastic return mapping that poisoned the
