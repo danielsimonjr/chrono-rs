@@ -219,3 +219,41 @@ for (const [moving, legacy] of [[false, false], [true, false], [true, true]]) {
     }
     assert.equal(rows.join("\n") + "\n", await readFile(new URL("system-output-identities.csv", import.meta.url), "utf8"));
 }
+
+// Same public state scatters as the C++ ChLinkRSDA replay. No solver steps.
+{
+    const world = await createSystem(await readFile(process.argv[2]), [0, 0, 0]);
+    world.addBody({});
+    world.addBody({});
+    const coil = world.addTorsion(0, 1, [0, 0, 1], 3, 0.125, 0.5);
+    const x = Array(14).fill(0), v = Array(12).fill(0);
+    x[3] = 1;
+    const lines = (await readFile(new URL("system-output-torsion.csv", import.meta.url), "utf8")).trim().split("\n");
+    assert.equal(lines.length, 61);
+    for (const [i, line] of lines.entries()) {
+        const row = line.split(",").map(Number);
+        assert.equal(row.length, 9);
+        assert.equal(row[0], i);
+        [x[10], x[13], v[5], v[11]] = row.slice(2, 6);
+        if (i % 2 === 0) world.stateScatter(x, v, row[1]);
+        else world.stateScatterPacked(x.concat(v), row[1]);
+        if (i === 6) {
+            const bad = x.slice();
+            bad[10] *= -1;
+            assert.throws(() => world.stateScatter(bad, v.slice(0, 11), row[1]), RangeError);
+        }
+        if (i === 15 || i === 45) world.restore(world.checkpoint());
+        const state = world.torsionState(coil);
+        assert.ok(Math.abs(state.angle - row[6]) < 1e-12, `angle at ${i}: ${state.angle} vs ${row[6]}`);
+        assert.ok(Math.abs(state.torques[1][2] - row[8]) < 1e-12);
+        world.openOutput({ format: "ascii" });
+        assert.equal(world.writeOutput(i), true);
+        const match = /ANG\/VEL:\s+(\S+)\s+(\S+)\s+TORQUE:\s+(\S+)/.exec(world.finishOutput());
+        assert.ok(match);
+        // At samples 37 and 53 the C++ and Wasm torques are one ulp apart,
+        // on opposite sides of a six-digit rounding boundary. Compare the
+        // full-precision state to C++ above, then check its ASCII rendering.
+        const fields = [state.angle, row[7], state.torques[1][2]];
+        assert.deepEqual(match.slice(1).map(Number), fields.map(v => Number(v.toPrecision(6))));
+    }
+}

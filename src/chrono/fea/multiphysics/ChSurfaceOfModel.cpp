@@ -80,8 +80,8 @@ void ChSurfaceOfModel::AddFacesFromBoundary() {
                 auto mface = vol_el->BuildFace(i_face, vol_el);
                 std::array<ChNodeFEAbase*, 8> mface_key;
                 unsigned int i_node = 0;
-                for (; i_node < mface->GetNumNodes(); ++i_node) 
-                    mface_key[i_node] = mface->GetNode(0).get();
+                for (; i_node < mface->GetNumNodes(); ++i_node)
+                    mface_key[i_node] = mface->GetNode(i_node).get();
                 for (; i_node < mface_key.size(); ++i_node)
                     mface_key[i_node] = 0;
                 std::sort(mface_key.begin(), mface_key.end());

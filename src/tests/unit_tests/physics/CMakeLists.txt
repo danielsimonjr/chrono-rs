@@ -6,6 +6,7 @@ set(TESTS
     utest_CH_apgd
     utest_CH_compute_contact
     utest_CH_contact_state
+    utest_CH_smc_report
     utest_CH_assembly
     utest_CH_assembly_contact
     utest_CH_composite_inertia

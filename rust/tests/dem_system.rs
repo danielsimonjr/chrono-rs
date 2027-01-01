@@ -13,7 +13,7 @@ fn near(a: f64, b: f64) {
 #[test]
 fn max_speed_uses_all_translational_components() {
     let mut d = empty_scene();
-    // CUDA get_max_vel launches zero blocks on an empty system (#410).
+    // The C++ query now returns NaN before a zero-block launch (#410).
     assert_eq!(d.max_particle_speed(), None);
     d.add_particle(Vec3::new(2., 2., 5.), Vec3::ZERO).unwrap();
     assert!(d.set_angular_velocity(0, Vec3::new(100., 0., 0.)));
@@ -24,6 +24,31 @@ fn max_speed_uses_all_translational_components() {
     near(d.max_particle_speed().unwrap(), 13.);
     assert!(d.set_particle_velocity(1, Vec3::ZERO));
     near(d.max_particle_speed().unwrap(), 12.5);
+}
+
+#[test]
+fn maximum_queries_leave_all_513_grains_unchanged() {
+    let mut d = empty_scene();
+    for i in 0..513 {
+        let p = Vec3::new((i % 9) as f64, (i / 9 % 9) as f64, (i / 81) as f64) + Vec3::splat(1.);
+        assert_eq!(d.add_particle(p, Vec3::ZERO), Some(i));
+    }
+    let mut total = 0;
+    for row in include_str!("dem-speed.csv").lines() {
+        let [count, x, y, z, expected, calls]: [&str; 6] =
+            row.split(',').collect::<Vec<_>>().try_into().unwrap();
+        assert_eq!(count, "513");
+        let velocity = Vec3::new(x.parse().unwrap(), y.parse().unwrap(), z.parse().unwrap());
+        assert!(d.set_particle_velocity(512, velocity));
+        let maximum = expected.parse::<f64>().unwrap();
+        let before = d.checkpoint().unwrap();
+        for _ in 0..calls.parse::<usize>().unwrap() {
+            assert_eq!(d.max_particle_speed(), Some(maximum));
+            total += 1;
+        }
+        assert_eq!(before, d.checkpoint().unwrap());
+    }
+    assert_eq!(total, 1002);
 }
 
 fn empty_scene() -> Dem {
