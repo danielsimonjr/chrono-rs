@@ -527,8 +527,6 @@ documentation.
   elements. Previously, every call (including calls made during a simulation, for example to
   report the inertia properties of a Chrono::Vehicle FEA tire or ANCF track shoe) made the elements
   treat their current shape as stress free.
-- `TrackAssemblyBandANCF` gave the steel data of its JSON file to the rubber layer, so the steel layer
-  kept its default values. The steel layer now uses the data of the file.
 - Initialization runs in two phases, each across all items before the next one starts:
   `SetupInitial` (data allocation and reference configuration) and the new `SetupInitialState`
   (initial conditions). A physics item can override `SetupInitialState` to set initial conditions
@@ -1060,6 +1058,8 @@ Notable fixes since the 10.0.0 release:
   scaling were corrected in Irrlicht.
 - `ChObjectExplorer` leaked every `ChValue` allocated by a search, and an out-of-bounds access was
   fixed in the `ChVector3::GetDirectionAxes()` fallback.
+- `TrackAssemblyBandANCF` gave the steel data of its JSON file to the rubber layer, so the steel layer
+  kept its default values. The steel layer now uses the data of the file.
 - Point transformation from local to absolute frame was incorrect for `ChBodyAuxRef`, the `ChBox`
   constructor taking individual lengths was fixed, and the AABB calculation for `ChBodyGeometry` was
   corrected.
