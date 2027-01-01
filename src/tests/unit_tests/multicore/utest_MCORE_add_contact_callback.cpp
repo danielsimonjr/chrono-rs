@@ -96,7 +96,7 @@ void VerifyTranslatedContactPoints() {
 
     if constexpr (assemble) {
         sys.SetContactContainer(chrono_types::make_shared<AssemblyContactContainer>(sys.data_manager));
-        sys.ChSystem::Initialize();
+        sys.GetCollisionSystem()->Initialize();
         sys.Initialize();
         ASSERT_EQ(sys.GetContactContainer()->GetNumContacts(), 1);
     }
