@@ -52,11 +52,11 @@ pub struct IterativeLsOptions {
     pub warm_start: bool,
     /// Eigen::GMRES restart length. Chrono keeps Eigen's default of 30.
     pub restart: usize,
-    /// Return the non-finite result of C++ instead of rejecting it. Eigen's
+    /// Report the historical non-finite Eigen result on breakdown. Eigen's
     /// MINRES needs a positive definite preconditioner, but the diagonal of
     /// compliant rows is negative, and BiCGSTAB divides by zero when r0 is
-    /// orthogonal to A p. C++ then returns NaN. By default such a solve is
-    /// rejected; with this flag the report carries the NaN error and
+    /// orthogonal to A p. Both ports and C++ reject the non-finite
+    /// result by default. With this flag the report carries the NaN error and
     /// `converged == false`. The descriptor keeps its state in both cases.
     /// The flag also gives the C++ meaning of [IterativeLsReport::converged].
     pub compiled_quirks: bool,
@@ -216,7 +216,7 @@ impl IterativeLsOptions {
         let guess = self.warm_start.then(|| d.unknowns());
         let descriptor = &*d;
         let mut apply = |x: &[f64], y: &mut [f64]| -> Result<(), LinearError> {
-            // The descriptor refuses non-finite input; C++ propagates NaN.
+            // Match Eigen inside the iteration. Never scatter a non-finite result.
             if x.iter().all(|v| v.is_finite()) {
                 y.copy_from_slice(&descriptor.product(x)?);
             } else {

@@ -344,16 +344,38 @@ void ChTrackShoeBandANCF::InitializeInertiaProperties() {
 void ChTrackShoeBandANCF::UpdateInertiaProperties() {
     m_xform = m_shoe->GetFrameRefToAbs();
 
-    // Calculate web mesh inertia properties
-    double mesh_mass;
-    ChVector3d mesh_com;
-    ChMatrix33<> mesh_inertia;
-    m_web_mesh->ComputeMassProperties(mesh_mass, mesh_com, mesh_inertia);
-
     // Calculate COM and inertia expressed in global frame
     CompositeInertia composite;
     composite.AddComponent(m_shoe->GetFrameCOMToAbs(), m_shoe->GetMass(), m_shoe->GetInertia());
-    composite.AddComponent(ChFrame<>(mesh_com, QUNIT), mesh_mass, mesh_inertia);
+
+    if (m_web_mesh) {
+        // Populate per-node lumped element masses on the shared belt mesh, then accumulate only this shoe's web nodes.
+        double total_mass;
+        ChVector3d total_com;
+        ChMatrix33<> total_inertia;
+        m_web_mesh->ComputeMassProperties(total_mass, total_com, total_inertia);
+
+        unsigned int num_elements_length = GetNumElementsLength();
+        unsigned int num_elements_width = GetNumElementsWidth();
+        unsigned int num_nodes = 0;
+        switch (m_element_type) {
+            case ElementType::ANCF_4:
+                num_nodes = (num_elements_length + 1) * (num_elements_width + 1);
+                break;
+            case ElementType::ANCF_8:
+                num_nodes = (2 * num_elements_length + 1) * (2 * num_elements_width + 1) -
+                            num_elements_length * num_elements_width;
+                break;
+        }
+
+        unsigned int end_node = std::min(m_starting_node_index + num_nodes, m_web_mesh->GetNumNodes());
+        for (unsigned int i = m_starting_node_index; i < end_node; ++i) {
+            if (auto xyz = std::dynamic_pointer_cast<ChNodeFEAxyz>(m_web_mesh->GetNode(i))) {
+                double mm = xyz->GetMass() + xyz->m_TotalMass;
+                composite.AddComponent(ChFrame<>(xyz->GetPos(), QUNIT), mm, ChMatrix33<>(0));
+            }
+        }
+    }
 
     // Express COM and inertia in subsystem reference frame
     m_com.SetPos(m_xform.TransformPointParentToLocal(composite.GetCOM()));
@@ -485,7 +507,12 @@ void ChTrackShoeBandANCF::Connect(std::shared_ptr<ChTrackShoe> next,
 }
 
 ChVector3d ChTrackShoeBandANCF::GetTension() const {
-    return m_connections[0]->GetReaction2().force;
+    ChVector3d tension(0);
+    size_t num_shoe_connections = m_connections.size() / 2;
+    for (size_t i = 0; i < num_shoe_connections; ++i) {
+        tension += m_connections[i]->GetReaction2().force;
+    }
+    return tension;
 }
 
 // -----------------------------------------------------------------------------

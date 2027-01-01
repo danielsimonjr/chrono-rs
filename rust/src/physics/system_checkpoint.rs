@@ -449,7 +449,7 @@ impl System {
                 self.read_history(history)?;
             }
         } else {
-            self.state_scatter(&state.x, &state.v, file.time())
+            self.scatter_motion(&state.x, &state.v, file.time())
                 .map_err(state_error)?;
         }
         if !(self.update_markers(self.time) && self.update_forces(self.time)) {
