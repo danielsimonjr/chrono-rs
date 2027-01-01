@@ -19,7 +19,10 @@ using namespace chrono;
 real Convergence_Norm(const VectorType& r) {
     real result = (real)0.;
     for (int i = 0; i < r.size(); i += 3) {
-        real3 v(r[i + 0], r[i + 1], r[i + 2]);
+        real x = r[i + 0];
+        real y = (i + 1 < r.size()) ? r[i + 1] : real(0);
+        real z = (i + 2 < r.size()) ? r[i + 2] : real(0);
+        real3 v(x, y, z);
         real mag = Length(v);
         result = std::max(result, mag);
     }

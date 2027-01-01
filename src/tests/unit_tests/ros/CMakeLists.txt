@@ -1,5 +1,6 @@
 set(TESTS
   utest_ROS_bridge_roundtrip
+  utest_ROS_handler_rate
 )
 
 # The test binary acts as the "real ROS" peer, so unlike Chrono_ros itself it

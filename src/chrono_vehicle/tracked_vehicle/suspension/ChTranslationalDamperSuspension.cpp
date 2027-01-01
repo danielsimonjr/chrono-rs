@@ -175,8 +175,6 @@ ChTrackSuspension::ForceTorque ChTranslationalDamperSuspension::ReportSuspension
 
     if (m_damper) {
         force.spring_ft += m_damper->GetTorque();
-        force.spring_displ += m_damper->GetAngle();
-        force.spring_velocity += m_damper->GetVelocity();
     }
 
     if (m_has_shock) {
