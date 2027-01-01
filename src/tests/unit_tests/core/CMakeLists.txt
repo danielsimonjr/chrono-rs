@@ -14,6 +14,7 @@ set(TESTS
     utest_CH_mapped_spring
     utest_CH_solid_inertia
     utest_CH_mesh_normals
+    utest_CH_body_geometry_hulls
     utest_CH_visual_mesh
     utest_CH_sparsematrix
     utest_CH_iterative_solver_ls
