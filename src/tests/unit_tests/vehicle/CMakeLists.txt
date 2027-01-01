@@ -2,6 +2,7 @@ set(TESTS
     utest_VEH_destructors
     utest_VEH_connector_inertia
     utest_VEH_track_checkpoint_roadwheel
+    utest_VEH_driveline_4wd_inertia
     utest_VEH_pushpipe_inertia
     utest_VEH_track_rig_files
     utest_VEH_track_wheel_visuals
@@ -29,6 +30,7 @@ build_utests(YES "${TESTS}" "vehicle" "${LIBS}" "${UTILS}")
 target_compile_definitions(utest_VEH_wheel_rack PRIVATE CH_WHEEL_RACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 target_compile_definitions(utest_VEH_connector_inertia PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 target_compile_definitions(utest_VEH_track_checkpoint_roadwheel PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
+target_compile_definitions(utest_VEH_driveline_4wd_inertia PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 target_compile_definitions(utest_VEH_pushpipe_inertia PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 target_compile_definitions(utest_VEH_track_rig_files PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
 target_compile_definitions(utest_VEH_track_wheel_visuals PRIVATE CH_TRACK_DATA="${CMAKE_SOURCE_DIR}/data/")
