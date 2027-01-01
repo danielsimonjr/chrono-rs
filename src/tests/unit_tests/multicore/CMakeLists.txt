@@ -4,6 +4,7 @@ set(TESTS
     utest_MCORE_real3
     utest_MCORE_real4
     utest_MCORE_matrix
+    utest_MCORE_largest_eigenvalue
     utest_MCORE_gravity
     utest_MCORE_shafts
     utest_MCORE_rotmotors
