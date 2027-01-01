@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run with --cuda for CUB and device allocations. The default host allocator
-# Set DEM_SPEED_CONTROL=1 to sample the warmed allocator without the repeated queries.
 # and reduction double test the production function's allocation lifetime.
+# Set DEM_SPEED_CONTROL=1 to sample the warmed allocator without the repeated queries.
 set -euo pipefail
 src=${CHRONO_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}/src/chrono_dem/gpu
 out=$(mktemp -d)

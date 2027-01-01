@@ -51,12 +51,12 @@ using FmuVariable = fmu_forge::fmi2::FmuVariable;
         std::make_pair(std::function<fmi2##returnType(void)>([bVal]() -> fmi2##returnType codeGet),  \
                        std::function<void(fmi2##returnType)>([bVal](fmi2##returnType val) codeSet)), \
         getCurrentVarName(bVal.name()), FmuVariable::Type::returnType, "", "",                       \
-        CausalityType_conv.at(bVal.GetCausality()), VariabilityType_conv.at(bVal.GetVariability()));
+        CausalityType_conv.at(bVal.GetCausality()), (FmuVariable::Type::returnType != FmuVariable::Type::Real && VariabilityType_conv.at(bVal.GetVariability()) == FmuVariable::VariabilityType::continuous) ? FmuVariable::VariabilityType::discrete : VariabilityType_conv.at(bVal.GetVariability()));
 
 #define ADD_BVAL_AS_FMU_POINTER(returnType)                                                                          \
     _fmucomp->AddFmuVariable(&(bVal.value()), getCurrentVarName(bVal.name()), FmuVariable::Type::returnType, "", "", \
                              CausalityType_conv.at(bVal.GetCausality()),                                             \
-                             VariabilityType_conv.at(bVal.GetVariability()));
+                             (FmuVariable::Type::returnType != FmuVariable::Type::Real && VariabilityType_conv.at(bVal.GetVariability()) == FmuVariable::VariabilityType::continuous) ? FmuVariable::VariabilityType::discrete : VariabilityType_conv.at(bVal.GetVariability()));
 
 const std::unordered_map<chrono::ChVariabilityType, FmuVariable::VariabilityType> VariabilityType_conv = {
     {chrono::ChVariabilityType::constant, FmuVariable::VariabilityType::constant},
@@ -650,14 +650,13 @@ void FmuChronoComponentBase::AddFmuVisualShapes(const ChPhysicsItem& pi, std::st
         // the frame is NOT the one of the ChVisualShapeInstance (which is from shape to body)
         // but is a local frame that transforms from shape to world directly
         std::string shape_name = "VISUALIZER[" + std::to_string(visualizers_counter) + "].shape";
+        variables_serializer.SetUseVersions(false);
         variables_serializer << CHNVP(shape_inst.shape, shape_name.c_str());
         std::string frame_basename = "VISUALIZER[" + std::to_string(visualizers_counter) + "].frame";
 
         auto update_frame = [](VisTuple& tup) {
-            if (!std::get<3>(tup)) {
-                std::get<0>(tup) = std::get<1>(tup)->GetVisualModelFrame() * (*std::get<2>(tup));
-                std::get<3>(tup) = true;
-            }
+            std::get<0>(tup) = std::get<1>(tup)->GetVisualModelFrame() * (*std::get<2>(tup));
+            std::get<3>(tup) = true;
         };
 
         VisTuple current_tuple = std::make_tuple(ChFrame<>(), &pi, &shape_inst.frame, false);
@@ -800,8 +799,6 @@ void FmuChronoComponentBase::AddFmuVisualShapes(const ChPhysicsItem& pi, std::st
             AddFmuVariable(string_ptr, shape_name + ".owner", FmuVariable::Type::String, "", "shape owner tag",
                            FmuVariable::CausalityType::output, FmuVariable::VariabilityType::constant);
         }
-
-        variables_serializer << CHNVP(*shape.get(), shape_name);
 
         ++visualizers_counter;
     }
