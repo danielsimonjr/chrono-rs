@@ -1,0 +1,73 @@
+name: Cancel runs for closed pull requests
+
+# No checkout: nothing from the pull request is executed, including for forks.
+on:
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  cancel-runs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel unfinished runs for the closed pull request
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          set -euo pipefail
+
+          # pull_request workflows from forks get a read-only GITHUB_TOKEN.
+          if [ "$HEAD_REPO" != "$REPO" ]; then
+            echo "::warning::The pull request comes from a fork, where GITHUB_TOKEN is read-only. Its runs were not cancelled."
+            exit 0
+          fi
+
+          # Collect every run before cancelling any, so cancelling does not shift later pages.
+          declare -A seen=()
+          ids=()
+          for status in queued in_progress waiting pending requested; do
+            listing=$(gh api --paginate "repos/${REPO}/actions/runs?head_sha=${HEAD_SHA}&status=${status}&per_page=100" | jq -r \
+                --arg sha "$HEAD_SHA" \
+                --arg self "$GITHUB_RUN_ID" \
+                --arg default "$DEFAULT_BRANCH" '
+                .workflow_runs[]
+                | select(.head_sha == $sha)
+                | select((.id | tostring) != $self)
+                | select(((.path // "") | split("@")[0]) != ".github/workflows/cancel-closed-pr-runs.yml")
+                | select((.event == "push" and .head_branch == $default) | not)
+                | select(.status != "completed")
+                | .id')
+            while IFS= read -r id; do
+              [ -n "$id" ] || continue
+              if [ -z "${seen[$id]:-}" ]; then
+                seen[$id]=1
+                ids+=("$id")
+              fi
+            done <<< "$listing"
+          done
+
+          failed=0
+          for id in "${ids[@]}"; do
+            if error=$(gh api --method POST "repos/${REPO}/actions/runs/${id}/cancel" 2>&1); then
+              echo "Requested cancellation of run $id"
+            elif [ "$(gh api "repos/${REPO}/actions/runs/${id}" --jq .status 2>/dev/null)" = "completed" ]; then
+              echo "Run $id already completed"
+            else
+              echo "::error::Could not cancel run $id: $error"
+              failed=1
+            fi
+          done
+          exit "$failed"
