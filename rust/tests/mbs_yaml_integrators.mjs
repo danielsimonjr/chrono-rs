@@ -112,6 +112,7 @@ await replay(await table("mbs-yaml-euler-force-archive.csv"), "forceSeed",
 await replay(await table("mbs-yaml-implicit-apgd.csv"), "apgd", await table("mbs-yaml-implicit-apgd-wrenches.csv"));
 await replay(await table("mbs-yaml-projected-apgd.csv"), "projectedApgd", await table("mbs-yaml-projected-apgd-wrenches.csv"));
 await replay(await table("mbs-yaml-projected-minres.csv"), "projectedMinres", await table("mbs-yaml-projected-minres-wrenches.csv"));
+await replay(await table("mbs-yaml-linearized-minres.csv"), "linearizedMinres", await table("mbs-yaml-linearized-minres-wrenches.csv"));
 await replay(await table("mbs-yaml-projected-gmres.csv"), "projectedGmres", await table("mbs-yaml-projected-gmres-wrenches.csv"));
 await replay(await table("mbs-yaml-linearized-bicgstab.csv"), "linearizedBicgstab", await table("mbs-yaml-linearized-bicgstab-wrenches.csv"));
 await replay(await table("mbs-yaml-projected-bb.csv"), "projectedBb", await table("mbs-yaml-projected-bb-wrenches.csv"));
@@ -130,6 +131,7 @@ async function replay(rows, history, wrenches) {
         projectedApgd: [[5, 6, 7, 8], 2448, 0],
         projectedBb: [[9, 10, 11, 12], 2448, 0],
         projectedMinres: [[13, 14, 15, 16], 2448, 0],
+        linearizedMinres: [[13, 14, 15, 16], 2448, 0],
         projectedGmres: [[17, 18, 19, 20, 21, 22, 23], 4284, 0],
         linearizedBicgstab: [[24, 25, 26, 27], 1938, 0],
         implicitBb: [[9, 10, 11, 12], 2355, 21],
@@ -145,7 +147,7 @@ async function replay(rows, history, wrenches) {
                 if (m !== 2) continue;
             } else if (warmHht || history === "hhtApgd" || history === "hhtBb") {
                 if (m !== 3 && m !== 4) continue;
-            } else if (history === "linearizedBicgstab") {
+            } else if (history === "linearizedBicgstab" || history === "linearizedMinres") {
                 if (m !== 0) continue;
             } else if ((s === 2 && m !== 1 && m !== 2) || (s === 3 && m !== 1)) continue;
             if ((s === 0 || s === 4) && m === 4 && name === "motor_rotation_position_controller") {
@@ -211,7 +213,7 @@ async function replay(rows, history, wrenches) {
                 const state = sim.step();
                 assert.equal(state.time, row[5]);
                 if (attached) {
-                    if ((m > 0 || history === "linearizedBicgstab") && start === 0.002) {
+                    if ((m > 0 || history === "linearizedBicgstab" || history === "linearizedMinres") && start === 0.002) {
                         const before = attached.state();
                         drive.invalid = true;
                         assert.throws(() => attached.step(), RangeError);
@@ -486,8 +488,10 @@ for (const [a, b, speed] of [["ground", "tip", -1.5], ["tip", "ground", 1.5]]) {
 // Projected Krylov settings must not change the linearized motor frames.
 {
     const solver = 17;
-    const control = await load(settings(13, 0, 1), "motor_linear_speed_constant");
+    const direct = await load(settings(0, 0, 1), "motor_linear_speed_constant");
+    const control = await load(settings(18, 0, 1), "motor_linear_speed_constant");
     const model = await load(settings(solver, 0, 1), "motor_linear_speed_constant");
+    assert.deepEqual(model.constraintState(), direct.constraintState());
     assert.deepEqual(model.constraintState(), control.constraintState());
     control.step();
     model.step();
@@ -499,9 +503,24 @@ for (const [s, vx] of [[13, 0.02910802692989692], [14, 0.03397951025167981],
     sim.step();
     assert.ok(Math.abs(sim.state().bodies[1].velocity[0] - vx) <= 2e-9);
 }
+for (const [s, vx] of [[13, 0.02910802692989692], [14, 0.03397951025167981]]) {
+    const sim = await load(settings(s, 0, 0), cases[0]);
+    sim.step();
+    assert.ok(Math.abs(sim.state().bodies[1].velocity[0] - vx) <= bounds[1]);
+}
+{
+    const solver = settings(13, 0, 0);
+    await assert.rejects(load(solver, "bushing_lock"), /bushings/);
+    const collision = await read("mbs-build-compound-model.yaml");
+    await assert.rejects(parseMbsYaml(source, scene, { model: collision, solver }), /MINRES.*contact/);
+    const cables = await read("mbs-yaml-node-pair.yaml");
+    await assert.rejects(parseMbsYaml(source, scene, { model: cables, solver }), /finite elements/);
+}
 for (const [full, method] of [[13, /MINRES/], [17, /GMRES/]]) {
     for (const m of [1, 3]) await assert.rejects(load(settings(full, m, 0), cases[0], false), method);
-    const solver = settings(full, 2, 0);
+}
+for (const [full, kind, method] of [[13, 0, /MINRES/], [13, 2, /MINRES/], [17, 2, /GMRES/]]) {
+    const solver = settings(full, kind, 0);
     await assert.rejects(load(solver + "  warm_start: true\n", cases[0]), /cold start/);
     for (const invalid of [solver.replace("iterations: 100", "iterations: 0"),
         solver.replace("iterations: 100", "iterations: 100001"), solver + "  tolerance: -1\n"])
