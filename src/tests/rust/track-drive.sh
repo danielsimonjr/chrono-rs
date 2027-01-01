@@ -885,7 +885,7 @@ int main(int argc, char** argv) {
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -ffunction-sections -fdata-sections -Wl,--gc-sections \
-    -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
+    -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     "$root/src/chrono/multicore_math/real3.cpp" "$root/src/chrono/multicore_math/real4.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
 layout="$(dirname "$0")/../../../rust/tests/track-single-pin.csv"
