@@ -845,7 +845,7 @@ impl<P: Participant> Solver<P> for Mbs {
         let stored = self.stored_accelerations();
         let c = self.checkpoint.as_ref().ok_or(Error::State)?;
         self.system
-            .state_scatter(&c.x, &c.v, c.time)
+            .scatter_motion(&c.x, &c.v, c.time)
             .map_err(|_| Error::Solver)?;
         for (i, (x, v)) in &c.meshes {
             let mesh = self.system.mesh_mut(*i).ok_or(Error::Solver)?;
