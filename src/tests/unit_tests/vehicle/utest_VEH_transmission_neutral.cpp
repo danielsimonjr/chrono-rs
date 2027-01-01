@@ -100,8 +100,11 @@ TEST(TransmissionNeutralTest, ManualShaftsDecouplesInNeutral) {
     ChPowertrainAssembly powertrain(engine, trans);
     powertrain.Initialize(chassis);
 
+    // The reported torque is zero by definition in neutral, so check that the gearbox really leaves the system.
+    const auto num_items = sys.GetOtherPhysicsItems().size();
     trans->SetGear(0);
     ASSERT_EQ(trans->GetCurrentGear(), 0);
+    EXPECT_EQ(sys.GetOtherPhysicsItems().size(), num_items - 1);
 
     DriverInputs inputs{};
     inputs.m_throttle = 0.8;
@@ -117,6 +120,7 @@ TEST(TransmissionNeutralTest, ManualShaftsDecouplesInNeutral) {
 
     // Re-engage 1st gear with clutch engaged and verify torque transfer resumes.
     trans->SetGear(1);
+    EXPECT_EQ(sys.GetOtherPhysicsItems().size(), num_items);
     for (int i = 0; i < 20; ++i) {
         double t = 0.1 + i * dt;
         powertrain.Synchronize(t, inputs, 0.0);

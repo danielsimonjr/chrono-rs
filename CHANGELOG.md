@@ -198,6 +198,7 @@ In neutral, `ChAutomaticTransmissionShafts` and `ChManualTransmissionShafts` now
 - The driveshaft torque is zero in neutral. It stays zero after the next gear engagement until a step computes a new reaction.
 - `ChAutomaticTransmissionSimpleMap` also returns zero driveshaft torque and zero motorshaft speed in neutral.
 - The shaft transmissions of the Rust port already left the turbine free in neutral.
+- Unit tests check that the gearbox leaves the system in neutral and returns on the next gear engagement.
 
 ## [Added] Sparse matrices in PyChrono
 
