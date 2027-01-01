@@ -26,8 +26,8 @@ using namespace chrono;
 using namespace chrono::vehicle;
 using namespace chrono::vehicle::duro;
 
-TEST(DuroDefaultPowertrain, DefaultConstructorInitializesPowertrain) {
-    Duro veh;
+// Get the engine speed after 10 steps with the given throttle.
+static void RunEngine(Duro& veh, double throttle, double& speed) {
     veh.SetChassisFixed(true);
     veh.Initialize();
 
@@ -37,23 +37,30 @@ TEST(DuroDefaultPowertrain, DefaultConstructorInitializesPowertrain) {
     ASSERT_NE(pt->GetTransmission(), nullptr);
 
     FlatTerrain terrain(0.0);
-    DriverInputs inputs{0.0, 0.5, 0.0};
+    DriverInputs inputs{0.0, throttle, 0.0};
     for (int i = 0; i < 10; ++i) {
         double t = i * 0.002;
         veh.Synchronize(t, inputs, terrain);
         veh.Advance(0.002);
     }
-    EXPECT_GT(pt->GetEngine()->GetMotorSpeed(), 0.0);
+    speed = pt->GetEngine()->GetMotorSpeed();
 }
 
-TEST(DuroDefaultPowertrain, SystemConstructorInitializesPowertrain) {
-    ChSystemNSC sys;
-    Duro veh(&sys);
-    veh.SetChassisFixed(true);
-    veh.Initialize();
+TEST(DuroDefaultPowertrain, DefaultConstructorRespondsToThrottle) {
+    double speed[2] = {0, 0};
+    for (int k = 0; k < 2; k++) {
+        Duro veh;
+        ASSERT_NO_FATAL_FAILURE(RunEngine(veh, 0.5 * k, speed[k]));
+    }
+    EXPECT_GT(speed[1], speed[0] + 1e-3);
+}
 
-    auto pt = veh.GetVehicle().GetPowertrainAssembly();
-    ASSERT_NE(pt, nullptr);
-    EXPECT_NE(pt->GetEngine(), nullptr);
-    EXPECT_NE(pt->GetTransmission(), nullptr);
+TEST(DuroDefaultPowertrain, SystemConstructorRespondsToThrottle) {
+    double speed[2] = {0, 0};
+    for (int k = 0; k < 2; k++) {
+        ChSystemNSC sys;
+        Duro veh(&sys);
+        ASSERT_NO_FATAL_FAILURE(RunEngine(veh, 0.5 * k, speed[k]));
+    }
+    EXPECT_GT(speed[1], speed[0] + 1e-3);
 }
