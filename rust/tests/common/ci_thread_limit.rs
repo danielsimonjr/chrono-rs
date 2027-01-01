@@ -10,6 +10,8 @@
 //! is in effect, the tests run their independent windows on the calling thread instead of starting scoped threads.
 //! Each window keeps its own vehicle and inputs, so the results are the same as with threads.
 
+#![allow(dead_code)]
+
 /// The positive thread count in an environment variable, if it has one.
 fn count(name: &str) -> Option<usize> {
     std::env::var(name)
