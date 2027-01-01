@@ -120,19 +120,22 @@ impl LoadController for Drive {
 }
 
 fn settings(s: usize, m: usize, r: usize) -> String {
-    let (method, step, limit, modified, solver) = (
-        METHODS[m],
-        ["1e-3", "5e-4"][r],
-        if m == 5 { 1 } else { 16 },
-        m == 4,
-        ["SPARSE_LU", "PSOR", "PSOR", "PSOR", "SPARSE_QR"][s],
-    );
-    let sweeps = [100, 100, 15, 5, 100][s];
-    let warm = if matches!(s, 2 | 3) {
-        "\n  warm_start: true"
-    } else {
-        ""
-    };
+    let method = METHODS[m];
+    let step = ["1e-3", "5e-4"][r];
+    let limit = if m == 5 { 1 } else { 16 };
+    let modified = m == 4;
+    let (solver, sweeps, warm) = [
+        ("SPARSE_LU", 100, false),
+        ("PSOR", 100, false),
+        ("PSOR", 15, true),
+        ("PSOR", 5, true),
+        ("SPARSE_QR", 100, false),
+        ("APGD", 100, false),
+        ("APGD", 100, true),
+        ("APGD", 15, false),
+        ("APGD", 15, true),
+    ][s];
+    let warm = if warm { "\n  warm_start: true" } else { "" };
     format!("chrono-version: 11.0\ncontact_method: NSC\nintegrator:\n  type: {method}\n  time_step: {step}\n  max_iterations: {limit}\n  rel_tolerance: 1e-6\n  abs_tolerance_states: 1e-9\n  abs_tolerance_multipliers: 1e-7\n  use_stepsize_control: {modified}\n  use_modified_newton: {modified}\nsolver:\n  type: {solver}\n  max_iterations: {sweeps}{warm}\n")
 }
 
@@ -292,12 +295,39 @@ fn warm_hht_matches_cpp() {
     }
 }
 
+#[test]
+fn implicit_apgd_observes_solver_settings() {
+    // First 1 ms step with the constant torque motor. C++ reaches the
+    // same Newton count for direct, warm PSOR at 15 and APGD at 100.
+    // Limiting APGD to 15 iterations distinguishes all three paths.
+    for (s, count) in [(0, 3), (2, 3), (5, 3), (6, 3), (7, 4), (8, 5)] {
+        let solver = settings(s, 1, 0);
+        let mut model = build(&solver, CASES[1], true).unwrap();
+        model.try_step().unwrap();
+        assert_eq!(
+            model.system().implicit_stepper().unwrap().step_counts(),
+            [count; 3]
+        );
+        if s >= 5 {
+            let mut ordinary = build(&solver, CASES[1], false).unwrap();
+            check_integrator(&ordinary, 1);
+            ordinary.try_step().unwrap();
+        }
+    }
+}
+
+#[test]
+fn implicit_apgd_matches_cpp() {
+    replay(include_str!("mbs-yaml-implicit-apgd.csv"), History::Apgd);
+}
+
 #[derive(PartialEq)]
 enum History {
     Current,
     Archived,
     WarmHht,
     ForceSeed,
+    Apgd,
 }
 
 fn replay(reference: &str, history: History) {
@@ -314,6 +344,12 @@ fn replay(reference: &str, history: History) {
             721,
             101,
             include_str!("mbs-yaml-euler-force-wrenches-archive.csv"),
+        ),
+        History::Apgd => (
+            5..9,
+            2355,
+            21,
+            include_str!("mbs-yaml-implicit-apgd-wrenches.csv"),
         ),
         History::Archived => (0..2, 208, 16, ""),
         History::WarmHht => (
@@ -334,7 +370,7 @@ fn replay(reference: &str, history: History) {
     let mut index = 0;
     for s in solvers {
         for (m, method) in METHODS.iter().enumerate() {
-            if history == History::ForceSeed {
+            if matches!(history, History::ForceSeed | History::Apgd) {
                 if m != 1 {
                     continue;
                 }
@@ -388,6 +424,7 @@ fn replay(reference: &str, history: History) {
                                     && (history == History::ForceSeed
                                         || c == 50
                                         || (c == 25 && m == 3))
+                                    || (s == 8 && c == 50)
                                     || m == 5
                                     || legacy && s == 1 && matches!(m, 3 | 4)
                                     || matches!(
@@ -620,12 +657,19 @@ fn reject_invalid_settings_and_unsupported_models_by_method() {
             ("rel_tolerance: 1e-6", "rel_tolerance: -1"),
             ("iterations: 16", "iterations: 0"),
             ("iterations: 16", "iterations: 100001"),
-            ("PSOR", "APGD"),
-            ("PSOR", "APGD\n  warm_start: true"),
+            ("PSOR", "BARZILAI_BORWEIN"),
         ] {
             let err = build(&settings(1, m, 0).replace(from, to), CASES[0], false).unwrap_err();
             assert_eq!(err.part, Part::Integrator);
             assert_eq!(err.name, METHODS[m]);
+        }
+    }
+    for m in [2, 3, 4] {
+        for s in [5, 6] {
+            let err = build(&settings(s, m, 0), CASES[0], false).unwrap_err();
+            assert_eq!(err.part, Part::Integrator);
+            assert_eq!(err.name, METHODS[m]);
+            assert!(err.reason.contains("APGD"));
         }
     }
     let err = build(&settings(4, 3, 0), "bushing_lock", false).unwrap_err();
