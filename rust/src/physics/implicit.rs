@@ -1196,9 +1196,7 @@ mod rsda_tests {
         moving.max_angular_speed = 1.;
         let moving = system.add_body(moving);
         let axis = tilt.rotate(Vec3::Z);
-        system
-            .add_torsion(base, moving, axis, 0., 0., 0.)
-            .unwrap();
+        system.add_torsion(base, moving, axis, 0., 0., 0.).unwrap();
         let law = ForceFunctor::linear_spring_damper(5., 2., 1.).unwrap();
         let rest = 0.1;
         let time = 0.05;
