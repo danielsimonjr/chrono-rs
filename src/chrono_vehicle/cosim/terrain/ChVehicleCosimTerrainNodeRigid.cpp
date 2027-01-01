@@ -318,6 +318,14 @@ void ChVehicleCosimTerrainNodeRigid::CreateRigidProxy(unsigned int i) {
     // Get shape associated with the given object
     int i_shape = m_obj_map[i];
 
+    // An empty shape list leaves the proxy without a collision model. Stop
+    // the participating ranks together before the first family assignment.
+    if (!m_geometry[i_shape] || !m_geometry[i_shape]->HasCollision()) {
+        std::cerr << "Rigid terrain proxy " << i << " has no collision geometry" << endl;
+        MPI_Abort(MPI_COMM_WORLD, 1);
+        return;
+    }
+
     // Create the proxy associated with the given object
     auto proxy = chrono_types::make_shared<ProxyBodySet>();
 

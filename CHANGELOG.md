@@ -1029,6 +1029,8 @@ Notable fixes since the 10.0.0 release:
   of the previous 5-tetrahedra decomposition, which was not conformal on interior faces.
 - The joint locking feature (link-lock formulation) now correctly keeps the bodies in their current
   relative configuration.
+- With a rotational damper, `ChTranslationalDamperSuspension::ReportSuspensionForce` added the arm
+  angle and angular velocity twice. It now reports each value one time.
 - Several mesh-mesh collision issues were fixed in the Bullet-based collision system, and
   uninitialized memory was fixed in the Chrono::Multicore MINRES solver.
 - In Chrono::FSI-SPH: an fp32 overflow in the MCC plastic return mapping that poisoned the
@@ -1063,6 +1065,9 @@ Notable fixes since the 10.0.0 release:
   corrected.
 - Materials loaded from an MTL file are now stored in the order referenced by the associated OBJ
   file, and only materials actually referenced are retained.
+- `ChTrackShoeBandANCF` added the mesh of the whole belt to the centre of mass and inertia of every
+  shoe, and `GetTension` returned the force of one edge node. Each shoe now uses only the nodes of its
+  own web, and the tension is the sum over the edge. A unit test checks the sum node by node.
 - FMU resource directories resolved to a relative path on POSIX systems.
 - `ChSystem::DoAssembly()` at the acceleration level reported the velocity increment of a small
   linearized step as the acceleration. That increment satisfies `Cq a = 0`, so it omitted the
@@ -1086,6 +1091,9 @@ Notable fixes since the 10.0.0 release:
   plus the safe margin), capsule ends extended one envelope too far, and capsule-box contacts used
   the wrong capsule axis, so that, for example, a capsule standing on or lying across a box generated
   no contacts.
+- In Chrono::Multicore, the largest eigenvalue estimate kept one initialization flag for all solvers. A second
+  solver, or a system that grew, could start the power iteration from uninitialized entries. Each solver now
+  initializes its own vector (#1016).
 - All implicit integrators now skip the analyze phase of a sparse direct solver when the system
   structure did not change (previously only HHT did), which reduces the cost of each step with, for
   example, the linearized Euler integrator and Pardiso MKL. The ADMM solver also skips it when it
