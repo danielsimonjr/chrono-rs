@@ -177,7 +177,7 @@ The GitHub workflows run in three lanes: documentation, CPU and GPU. [docs/ci-la
 
 ## [Fixed] Contact across intact peridynamic bonds
 
-With the Bullet collision system, two boundary nodes of a `ChPeridynamics` container no longer collide while an intact bond joins them. Before, compression of such a bond also caused contact. The nodes can collide again after the bond breaks.
+With the Bullet collision system, two boundary nodes of a `ChPeridynamics` container no longer collide while an intact bond joins them. Before, compression of such a bond also caused contact. The nodes can collide again after the bond breaks. This also holds for a container that is created at the address of a destroyed one.
 
 - The new virtual method `ChMatterPeriBase::HasIntactBond()` tells if a material joins two nodes with an intact bond. `ChMatterPeri` answers from its bonds.
 - The new virtual method `ChMatterDataPerBond::IsIntact()` returns true by default. Override it in the bond data of a custom material whose bonds can break.

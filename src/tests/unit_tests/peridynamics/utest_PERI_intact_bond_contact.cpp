@@ -12,6 +12,8 @@
 
 #include "gtest/gtest.h"
 
+#include <new>
+
 #include "chrono/collision/bullet/ChCollisionSystemBullet.h"
 #include "chrono/physics/ChSystemNSC.h"
 #include "chrono_peridynamics/ChPeridynamics.h"
@@ -71,4 +73,44 @@ TEST(PeridynamicsContactTest, IntactBondSuppressesSelfContact) {
     }
     sys.ComputeCollisions();
     EXPECT_EQ(sys.GetNumContacts(), 2u);
+}
+
+// A destroyed container leaves its filter in the callback chain. A new container at the same address must still get
+// its own filter.
+TEST(PeridynamicsContactTest, ContainerAtReusedAddressSuppressesSelfContact) {
+    ChSystemNSC sys;
+    sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
+    sys.SetGravitationalAcceleration(VNULL);
+
+    alignas(ChPeridynamics) unsigned char storage[sizeof(ChPeridynamics)];
+
+    for (int pass = 0; pass < 2; ++pass) {
+        std::shared_ptr<ChPeridynamics> peri(::new (static_cast<void*>(storage)) ChPeridynamics(),
+                                             [](ChPeridynamics* p) { p->~ChPeridynamics(); });
+        auto matter = chrono_types::make_shared<ChMatterPeriBB>();
+        peri->AddMatter(matter);
+        for (double x : {0.0, 0.08}) {
+            auto node = chrono_types::make_shared<ChNodePeri>();
+            node->SetX0(ChVector3d(x, 0.0, 0.0));
+            node->SetPos(ChVector3d(x, 0.0, 0.0));
+            node->SetMass(1.0);
+            node->volume = 1e-3;
+            node->vol_size = 0.1;
+            node->h_rad = 0.12;
+            node->coll_rad = 0.05;
+            node->is_boundary = true;
+            node->is_requiring_bonds = true;
+            peri->AddNode(node);
+            matter->AddNode(node);
+        }
+        sys.Add(peri);
+
+        ChPeridynamics::SetupInitialBonds(&sys, peri);
+        ASSERT_EQ(matter->GetNbonds(), 1u) << "pass " << pass;
+        sys.ComputeCollisions();
+        EXPECT_EQ(sys.GetNumContacts(), 0u) << "pass " << pass;
+
+        sys.Remove(peri);
+        ASSERT_EQ(peri.use_count(), 1) << "pass " << pass;
+    }
 }
