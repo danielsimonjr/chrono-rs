@@ -573,3 +573,52 @@ console.log(worst);
     assert.equal(e.system_set_compiled_quirks(16384), 0);
 }
 console.log("core_contact_objects.mjs: ok");
+
+// Same two contacts and external law as utest_CH_smc_report.cpp (#906).
+{
+    const world = await createSystem(module);
+    world.setSmc();
+    const a = world.addBody({ mass: 1, position: [0, 0, 0] });
+    const b = world.addBody({ mass: 1, position: [0, 1.99, 0] });
+    world.setAngularVelocity(b, [-2, 0, 3]);
+    const list = world.createContactContainer();
+    const hit = (pointA, normal) => ({ a, b, pointA, normal, depth: -0.01, effectiveRadius: 0.5,
+        pointB: pointA.map((x, i) => x - 0.01 * normal[i]) });
+    const centered = hit([0, 1, 0], [0, 1, 0]), oblique = hit([0.5, 1, 0], [0.6, 0.8, 0]);
+    const force = [0, 8, 0], couple = [2, 0, -3];
+    const close = (actual, expected) => {
+        assert.equal(actual.length, expected.length);
+        actual.forEach((x, i) => assert.ok(Math.abs(x - expected[i]) < 1e-12, `${x} vs ${expected[i]}`));
+    };
+    const fill = (...hits) => {
+        list.beginAddContact();
+        for (const h of hits) assert.equal(list.addContact(h), true);
+        list.endAddContact();
+    };
+    for (const h of [centered, oblique]) {
+        fill(h);
+        list.setSmcWrench(0, force, couple);
+        assert.throws(() => list.setSmcWrench(1, force, couple), RangeError);
+        assert.throws(() => list.setSmcWrench(0, [0, 0, 0], [NaN, 0, 1]), RangeError);
+        assert.equal(list.reportAllContacts(r => {
+            assert.deepEqual([r.a, r.b, r.constraintOffset], [a, b, -1]);
+            const global = v => v.map((_, k) => r.plane.reduce((x, axis, i) => x + axis[k] * v[i], 0));
+            close(global(r.force), force);
+            close(global(r.torque), couple);
+        }), 1);
+        close(list.loadResidualF(new Array(12).fill(0), 1),
+            [0, -8, 0, -2, 0, 3 - 8 * h.pointA[0], 0, 8, 0, 2, 0, -3 + 8 * h.pointB[0]]);
+        list.setCompiledQuirks(true);
+        list.reportAllContacts(r => close(r.torque, [0, 0, 0]));
+        list.setCompiledQuirks(false);
+    }
+    fill(centered, oblique);
+    assert.equal(list.reportAllContacts(() => false), 1);
+    const points = [];
+    list.reportAllContacts(r => { points.push(r.pointA); close(r.torque, [0, 0, 0]); });
+    assert.deepEqual(points, [centered.pointA, oblique.pointA]);
+    world.setContactStiff(true);
+    fill(centered);
+    assert.throws(() => list.setSmcWrench(0, force, couple), RangeError);
+    list.dispose();
+}

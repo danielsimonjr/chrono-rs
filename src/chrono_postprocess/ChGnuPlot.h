@@ -127,7 +127,7 @@ class ChGnuPlot {
             m_commandfile += "set linetype 4 lc rgb '#7e2f8e'\n";  // purple
             m_commandfile += "set linetype 5 lc rgb '#77ac30'\n";  // green
             m_commandfile += "set linetype 6 lc rgb '#4dbeee'\n";  // light blue
-            m_commandfile += "set linetype 6 lc rgb '#a2142f'\n";  // dark red
+            m_commandfile += "set linetype 7 lc rgb '#a2142f'\n";  // dark red
         }
 
         FlushPlots();
@@ -142,7 +142,7 @@ class ChGnuPlot {
         dataplot.data.col(0) = x;
         dataplot.data.col(1) = y;
 
-        dataplot.command += "$x" + std::to_string(m_curr_idx) + std::to_string(m_map_plots.at(m_curr_idx).size()) + " using 1:2 ";
+        dataplot.command += "$x" + std::to_string(m_curr_idx) + "_" + std::to_string(m_map_plots.at(m_curr_idx).size()) + " using 1:2 ";
 
         dataplot.command += customsettings;
         dataplot.command += " title '" + title + "' ";
@@ -446,7 +446,7 @@ class ChGnuPlot {
             // Embed plot data in the .gpl file
             for (int i = 0; i < m_map_plots.at(idx).size(); ++i) {
                 if ((m_map_plots.at(idx)[i].data.cols() > 0) && (m_map_plots.at(idx)[i].data.rows() > 0)) {
-                    script += "$x" + std::to_string(idx) + std::to_string(i) + " << EOD\n";
+                    script += "$x" + std::to_string(idx) + "_" + std::to_string(i) + " << EOD\n";
 
                     for (int ir = 0; ir < m_map_plots.at(idx)[i].data.rows(); ++ir) {
                         for (int ic = 0; ic < m_map_plots.at(idx)[i].data.cols(); ++ic) {
