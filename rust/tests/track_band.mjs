@@ -69,7 +69,7 @@ for (const r of rows) {
         const torque = world.trackBendingTorque(stiffness, damping, preload, angle, rate);
         if (angle >= -Math.PI) near(torque, compiled, 1e-15, context);
         else {
-            // The C++ wraps with 2 pi - angle and then subtracts 2 pi: the result is -angle.
+            // Historical rows: before #1038 the C++ wrapped with 2 pi - angle and then subtracted 2 pi: -angle.
             near(compiled, preload + stiffness * angle - damping * rate, 1e-15, context);
             near(torque, preload - stiffness * (angle + 2 * Math.PI) - damping * rate, 1e-15, context);
             assert.ok(Math.abs(torque - compiled) > 1e-6 * Math.max(1, stiffness), `${context}: no defect`);

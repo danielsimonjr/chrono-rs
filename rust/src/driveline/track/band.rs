@@ -470,11 +470,10 @@ impl BandShoe {
 /// `preload - stiffness * angle - damping * rate`, with the angle wrapped into
 /// [-π, π] once.
 ///
-/// Chrono wraps an angle below -π with `2π - angle`, and the next test then
-/// subtracts 2π again. The net result is `-angle`: -4 rad becomes +4 rad
-/// instead of 2.28 rad. That contradicts the comment of Chrono, which says that
-/// the angle is clamped into [-π, π]. This type wraps with `angle + 2π`, as
-/// the comment says. An angle above π wraps as in Chrono.
+/// Chrono does the same. Before #1038 it wrapped an angle below -π with
+/// `2π - angle`, and the next test then subtracted 2π again. The net result
+/// was `-angle`: -4 rad became +4 rad instead of 2.28 rad. The rows of
+/// `track-band.csv` below -π are historical and still hold that value.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BendingSpring {
     /// Stiffness in N·m/rad.
