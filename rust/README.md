@@ -2028,6 +2028,20 @@ read the text or bytes. A fresh `openOutput` replaces the previous database.
 A refused frame returns `false` and leaves prior frames intact. The snapshot
 excludes removed items and mesh nodes, as in `ChSystem::WriteOutput`.
 
+With `CompiledQuirks::cached_loads` (JavaScript `cachedLoads`), a bushing
+in [system output](tests/system-output-bushing.csv) uses the same stored
+law and attachment poses as the next solve. Changing the preload between
+steps leaves the reported force and torque unchanged until the next update.
+Without a current cache, output evaluates the live law and poses.
+
+The [spring output comparison](tests/system-output-coils.csv) uses one
+translational spring and one rotational spring on the same moving body.
+With cached loads, forcing the body to rest or editing its position and
+velocity changes the body report immediately. Both spring reports keep the
+values from the last update through repeated writes. The next linearized
+Euler solve uses those forces and moments before refreshing both reports.
+The default mode samples the edited body directly.
+
 For `Joint::rotation_speed` and `addRotationSpeedMotor`, output tracks the
 measured frame rotation across turns. The commanded offset affects the
 constraint target. An aligned rotor still reads zero at initialization.
@@ -2059,10 +2073,74 @@ starts with coincident anchors 1.5 m from the base. Drive checkpoint tag
 30 stores an off-center support anchor. Legacy tag 1 uses the support center.
 
 Each System step records shaft acceleration before any speed clamping.
+The [mixed output comparison](tests/system-output-mixed.csv) exercises
+all nine component categories that ChSystem collects in one frame. It
+interleaves the motors with the links when constructing the system.
+Both ports check the output order, distinct identifiers, the two shaft
+names and 203 numeric fields per frame. After two steps, restore a
+checkpoint and reverse both motors. At 0.375 s the linear force is
+−24 N and the rotary torque is −24 N·m.
+
+The C++ generator uses sparse LU because the zero-coefficient bushing
+registers a stiffness matrix. The ports use their existing PSOR motor
+setup for these independent constraints. C++ prints 17 significant
+digits. The tests allow half a unit in the sixth significant digit
+of the ASCII export plus 10⁻¹² for numerical noise around zero.
+
+The [distance-link reference](tests/system-output-distance.csv) compares
+both local wrenches and the signed violation before and after changing
+the imposed length, both endpoints and the limit mode. As in C++, output
+keeps the last sample across edits until the next update. The geometry
+query reflects the new settings immediately. The next solve uses them.
+The comparison includes a text system checkpoint after the maximum
+limit holds the moving body in place. The binary model checkpoint
+continues to discard the last reaction sample.
+
 The [geared shaft reference](tests/system-output-shafts.csv) compares both
 shaft states, their relative acceleration and gear reactions, including
 the restored frame and a load reversal. Standalone trains still use
 optional motion tracking.
+
+The [clutch](tests/system-output-shaft-clutch.csv) and
+[freewheel](tests/system-output-shaft-freewheel.csv) comparisons restore
+the two shafts at frame 3. Both reverse the applied load from 5 to −10 N·m
+at frame 4. The clutch slips immediately at its 3 N·m limit. The forward
+freewheel remains unloaded for another frame before jamming. Its first
+reaction is 2.5 N·m at frame 5 and reaches 5 N·m at frame 6. Each output
+also checks the opposite torque and relative motion.
+
+The [shaft spring reference](tests/system-output-shaft-spring.csv) uses
+`Link::torsion_load` in Rust and `system.addShaftTorsionLoad(a, b, stiffness, damping)`
+in JavaScript. The explicit spring applies the torque from the beginning
+of the step. Output reports the updated reaction on each shaft. With
+`cached_loads` (JavaScript `cachedLoads`), editing the shaft angle or speed
+between steps retains the stored torque for output and the next solve.
+Forcing both shafts to rest also retains that torque while clearing the
+speed and acceleration of each shaft.
+The default evaluates the law on the edited state. The test restarts
+before enabling cached loads. As with other compiled quirks, checkpoints
+are unavailable while the option is active.
+
+The [shaft load motor reference](tests/system-output-shaft-motor.csv) compares
+a ramp with constant commands updated between steps. C++ produces identical
+frames for both. `ChShaftsMotorLoad` reports the current command before
+the first step and through a load reversal. Rust reads the ramp from
+`Train::driven_motor_state` or the constant command after applying its
+torque limit from `Train::torque_state`. A call to `train.setMotorTarget`
+changes the next output immediately, including after a restart.
+`Train::reactions` retains the torque used at the start of the last step.
+For a JavaScript coupled system, call
+`train.setShaftMotion(id)` on both shafts before stepping to record their
+accelerations. Read the applied motor torque with `world.shaftReaction(id)`
+after each step and the current reactions through `world.writeOutput`.
+
+The [mixed shaft reference](tests/system-output-shaft-loads.csv) checks
+which train entries appear in the output. The gear and explicit shaft
+spring are couples. The implicit torsion damper and elastic gear are
+shaft loads. They remain in the train and have their own state queries.
+On `createShaftCoupledSystem`, use `world.openOutput`, `world.writeOutput`
+and `world.finishOutput` to inspect the shared system after adding links
+through either `world` or `train`.
 
 The [rotated mate reference](tests/system-output-mate.csv) compares both
 reaction wrenches in their marker axes and checks that the output link ID

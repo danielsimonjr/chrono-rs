@@ -69,13 +69,15 @@ pub(super) fn apply(
     stored: &[Body],
     q: [Quat; 2],
     time: f64,
+    held: Option<&[Body]>,
 ) -> Option<LinkTsda> {
-    let link = updated(s, bodies, stored, q, time)?;
+    let link = updated(s, held.unwrap_or(bodies), stored, q, time)?;
     let load = link.generalized_force();
     for (i, id) in [s.geometry.a, s.geometry.b].into_iter().enumerate() {
         let at = |k: usize| Vec3::new(load[6 * i + k], load[6 * i + k + 1], load[6 * i + k + 2]);
         bodies[id].apply_force(at(0));
-        bodies[id].apply_torque(q[i].rotate(at(3)));
+        let torque = bodies[id].orientation.rotate(at(3));
+        bodies[id].apply_torque(torque);
     }
     Some(link)
 }

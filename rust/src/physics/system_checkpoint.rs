@@ -512,6 +512,7 @@ impl System {
     }
 
     fn read_history(&mut self, history: History) -> Done {
+        self.edited_distance_output.clear();
         self.distance_reactions.clear();
         self.link_reactions.clear();
         self.multipliers = vec![Default::default(); self.joints.len()];
