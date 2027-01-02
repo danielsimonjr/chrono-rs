@@ -4,6 +4,9 @@
 //! runs 20 steps of 1 ms to the next one, with 4096 iterations of the Barzilai-Borwein solver, against 20000 of the compiled one. The
 //! vehicles cover shaft brakes, an axle without brakes, an analytical driveline and chassis with
 //! products of inertia.
+#[path = "common/ci_thread_limit.rs"]
+mod ci_thread_limit;
+
 use chrono_rs::{
     coupled::Couplings,
     joints::{Joint, Solver},
