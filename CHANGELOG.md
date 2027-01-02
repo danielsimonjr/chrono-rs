@@ -6,6 +6,7 @@ Change Log
 
 - [Unreleased (development branch)](#unreleased-development-branch)
   - [\[Fixed\] Solver type selection in Chrono::Multicore NSC](#fixed-solver-type-selection-in-chronomulticore-nsc)
+  - [\[Fixed\] Rust guide joint reactions](#fixed-rust-guide-joint-reactions)
   - [\[Fixed\] Multicore contact callback points](#fixed-multicore-contact-callback-points)
   - [\[Changed\] Continuous integration lanes](#changed-continuous-integration-lanes)
   - [\[Fixed\] Clutches, brakes and freewheels with linear solvers](#fixed-clutches-brakes-and-freewheels-with-linear-solvers)
@@ -171,6 +172,10 @@ Change Log
 ## [Fixed] Solver type selection in Chrono::Multicore NSC
 
 `ChSystemMulticoreNSC::ChangeSolverType` now creates the solver for `SolverType::CONJUGATE_GRADIENT` and `SolverType::MINIMUM_RESIDUAL`, and keeps the active solver for an unsupported type (before, it deleted the solver and created no replacement). A value set directly in `settings.solver.solver_type` now takes effect at the next step.
+
+## [Fixed] Rust guide joint reactions
+
+Guide joints use the solved force and moment when reporting reactions after the bodies move.
 
 ## [Fixed] Multicore contact callback points
 

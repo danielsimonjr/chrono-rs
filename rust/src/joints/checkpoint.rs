@@ -166,8 +166,9 @@ impl Joint {
                 axis_a,
                 axis_b,
                 plane,
+                marker_b,
             } => {
-                w.u8(5)?;
+                w.u8(if marker_b.is_some() { 18 } else { 5 })?;
                 w.usize(a)?;
                 w.usize(b)?;
                 w.vec3(local_a)?;
@@ -177,7 +178,11 @@ impl Joint {
                 if let Some(axis) = axis_b {
                     w.vec3(axis)?;
                 }
-                w.bool(plane)
+                w.bool(plane)?;
+                if let Some(marker) = marker_b {
+                    w.quat(marker)?;
+                }
+                Some(())
             }
             Self::RevolutePrismatic {
                 a,
@@ -187,15 +192,20 @@ impl Joint {
                 slide_a,
                 hinge_a,
                 hinge_b,
+                marker_b,
             } => {
-                w.u8(9)?;
+                w.u8(if marker_b.is_some() { 19 } else { 9 })?;
                 w.usize(a)?;
                 w.usize(b)?;
                 w.vec3(local_a)?;
                 w.vec3(local_b)?;
                 w.vec3(slide_a)?;
                 w.vec3(hinge_a)?;
-                w.vec3(hinge_b)
+                w.vec3(hinge_b)?;
+                if let Some(marker) = marker_b {
+                    w.quat(marker)?;
+                }
+                Some(())
             }
             Self::RevoluteSpherical {
                 a,
@@ -525,7 +535,7 @@ impl Joint {
                 Self::Guide { body, origin, axis }
             }
             4 => Self::Drive(Drive::read(r, bodies)?),
-            5 => {
+            tag @ (5 | 18) => {
                 let (a, b) = read_pair(r, bodies)?;
                 Self::Slide {
                     a,
@@ -535,6 +545,11 @@ impl Joint {
                     axis_a: axis(r)?,
                     axis_b: if r.bool()? { Some(axis(r)?) } else { None },
                     plane: r.bool()?,
+                    marker_b: if tag == 18 {
+                        Some(relative_rotation(r)?)
+                    } else {
+                        None
+                    },
                 }
             }
             6 => {
@@ -742,7 +757,7 @@ impl Joint {
                     lead,
                 }
             }
-            9 => {
+            tag @ (9 | 19) => {
                 let (a, b) = read_pair(r, bodies)?;
                 let local_a = r.vec3()?;
                 let local_b = r.vec3()?;
@@ -759,6 +774,11 @@ impl Joint {
                     slide_a,
                     hinge_a,
                     hinge_b: axis(r)?,
+                    marker_b: if tag == 19 {
+                        Some(relative_rotation(r)?)
+                    } else {
+                        None
+                    },
                 }
             }
             _ => return None,
@@ -1001,6 +1021,7 @@ mod tests {
                 axis_a,
                 axis_b: Some(axis_b),
                 plane: true,
+                marker_b: None,
             };
             assert!(restore(universal, &bodies).is_none());
             assert!(restore(slide, &bodies).is_none());

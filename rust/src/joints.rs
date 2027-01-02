@@ -97,6 +97,8 @@ pub enum Joint {
         axis_a: Vec3,
         axis_b: Option<Vec3>,
         plane: bool,
+        /// Moving marker orientation in B's axes for joint output. Older records omit it.
+        marker_b: Option<Quat>,
     },
     /// A point on B slides along A's guide and B can rotate only about
     /// the perpendicular hinge axis. All stored axes are body-local.
@@ -108,6 +110,8 @@ pub enum Joint {
         slide_a: Vec3,
         hinge_a: Vec3,
         hinge_b: Vec3,
+        /// Marker orientation in B, including its twist around the hinge. Absent in legacy records.
+        marker_b: Option<Quat>,
     },
     /// Rigid massless arm between a revolute pivot on A and a ball on B.
     RevoluteSpherical {
@@ -1904,13 +1908,31 @@ pub(crate) async fn project_phases(
         .map_err(|()| StepFailure::NotFinite)?;
     }
     let ends = starts.iter().skip(1).chain([&start]);
-    let multipliers =
-        |rows: &[Constraint]| RowMultipliers::Step(rows.iter().map(|c| c.lambda / dt).collect());
     result.multipliers = starts
         .iter()
         .zip(ends)
-        .map(|(&s, &e)| multipliers(&constraints[s..e]))
-        .collect();
+        .zip(joints)
+        .map(|((&s, &e), &joint)| {
+            let rows = &constraints[s..e];
+            let values = rows.iter().map(|c| c.lambda / dt).collect();
+            if joint.reports_guide_output() {
+                let wrenches = link::world_wrenches(joint.bodies(), previous, rows, dt)
+                    .ok_or(StepFailure::NotFinite)?;
+                if wrenches
+                    .iter()
+                    .any(|load| !load.force.is_finite() || !load.torque.is_finite())
+                {
+                    return Err(StepFailure::NotFinite);
+                }
+                Ok(RowMultipliers::Guide {
+                    values,
+                    wrenches: Box::new(wrenches),
+                })
+            } else {
+                Ok(RowMultipliers::Step(values))
+            }
+        })
+        .collect::<Result<_, _>>()?;
     result.stats = stats;
     Ok(result)
 }

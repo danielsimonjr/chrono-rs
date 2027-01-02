@@ -1,7 +1,9 @@
 //! ChLinkLockPrismatic rows when per-coordinate recovery limits are active.
 //! The usual elimination of B's angular contribution to the position rows
 //! changes the coordinates being clipped. Keep the five original residuals.
-use super::{components, pair, row, Body, Constraint, Joint, Vec3};
+use super::{
+    components, pair, row, AnchorReaction, Body, Constraint, Joint, RowMultipliers, Vec3, Wrench,
+};
 use crate::{basis::Basis3, math::Quat, physics::System};
 
 impl Joint {
@@ -28,46 +30,86 @@ impl Joint {
     }
 
     /// ChLinkLockPrismatic takes the slider as marker 1, the guide as marker 2.
-    /// This form uses the five lock rows and one or both Z limits.
-    pub(crate) fn limited_prismatic_output(
+    /// The five gaps are always measured in the guide marker frame, even
+    /// when the solver eliminates the slider anchor from its equations.
+    pub(crate) fn prismatic_output(
         self,
         bodies: &[Body],
-        lambda: &[f64],
-    ) -> Option<[super::Wrench; 2]> {
-        let Self::LimitedPrismatic {
+        stored: Option<&RowMultipliers>,
+        solved: Option<[AnchorReaction; 2]>,
+        recovery: bool,
+    ) -> Option<([Wrench; 2], [f64; 5])> {
+        let Self::Prismatic {
             a,
             b,
             local_a,
             local_b,
             axis_a,
             relative,
-            min,
-            max,
-        } = self
+        } = self.without_stops()
         else {
             return None;
-        };
-        let &[x, y, rx, ry, rz, ref stops @ ..] = lambda else {
-            return None;
-        };
-        let axial = match (min, max, stops) {
-            (Some(_), Some(_), [lower, upper]) => upper - lower,
-            (Some(_), None, [lower]) => -lower,
-            (None, Some(_), [upper]) => *upper,
-            _ => return None,
         };
         let (guide, slider) = pair(a, b, bodies)?;
         let marker = Basis3::from_axis_z(axis_a, None)?.quaternion();
         let basis = guide.orientation * marker;
-        let delta =
-            basis.conjugate() * (slider.orientation * (relative.normalized().conjugate() * marker));
-        let arm = slider.point_to_world(local_b) - guide.point_to_world(local_a);
-        Some(super::lock_marker_reactions(
-            delta,
-            basis.conjugate().rotate(arm),
-            Vec3::new(-x, -y, axial),
-            Vec3::new(rx, ry, rz),
-        ))
+        let moving = slider.orientation * (relative.normalized().conjugate() * marker);
+        let delta = basis.conjugate() * moving;
+        let pa = guide.point_to_world(local_a);
+        let pb = slider.point_to_world(local_b);
+        let offset = basis.conjugate().rotate(pb - pa);
+        let rotation = delta.vector();
+        let gaps = [offset.x, offset.y, rotation.x, rotation.y, rotation.z];
+        let local = |frame: Quat, force, torque| Wrench {
+            force: frame.conjugate().rotate(force),
+            torque: frame.conjugate().rotate(torque),
+        };
+        if let Some([first, second]) = solved {
+            // A step has already transported the loads to the accepted pose.
+            return Some((
+                [
+                    local(moving, second.force, second.torque),
+                    local(basis, first.force, first.torque),
+                ],
+                gaps,
+            ));
+        }
+        // StateScatterReactions retains only the solver multipliers. Text
+        // checkpoints instead supply the original ChLinkLock rows.
+        let (lambda, compact) = match stored {
+            Some(RowMultipliers::Step(values)) => (values, !recovery),
+            Some(RowMultipliers::Compiled(values)) => (values, false),
+            Some(RowMultipliers::Guide { .. }) | None => {
+                return Some(([Wrench::default(); 2], gaps));
+            }
+        };
+        let &[x, y, rx, ry, rz, ref stops @ ..] = lambda.as_slice() else {
+            return Some(([Wrench::default(); 2], gaps));
+        };
+        let [min, max] = self.stops()?;
+        let angular = Vec3::new(rx, ry, rz);
+        let axial = match (min, max, stops) {
+            (None, None, []) if compact => {
+                // A reduced row acts at B's mass center. Shift its moment
+                // separately to each attachment before changing axes.
+                let axis = guide.direction_to_world(axis_a.normalized());
+                let [u, v] = super::perpendiculars(axis);
+                let force = x * u + y * v;
+                let at = |p| angular + (slider.position - p).cross(force);
+                return Some((
+                    [local(moving, force, at(pb)), local(basis, -force, -at(pa))],
+                    gaps,
+                ));
+            }
+            (None, None, []) => 0.,
+            (Some(_), Some(_), [lower, upper]) => upper - lower,
+            (Some(_), None, [lower]) => -lower,
+            (None, Some(_), [upper]) => *upper,
+            // A change of limits may have invalidated the stored row count.
+            _ => return Some(([Wrench::default(); 2], gaps)),
+        };
+        let loads = super::lock_marker_reactions(delta, offset, Vec3::new(-x, -y, axial), angular);
+        Some((loads, gaps))
     }
 
     pub(super) fn stops(self) -> Option<[Option<f64>; 2]> {
