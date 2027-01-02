@@ -8,7 +8,9 @@
 #   0 M113 defaults (single pin, simple driveline and brakes, shaft powertrain) at 5 m/s with aerodynamic drag, and with
 #     the shoe forces of forces() below at every step but steps 25 to 34, which call Synchronize(time, inputs)
 #   1 M113 double pin with the BDS driveline and the simple map powertrain, fixed chassis; LockDifferential(true)
-#     before step 20, DisconnectDriveline before step 45
+#     before step 20, DisconnectDriveline before step 45. The archived rows after it are historical: the C++ before
+#     #989 kept the last sprocket torques, the driveshaft load and the locking clutch. It now gives zero torques and
+#     releases the clutch, so those rows of a new file differ. Rust replays them with compiled_quirks
 #   2 Marder with its shafts brakes and shaft powertrain, without the track, at a yaw of 0.4 rad;
 #     DisconnectDriveline before step 45
 #   3 M113 without the track, simple driveline in gyration mode, EngineSimple; drive mode reverse before step 30
@@ -195,6 +197,7 @@ int main(int argc, char** argv) {
     }
     {
         marder::Marder m;
+        m.SetBrakeType(BrakeType::SHAFTS);
         m.CreateTrack(false);
         m.SetInitPosition(ChCoordsys<>(ChVector3d(1, -2, 1.5), QuatFromAngleZ(0.4)));
         m.Initialize();

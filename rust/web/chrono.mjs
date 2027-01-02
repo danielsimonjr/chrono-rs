@@ -17778,7 +17778,7 @@ export async function createTrackedVehicleRecord(source, initial) {
         // ChTrackAssembly::ReportTrackLength in metres.
         trackLength(side) { return run("trackLength", side); },
         removeTrackShoes(side) { run("removeTrackShoes", side); },
-        // ChTrackedVehicle::GetBodyList as {name, id}; the C++ list has no idler wheels and road wheels.
+        // ChTrackedVehicle::GetBodyList as {name, id}; before #1060 the C++ list had no idler wheels and road wheels.
         bodyList({ compiledQuirks = false } = {}) { return run("bodyList", compiledQuirks); },
         // ChTrackedVehicle::ExportComponentList as an object.
         componentList({ compiledQuirks = false } = {}) { return run("componentList", compiledQuirks); },
@@ -46190,19 +46190,19 @@ export async function createVehicleModels(source) {
             });
         },
         json(name) { return get(1, name); },
-        // The description with the track brake of brake ("shafts" or "simple"); the M113 and Marder
-        // assemblies build one brake whatever their brake type, which compiledQuirks gives.
+        // The description with the track brake of brake ("shafts" or "simple"). compiledQuirks gives the one
+        // brake that the M113 and Marder assemblies built before #996 whatever their brake type.
         trackedJson(name, brake, compiledQuirks = false) {
             check(brake === "shafts" || brake === "simple");
             check(typeof compiledQuirks === "boolean");
             return get(3 + (brake === "simple" ? 1 : 0) + (compiledQuirks ? 2 : 0), name);
         },
         // The description of a class with the values of the compiled C++ class where it contradicts its
-        // documentation when compiledQuirks is set: the driven axles [1, 1] of Duro_Vehicle, U401_Vehicle and
-        // UAZBUS_Vehicle, the 2.3 m wheelbase of Duro_Vehicle and U401_Vehicle and the 4.225 m wheelbase of
-        // mrole_VehicleReduced, the front brake classes on the rear axle of UAZBUS_Vehicle, the converter
-        // capacity map of FMTV_AutomaticTransmissionShafts, the rear lateral damping factor of
-        // UAZBUS_SAEToeBarLeafspringAxle.
+        // documentation when compiledQuirks is set: the driven axles [1, 1] of Duro_Vehicle and
+        // U401_Vehicle before #1077 and of UAZBUS_Vehicle before #1076, the 2.3 m wheelbase of Duro_Vehicle and
+        // U401_Vehicle before #1073, the 4.225 m wheelbase of mrole_VehicleReduced, the front brake classes on the rear
+        // axle of UAZBUS_Vehicle before #1071, and the rear lateral damping factor of UAZBUS_SAEToeBarLeafspringAxle
+        // before #1072.
         compiledJson(name, compiledQuirks = false) {
             check(typeof compiledQuirks === "boolean");
             return get(compiledQuirks ? 7 : 1, name);
@@ -47276,9 +47276,11 @@ export async function createM113TrackPair(source, options = {}) {
             check(loads !== undefined);
             return advance(dt, shafts, gravity, loads);
         },
-        // Open the planetary permanently, leaving brakes and lock active.
-        disconnectBds() {
-            check(bds && wasm.track_pair_disconnect_bds());
+        // Open the planetary and the lock permanently and drop the driveshaft load; the brakes stay.
+        // compiledQuirks opens the planetary alone, as the C++ did before #989.
+        disconnectBds({compiledQuirks = false} = {}) {
+            check(typeof compiledQuirks === "boolean");
+            check(bds && wasm.track_pair_disconnect_bds(Number(compiledQuirks)));
         },
         // Chrono applies the previous transmission output (appliedTorque).
         // shaftTorque is the new output, available to the next step.

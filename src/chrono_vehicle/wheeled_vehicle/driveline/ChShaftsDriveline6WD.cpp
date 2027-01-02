@@ -248,15 +248,15 @@ void ChShaftsDriveline6WD::Initialize(std::shared_ptr<ChChassis> chassis,
     m_rear2_differentialbox->SetPosDt(omega_rear2_differentialbox);
 
     // Front conical gear
-    double omega_front_shaft = omega_front_differentialbox / GetFrontConicalGearRatio();
+    double omega_front_shaft = -omega_front_differentialbox / GetFrontConicalGearRatio();
     m_front_shaft->SetPosDt(omega_front_shaft);
 
     // Rear1 conical gear
-    double omega_rear1_shaft = omega_rear1_differentialbox / GetRearConicalGearRatio();
+    double omega_rear1_shaft = -omega_rear1_differentialbox / GetRearConicalGearRatio();
     m_rear1_shaft->SetPosDt(omega_rear1_shaft);
 
     // Rear2 conical gear
-    double omega_rear2_shaft = omega_rear2_differentialbox / GetRearConicalGearRatio();
+    double omega_rear2_shaft = -omega_rear2_differentialbox / GetRearConicalGearRatio();
     m_rear2_shaft->SetPosDt(omega_rear2_shaft);
 
     // Central differential

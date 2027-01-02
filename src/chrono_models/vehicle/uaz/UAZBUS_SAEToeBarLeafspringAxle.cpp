@@ -216,7 +216,7 @@ UAZBUS_SAEToeBarLeafspringAxle::UAZBUS_SAEToeBarLeafspringAxle(const std::string
     m_latRotSpringCBA =
         chrono_types::make_shared<utils::LinearSpringDamperTorque>(KrotLatA, KrotLatA * damping_factor, 0);
     m_latRotSpringCBB =
-        chrono_types::make_shared<utils::LinearSpringDamperTorque>(KrotLatB, KrotLatA * damping_factor, 0);
+        chrono_types::make_shared<utils::LinearSpringDamperTorque>(KrotLatB, KrotLatB * damping_factor, 0);
 
     m_vertRotSpringCBA =
         chrono_types::make_shared<utils::LinearSpringDamperTorque>(KrotVertA, KrotVertA * damping_factor, rest_angle_A);

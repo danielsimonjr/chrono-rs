@@ -231,7 +231,7 @@ void ChPushPipeAxle::InitializeSide(VehicleSide side,
 }
 
 void ChPushPipeAxle::InitializeInertiaProperties() {
-    m_mass = getAxleTubeMass() + 2 * (getSpindleMass());
+    m_mass = getAxleTubeMass() + getPanhardRodMass() + 2 * (getSpindleMass());
 }
 
 void ChPushPipeAxle::UpdateInertiaProperties() {
@@ -243,7 +243,8 @@ void ChPushPipeAxle::UpdateInertiaProperties() {
     CompositeInertia composite;
     composite.AddComponent(m_spindle[LEFT]->GetFrameCOMToAbs(), getSpindleMass(), inertiaSpindle);
     composite.AddComponent(m_spindle[RIGHT]->GetFrameCOMToAbs(), getSpindleMass(), inertiaSpindle);
-    composite.AddComponent(m_axleTube->GetFrameCOMToAbs(), getAxleTubeMass(), ChMatrix33<>(getAxleInertia()));
+    composite.AddComponent(m_axleTube->GetFrameCOMToAbs(), getAxleTubeMass(), ChMatrix33<>(getAxleTubeInertia()));
+    composite.AddComponent(m_panhardRod->GetFrameCOMToAbs(), getPanhardRodMass(), ChMatrix33<>(getPanhardRodInertia()));
 
     // Express COM and inertia in subsystem reference frame
     m_com.SetPos(m_xform.TransformPointParentToLocal(composite.GetCOM()));

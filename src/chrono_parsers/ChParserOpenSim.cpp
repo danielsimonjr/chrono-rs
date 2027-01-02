@@ -547,6 +547,8 @@ void ChParserOpenSim::initFunctionTable() {
                     if (m_verbose)
                         std::cout << "Unknown transform type: " << functionType
                                   << ", skipping initial position calculations." << std::endl;
+                    transforms = transforms->next_sibling();
+                    transformIndex++;
                     continue;
                 }
 

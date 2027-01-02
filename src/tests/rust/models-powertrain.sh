@@ -31,13 +31,11 @@
 #    the capacity factor map of the C++ JSON template read from
 #    data/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionShafts.json), then
 #    the numbers of engine_values and transmission_values of
-#    models-powertrain.h. The class fills its capacity factor map, documented
-#    as a function of the speed ratio, with an engine torque map in rad/s; the
-#    description of FMTV_AutomaticTransmissionShafts holds the map of the data
-#    file and a compiled row (models-doc.h) the map of the class, and its round
-#    trip compares row 4. Their descriptions, in the
-#    EngineShafts and AutomaticTransmissionShafts templates, follow the pairs
-#    in models.tsv.
+#    models-powertrain.h. FMTV_AutomaticTransmissionShafts now fills its
+#    capacity factor map with the same speed-ratio map as the data file, so
+#    rows 3 and 4 agree and no compiled override row is emitted. Their
+#    descriptions, in the EngineShafts and AutomaticTransmissionShafts
+#    templates, follow the pairs in models.tsv.
 #    Rows 5 and 6: Generic_EngineShafts and Generic_AutomaticTransmissionShafts,
 #    row 7 Generic_ManualTransmissionShafts (inertias, gears and clutch torque
 #    limit, see main), whose descriptions go to generic-powertrain.tsv
@@ -319,14 +317,14 @@ int main(int, char** argv) {
     gearbox_row("duro", dt, "Duro_AutomaticTransmissionShafts");
     engine_row("mtv", fe, "FMTV_EngineShafts");
     {
-        // Row 3: the class as compiled; row 4 and the description: the map of the data file.
-        shafts << index++;
-        for (double x : transmission_values(ft))
-            shafts << ',' << x;
-        shafts << '\n';
+        // Row 3: the class as compiled (and its description); row 4: the same class with the data file map.
+        gearbox_row("mtv", ft, "FMTV_AutomaticTransmissionShafts");
         AutomaticTransmissionShafts data(std::string(argv[2]) + "/data/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionShafts.json");
         const auto map = modelpower::table([&](auto& m) { data.SetTorqueConverterCapacityFactorMap(m); });
-        gearbox_row("mtv", ft, "FMTV_AutomaticTransmissionShafts", &map);
+        shafts << index++;
+        for (double x : transmission_values(ft, &map))
+            shafts << ',' << x;
+        shafts << '\n';
     }
     generic::Generic_EngineShafts ge("e");
     generic::Generic_AutomaticTransmissionShafts gt("t");
