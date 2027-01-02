@@ -566,18 +566,23 @@ await assert.rejects(createSphRun(module, caseOptions(2)));
 // Rejections leave the system unchanged: a bad step, an unknown body, a non-finite body state, a missing record.
 // The Cam-Clay patch of case 6 with the defaults of CRMTerrain (no compiled quirks), without the wheel: a move puts the
 // rear slab on the grid ahead of the front with the reset state of togrid_op, its MCC state (pcEvSv) included, and
-// leaves the other particles as they were. The compiled quirks keep the MCC state (sph_run.rs).
+// leaves the other particles as they were. sph_run.rs checks the same reset with the compiled quirks.
 {
     const head = all.find(r => r[0] === 1 && r[1] === 6);
     const patch = await createSphRun(module, { ...options(head, null, null, true), compiledQuirks: false, patch: { buffer: 0.07, shift: 0.02 } });
     const before = patch.state();
+    const depthIndex = z => Math.round(z / head[5]);
+    const initialMccByDepth = new Map(before.markers.slice(0, before.fluid).map(m => [depthIndex(m.position[2]), m.mcc]));
     assert.equal(patch.synchronize(0.2), true);
     const after = patch.state();
     let moved = 0;
     after.markers.slice(0, after.fluid).forEach((m, i) => {
         if (m.position[0] > 0.2 + 1e-9) {
-            assert.deepEqual([m.velocity, m.rho, m.pressure, m.viscosity, m.tauDiag, m.tauOff, m.mcc],
-                [[0, 0, 0], head[16], 0, head[17], [0, 0, 0], [0, 0, 0], [0, 0, 0]], `moved particle ${i}`);
+            assert.deepEqual([m.velocity, m.rho, m.pressure, m.viscosity, m.tauDiag, m.tauOff],
+                [[0, 0, 0], head[16], 0, head[17], [0, 0, 0], [0, 0, 0]], `moved particle ${i}`);
+            const initialMcc = initialMccByDepth.get(depthIndex(m.position[2]));
+            assert.ok(initialMcc, `initial Cam-Clay state for moved particle ${i}`);
+            close3(m.mcc, initialMcc, `moved particle ${i} Cam-Clay state`);
             moved++;
         }
     });

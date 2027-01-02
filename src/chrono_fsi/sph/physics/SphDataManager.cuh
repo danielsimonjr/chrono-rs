@@ -254,6 +254,9 @@ struct FsiDataManager {
     /// Add an SPH particle given its position, physical properties, velocity, and stress.
     void AddSphParticle(Real3 pos, Real rho, Real pres, Real mu, Real3 vel = mR3(0.0), Real3 tau_diag = mR3(0.0), Real3 tau_offdiag = mR3(0.0), Real pc = 1e3);
 
+    /// Calculate the initial Cam-Clay state from the configured pressures.
+    Real3 InitialCamClayState(Real pressure, Real pc) const;
+
     /// Add a BCE marker of given type at the specified position and with specified velocity.
     void AddBceMarker(MarkerType type, Real3 pos, Real3 vel);
 

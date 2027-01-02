@@ -94,6 +94,7 @@ struct FsiDataManager {
     std::vector<int3> flex2D_Nodes_D;
     std::vector<int4> referenceArray, referenceArray_FEA;
     void AddSphParticle(Real3 pos, Real rho, Real pres, Real mu, Real3 vel, Real3 tau_diag, Real3 tau_offdiag, Real pc);
+    Real3 InitialCamClayState(Real pressure, Real pc) const;
     void SetCounters(unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned);
     void ConstructReferenceArray();
     std::vector<Real3> GetPositions(const std::vector<int>& indices);
@@ -120,6 +121,7 @@ sed -n '/^\/\/ --- FSI -> Chrono/,/^\/\/\/ @}/p' "$root/src/chrono_fsi/sph/utils
 cut "$root/src/chrono_fsi/sph/utils/SphUtilsDevice.cu" 'void computeGridSize('
 d="$sph/SphDataManager.cu"
 cut "$d" 'void FsiDataManager::AddSphParticle('
+cut "$d" 'Real3 FsiDataManager::InitialCamClayState('
 cut "$d" 'void FsiDataManager::SetCounters('
 sed -n '/^struct sphTypeCompEqual {/,/^};/p; /^struct extract_functor {/,/^};/p' "$d"
 cut "$d" 'void FsiDataManager::ConstructReferenceArray('

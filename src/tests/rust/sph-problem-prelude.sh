@@ -8,6 +8,7 @@ cat <<'CPP'
 #include <cmath>
 #include <cassert>
 #include <fstream>
+#include <functional>
 #include <initializer_list>
 #include <iomanip>
 #include <iostream>
@@ -46,11 +47,11 @@ cat <<'CPP'
 // Marker arrays of the data manager: SPH particles first, then the boundary markers, as Initialize adds them.
 struct FsiDataManager {
     std::vector<Real4> pos, rpm;
-    std::vector<Real3> vel, tau_d, tau_o;
+    std::vector<Real3> vel, tau_d, tau_o, pc;
     size_t numFluidMarkers = 0, startBoundaryMarkers = 0, numBoundaryMarkers = 0;
     void add(const ChVector3d& p, Real rho0, Real mu0, Real code) {
         pos.push_back(mR4(p.x(), p.y(), p.z(), 0)); rpm.push_back(mR4(rho0, 0, mu0, code));
-        vel.push_back(mR3(0)); tau_d.push_back(mR3(0)); tau_o.push_back(mR3(0));
+        vel.push_back(mR3(0)); tau_d.push_back(mR3(0)); tau_o.push_back(mR3(0)); pc.push_back(mR3(0));
     }
 };
 // The relocator with the real functors of SphParticleRelocator.cu (cut below); the thrust algorithms run on the host:
@@ -58,7 +59,8 @@ struct FsiDataManager {
 class SphParticleRelocator {
   public:
     struct DefaultProperties { Real rho0; Real mu0; };
-    SphParticleRelocator(FsiDataManager& d, const DefaultProperties& p) : m_d(d), m_props(p) {}
+    SphParticleRelocator(FsiDataManager& d, const DefaultProperties& p, std::function<std::pair<Real, Real>(Real3)>)
+        : m_d(d), m_props(p) {}
     void Shift(MarkerType type, const Real3& shift);
     void MoveAABB2AABB(MarkerType type, const RealAABB& aabb_src, const IntAABB& aabb_dest, Real spacing);
     FsiDataManager& m_d;
@@ -78,7 +80,8 @@ void SphParticleRelocator::Shift(MarkerType type, const Real3& shift) {
     size_t a, b;
     range(m_d, type, a, b);
     shift_op op(shift, m_props);
-    for (size_t i = a; i < b; i++) op(std::tie(m_d.pos[i], m_d.vel[i], m_d.rpm[i], m_d.tau_d[i], m_d.tau_o[i]));
+    for (size_t i = a; i < b; i++)
+        op(std::make_tuple(i - a, std::tie(m_d.pos[i], m_d.vel[i], m_d.rpm[i], m_d.tau_d[i], m_d.tau_o[i], m_d.pc[i])));
 }
 void SphParticleRelocator::MoveAABB2AABB(MarkerType type, const RealAABB& aabb_src, const IntAABB& aabb_dest, Real spacing) {
     size_t a, b;
@@ -87,15 +90,15 @@ void SphParticleRelocator::MoveAABB2AABB(MarkerType type, const RealAABB& aabb_s
     std::vector<size_t> order;
     for (size_t i = a; i < b; i++) order.push_back(i);
     auto middle = std::stable_partition(order.begin(), order.end(), [&](size_t i) {
-        return in(std::tie(m_d.pos[i], m_d.vel[i], m_d.rpm[i], m_d.tau_d[i], m_d.tau_o[i]));
+        return in(std::tie(m_d.pos[i], m_d.vel[i], m_d.rpm[i], m_d.tau_d[i], m_d.tau_o[i], m_d.pc[i]));
     });
     auto permute = [&](auto& v) { auto c = v; for (size_t k = 0; k < order.size(); k++) v[a + k] = c[order[k]]; };
-    permute(m_d.pos); permute(m_d.vel); permute(m_d.rpm); permute(m_d.tau_d); permute(m_d.tau_o);
+    permute(m_d.pos); permute(m_d.vel); permute(m_d.rpm); permute(m_d.tau_d); permute(m_d.tau_o); permute(m_d.pc);
     int n_move = int(middle - order.begin());
     togrid_op op(aabb_dest, spacing, m_props);
     for (int k = 0; k < n_move; k++) {
         size_t i = a + k;
-        op(std::make_tuple(k, std::tie(m_d.pos[i], m_d.vel[i], m_d.rpm[i], m_d.tau_d[i], m_d.tau_o[i])));
+        op(std::make_tuple(k, std::tie(m_d.pos[i], m_d.vel[i], m_d.rpm[i], m_d.tau_d[i], m_d.tau_o[i], m_d.pc[i])));
     }
 }
 // Gray levels of the current case in place of an image file.
@@ -114,7 +117,12 @@ struct FsiBody { std::shared_ptr<ChBody> body; std::shared_ptr<utils::ChBodyGeom
 class ChFsiFluidSystemSPH {
   public:
     struct FsiSphBody { std::shared_ptr<FsiBody> fsi_body; std::vector<ChVector3d> bce; bool check_embedded = true; };
-    struct ParticlePropertiesCallback { virtual ~ParticlePropertiesCallback() {} virtual void set(const ChFsiFluidSystemSPH&, const ChVector3d&) {} };
+    struct ParticlePropertiesCallback {
+        virtual ~ParticlePropertiesCallback() {}
+        virtual void set(const ChFsiFluidSystemSPH&, const ChVector3d&) {}
+        Real p0 = 0;
+        Real consolidation_pressure = 0;
+    };
     std::vector<FsiSphBody> m_bodies;
     std::unique_ptr<FsiDataManager> m_data_mgr = std::make_unique<FsiDataManager>();
     double rho0 = 1000, mu0 = 0.001;

@@ -52,3 +52,23 @@ endif()
 if(CHRONO_FSISPH_BACKEND STREQUAL "CUDA")
     target_link_libraries(utest_FSI-SPH_flex_force PRIVATE Thrust::Thrust)
 endif()
+
+set(PARTICLE_RELOCATOR_SOURCES
+    ${PROJECT_SOURCE_DIR}/src/chrono_fsi/sph/physics/SphParticleRelocator.cu
+    ${PROJECT_SOURCE_DIR}/src/chrono_fsi/sph/physics/SphDataManager.cu
+    ${PROJECT_SOURCE_DIR}/src/chrono_fsi/sph/utils/SphUtilsDevice.cu
+)
+chrono_set_gpu_source_language(${CHRONO_FSISPH_BACKEND} ${PARTICLE_RELOCATOR_SOURCES})
+set_source_files_properties(utest_FSI-SPH_particle_relocator.cpp PROPERTIES LANGUAGE ${CHRONO_FSISPH_BACKEND})
+build_utests(YES "utest_FSI-SPH_particle_relocator" "sph" "PRIVATE;Chrono_core" "${PARTICLE_RELOCATOR_SOURCES}")
+chrono_apply_gpu_backend(utest_FSI-SPH_particle_relocator ${CHRONO_FSISPH_BACKEND})
+target_compile_definitions(utest_FSI-SPH_particle_relocator PRIVATE THRUST_HOST_SYSTEM=THRUST_HOST_SYSTEM_CPP)
+if(CHRONO_FSISPH_BACKEND STREQUAL "CUDA" OR CHRONO_HIP_PLATFORM STREQUAL "nvidia")
+    target_compile_definitions(utest_FSI-SPH_particle_relocator PRIVATE THRUST_DEVICE_SYSTEM=THRUST_DEVICE_SYSTEM_CUDA)
+    target_compile_options(utest_FSI-SPH_particle_relocator PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>)
+else()
+    target_compile_definitions(utest_FSI-SPH_particle_relocator PRIVATE THRUST_DEVICE_SYSTEM=THRUST_DEVICE_SYSTEM_HIP)
+endif()
+if(CHRONO_FSISPH_BACKEND STREQUAL "CUDA")
+    target_link_libraries(utest_FSI-SPH_particle_relocator PRIVATE Thrust::Thrust)
+endif()

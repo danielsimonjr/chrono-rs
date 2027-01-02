@@ -11853,10 +11853,8 @@ With `patch: { buffer, shift, compiledQuirks }` the box is the moving patch of C
 (`CrmTerrain::system` and `synchronize_system` natively), and `synchronize(bodyX)` before a step moves the walls, the
 rear slab of particles and the computational domain ahead of the monitored body. `sph-run` drives a wheel over a
 Cam-Clay patch that the real Synchronize moves twice; with `compiledQuirks: true` the port moves it as compiled, and
-the step stays finite even though the second slab lands on particles of the first move. By default the moved
-particles also lose their Cam-Clay state (pcEvSv), as the relocator functors of SphParticleRelocator.cu say they reset
-every other marker property; as compiled they keep it, so a particle from the rear lands at another depth with the
-consolidation pressure of its old place. The RK2 stages of a Cam-Clay system integrate the specific volume with the
+the step stays finite even though the second slab lands on particles of the first move. In both modes the moved
+particles take the initial Cam-Clay state (pcEvSv) at the destination. The RK2 stages of a Cam-Clay system integrate the specific volume with the
 strain rate of the evaluation whose rates they apply, as the comment of SphFluidDynamics::DoStepDynamics says; as
 compiled (`compiledQuirks: true`, `System::set_compiled_quirks`) the half step reads the rate of the previous step and
 the full step the rate of the first evaluation, because CrmCalcRHS_D writes the rate into the array that it evaluates

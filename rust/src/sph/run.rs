@@ -357,6 +357,7 @@ pub enum Error {
 #[derive(Clone, Debug, PartialEq)]
 pub struct System {
     config: Config,
+    mcc_initial: Option<ParticleProperties>,
     large_coupling: bool,
     marker_mass: f64,
     num_fluid: usize,
@@ -465,6 +466,17 @@ fn h_multiplier(kernel: Kernel) -> f64 {
 }
 
 impl Config {
+    fn initial_cam_clay_state(&self, pressure: f64, pc: f64) -> Option<Vec3> {
+        if !(pressure > 0. && pc >= pressure) {
+            return None;
+        }
+        let g = &self.granular;
+        let sv =
+            g.mcc_v_lambda - g.mcc_lambda * (pc / 1000.).ln() + g.mcc_kappa * (pc / pressure).ln();
+        let state = Vec3::new(pc, 0., sv);
+        state.is_finite().then_some(state)
+    }
+
     /// `FsiDataManager::AddSphParticle`. None for a value that is not finite, a density that is not
     /// positive, or Cam-Clay pressures that its assertions refuse.
     fn particle_row(&self, p: &Particle) -> Option<ParticleRow> {
@@ -484,14 +496,7 @@ impl Config {
             tau[1] = p.tau_off;
             if self.granular.rheology == Rheology::Mcc {
                 // AddSphParticle asserts pressure > 0 and pc >= pressure.
-                let (pc, pr) = (p.consolidation_pressure, p.pressure);
-                if !(pr > 0. && pc >= pr) {
-                    return None;
-                }
-                let g = &self.granular;
-                let sv = g.mcc_v_lambda - g.mcc_lambda * (pc / 1000.).ln()
-                    + g.mcc_kappa * (pc / pr).ln();
-                tau[2] = Vec3::new(pc, 0., sv);
+                tau[2] = self.initial_cam_clay_state(p.pressure, p.consolidation_pressure)?;
             }
         }
         Some(ParticleRow {
@@ -821,6 +826,18 @@ impl System {
         }
         Some(Self {
             config,
+            // A system made from explicit particles has no position callback.
+            // Use the default C++ Cam-Clay initializer for new positions.
+            mcc_initial: mcc.then_some(ParticleProperties {
+                density: config.rho0,
+                viscosity: config.mu0,
+                sound_speed: config.sound_speed,
+                gravity: config.gravity,
+                zero_height: None,
+                velocity: None,
+                mcc_spacing: Some(config.d0),
+                base_pressure: config.base_pressure,
+            }),
             large_coupling,
             marker_mass: mass,
             derivatives: vec![Vec3::ZERO; state.len()],
@@ -881,14 +898,11 @@ impl System {
     /// the fluid particles inside the closed box `src_min`..`src_max` onto the grid points of
     /// `dest` at `spacing` (m, [relocator::move_aabb_to_aabb]), and the computational domain
     /// translates by `wall_shift` ([Self::set_domain]). The moved markers get zero velocity,
-    /// pressure, stress and Cam-Clay state (pcEvSv), and the reference density and viscosity
-    /// (the relocator properties of `CreateParticleRelocator`). `shift_op` and `togrid_op`
-    /// (SphParticleRelocator.cu:52 and :120) say "Reset all other marker properties" of the six
-    /// zipped marker arrays but leave the sixth, pcEvSv, as it was: a particle taken from the rear
-    /// slab lands at another depth with the consolidation pressure and specific volume of its old
-    /// place. With `compiled_quirks` the moved markers keep pcEvSv, as compiled. Returns the
-    /// number of moved particles, or None, with the system unchanged, for the input that the
-    /// relocator rejects.
+    /// pressure and stress. The reference density and viscosity come from the relocator.
+    /// Cam-Clay particles take their initial pcEvSv at the destination. `compiled_quirks` keeps the
+    /// results of the last force evaluation in their old order, as compiled. Returns the number of
+    /// moved particles, or None, with the system unchanged, for the input that the relocator
+    /// rejects.
     ///
     /// [relocator::move_aabb_to_aabb]: super::relocator::move_aabb_to_aabb
     pub fn move_patch(
@@ -906,23 +920,48 @@ impl System {
         );
         let mut next = self.clone();
         let moved = next.move_particles(src_min, src_max, dest, spacing, compiled_quirks)?;
-        if !next.shift_walls(wall_shift, compiled_quirks) || !next.set_domain(min, max) {
+        if !next.shift_walls(wall_shift) || !next.set_domain(min, max) {
             return None;
         }
         *self = next;
         Some(moved)
     }
 
-    // The state that the relocator gives to a moved marker.
-    fn reset_marker(&mut self, i: usize, compiled_quirks: bool) {
+    // Evaluate the destination states before changing the marker arrays.
+    fn relocated_markers(
+        &self,
+        first: usize,
+        targets: impl Iterator<Item = Vec3>,
+    ) -> Option<Vec<(Vec3, Vec3)>> {
+        let initial = self.mcc_initial.filter(|_| first < self.num_fluid);
+        targets
+            .map(|position| {
+                if !position.is_finite() {
+                    return None;
+                }
+                let pc_ev_sv = match initial {
+                    Some(props) => {
+                        let initial = props.state(position)?;
+                        self.config.initial_cam_clay_state(
+                            initial.pressure,
+                            initial.consolidation_pressure,
+                        )?
+                    }
+                    None => Vec3::ZERO,
+                };
+                Some((position, pc_ev_sv))
+            })
+            .collect()
+    }
+
+    fn reset_marker(&mut self, i: usize, (position, pc_ev_sv): (Vec3, Vec3)) {
         let (a, c) = (&mut self.state, &self.config);
+        a.position[i] = position;
         a.velocity[i] = Vec3::ZERO;
         a.rho_pres_mu[i] = [c.rho0, 0., c.mu0, a.rho_pres_mu[i][3]];
         a.tau_diag[i] = Vec3::ZERO;
         a.tau_off[i] = Vec3::ZERO;
-        if !compiled_quirks {
-            a.pc_ev_sv[i] = Vec3::ZERO;
-        }
+        a.pc_ev_sv[i] = pc_ev_sv;
     }
 
     /// Give fluid particle `i` the state of `FsiDataManager::AddSphParticle`. False, with the
@@ -946,34 +985,26 @@ impl System {
     /// `ChFsiProblemSPH::BCEShift`: move the wall markers by `shift` (m) and reset them as
     /// [Self::move_patch] does; the computational domain stays. False, with the system unchanged,
     /// for a value that is not finite.
-    pub fn shift_walls(&mut self, shift: Vec3, compiled_quirks: bool) -> bool {
-        self.shift_range(
-            self.num_fluid..self.num_fluid + self.num_wall,
-            shift,
-            compiled_quirks,
-        )
+    pub fn shift_walls(&mut self, shift: Vec3) -> bool {
+        self.shift_range(self.num_fluid..self.num_fluid + self.num_wall, shift)
     }
 
     /// `ChFsiProblemSPH::SPHShift`: move every fluid particle by `shift` (m), otherwise as
     /// [Self::shift_walls].
-    pub fn shift_particles(&mut self, shift: Vec3, compiled_quirks: bool) -> bool {
-        self.shift_range(0..self.num_fluid, shift, compiled_quirks)
+    pub fn shift_particles(&mut self, shift: Vec3) -> bool {
+        self.shift_range(0..self.num_fluid, shift)
     }
 
     // SphParticleRelocator::Shift of the markers in `range`.
-    fn shift_range(
-        &mut self,
-        range: std::ops::Range<usize>,
-        shift: Vec3,
-        compiled_quirks: bool,
-    ) -> bool {
-        let mut at = self.state.position[range.clone()].iter();
-        if !at.all(|&p| (p + shift).is_finite()) {
+    fn shift_range(&mut self, range: std::ops::Range<usize>, shift: Vec3) -> bool {
+        let targets = self.state.position[range.clone()]
+            .iter()
+            .map(|&p| p + shift);
+        let Some(markers) = self.relocated_markers(range.start, targets) else {
             return false;
-        }
-        for i in range {
-            self.state.position[i] += shift;
-            self.reset_marker(i, compiled_quirks);
+        };
+        for (i, marker) in range.zip(markers) {
+            self.reset_marker(i, marker);
         }
         self.neighbors = None;
         true
@@ -1023,9 +1054,7 @@ impl System {
             relocator::move_plan(&self.state.position[range], src_min, src_max, dest, spacing)?;
         order.iter_mut().for_each(|i| *i += first);
         let target = |k: usize| relocator::grid_point(k, dest, spacing);
-        if !(0..moved).all(|k| target(k).is_finite()) {
-            return None;
-        }
+        let markers = self.relocated_markers(first, (0..moved).map(target))?;
         let old = self.state.clone();
         let a = &mut self.state;
         for (k, &i) in (first..).zip(&order) {
@@ -1050,9 +1079,8 @@ impl System {
                 }
             }
         }
-        for k in 0..moved {
-            self.state.position[first + k] = target(k);
-            self.reset_marker(first + k, compiled_quirks);
+        for (i, marker) in (first..).zip(markers) {
+            self.reset_marker(i, marker);
         }
         self.neighbors = None;
         Some(moved)
@@ -2242,6 +2270,9 @@ impl System {
         };
         let mut sys = Self::create(config, &particles, &m.bce, large_coupling)
             .ok_or(problem::Error::InvalidInput)?;
+        if sys.mcc_initial.is_some() {
+            sys.mcc_initial = Some(*props);
+        }
         for (b, l) in bodies.iter().zip(&local) {
             sys.add_body(l, b.state).ok_or(problem::Error::TooLarge)?;
         }

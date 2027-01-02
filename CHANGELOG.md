@@ -5,6 +5,7 @@ Change Log
 ==========
 
 - [Unreleased (development branch)](#unreleased-development-branch)
+  - [\[Fixed\] State reset in the Chrono::FSI-SPH particle relocator](#fixed-state-reset-in-the-chronofsi-sph-particle-relocator)
   - [\[Fixed\] Solver type selection in Chrono::Multicore NSC](#fixed-solver-type-selection-in-chronomulticore-nsc)
   - [\[Fixed\] Rust guide joint reactions](#fixed-rust-guide-joint-reactions)
   - [\[Fixed\] Multicore contact callback points](#fixed-multicore-contact-callback-points)
@@ -169,6 +170,10 @@ Change Log
 - [Release 4.0.0 (2019-02-22)](#release-400-2019-02-22)
 
 # Unreleased (development branch) 
+
+## [Fixed] State reset in the Chrono::FSI-SPH particle relocator
+
+`SphParticleRelocator` restores the initial consolidation pressure and specific volume for each moved particle at its destination and resets its volumetric strain rate. Rust and WebAssembly use the same rule in both modes. `System::shift_walls`, `System::shift_particles`, `shiftBoundary` and `shiftParticles` no longer take a compiled-quirks option.
 
 ## [Fixed] Solver type selection in Chrono::Multicore NSC
 
