@@ -584,7 +584,7 @@ A missing reason or an invalid name reopens the Rust column.
 | [ChLinkLockLinActuator.h](ChLinkLockLinActuator.h.tsv) | 12 | 0 | 3 | 9 | 0 / 3 / 9 | 0 / 3 / 9 | 0 / 3 / 9 | 100.0% | 100.0% | 100.0% |
 | [ChLinkLockPointSpline.h](ChLinkLockPointSpline.h.tsv) | 10 | 0 | 3 | 7 | 0 / 3 / 7 | 0 / 3 / 7 | 0 / 3 / 7 | 100.0% | 100.0% | 100.0% |
 | [ChLinkLockPulley.h](ChLinkLockPulley.h.tsv) | 34 | 0 | 3 | 31 | 0 / 3 / 31 | 0 / 3 / 31 | 0 / 3 / 31 | 100.0% | 100.0% | 100.0% |
-| [ChLinkLockScrew.h](ChLinkLockScrew.h.tsv) | 12 | 0 | 4 | 8 | 0 / 4 / 8 | 0 / 4 / 8 | 0 / 4 / 8 | 100.0% | 100.0% | 100.0% |
+| [ChLinkLockScrew.h](ChLinkLockScrew.h.tsv) | 15 | 0 | 4 | 11 | 0 / 4 / 11 | 0 / 4 / 11 | 0 / 4 / 11 | 100.0% | 100.0% | 100.0% |
 | [ChLinkLockTrajectory.h](ChLinkLockTrajectory.h.tsv) | 13 | 0 | 3 | 10 | 0 / 3 / 10 | 0 / 3 / 10 | 0 / 3 / 10 | 100.0% | 100.0% | 100.0% |
 | [ChLinkMarkers.h](ChLinkMarkers.h.tsv) | 32 | 0 | 3 | 29 | 0 / 3 / 29 | 0 / 3 / 29 | 0 / 3 / 29 | 100.0% | 100.0% | 100.0% |
 | [ChLinkMask.h](ChLinkMask.h.tsv) | 36 | 0 | 1 | 35 | 0 / 1 / 35 | 0 / 1 / 35 | 0 / 1 / 35 | 100.0% | 100.0% | 100.0% |

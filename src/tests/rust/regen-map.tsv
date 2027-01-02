@@ -711,6 +711,8 @@ joint-prismatic-limits.csv	joint-prismatic-limits		cpp.csv
 joint-prismatic.csv	joint-prismatic		cpp.csv
 joint-slider-loop.csv	joint-loop		joint-slider-loop.csv
 joint-screw.csv	joint-screw		cpp.csv
+link-lock-screw.csv	link-lock-screw		cpp.csv
+link-lock-screw-loads.csv	link-lock-screw		loads.csv
 joint-universal.csv	joint-universal		cpp.csv
 lidar-occlusion.csv	lidar-occlusion	?	-
 lidar-window.csv	lidar-window		lidar-window.csv

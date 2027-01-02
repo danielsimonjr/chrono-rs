@@ -8,8 +8,8 @@ use super::{
 use crate::{
     joints::{
         BushingType, LinkBushing, LinkLock, LinkLockBrake, LinkLockClearance, LinkLockGear,
-        LinkLockPulley, LockBodyState, LockCoords, LockForceDof, LockLimitDof, LockType,
-        RotRepresentation,
+        LinkLockPulley, LinkLockScrew, LockBodyState, LockCoords, LockForceDof, LockLimitDof,
+        LockType, RotRepresentation,
     },
     loads::Modulation,
     math::{Frame, Quat, Vec3},
@@ -41,6 +41,7 @@ pub(super) enum AnyLock {
     Gear(LinkLockGear),
     Clearance(LinkLockClearance),
     Brake(LinkLockBrake),
+    Screw(LinkLockScrew),
 }
 
 impl std::ops::Deref for AnyLock {
@@ -52,6 +53,7 @@ impl std::ops::Deref for AnyLock {
             Self::Gear(l) => l.link(),
             Self::Clearance(l) => l.link(),
             Self::Brake(l) => l.link(),
+            Self::Screw(l) => l.link(),
         }
     }
 }
@@ -64,6 +66,7 @@ impl std::ops::DerefMut for AnyLock {
             Self::Gear(l) => l.link_mut(),
             Self::Clearance(l) => l.link_mut(),
             Self::Brake(l) => l.link_mut(),
+            Self::Screw(l) => l.link_mut(),
         }
     }
 }
@@ -82,6 +85,7 @@ impl AnyLock {
             Self::Gear(l) => l.update(time, b1, b2, visual_assets),
             Self::Clearance(l) => l.update(time, b1, b2),
             Self::Brake(l) => l.update(time, b1, b2),
+            Self::Screw(l) => l.update(time, b1, b2),
         }
     }
 
@@ -92,6 +96,7 @@ impl AnyLock {
             Self::Gear(l) => l.write_archive(),
             Self::Clearance(l) => l.write_archive(),
             Self::Brake(l) => l.write_archive(),
+            Self::Screw(l) => l.write_archive(),
         }
     }
 
@@ -103,6 +108,7 @@ impl AnyLock {
             Self::Gear(_) => Self::Gear(LinkLockGear::read_archive(bytes)?),
             Self::Clearance(_) => Self::Clearance(LinkLockClearance::read_archive(bytes)?),
             Self::Brake(_) => Self::Brake(LinkLockBrake::read_archive(bytes)?),
+            Self::Screw(_) => Self::Screw(LinkLockScrew::read_archive(bytes)?),
         })
     }
 }
@@ -458,6 +464,15 @@ pub extern "C" fn link_lock_rows() -> usize {
             return 0;
         }
         publish(&v)
+    })
+}
+
+/// Force and torque on marker 1 in its local axes after scattering the reactions.
+#[no_mangle]
+pub extern "C" fn link_lock_reaction1() -> usize {
+    LOCK.with_borrow(|(link, _)| {
+        let (f, t) = link.reaction1();
+        publish(&[f.x, f.y, f.z, t.x, t.y, t.z])
     })
 }
 

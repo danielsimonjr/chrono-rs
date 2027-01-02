@@ -1969,8 +1969,8 @@ pub use link::LinkReaction;
 pub(crate) use link::RowMultipliers;
 pub use lock::{
     BrakeMode, LinkLock, LinkLockBrake, LinkLockClearance, LinkLockGear, LinkLockPulley,
-    LockBodyState, LockCoords, LockForceDof, LockLimitDof, LockMotion, LockState, LockType,
-    RotRepresentation,
+    LinkLockScrew, LockBodyState, LockCoords, LockForceDof, LockLimitDof, LockMotion, LockState,
+    LockType, RotRepresentation,
 };
 pub use marker::{LineSegment, LinkParameters, MarkerLink, MarkerRule};
 pub use mate::{MateLink, MotionLaws};
