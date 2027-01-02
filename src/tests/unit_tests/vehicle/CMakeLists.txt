@@ -131,3 +131,7 @@ endif()
 if(CH_ENABLE_MODULE_FSI_SPH)
     build_utests(YES "utest_VEH_crm_moving_patch" "vehicle" "Chrono_core;Chrono_vehicle;Chrono_fsisph")
 endif()
+
+if(TARGET ChronoModels_vehicle)
+    build_utests(YES "utest_VEH_mrole_reduced" "vehicle" "${LIBS};ChronoModels_vehicle")
+endif()
