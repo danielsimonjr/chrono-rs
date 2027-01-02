@@ -40,13 +40,12 @@ ChAutomaticTransmissionShafts::~ChAutomaticTransmissionShafts() {
     sys->Remove(m_transmissionblock_to_body);
     sys->Remove(m_torqueconverter);
     sys->Remove(m_shaft_ingear);
-    sys->Remove(m_gears);
+    if (m_gears->GetSystem() == sys)
+        sys->Remove(m_gears);
 }
 
 // -----------------------------------------------------------------------------
 void ChAutomaticTransmissionShafts::Initialize(std::shared_ptr<ChChassis> chassis) {
-    ChTransmission::Initialize(chassis);
-
     assert(chassis->GetBody()->GetSystem());
     ChSystem* sys = chassis->GetBody()->GetSystem();
 
@@ -105,19 +104,28 @@ void ChAutomaticTransmissionShafts::Initialize(std::shared_ptr<ChChassis> chassi
     // the possibility of transmitting a reaction torque to the box (the truss).
     m_gears = chrono_types::make_shared<ChShaftsGearbox>();
     m_gears->Initialize(m_shaft_ingear, m_driveshaft, chassis->GetBody(), dir_transmissionblock);
-    m_gears->SetTransmissionRatio(m_current_gear_ratio);
     sys->Add(m_gears);
+
+    ChTransmission::Initialize(chassis);
 }
 
 // -----------------------------------------------------------------------------
 void ChAutomaticTransmissionShafts::OnGearShift() {
-    if (m_gears)
+    if (m_gears) {
         m_gears->SetTransmissionRatio(m_current_gear_ratio);
+        if (!m_gears->GetSystem() && m_torqueconverter && m_torqueconverter->GetSystem()) {
+            m_torqueconverter->GetSystem()->Add(m_gears);
+        }
+    }
 }
 
 void ChAutomaticTransmissionShafts::OnNeutralShift() {
-    if (m_gears)
-        m_gears->SetTransmissionRatio(m_current_gear_ratio);
+    if (m_gears && m_gears->GetSystem()) {
+        m_gears->GetSystem()->Remove(m_gears);
+        // The gearbox keeps its last reaction while it is detached. Clear it, so that the driveshaft torque is zero
+        // after the next gear engagement until a step computes a new reaction.
+        std::static_pointer_cast<ChPhysicsItem>(m_gears)->ConstraintsFetch_react(0);
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -153,6 +161,8 @@ void ChAutomaticTransmissionShafts::Synchronize(double time,
 }
 
 double ChAutomaticTransmissionShafts::GetOutputDriveshaftTorque() const {
+    if (m_current_gear == 0 || !m_gears || !m_gears->GetSystem())
+        return 0.0;
     return m_gears->GetReaction2();
 }
 

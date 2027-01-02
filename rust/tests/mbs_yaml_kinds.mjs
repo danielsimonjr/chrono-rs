@@ -31,7 +31,9 @@ function bounds(name) {
 }
 const [head, ...parts] = (await read("mbs-yaml-kinds-models.yaml")).split(/^# case /m);
 const rows = (await read("mbs-yaml-kinds.csv")).trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(parts.length, 98);
+const forces = (await read("mbs-yaml-map-forces.csv")).trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(forces.length, 20);
+assert.equal(parts.length, 99);
 assert.equal(rows.length, parts.length * 21 * 2);
 const largest = [0, 0];
 for (const [index, part] of parts.entries()) {
@@ -50,7 +52,22 @@ for (const [index, part] of parts.entries()) {
             if (sim.controllers.length) sim.setLoad("c", [1 + x, -2 + t, 3 * x]);
             if (name.startsWith("motor_") && name.endsWith("_controller"))
                 sim.setActuation("m", (name.includes("position") ? 0.1 : 1) * (0.4 + x + 2 * t));
+            const before = state;
             state = sim.step();
+            if (name === "tsda_map_stops") {
+                const [n, length, speed, force, stop] = forces[step - 1];
+                assert.equal(n, step);
+                const tip = before.bodies[2], l = before.tsdaLengths[0];
+                const axis = tip.position.map((p, i) => (p - [0.1, 0.15, 0.35][i]) / l);
+                const project = v => v.reduce((sum, x, i) => sum + x * axis[i], 0);
+                // A center-mounted spring and gravity are the only forces on the 0.5 kg tip.
+                const dv = state.bodies[2].velocity.map((v, i) => v - tip.velocity[i] - 1e-3 * sim.gravity[i]);
+                assert.ok(Math.abs(l - length) < 3e-15);
+                assert.ok(Math.abs(project(tip.velocity) - speed) < 2e-12);
+                assert.ok(Math.abs(0.5 * project(dv) / 1e-3 - force) < 1e-9);
+                const travel = Math.min(0.5005, Math.max(0.4995, l)) - l;
+                assert.ok(Math.abs(100_000 * travel - stop) < 1e-9);
+            }
         }
         for (let body = 0; body < 2; body++) {
             const want = rows[(index * 21 + step) * 2 + body];

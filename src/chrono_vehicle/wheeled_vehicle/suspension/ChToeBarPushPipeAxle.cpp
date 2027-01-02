@@ -373,7 +373,8 @@ void ChToeBarPushPipeAxle::InitializeSide(VehicleSide side, std::shared_ptr<ChBo
 }
 
 void ChToeBarPushPipeAxle::InitializeInertiaProperties() {
-    m_mass = getAxleTubeMass() + getTierodMass() + getDraglinkMass() + 2 * (getSpindleMass() + getKnuckleMass());
+    m_mass = getAxleTubeMass() + getPanhardRodMass() + getTierodMass() + getDraglinkMass() +
+             2 * (getSpindleMass() + getKnuckleMass());
 }
 
 void ChToeBarPushPipeAxle::UpdateInertiaProperties() {
@@ -387,6 +388,7 @@ void ChToeBarPushPipeAxle::UpdateInertiaProperties() {
     composite.AddComponent(m_spindle[LEFT]->GetFrameCOMToAbs(), getSpindleMass(), inertiaSpindle);
     composite.AddComponent(m_spindle[RIGHT]->GetFrameCOMToAbs(), getSpindleMass(), inertiaSpindle);
     composite.AddComponent(m_axleTube->GetFrameCOMToAbs(), getAxleTubeMass(), ChMatrix33<>(getAxleTubeInertia()));
+    composite.AddComponent(m_panhardRod->GetFrameCOMToAbs(), getPanhardRodMass(), ChMatrix33<>(getPanhardRodInertia()));
     composite.AddComponent(m_tierod->GetFrameCOMToAbs(), getTierodMass(), ChMatrix33<>(getTierodInertia()));
     composite.AddComponent(m_draglink->GetFrameCOMToAbs(), getDraglinkMass(), ChMatrix33<>(getDraglinkInertia()));
     composite.AddComponent(m_knuckle[LEFT]->GetFrameCOMToAbs(), getKnuckleMass(), inertiaKnuckle);

@@ -582,8 +582,8 @@ fn lock_rows(
 // For nearly aligned hinge axes, atan2(y, x) can round differently from
 // y / x even at angles below sqrt(epsilon). A one-bit difference in this
 // constraint changes the BB iterate during braking. Use the same corrected
-// atan2 as tire camber only in this small-angle range on Windows.
-// Native Linux and Wasm retain their compiled replay conventions.
+// atan2 as tire camber in this small-angle range on native hosts.
+// WebAssembly retains its compiled replay convention.
 fn hinge_angle(sine: f64, cosine: f64, correct_small_angles: bool) -> f64 {
     if correct_small_angles && cosine > 0. && sine <= f64::EPSILON.sqrt() * cosine {
         crate::math::camber_atan2(sine, cosine)
@@ -640,7 +640,7 @@ fn angular_rows(
             let dot = x.dot(y);
             let sine = cross.norm();
             let error = if sine > 0.0 {
-                cross.normalized() * hinge_angle(sine, dot, cfg!(windows))
+                cross.normalized() * hinge_angle(sine, dot, cfg!(not(target_arch = "wasm32")))
             } else if dot < 0.0 {
                 basis[0] * std::f64::consts::PI
             } else {
@@ -721,6 +721,44 @@ pub struct AnchorReaction {
 }
 
 impl AnchorReaction {
+    /// Projected Euler scatters the reaction on marker 2 before the
+    /// position solve. ChLink::GetReaction1 transfers its opposite at the
+    /// final pose, including the new arm between the markers.
+    pub(crate) fn project_pair(
+        &mut self,
+        second: &mut Self,
+        joint: Joint,
+        bodies: &[Body],
+        initial: &[Quat],
+    ) -> Option<()> {
+        let Joint::Anchored {
+            a,
+            b,
+            local_a,
+            local_b,
+            ..
+        } = joint
+        else {
+            return Some(());
+        };
+        let (first_body, second_body) = pair(a, b, bodies)?;
+        let first_point = first_body.position + first_body.frame().rotation.rotate(local_a);
+        let rotation = second_body.frame().rotation;
+        let second_point = second_body.position + rotation.rotate(local_b);
+        let turn = rotation * initial[b].conjugate();
+        let force = turn.rotate(second.force);
+        let torque = turn.rotate(second.torque);
+        *second = Self::new(second_point, second_body.position, force, torque).ok()?;
+        *self = Self::new(
+            first_point,
+            first_body.position,
+            -force,
+            -torque + (first_point - second_point).cross(force),
+        )
+        .ok()?;
+        Some(())
+    }
+
     /// Projected Euler stores reaction 2 before stabilizing positions.
     /// Keep that wrench in its marker axes and shift its opposite between
     /// the final anchors, as ChLink::GetReaction1 does.

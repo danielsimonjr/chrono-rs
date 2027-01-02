@@ -198,7 +198,8 @@ pub struct TrackedDrive {
     /// The left and right axle shafts of the sprockets.
     pub axles: [usize; 2],
     disconnected: bool,
-    /// The sprocket torques that a disconnected BDS driveline still reports.
+    /// The sprocket torques that a disconnected BDS driveline reports:
+    /// zero, or with `compiled_quirks` those of the step before.
     residue: [f64; 2],
     drive_mode: DriveMode,
     /// The force and torque loads of each shoe, left and right.
@@ -611,7 +612,11 @@ impl TrackedDrive {
                     t.shafts[axle].torque = -torque;
                 }
             }
-            InstalledTrackLine::Bds(line) => line.synchronize(&mut t, torque)?,
+            // A disconnected driveshaft takes no load.
+            InstalledTrackLine::Bds(line) => {
+                let open = next.disconnected && !next.compiled_quirks;
+                line.synchronize(&mut t, if open { 0. } else { torque })?
+            }
         }
         update_chassis_loads(&next.loads, &next.installed.chassis, &mut w, None)?;
         // The state of the first step is updated before it starts.
@@ -648,7 +653,12 @@ impl TrackedDrive {
         dt: f64,
     ) -> Result<(), Error> {
         let slips = |t: &Train| -> Vec<Option<bool>> {
-            let state = |&id: &usize| t.linear_clutch_state(id).map(|c| c.slipping);
+            // A disabled clutch takes no part in the step.
+            let state = |&id: &usize| {
+                let disabled = t.clutch_state(id).is_some_and(|c| c.disabled);
+                let state = t.linear_clutch_state(id).filter(|_| !disabled);
+                state.map(|c| c.slipping)
+            };
             self.clutches().iter().map(state).collect()
         };
         let mut braked = world.clone();
@@ -721,7 +731,9 @@ impl TrackedDrive {
         }
     }
 
-    /// `DisconnectDriveline`: the sprockets turn free of the driveline. A
+    /// `DisconnectDriveline`: the sprockets turn free of the driveline. A BDS
+    /// driveline also loses its driveshaft load and its locking clutch; with
+    /// `compiled_quirks` it keeps both, as the C++ did before #989. A
     /// simple driveline keeps the driveshaft speed of its last
     /// synchronization. A second call changes nothing. None, with everything
     /// unchanged, for IDs that do not match the train.
@@ -729,10 +741,17 @@ impl TrackedDrive {
         if !self.disconnected {
             if let InstalledTrackLine::Bds(line) = &self.line {
                 let torques = self.sprocket_torques(train)?;
-                line.disconnect_sprockets(train)?;
+                let mut trial = train.clone();
+                line.disconnect_sprockets(&mut trial)?;
                 if self.compiled_quirks {
                     self.residue = torques;
+                } else {
+                    for &lock in &line.locks {
+                        trial.set_clutch_disabled(lock, true).then_some(())?;
+                    }
+                    trial.shafts.get_mut(line.drive)?.torque = 0.;
                 }
+                *train = trial;
             }
             self.disconnected = true;
         }
@@ -741,7 +760,9 @@ impl TrackedDrive {
 
     /// `LockDifferential`: engage or release the locking clutch of a BDS
     /// driveline. A simple driveline has none (false), as
-    /// `ChDrivelineTV::LockDifferential` prints a warning.
+    /// `ChDrivelineTV::LockDifferential` prints a warning. After
+    /// [Self::disconnect_driveline] a BDS driveline takes the request (true),
+    /// but its disabled clutch stays open, unless `compiled_quirks`.
     pub fn lock_differential(&self, train: &mut Train, lock: bool) -> bool {
         match &self.line {
             InstalledTrackLine::Simple { .. } => false,
@@ -844,8 +865,8 @@ impl TrackedDrive {
     /// simple driveline, or of the differential of a BDS driveline in the last
     /// step, without its locking clutch. Zero once disconnected; with
     /// `compiled_quirks` a BDS driveline keeps the torques of the step before,
-    /// because `SetDisabled` leaves the reaction of the differential in place
-    /// (ChTrackDrivelineBDS.cpp:149).
+    /// as the C++ did before #989: `SetDisabled` leaves the reaction of the
+    /// differential in place.
     pub fn sprocket_torques(&self, train: &Train) -> Option<[f64; 2]> {
         match &self.line {
             _ if self.disconnected => Some(self.residue),

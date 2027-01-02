@@ -17,6 +17,9 @@ const world = await createSystem(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const rows = (await readFile(new URL("track-contact.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
+const corrected = (await readFile(new URL("track-contact-corrected.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(corrected.length, 42);
 const TOLERANCE = 1e-12;
 let worst = 0;
 const close = (a, b, what) => {
@@ -43,6 +46,17 @@ for (const c of rows.filter(r => r[0] === 2)) {
     const setup = { compiledQuirks: true, shoeIndex: [c[2], c[3]], collect: c[4] === 1, frames, parts,
         renderNormals: k !== 3, renderForces: k === 2 ? null : k === 3 ? 1e-3 : 2e-3 };
     const result = world.trackContactManager(setup, script);
+    // Default mode (compiledQuirks off) matches corrected C++ GetSprocketResistiveTorque (#945).
+    const correctedResult = world.trackContactManager({ ...setup, compiledQuirks: false }, script);
+    const correctedExpected = corrected.filter(r => r[0] === 5 && r[1] === k);
+    assert.equal(correctedResult.length, correctedExpected.length);
+    correctedResult.forEach((got, i) => {
+        const e = expected[i], ce = correctedExpected[i], what = `corrected case ${k} step ${i}`;
+        assert.equal(got.flags, e[3], what);
+        assert.deepEqual(got.inContact, e.slice(4, 17).map(v => v === 1), what);
+        assert.deepEqual(got.counts, e.slice(23, 30), what);
+        got.sprocketTorque.flat().forEach((v, n) => close(v, ce[3 + n], what));
+    });
     // WriteContacts: the numbers of the compiled file, in the same six digits.
     const text = world.trackContactsText(setup, script), lines = rows.filter(r => r[0] === 16 && r[1] === k);
     assert.equal(text === null, k === 2);
@@ -93,6 +107,16 @@ for (const h of rows.filter(r => r[0] === 11)) {
     const expected = rows.filter(r => r[0] === 14 && r[1] === k);
     const result = world.trackContactManager({ mode: side === 0 ? "rigLeft" : "rigRight", compiledQuirks: true,
         shoeIndex, collect: h[6] === 1, frames, parts }, script);
+    const correctedRig = world.trackContactManager({ mode: side === 0 ? "rigLeft" : "rigRight",
+        shoeIndex, collect: h[6] === 1, frames, parts }, script);
+    const correctedRigExpected = corrected.filter(r => r[0] === 14 && r[1] === k);
+    assert.equal(correctedRig.length, correctedRigExpected.length);
+    correctedRig.forEach((got, i) => {
+        const e = expected[i], ce = correctedRigExpected[i], what = `corrected rig ${k} step ${i}`;
+        assert.equal(got.flags, e[3], what);
+        assert.equal(got.sprocketTorque[1 - side], null, what);
+        got.sprocketTorque[side].forEach((v, n) => close(v, ce[3 + n], what));
+    });
     assert.equal(result.length, expected.length);
     result.forEach((got, i) => {
         const e = expected[i], what = `rig ${k} step ${i}`;

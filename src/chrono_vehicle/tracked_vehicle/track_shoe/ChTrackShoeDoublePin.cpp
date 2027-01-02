@@ -325,14 +325,14 @@ void ChTrackShoeDoublePin::AddConnectorVisualization1(std::shared_ptr<ChBody> co
 void ChTrackShoeDoublePin::EnableTrackBendingStiffness(bool val) {
     switch (m_topology) {
         case DoublePinTrackShoeType::TWO_CONNECTORS:
-            m_rsda_L->SetDisabled(val);
-            m_rsda_R->SetDisabled(val);
-            m_connection_rsda_L->SetDisabled(val);
-            m_connection_rsda_R->SetDisabled(val);
+            m_rsda_L->SetDisabled(!val);
+            m_rsda_R->SetDisabled(!val);
+            m_connection_rsda_L->SetDisabled(!val);
+            m_connection_rsda_R->SetDisabled(!val);
             break;
         case DoublePinTrackShoeType::ONE_CONNECTOR:
-            m_rsda_L->SetDisabled(val);
-            m_connection_rsda_L->SetDisabled(val);
+            m_rsda_L->SetDisabled(!val);
+            m_connection_rsda_L->SetDisabled(!val);
             break;
     }
 }

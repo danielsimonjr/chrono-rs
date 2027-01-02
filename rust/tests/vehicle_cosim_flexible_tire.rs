@@ -379,6 +379,8 @@ fn tire_component_checkpoint() {
         tire.read_checkpoint(&saved).unwrap();
         assert_eq!(tire.spindle(), spindle);
         assert!((tire.time() - 1e-3).abs() < 1e-15);
-        assert_eq!(tire.output().unwrap().mesh_state, stepped);
+        // The file holds rotation rates as quaternions, so an angular velocity returns
+        // with a rounding error, which can change the sixth digit of a small value.
+        same_text(&tire.output().unwrap().mesh_state, &stepped, 1e-14);
     }
 }
