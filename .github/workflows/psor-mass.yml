@@ -147,15 +147,16 @@ jobs:
           bash src/tests/rust/mbs-yaml-integrators.sh "$RUNNER_TEMP/cpp" "$RUNNER_TEMP/actual"
           python3 - "$RUNNER_TEMP/actual" <<'PYTHON'
           import csv, math, pathlib, sys
-          def compare(fixture, count, bounds):
+          def compare(fixture, minimum, bounds):
               def read(path):
                   with open(path / fixture) as stream:
                       rows = [[float(x) for x in row] for row in csv.reader(stream)]
-                  assert len(rows) == count, (fixture, len(rows))
+                  assert len(rows) >= minimum, (fixture, len(rows))
                   assert all(len(row) == len(bounds) for row in rows), fixture
                   return rows
               expected = read(pathlib.Path('rust/tests'))
               actual = read(pathlib.Path(sys.argv[1]))
+              assert len(actual) == len(expected), (fixture, len(actual), len(expected))
               for i, (want, got) in enumerate(zip(expected, actual)):
                   for j, (x, y, eps) in enumerate(zip(want, got, bounds)):
                       assert math.isfinite(y) and abs(x-y) <= eps, (fixture, i, j, x, y, eps)
