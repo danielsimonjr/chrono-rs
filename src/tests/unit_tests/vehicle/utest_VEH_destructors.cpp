@@ -16,7 +16,11 @@
 //
 // =============================================================================
 
+#include <memory>
+#include <type_traits>
+
 #include "gtest/gtest.h"
+#include "chrono/physics/ChSystemSMC.h"
 
 #include "chrono_vehicle/ChVehicleDataPath.h"
 
@@ -323,4 +327,92 @@ TEST(ChronoVehicle, destructors_wheeled) {
         auto veh = chrono_types::make_shared<WheeledVehicle>(GetVehicleDataFile("generic/vehicle/Vehicle_DoubleWishbones.json"));
         chrono_types::make_shared<WheeledTrailer>(veh->GetSystem(), GetVehicleDataFile("ultra_tow/UT_Trailer.json"), false);
     }
+}
+
+namespace {
+
+void CheckMountedTires(ChSystemSMC* system, bool retain) {
+    std::weak_ptr<ChWheel> wheel;
+    std::weak_ptr<ChTire> tire;
+    std::shared_ptr<ChTire> owner;
+    {
+        auto file = GetVehicleDataFile("hmmwv/vehicle/HMMWV_Vehicle.json");
+        auto vehicle = system ? std::make_unique<WheeledVehicle>(system, file, false, false)
+                              : std::make_unique<WheeledVehicle>(file, ChContactMethod::SMC, false, false);
+        vehicle->Initialize(ChCoordsys<>(VNULL, QUNIT));
+        // Leave the other wheels bare to exercise partially equipped vehicles.
+        auto left = vehicle->GetWheel(0, LEFT);
+#ifdef CHRONO_FEA
+        auto mounted = chrono_types::make_shared<ANCFTire>(GetVehicleDataFile("hmmwv/tire/HMMWV_ANCF4Tire_Lumped.json"));
+        auto right = chrono_types::make_shared<TMeasyTire>(GetVehicleDataFile("hmmwv/tire/HMMWV_TMeasyTire.json"));
+        vehicle->InitializeTire(right, vehicle->GetWheel(0, RIGHT), VisualizationType::NONE);
+#else
+        auto mounted = chrono_types::make_shared<TMeasyTire>(GetVehicleDataFile("hmmwv/tire/HMMWV_TMeasyTire.json"));
+#endif
+        vehicle->InitializeTire(mounted, left, VisualizationType::NONE);
+        wheel = left;
+        tire = mounted;
+        if (retain)
+            owner = mounted;
+    }
+    if (owner) {
+        ASSERT_FALSE(wheel.expired());
+        EXPECT_EQ(owner->GetWheel(), wheel.lock());
+        owner.reset();
+    }
+    EXPECT_TRUE(tire.expired());
+    EXPECT_TRUE(wheel.expired());
+}
+
+}  // namespace
+
+TEST(ChronoVehicle, mounted_tires_external_system) {
+    ChSystemSMC system;
+    auto sentinel = chrono_types::make_shared<ChBody>();
+    sentinel->SetFixed(true);
+    system.AddBody(sentinel);
+    for (bool retain : {false, true}) {
+        CheckMountedTires(&system, retain);
+        ASSERT_EQ(system.GetBodies().size(), 1u);
+        EXPECT_EQ(system.GetBodies().front(), sentinel);
+        EXPECT_TRUE(sentinel->IsFixed());
+        EXPECT_TRUE(system.GetLinks().empty());
+#ifdef CHRONO_FEA
+        EXPECT_TRUE(system.GetMeshes().empty());
+#endif
+        EXPECT_TRUE(system.GetShafts().empty());
+        EXPECT_TRUE(system.GetOtherPhysicsItems().empty());
+    }
+}
+
+TEST(ChronoVehicle, mounted_tires_owned_system) {
+    CheckMountedTires(nullptr, false);
+    CheckMountedTires(nullptr, true);
+}
+
+// A copy would share the axles, so the destructor of one copy would remove the tires of the other.
+static_assert(!std::is_copy_constructible<WheeledVehicle>::value, "a wheeled vehicle must not be copyable");
+static_assert(!std::is_copy_assignable<WheeledVehicle>::value, "a wheeled vehicle must not be assignable");
+static_assert(!std::is_copy_constructible<WheeledTrailer>::value, "a wheeled trailer must not be copyable");
+static_assert(!std::is_copy_assignable<WheeledTrailer>::value, "a wheeled trailer must not be assignable");
+
+TEST(ChronoVehicle, mounted_trailer_tire) {
+    WheeledVehicle vehicle(GetVehicleDataFile("hmmwv/vehicle/HMMWV_Vehicle.json"), ChContactMethod::SMC, false, false);
+    vehicle.Initialize(ChCoordsys<>(VNULL, QUNIT));
+    auto system = vehicle.GetSystem();
+    auto body_count = system->GetBodies().size();
+    std::weak_ptr<ChWheel> wheel;
+    std::weak_ptr<ChTire> tire;
+    {
+        WheeledTrailer trailer(system, GetVehicleDataFile("ultra_tow/UT_Trailer.json"), false);
+        trailer.Initialize(vehicle.GetChassis());
+        auto left = trailer.GetAxle(0)->GetWheel(LEFT);
+        auto mounted = chrono_types::make_shared<TMeasyTire>(GetVehicleDataFile("hmmwv/tire/HMMWV_TMeasyTire.json"));
+        trailer.InitializeTire(mounted, left, VisualizationType::NONE);
+        wheel = left;
+        tire = mounted;
+    }
+    EXPECT_TRUE(tire.expired());
+    EXPECT_TRUE(wheel.expired());
+    EXPECT_EQ(system->GetBodies().size(), body_count);
 }

@@ -3,7 +3,7 @@
 // src/tests/rust/parser-fsi-yaml.sh). The cases and tolerances of parser_fsi_yaml.rs.
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
-import { createFluidYamlParser, createFsiYamlParser, createSphRun, createTdpfHydro, describeMbsYaml } from "../web/chrono.mjs";
+import { createFluidYamlParser, createFsiYamlParser, createSphFsiFromYaml, createSphRun, createTdpfHydro, describeMbsYaml } from "../web/chrono.mjs";
 
 const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -661,3 +661,34 @@ for (const name of ["both", "mbs_only", "fluid_only", "neither"]) {
     assert.deepEqual(shown.setOutputDir("run").create, ["run/images", "run/mbs", "run/fluid"]);
 }
 console.log(`${count} files, ${values} arguments, largest error ${worst}`);
+
+// The same rotated OBJ through the parser and the direct SPH wrapper.
+{
+    const obj = scenes["cuboid.obj"], yaml = scenes["mesh.yaml"];
+    const files = { ...scenes, "scenes/./cuboid.obj": obj };
+    const parser = await createFsiYamlParser(source, yaml, files, "scenes");
+    const direct = await createSphFsiFromYaml(source, yaml, files, { reference: "scenes" });
+    const rows = (await text("parser-fsi-mesh.csv")).trim().split("\n").map(line => line.split(",").map(Number));
+    const order = (a, b) => {
+        for (let i = 0; i < 3; ++i) {
+            const delta = Math.round(a[i] * 1e9) - Math.round(b[i] * 1e9);
+            if (delta) return delta;
+        }
+        return 0;
+    };
+    for (const system of [parser.createFsiSystem(), direct]) {
+        const state = system.state();
+        for (const [group, code] of [[0, -1], [1, 1]]) {
+            const wanted = rows.filter(r => r[0] === group).map(r => r.slice(1)).sort(order);
+            const actual = state.markers.filter(m => m.code === code).map(m => m.position).sort(order);
+            assert.equal(actual.length, wanted.length);
+            actual.forEach((p, i) => near(p, wanted[i]));
+        }
+    }
+    for (const bad of ["bad obj", obj.split("f 1 2")[0]]) {
+        const parts = { ...files, "scenes/./cuboid.obj": bad };
+        const broken = await createFsiYamlParser(source, yaml, parts, "scenes");
+        assert.throws(() => broken.createFsiSystem(), /mesh/);
+        await assert.rejects(createSphFsiFromYaml(source, yaml, parts, { reference: "scenes" }), /mesh/);
+    }
+}
