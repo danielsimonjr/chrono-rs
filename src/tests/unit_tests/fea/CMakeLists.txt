@@ -33,6 +33,7 @@ if(CH_ENABLE_MODULE_FEA_MULTIPHYSICS)
     utest_FEA_domain_deformation
     utest_FEA_field_pressure
     utest_FEA_link_field
+    utest_FEA_visco_tangent
     utest_FEA_surface_of_model
   )
 endif()
