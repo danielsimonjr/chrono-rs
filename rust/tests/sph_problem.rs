@@ -808,7 +808,7 @@ fn sphere_drop_torque_is_about_the_center_of_mass() {
 
 /// `FsiDescription::sph_system` (ChParserFsiYAML::CreateFsiSystem) on the SPH wrappers of
 /// `data/yaml/fsi`: check particle counts for three rigid-body cases and the reasons for
-/// refusing FSI meshes or unsupported settings. In sphere_drop the sphere starts 0.18 m
+/// refusing unsupported settings. In sphere_drop the sphere starts 0.18 m
 /// above the free surface and falls freely in
 /// the first steps (no load), with the gravity of the wrapper. Exact up to 1e-12 m/s: the
 /// coupled multibody step with no fluid load is the free fall of the step.
@@ -867,12 +867,12 @@ fn fsi_wrappers_build_their_coupled_systems() {
         ("fsi_baffle_flow.yaml", 102_528),
         ("fsi_cylinder_drop.yaml", 92_220),
         ("fsi_wave_tank.yaml", 9_828),
+        ("fsi_flexible_cable_cfd.yaml", 52_081),
+        ("fsi_flexible_cable_crm.yaml", 344_511),
+        ("fsi_flexible_cable_shaking_tank.yaml", 46_494),
     ] {
         let (_, result) = outcomes.iter().find(|(name, _)| name == file).unwrap();
         assert_eq!(result, &Ok(count), "{file}");
-    }
-    for f in ["fsi_flexible_cable_cfd.yaml", "fsi_flexible_cable_crm.yaml"] {
-        assert!(reason(f).contains("FSI meshes"), "{f}");
     }
     for f in ["fsi_sphere_decay.yaml", "fsi_sphere_regular_waves.yaml"] {
         assert!(reason(f).contains("not an SPH fluid"), "{f}");

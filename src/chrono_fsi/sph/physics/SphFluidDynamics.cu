@@ -119,7 +119,7 @@ double SphFluidDynamics::computeTimeStep() const {
 #endif
     return adjusted_time_step;
 }
-
+static void CopyVolumetricStrainRate(const std::shared_ptr<SphMarkerDataD>& src, std::shared_ptr<SphMarkerDataD>& dst, const FsiDataManager& data_mgr);
 //// TODO - revisit application of particle shifting (explicit schemes)
 ////        currently, a new v_XSPH is calculated at every force evaluation and used in the subsequent position update
 ////        should this be done only once per step?
@@ -137,15 +137,15 @@ void SphFluidDynamics::DoStepDynamics(std::shared_ptr<SphMarkerDataD> y, Real t,
 
         case IntegrationScheme::RK2: {
             Real dummy = 0;  // force calculation for WCSPH does not need the step size
-
             auto& y_tmp = m_data_mgr.sortedSphMarkers1_D;
             CopySortedMarkers(y, y_tmp);  // y_tmp <- y_n
-
             forceSystem->ForceSPH(y, t, dummy);  // f(t_n, y_n)
+            CopyVolumetricStrainRate(y, y_tmp, m_data_mgr);
             EulerStep(y_tmp, h / 2);             // y_tmp <==  K1 = y_n + (h/2) * f(t_n, y_n)
             ApplyBoundaryConditions(y_tmp);
 
             forceSystem->ForceSPH(y_tmp, t + h / 2, dummy);  // f(t_n + h/2, K1)
+            CopyVolumetricStrainRate(y_tmp, y, m_data_mgr);
             EulerStep(y, h);                                 // y <== y_{n+1} = y_n + h * f(t_n + h/2, K1)
             ApplyBoundaryConditions(y);
 
@@ -154,15 +154,15 @@ void SphFluidDynamics::DoStepDynamics(std::shared_ptr<SphMarkerDataD> y, Real t,
 
         case IntegrationScheme::SYMPLECTIC: {
             Real dummy = 0;  // force calculation for WCSPH does not need the step size
-
             auto& y_tmp = m_data_mgr.sortedSphMarkers1_D;
             CopySortedMarkers(y, y_tmp);  // y_tmp <- y_n
-
             forceSystem->ForceSPH(y, t, dummy);  // f(t_n, y_n)
+            CopyVolumetricStrainRate(y, y_tmp, m_data_mgr);
             EulerStep(y_tmp, h / 2);             // y_tmp <== y_{n+1/2} = y_n + (h/2) * f(t_n, y_n)
             ApplyBoundaryConditions(y_tmp);
 
             forceSystem->ForceSPH(y_tmp, t + h / 2, dummy);  // f_{n+1/2} = f(t_n + h/2, y_{n+1/2})
+            CopyVolumetricStrainRate(y_tmp, y, m_data_mgr);
             MidpointStep(y, h);                              // y_{n+1} = y_n + h * f_{n+1/2}
 
             break;
@@ -1185,6 +1185,20 @@ void SphFluidDynamics::DensityReinitialization() {
     }
     SphForce::CopySortedToOriginal_NonInvasive_R4(m_data_mgr.sphMarkers_D->rhoPresMuD, dummySortedRhoPreMu, m_data_mgr.markersProximity_D->gridMarkerIndexD);
     dummySortedRhoPreMu.clear();
+}
+
+struct copy_ev_op {
+    __device__ Real3 operator()(const Real3& src, const Real3& dst) const { return mR3(dst.x, src.y, dst.z); }
+};
+
+static void CopyVolumetricStrainRate(const std::shared_ptr<SphMarkerDataD>& src,
+                                     std::shared_ptr<SphMarkerDataD>& dst,
+                                     const FsiDataManager& data_mgr) {
+    if (data_mgr.paramsH->physics_problem == PhysicsProblem::CRM &&
+        data_mgr.paramsH->rheology_model_crm == RheologyCRM::MCC) {
+        thrust::transform(src->pcEvSvD.begin(), src->pcEvSvD.end(), dst->pcEvSvD.begin(), dst->pcEvSvD.begin(),
+                          copy_ev_op());
+    }
 }
 
 }  // namespace sph

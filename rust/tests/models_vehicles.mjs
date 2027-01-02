@@ -62,7 +62,7 @@ for (const [variant, name] of [[0, "Duro_Vehicle"], [1, "U401_Vehicle"]]) {
     const car = sim.addWheeledVehicle(models.json(name), parts, { position });
     assert.deepEqual(car.driven, [0, 1]);
     assert.deepEqual(r.slice(10, 12), [1, 1]);
-    // GetWheelbase returns 2.3 m; the description holds the distance of the axles, the compiled one 2.3 m.
+    // GetWheelbase returned 2.3 m before #1073; the description holds the distance of the axles, the compiled one 2.3 m.
     assert.equal(r[7], 2.3);
     assert.equal(car.wheelbase, r[12] - r[18]);
     assert.equal(JSON.parse(models.compiledJson(name, true)).Wheelbase, r[7]);

@@ -142,8 +142,7 @@ pub(super) fn apply_hydrodynamics(loads: &[SystemLoad], bodies: &mut [Body]) -> 
     Some(())
 }
 
-/// Add the added mass at the states of `bodies` and its momentum to the system matrix of the step.
-pub(super) fn add_hydrodynamic_terms(
+fn add_hydrodynamic_mass(
     load: &HydrodynamicLoad,
     ids: &[usize],
     bodies: &[Body],
@@ -172,6 +171,31 @@ pub(super) fn add_hydrodynamic_terms(
             stiffness.add_mass([a, b], fixed, &terms);
         }
     }
+    Some(())
+}
+
+impl System {
+    /// Added mass at the tentative pose without the previous momentum.
+    pub(crate) fn projection_added_mass(&self, id: usize) -> Option<Stiffness> {
+        let (ids, load) = self.hydrodynamic_entry(id)?;
+        let mut terms = Stiffness::default();
+        add_hydrodynamic_mass(load, ids, self.bodies(), &mut terms)?;
+        Some(terms)
+    }
+}
+
+/// Add the added mass at the states of `bodies` and its momentum to the system matrix of the step.
+pub(super) fn add_hydrodynamic_terms(
+    load: &HydrodynamicLoad,
+    ids: &[usize],
+    bodies: &[Body],
+    stiffness: &mut Stiffness,
+) -> Option<()> {
+    add_hydrodynamic_mass(load, ids, bodies, stiffness)?;
+    let zero = || ImplicitTerms {
+        matrix: [[0.; 12]; 12],
+        momentum: [0.; 12],
+    };
     for (id, q) in load.momentum(ids, bodies, |id| velocity(&bodies[id]))? {
         let mut terms = zero();
         terms.momentum[..6].copy_from_slice(&q);

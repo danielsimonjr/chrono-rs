@@ -5,9 +5,9 @@
 //!
 //! Form of the coupled added mass: each body `i` has the generalized velocity
 //! `u_i = (v_i, w_i)`, the absolute velocity of its center of mass and the angular velocity
-//! in body axes, as `ChBody` has. With `T_i = diag(I, R_i)` (center of mass at the body
-//! reference) and the 6 × 6N added-mass rows `A_i` of the file, shifted to the hydrodynamic
-//! reference points at initialization (`ShiftBlocks`), the system mass matrix is
+//! in body axes, as `ChBody` has. With `T_i` mapping this velocity to world
+//! velocity and spin at the reference origin and the 6 × 6N added-mass rows `A_i` shifted
+//! to that origin at initialization (`ShiftBlocks`), the system mass matrix is
 //! `M = diag(m_i I, J_i) + [T_i^T A_ij T_j]`, a full 6N × 6N matrix evaluated at the
 //! rotation of the start of each step. One step of length `h` from `t`:
 //!
@@ -15,8 +15,8 @@
 //! 2. `M u⁺ = M u + h (m_i g + F_i, R_iᵀ τ_i - w_i × J_i w_i)` is solved for `u⁺`;
 //! 3. `x_i⁺ = x_i + h v_i⁺` and `q_i⁺ = q_i ⊗ q(h w_i⁺)` (`ChBody::IntStateIncrement`).
 //!
-//! The centripetal term of `ChLoadHydrodynamics` vanishes because the bodies have their
-//! reference at the center of mass. Units: kg, kg·m², m, s, N, N·m.
+//! For an offset reference, step 2 also adds `h` times the centripetal term
+//! of [AddedMass::force] to the mechanical RHS. Units: kg, kg·m², m, s, N, N·m.
 //!
 //! With links ([FloatingSystem::set_links], module `constraints`), step 2 becomes the
 //! saddle-point system of the Euler implicit linearized step with a direct solver:
@@ -27,14 +27,22 @@
 //! `ChFsiSystemTDPF::SetBodyAddedMassBlocks` does: the new 6 × 6N rows enter as given, in the
 //! inertial frame about the body references, without the shift to the reference points.
 //!
-//! Not ported: other integrators than Euler implicit linearized.
+//! For rigid YAML models selecting projected Euler, step 2 uses the unclamped
+//! gap. After step 3 a single Newton correction projects the poses in the mass
+//! metric. The velocity, its reactions and the fluid history are retained.
+//! Fully implicit Euler re-evaluates mechanical loads, added mass and constraints
+//! at each Newton iterate, holding the exchanged fluid wrench for the step.
+//! HHT uses the same trial assembly with acceleration and reaction history
+//! and a separate integrated command for each speed motor.
+mod implicit;
 use super::added_mass::{shift_transformation, AddedMass, AddedMassFrame, Pose};
 use super::constraints::{self, Compiled, FloatingLink};
 use super::hydro::{BodyForce, BodyState, HydroModel};
 use crate::dense::solve_general;
 use crate::math::{Frame, Quat, Vec3};
+use crate::mbs_yaml::fluid::FloatingAssembly;
 
-/// One free `ChBody`, with its reference frame at the center of mass.
+/// State of one `ChBody` at its center of mass.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FloatingBody {
     /// Mass (kg) and inertia about the center of mass in body axes, row-major (kg·m²).
@@ -48,11 +56,11 @@ pub struct FloatingBody {
 }
 
 impl FloatingBody {
-    fn pose(&self) -> Pose {
+    fn pose(&self, reference_to_com: Frame) -> Pose {
         let frame = Frame::new(self.position, self.rotation);
         Pose {
             com: frame,
-            reference: frame,
+            reference: frame * reference_to_com,
             angular_velocity: self.rotation.rotate(self.angular_velocity),
         }
     }
@@ -76,12 +84,23 @@ pub struct FloatingSystem {
     gravity: Vec3,
     /// Added mass in the inertial frame about the body references.
     added: AddedMass,
+    // Body reference frames relative to the COM, in hydrodynamic order.
+    reference_to_com: Vec<Frame>,
+    // Fixed bodies still occupy their slots in the fluid file and the output.
+    fixed: Vec<usize>,
     time: f64,
     links: Vec<Compiled>,
-    // Active lock rows in link order. Springs do not contribute rows.
+    pub(crate) yaml_loads: crate::mbs_yaml::fluid::FloatingLoads,
+    pub(crate) assembly: Option<Box<FloatingAssembly>>,
+    initial_assembly: Option<Box<FloatingAssembly>>,
+    // Active joint rows in link order. Springs do not contribute rows.
     multipliers: Vec<f64>,
     /// Clamp of `C / h` in the constraint rows (m/s), `ChSystem::SetMaxPenetrationRecoverySpeed`.
     recovery: f64,
+    // Only selected through the rigid YAML multibody integrator.
+    pub(crate) projected: bool,
+    pub(crate) implicit: Option<crate::timestepper::ImplicitControls>,
+    hht: Option<implicit::History>,
 }
 
 /// `M u = r` with `Cq u = b`: `u* = M⁻¹ r`, `(Cq M⁻¹ Cqᵀ) λ = Cq u* − b`, `u = u* − M⁻¹ Cqᵀ λ`.
@@ -144,6 +163,40 @@ impl FloatingSystem {
         if bodies.len() != n {
             return Err(format!("{} bodies for a model of {n} bodies", bodies.len()));
         }
+        Self::with_dry_bodies(
+            model,
+            bodies,
+            gravity,
+            reference_points,
+            vec![Frame::IDENTITY; n],
+            Vec::new(),
+        )
+    }
+
+    /// FSI wrappers can attach moving bodies to a floating structure without
+    /// adding them to the hydrodynamic file. Keep those bodies after the wet ones.
+    pub(crate) fn with_dry_bodies(
+        model: HydroModel,
+        bodies: Vec<FloatingBody>,
+        gravity: Vec3,
+        reference_points: &[Vec3],
+        reference_to_com: Vec<Frame>,
+        fixed: Vec<usize>,
+    ) -> Result<Self, String> {
+        let n = model.bodies();
+        if fixed.iter().any(|&i| i >= n) {
+            return Err("fixed slot outside the hydrodynamic model".into());
+        }
+        if reference_to_com.len() != n {
+            return Err(format!("expected {n} wet reference frames"));
+        }
+        if !(n..=super::added_mass::MAX_BODIES).contains(&bodies.len()) {
+            return Err(format!(
+                "expected {n} to {} bodies, got {}",
+                super::added_mass::MAX_BODIES,
+                bodies.len()
+            ));
+        }
         if !(reference_points.is_empty() || reference_points.len() == n) {
             return Err(format!(
                 "{} hydro reference points for {n} bodies",
@@ -197,7 +250,15 @@ impl FloatingSystem {
             let shifts: Vec<_> = bodies
                 .iter()
                 .zip(reference_points)
-                .map(|(b, &p)| shift_transformation(b.rotation, p, AddedMassFrame::Inertial))
+                .zip(&reference_to_com)
+                .map(|((b, &p), &reference)| {
+                    let rotation = if reference.rotation == Quat::IDENTITY {
+                        b.rotation
+                    } else {
+                        b.pose(reference).reference.rotation
+                    };
+                    shift_transformation(rotation, p, AddedMassFrame::Inertial)
+                })
                 .collect();
             added.shift(&shifts)?;
         }
@@ -207,10 +268,18 @@ impl FloatingSystem {
             bodies,
             gravity,
             added,
+            reference_to_com,
+            fixed,
             time: 0.,
             links: Vec::new(),
+            yaml_loads: Default::default(),
+            assembly: None,
+            initial_assembly: None,
             multipliers: Vec::new(),
             recovery: 0.6,
+            projected: false,
+            implicit: None,
+            hht: None,
         })
     }
 
@@ -223,6 +292,7 @@ impl FloatingSystem {
         self.time
     }
 
+    /// Hydrodynamic bodies in file order, then any dry bodies in multibody order.
     pub fn bodies(&self) -> &[FloatingBody] {
         &self.bodies
     }
@@ -234,44 +304,106 @@ impl FloatingSystem {
     /// Joints and springs between the bodies ([FloatingLink], at most
     /// [constraints::MAX_LINKS]), with markers at the current poses, before the first step,
     /// and the clamp `recovery` (m/s, positive) of `C / h`. `Err` (links kept) after the first
-    /// step or for an invalid link.
+    /// step, for an invalid link or when YAML rods, cables, bushings, rotational springs or motors depend on the installed links.
     pub fn set_links(&mut self, links: &[FloatingLink], recovery: f64) -> Result<(), String> {
+        if self.assembly.is_some() {
+            return Err(
+                "cannot replace links of a YAML assembly with rods, cables, bushings, rotational springs or motors"
+                    .into(),
+            );
+        }
+        self.set_links_with_springs(links, recovery, None)
+    }
+
+    // ChParserMbsYAML applies each TSDA's free length and force functor after
+    // Initialize. Manually installed FloatingLink springs keep their automatic rest length.
+    pub(crate) fn set_links_with_springs(
+        &mut self,
+        links: &[FloatingLink],
+        recovery: f64,
+        springs: Option<&[&crate::tsda::ForceLaw]>,
+    ) -> Result<(), String> {
         if self.time != 0. {
             return Err("links are set before the first step".into());
         }
         if !(recovery > 0. && recovery.is_finite()) {
             return Err("the recovery speed must be positive and finite".into());
         }
-        self.links = constraints::compile(links, &self.bodies)?;
+        self.links = constraints::compile(links, &self.bodies, springs)?;
         self.recovery = recovery;
         Ok(())
     }
 
     /// `ChFsiSystemTDPF::SetBodyAddedMassBlocks` (`ChLoadHydrodynamics::SetBodyAddedMassBlocks`):
-    /// one 6 × 6N block per body (row-major, kg, kg·m and kg·m²) replaces the added mass from the
+    /// one 6 × 6N block per hydrodynamic body (N excludes dry bodies, row-major, kg, kg·m and kg·m²) replaces the added mass from the
     /// next step on, unshifted. `Err` (added mass kept) for a count or size that differs (the C++
     /// asserts) or a nonfinite value. The blocks stay through [Self::reset].
     pub fn set_added_mass_blocks(&mut self, blocks: &[Vec<f64>]) -> Result<(), String> {
         self.added.set_blocks(blocks)
     }
 
-    /// Back to the initial bodies, time 0 and an empty radiation history.
+    pub(crate) fn install_assembly(&mut self, state: FloatingAssembly) {
+        self.assembly = Some(Box::new(state));
+        self.initial_assembly.clone_from(&self.assembly);
+    }
+
+    /// Set a YAML motor controller position, speed, force or torque.
+    pub fn set_actuation(&mut self, name: &str, value: f64) -> Option<()> {
+        self.assembly.as_mut()?.set_actuation(name, value)
+    }
+
+    /// Set a named YAML controller force or torque in the axes selected by `local_load`.
+    /// Unknown names and nonfinite vectors leave the previous command unchanged.
+    pub fn set_load(&mut self, controller: &str, value: Vec3) -> Option<()> {
+        self.yaml_loads.set_load(controller, value)
+    }
+
+    /// Restore the initial bodies, zero time, empty radiation history and zero controller commands.
     pub fn reset(&mut self) {
         self.bodies = self.initial.clone();
         self.model.reset();
+        self.yaml_loads.reset();
+        self.assembly.clone_from(&self.initial_assembly);
         self.multipliers.clear();
+        if self.hht.is_some() {
+            self.enable_hht();
+        }
         self.time = 0.;
     }
 
-    /// The system mass matrix `M` of the module documentation (6N × 6N, row-major).
+    fn wet_poses(&self, bodies: &[FloatingBody]) -> Vec<Pose> {
+        bodies
+            .iter()
+            .zip(&self.reference_to_com)
+            .map(|(b, &r)| b.pose(r))
+            .collect()
+    }
+
+    /// The full system mass matrix `M` (6N × 6N, row-major) before excluding
+    /// fixed body coordinates from the mechanical solve.
     pub fn mass_matrix(&self) -> Vec<f64> {
+        self.mass_matrix_at(&self.wet_poses(&self.bodies))
+    }
+
+    fn mass_matrix_at(&self, poses: &[Pose]) -> Vec<f64> {
         let n6 = 6 * self.bodies.len();
-        let poses: Vec<Pose> = self.bodies.iter().map(FloatingBody::pose).collect();
-        // One pose per body: the count always matches.
+        let wet = self.model.bodies();
+        // Added mass couples only the hydrodynamic bodies. Preserve the full
+        // leading block, including off-diagonal interactions, at the new stride.
+        let width = 6 * wet;
         let mut m = self
             .added
-            .matrix(&poses)
-            .unwrap_or_else(|| vec![0.; n6 * n6]);
+            .matrix(poses)
+            .unwrap_or_else(|| vec![0.; width * width]);
+        if width < n6 {
+            m.resize(n6 * n6, 0.);
+            for row in (0..width).rev() {
+                let old = row * width;
+                let new = row * n6;
+                m.copy_within(old..old + width, new);
+                m[new + width..new + n6].fill(0.);
+            }
+        }
         for (i, b) in self.bodies.iter().enumerate() {
             for k in 0..3 {
                 m[(6 * i + k) * n6 + 6 * i + k] += b.mass;
@@ -283,19 +415,148 @@ impl FloatingSystem {
         m
     }
 
+    fn hold_fixed(&self, m: &mut [f64], rhs: &mut [f64], cq: &mut [Vec<f64>]) {
+        let n6 = rhs.len();
+        // Enforce zero increments at fixed slots without renumbering
+        // hydrodynamic blocks, dry payloads or joint columns.
+        for &i in &self.fixed {
+            for k in 6 * i..6 * i + 6 {
+                for row in m.chunks_exact_mut(n6) {
+                    row[k] = 0.;
+                }
+                m[k * n6..(k + 1) * n6].fill(0.);
+                m[k * n6 + k] = 1.;
+                rhs[k] = 0.;
+                for row in cq.iter_mut() {
+                    row[k] = 0.;
+                }
+            }
+        }
+    }
+
+    // One Newton correction at the tentative poses. Use the physical
+    // and added masses as the metric, without stiffness or damping.
+    fn project_positions(
+        &self,
+        bodies: &mut [FloatingBody],
+        h: f64,
+        assembly: Option<&FloatingAssembly>,
+        multipliers: &[f64],
+    ) -> Option<()> {
+        let n6 = 6 * bodies.len();
+        let (mut cq, mut gaps) = constraints::rows(&self.links, bodies, 1., f64::INFINITY)?;
+        if let Some(state) = assembly {
+            // Trial motor history belongs to this evaluation only. Commit
+            // the step once using the corrected bodies and velocity reactions.
+            let mut trial = state.clone();
+            trial.advance(bodies, h, multipliers)?;
+            trial.projection_rows(n6, &mut cq, &mut gaps)?;
+        }
+        let mut mass = self.mass_matrix_at(&self.wet_poses(bodies));
+        let mut rhs = vec![0.; n6];
+        self.hold_fixed(&mut mass, &mut rhs, &mut cq);
+        let (delta, _) = solve_saddle(&mass, &rhs, &cq, &gaps)?;
+        for (i, (b, du)) in bodies.iter_mut().zip(delta.as_chunks::<6>().0).enumerate() {
+            if self.fixed.contains(&i) {
+                continue;
+            }
+            b.position += Vec3::new(du[0], du[1], du[2]);
+            b.rotation = b.rotation * Quat::from_rotation_vector(Vec3::new(du[3], du[4], du[5]))?;
+            if !b.position.is_finite() || !b.rotation.is_finite() {
+                return None;
+            }
+        }
+        Some(())
+    }
+
+    fn forces(
+        &self,
+        bodies: &[FloatingBody],
+        poses: &[Pose],
+        loads: &[BodyForce],
+        time: f64,
+        h: f64,
+    ) -> Option<(Vec<f64>, Vec<f64>)> {
+        let n6 = 6 * bodies.len();
+        let mut rhs = vec![0.; n6];
+        let mut applied = vec![0.; n6];
+        for (i, (b, f)) in bodies.iter().zip(loads).enumerate() {
+            let force = self.gravity * b.mass + f.force;
+            // ChBodyFrame::AccumulateTorque stores the fluid torque in local axes at exchange.
+            let torque = self.bodies[i].rotation.conjugate().rotate(f.torque);
+            let w = b.angular_velocity;
+            let jw = Vec3::new(
+                b.inertia[0][0] * w.x + b.inertia[0][1] * w.y + b.inertia[0][2] * w.z,
+                b.inertia[1][0] * w.x + b.inertia[1][1] * w.y + b.inertia[1][2] * w.z,
+                b.inertia[2][0] * w.x + b.inertia[2][1] * w.y + b.inertia[2][2] * w.z,
+            );
+            let moment = torque - w.cross(jw);
+            rhs[6 * i..6 * i + 6].copy_from_slice(
+                &[force.x, force.y, force.z, moment.x, moment.y, moment.z].map(|v| h * v),
+            );
+        }
+        // ChLoadHydrodynamics::IntLoadResidual_F acts on all wet slots,
+        // including cross-body blocks. It is separate from the SEA wrench.
+        if self
+            .reference_to_com
+            .iter()
+            .any(|f| f.position != Vec3::ZERO)
+        {
+            let residual = self.added.force(poses)?;
+            applied[..residual.len()].copy_from_slice(&residual);
+        }
+        constraints::spring_forces(&self.links, bodies, &mut applied);
+        // HHT also evaluates the force at the accepted state before
+        // scattering any trials. Only that first evaluation uses the old load.
+        self.yaml_loads
+            .add_to(bodies, time, time == self.time, &mut applied)?;
+        Some((rhs, applied))
+    }
+
     /// One co-simulation step of length `h` (s): the loads of the fluid at the current
-    /// states, then one multibody step. Returns those loads. `None` (state unchanged) for
+    /// states, then one multibody step. Returns one fluid load per body,
+    /// zero for each dry body. `None` (state unchanged) for
     /// a nonpositive or nonfinite step, a rejected fluid evaluation, a singular mass
     /// matrix or a nonfinite result.
     pub fn step(&mut self, h: f64) -> Option<Vec<BodyForce>> {
         if !(h > 0. && h.is_finite()) || !(self.time + h).is_finite() {
             return None;
         }
-        let states: Vec<BodyState> = self.bodies.iter().map(FloatingBody::state).collect();
-        let (loads, pending) = self.model.prepare(&states, self.time, Some(h))?;
+        let states: Vec<BodyState> = self.bodies[..self.model.bodies()]
+            .iter()
+            .map(FloatingBody::state)
+            .collect();
+        let (mut loads, pending) = self.model.prepare(&states, self.time, Some(h))?;
+        loads.resize(self.bodies.len(), BodyForce::default());
+        if let Some(controls) = self.implicit {
+            self.step_implicit(h, &loads, controls)?;
+            self.yaml_loads.commit();
+            self.model.commit(pending);
+            self.time += h;
+            return Some(loads);
+        }
+        if let Some(coupled) = self.assembly.as_ref().filter(|a| a.has_cables()) {
+            let mut trial = coupled.clone();
+            let mut bodies = self.bodies.clone();
+            trial.step_cables(
+                h,
+                &self.added,
+                self.projected,
+                &loads,
+                &self.yaml_loads,
+                &mut bodies,
+            )?;
+            self.yaml_loads.commit();
+            self.assembly = Some(trial);
+            self.bodies = bodies;
+            self.model.commit(pending);
+            self.time += h;
+            return Some(loads);
+        }
         let n6 = 6 * self.bodies.len();
-        let m = self.mass_matrix();
-        let u: Vec<f64> = self
+        let mut poses = self.wet_poses(&self.bodies);
+        let mut m = self.mass_matrix_at(&poses);
+        let mut u: Vec<f64> = self
             .bodies
             .iter()
             .flat_map(|b| {
@@ -309,28 +570,36 @@ impl FloatingSystem {
                 ]
             })
             .collect();
-        let mut rhs = vec![0.; n6];
-        let mut spring = vec![0.; n6];
-        for (i, (b, f)) in self.bodies.iter().zip(&loads).enumerate() {
-            let force = self.gravity * b.mass + f.force;
-            let torque = b.rotation.conjugate().rotate(f.torque);
-            let w = b.angular_velocity;
-            let jw = Vec3::new(
-                b.inertia[0][0] * w.x + b.inertia[0][1] * w.y + b.inertia[0][2] * w.z,
-                b.inertia[1][0] * w.x + b.inertia[1][1] * w.y + b.inertia[1][2] * w.z,
-                b.inertia[2][0] * w.x + b.inertia[2][1] * w.y + b.inertia[2][2] * w.z,
-            );
-            let moment = torque - w.cross(jw);
-            rhs[6 * i..6 * i + 6].copy_from_slice(
-                &[force.x, force.y, force.z, moment.x, moment.y, moment.z].map(|v| h * v),
-            );
+        // ChLoadHydrodynamics gathers only active coordinates. Keep the
+        // original rates for SEA-Stack, but omit them from both Mv and the
+        // centripetal residual, including their action on other bodies.
+        for &i in &self.fixed {
+            poses[i].angular_velocity = Vec3::ZERO;
+            u[6 * i..6 * i + 6].fill(0.);
         }
-        constraints::spring_forces(&self.links, &self.bodies, &mut spring);
+        let (mut rhs, mut applied) = self.forces(&self.bodies, &poses, &loads, self.time, h)?;
+        // ChSystem only clamps C/h for linearized Euler.
+        let recovery = if self.projected {
+            f64::INFINITY
+        } else {
+            self.recovery
+        };
+        let (mut cq, mut qc) = constraints::rows(&self.links, &self.bodies, h, recovery)?;
+        let lock_count = cq.len();
+        let mut assembly = self.assembly.clone();
+        if let Some(state) = assembly.as_mut() {
+            state.apply_forces(&mut applied)?;
+            state.append_rows(n6, Some((h, recovery)), &mut cq, &mut qc)?;
+        }
         for (r, rhs) in rhs.iter_mut().enumerate() {
-            *rhs += h * spring[r];
+            *rhs += h * applied[r];
             *rhs += (0..n6).fold(0., |s, c| s + m[r * n6 + c] * u[c]);
         }
-        let (cq, qc) = constraints::rows(&self.links, &self.bodies, h, self.recovery);
+        // The old momentum uses the physical and added masses alone.
+        if let Some(state) = &assembly {
+            state.add_bushing_blocks([h, h * h], n6, &mut m)?;
+        }
+        self.hold_fixed(&mut m, &mut rhs, &mut cq);
         let (next, mut multipliers) = solve_saddle(&m, &rhs, &cq, &qc)?;
         // Our Schur solve subtracts Cqᵀ λ. StateSolveCorrection returns the
         // opposite impulse, then EulerImplicitLinearized divides it by dt.
@@ -342,6 +611,9 @@ impl FloatingSystem {
         }
         let mut bodies = self.bodies.clone();
         for (i, b) in bodies.iter_mut().enumerate() {
+            if self.fixed.contains(&i) {
+                continue;
+            }
             let u = &next[6 * i..6 * i + 6];
             b.velocity = Vec3::new(u[0], u[1], u[2]);
             b.angular_velocity = Vec3::new(u[3], u[4], u[5]);
@@ -351,9 +623,18 @@ impl FloatingSystem {
                 return None;
             }
         }
+        if self.projected && !multipliers.is_empty() {
+            self.project_positions(&mut bodies, h, assembly.as_deref(), &multipliers)?;
+        }
+        if let Some(state) = assembly.as_mut() {
+            state.advance(&bodies, h, &multipliers)?;
+            multipliers.truncate(lock_count);
+        }
+        self.assembly = assembly;
         self.bodies = bodies;
         self.multipliers = multipliers;
         self.model.commit(pending);
+        self.yaml_loads.commit();
         self.time += h;
         Some(loads)
     }

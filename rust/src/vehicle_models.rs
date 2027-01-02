@@ -74,10 +74,10 @@
 //! `FEDA_Pac02Tire` picks one of four files by the inflation pressure
 //! ([feda::pac02_json], `models-feda-tire.sh`).
 //!
-//! Where a class contradicts its documentation (the driven axles and the
-//! wheelbase of `Duro_Vehicle` and `U401_Vehicle`, the converter capacity
-//! factor map of `FMTV_AutomaticTransmissionShafts`), the description holds
-//! the documented value and [compiled_json] gives the compiled one.
+//! Where the recorded class contradicts its documentation (the driven axles and
+//! the wheelbase of `Duro_Vehicle` and `U401_Vehicle`, before #1077 and #1073),
+//! the description holds the documented value and [compiled_json] gives the
+//! recorded one.
 //!
 //! The descriptions leave out what the C++ classes also hold: the chassis
 //! contact shapes and their material, the `use_mesh` option of the rigid tires,
@@ -553,13 +553,13 @@ pub enum BrakeType {
 /// assembly of the M113 or Marder models chosen by `brake`.
 ///
 /// The constructors of `M113_TrackAssemblySinglePin`, `_DoublePin`,
-/// `_BandBushing` and `Marder_TrackAssemblySinglePin` take a `BrakeType` and
-/// ignore it: the M113 assemblies always build `M113_BrakeSimple` and the
-/// Marder assembly always builds `Marder_BrakeShafts`. The table, and so
+/// `_BandBushing` and `Marder_TrackAssemblySinglePin` take a `BrakeType`.
+/// Before #996 they ignored it: the M113 assemblies built `M113_BrakeSimple`
+/// and the Marder assembly `Marder_BrakeShafts`. The table, and so
 /// [json], names the brake of `BrakeType::SIMPLE`, the default of `M113` and
 /// `Marder`. By default the brake follows `brake`, as `M113::SetBrakeType` and
 /// `Marder::SetBrakeType` document; with `compiled_quirks` the description
-/// names the brake that the compiled classes build, whatever `brake` is.
+/// names the brake that the classes built before #996, whatever `brake` is.
 /// Other descriptions are returned unchanged; `None` for a name not in the table.
 pub fn tracked_json(class: &str, brake: BrakeType, compiled_quirks: bool) -> Option<String> {
     render(class, false, |r| {
@@ -584,33 +584,26 @@ pub fn tracked_json(class: &str, brake: BrakeType, compiled_quirks: bool) -> Opt
 ///   (`Duro_Driveline4WD`, `U401_Driveline4WD`), whose
 ///   ChShaftsDriveline4WD::Initialize connects the front differential to the
 ///   first driven suspension and the rear differential to the second.
-///   `Duro_Vehicle::Initialize` and `U401_Vehicle::Initialize` pass the
-///   indexes [1, 1], which connect both differentials to the rear axle and
-///   leave the front axle undriven. The default holds the front and rear axles
-///   [0, 1]. [crate::wheeled::ShaftVehicleSpec::from_json] accepts [1, 1]
+///   Before #1077 `Duro_Vehicle::Initialize` and `U401_Vehicle::Initialize`
+///   passed the indexes [1, 1], which connect both differentials to the rear
+///   axle and leave the front axle undriven; the compiled rows keep them. The
+///   default holds the front and rear axles [0, 1], as the C++ does now. [crate::wheeled::ShaftVehicleSpec::from_json] accepts [1, 1]
 ///   for 4WD shafts on two axles, including the compiled UAZBUS.
-/// - Their `GetWheelbase` returns 2.3 m, the ChWheeledVehicle "vehicle
-///   wheelbase", while the axles are 3.88 m (Duro) and 1.72 m (U401) apart.
-///   The default holds the axle distance; the compiled value is 2.3 m.
+/// - Before #1073 their `GetWheelbase` returned 2.3 m, the ChWheeledVehicle
+///   "vehicle wheelbase", while the axles are 3.88 m (Duro) and 1.72 m (U401)
+///   apart. The default holds the axle distance; the compiled rows keep 2.3 m.
 ///   `mrole_VehicleReduced` returns 4.225 m (mrole_Vehicle.h) with the axles
 ///   3.378 m apart.
 /// - `UAZBUS_Vehicle` and `UAZBUS_Vehicle_Shafts` declare a 4WD shaft
-///   driveline and pass the driven indexes [1, 1] as above
-///   (UAZBUS_Vehicle.cpp:125-127). They also build the front brake classes on
-///   the rear axle (UAZBUS_Vehicle.cpp:89-90 and 95-96), where the
+///   driveline. Before #1076 they passed the driven indexes [1, 1], and before
+///   #1071 they built the front brake classes on the rear axle, where the
 ///   description has the rear classes (UAZBUS_BrakeSimple.h and
 ///   UAZBUS_BrakeShafts.h declare front and rear models), as
 ///   `UAZBUS_SAEVehicle` does; the compiled rows (`S`) name the front classes.
-/// - `FMTV_AutomaticTransmissionShafts` fills its torque converter capacity
-///   factor map, documented as a function of the speed ratio, with the engine
-///   torque map of `FMTV_EngineShafts` (speeds of -100 to 2700 RPM in rad/s,
-///   factors 200 to -400). The default holds the capacity factor map of
-///   `data/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionShafts.json`, read
-///   by the C++ JSON template; the compiled map gives a capacity factor of
-///   200 to 202 over the speed ratios 0 to 1.
 /// - `UAZBUS_SAEToeBarLeafspringAxle` damps its rotational springs at 0.05
-///   times their stiffness, but its rear lateral spring with the stiffness
-///   of the front one (UAZBUS_SAEToeBarLeafspringAxle.cpp:219).
+///   times their stiffness. Before #1072 it damped its rear lateral spring
+///   with the stiffness of the front one
+///   (UAZBUS_SAEToeBarLeafspringAxle.cpp:219); the compiled rows keep that.
 ///
 /// Other descriptions are returned unchanged; `None` for a name not in the
 /// table.

@@ -694,13 +694,14 @@ impl Model {
     /// and their nodes have the identifiers of their objects or files; the others count from one. The force of a spring or
     /// a bushing is that of the present state; the compiled objects hold zero before the first step of their instance.
     pub fn output_components(&self) -> Option<Components> {
-        self.output_with_multipliers(None)
+        self.output_with_multipliers(None, false)
     }
 
     // The TDPF parser builds the same joint list in the same order as this model.
     pub(super) fn output_with_multipliers(
         &self,
         mut multipliers: Option<&[f64]>,
+        cable_links: bool,
     ) -> Option<Components> {
         let system = &self.system;
         let id = |i: usize| i32::try_from(i + 1).ok();
@@ -721,16 +722,26 @@ impl Model {
             let bodies = [system.body(ends[0])?, system.body(ends[1])?];
             // Reconstruct ChLinkLockPrismatic at the scatter pose. For projected
             // Euler the stored loads already include the subsequent projection.
-            let slider;
+            let mate;
             let (loads, rows) = if let Some(all) = multipliers {
                 let (rows, rest) = all.split_at_checked(mount.constraint_violation().len())?;
                 multipliers = Some(rest);
                 (None, Some(rows))
-            } else if mount.kind() == JointType::Prismatic
-                && system.timestepper_type() != crate::timestepper::Type::EulerImplicitProjected
+            } else if (cable_links
+                && matches!(
+                    system.joints[*joint],
+                    crate::joints::Joint::MotionImposed(_)
+                ))
+                || (!cable_links
+                    && mount.kind() == JointType::Prismatic
+                    && system.timestepper_type()
+                        != crate::timestepper::Type::EulerImplicitProjected)
             {
-                slider = system.link_reaction(*joint);
-                (None, slider.as_ref().map(|r| r.multipliers.as_slice()))
+                // The cable solve uses mate rows for the sliding guides.
+                // Scatter them at the output pose so the torque on marker 2
+                // includes the current moment arm between the two markers.
+                mate = system.link_reaction(*joint);
+                (None, mate.as_ref().map(|r| r.multipliers.as_slice()))
             } else {
                 (reactions(system, *joint), None)
             };
