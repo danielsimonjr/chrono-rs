@@ -35,8 +35,9 @@ pub struct M113Bds {
     /// Angled gearbox reaction on the chassis about Y.
     pub gearbox_torque: f64,
     /// ChTrackDrivelineBDS::GetSprocketTorque, excluding the clutches.
-    /// This retains the last reading after disconnection. Use
-    /// [M113TrackPair::transmitted_torques] for the applied component.
+    /// Zero after [M113TrackPair::disconnect_bds]. After
+    /// [M113TrackPair::disconnect_bds_compiled] this retains the last reading;
+    /// [M113TrackPair::transmitted_torques] gives the applied component.
     pub sprocket_torques: [f64; 2],
     /// First shaft is the left axle, positive about -Y.
     pub lock: M113Clutch,
@@ -49,6 +50,7 @@ pub(super) struct Bds {
     pub state: M113Bds,
     clutches: [ClutchControl; 3],
     disconnected: bool,
+    compiled_disconnect: bool,
     // The two axle angles are measured from zero at assembly and use
     // the opposite sign to the gears. Both brake shafts follow pitch.
     axles: [f64; 2],
@@ -75,14 +77,37 @@ impl M113TrackPair {
         self.bds.as_ref().map(|b| &b.state)
     }
 
-    /// Disable the planetary constraint permanently. The driveshaft and
-    /// differential box continue to spin. The lock and brakes remain active.
-    /// Returns false if this rig does not have brake differential steering.
+    /// `ChTrackDrivelineBDS::Disconnect`: disable the planetary constraint and
+    /// the locking clutch permanently and remove the driveshaft load. The
+    /// driveshaft and differential box continue to spin. The brakes remain
+    /// active. Later torque and lock commands have no effect. A second call
+    /// changes nothing. Returns false if this rig does not have brake
+    /// differential steering.
     pub fn disconnect_bds(&mut self) -> bool {
+        self.disconnect(false)
+    }
+
+    /// [Self::disconnect_bds] as the C++ did before #989: only the planetary is
+    /// disabled. The driveshaft torque and the lock command still act, and
+    /// [M113Bds::sprocket_torques] keeps the last reading.
+    pub fn disconnect_bds_compiled(&mut self) -> bool {
+        self.disconnect(true)
+    }
+
+    fn disconnect(&mut self, compiled: bool) -> bool {
         let Some(bds) = &mut self.bds else {
             return false;
         };
-        bds.disconnected = true;
+        if !bds.disconnected {
+            bds.disconnected = true;
+            bds.compiled_disconnect = compiled;
+            if !compiled {
+                bds.state.sprocket_torques = [0.; 2];
+                bds.clutches[0] = ClutchControl::default();
+                bds.state.lock.slipping = true;
+                bds.state.lock.reaction = 0.;
+            }
+        }
         true
     }
 
@@ -91,8 +116,8 @@ impl M113TrackPair {
     }
 
     /// Differential torques on the sprockets in N·m, excluding both brakes
-    /// and the cross-axle clutch. Zero after disconnect, even when Chrono's
-    /// last reported reaction was nonzero.
+    /// and the cross-axle clutch. Zero after disconnect, even when the last
+    /// reaction was nonzero.
     pub fn transmitted_torques(&self) -> Option<[f64; 2]> {
         let bds = self.bds.as_ref()?;
         Some(if bds.disconnected {
@@ -168,8 +193,11 @@ impl Bds {
         if !command.torque.is_finite() {
             return None;
         }
+        // A disconnected driveline takes no torque and its lock stays disabled.
+        let released = self.disconnected && !self.compiled_disconnect;
+        let torque = if released { 0. } else { command.torque };
         let state = &mut self.state;
-        state.drive_speed += command.torque * dt / 0.5;
+        state.drive_speed += torque * dt / 0.5;
         state.lock.modulation = f64::from(command.lock);
         state.brakes[0].modulation = l;
         state.brakes[1].modulation = r;
@@ -179,6 +207,9 @@ impl Bds {
         let limits = [100. * state.lock.modulation, 10000. * l, 10000. * r];
         let angles = self.relative(c.pitch);
         for (i, ctrl) in self.clutches.iter_mut().enumerate() {
+            if i == 0 && released {
+                continue;
+            }
             let limit = limits[i];
             ctrl.decide([-limit, limit], angles[i], slips[i]);
             if ctrl.lock.is_none() {

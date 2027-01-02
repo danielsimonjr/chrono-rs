@@ -52,8 +52,6 @@ double ChEngineShafts::GetOutputMotorshaftTorque() const {
 
 // -----------------------------------------------------------------------------
 void ChEngineShafts::Initialize(std::shared_ptr<ChChassis> chassis) {
-    ChEngine::Initialize(chassis);
-
     assert(chassis->GetBody()->GetSystem());
     auto sys = chassis->GetSystem();
 
@@ -95,6 +93,8 @@ void ChEngineShafts::Initialize(std::shared_ptr<ChChassis> chassis) {
     auto mTw_losses = chrono_types::make_shared<ChFunctionInterp>();
     SetEngineLossesMap(mTw_losses);
     m_engine_losses->SetTorqueCurve(mTw_losses);
+
+    ChEngine::Initialize(chassis);
 }
 
 // -----------------------------------------------------------------------------

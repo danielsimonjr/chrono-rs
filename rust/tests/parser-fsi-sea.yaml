@@ -1,0 +1,465 @@
+# case free
+# case LOCK
+  joints:
+    - name: guide
+      type: LOCK
+      body1: ball
+      body2: floor
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+# case REVOLUTE
+  joints:
+    - name: guide
+      type: REVOLUTE
+      body1: ball
+      body2: floor
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+# case PRISMATIC
+  joints:
+    - name: guide
+      type: PRISMATIC
+      body1: ball
+      body2: floor
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+# case SPHERICAL
+  joints:
+    - name: guide
+      type: SPHERICAL
+      body1: ball
+      body2: floor
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+# case CYLINDRICAL
+  joints:
+    - name: guide
+      type: CYLINDRICAL
+      body1: ball
+      body2: floor
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+# case POINT_LINE
+  joints:
+    - name: guide
+      type: POINT_LINE
+      body1: ball
+      body2: floor
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+# case POINT_PLANE
+  joints:
+    - name: guide
+      type: POINT_PLANE
+      body1: ball
+      body2: floor
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+# case UNIVERSAL
+  joints:
+    - name: guide
+      type: UNIVERSAL
+      body1: ball
+      body2: floor
+      location: [0.1, 0, 0.3]
+      axis1: [1, 0, 0]
+      axis2: [0, 1, 0]
+# case LINEAR POSITION
+  motors:
+    - name: drive
+      type: LINEAR
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0, 0, 1]
+      actuation_type: POSITION
+      actuation_function:
+        type: RAMP
+        intercept: 0
+        slope: 0.001
+# case LINEAR SPEED
+  motors:
+    - name: drive
+      type: LINEAR
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0, 0, 1]
+      actuation_type: SPEED
+      actuation_function:
+        type: RAMP
+        intercept: 0.08
+        slope: 0.8
+# case LINEAR FORCE
+  motors:
+    - name: drive
+      type: LINEAR
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0, 0, 1]
+      actuation_type: FORCE
+      actuation_function:
+        type: RAMP
+        intercept: 30
+        slope: 300
+# case ROTATION POSITION
+  motors:
+    - name: drive
+      type: ROTATION
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0, 0, 1]
+      actuation_type: POSITION
+      actuation_function:
+        type: RAMP
+        intercept: 0
+        slope: 0.01
+# case ROTATION SPEED
+  motors:
+    - name: drive
+      type: ROTATION
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0, 0, 1]
+      actuation_type: SPEED
+      actuation_function:
+        type: RAMP
+        intercept: 1.5
+        slope: 15.0
+# case ROTATION FORCE
+  motors:
+    - name: drive
+      type: ROTATION
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0, 0, 1]
+      actuation_type: FORCE
+      actuation_function:
+        type: RAMP
+        intercept: 0.2
+        slope: 2.0
+# case rod
+  constraints:
+    - name: rod
+      type: DISTANCE
+      body1: ball
+      body2: floor
+      point1: [0.11, 0.07, 0.29]
+      point2: [0.44, -0.13, -0.54]
+# case reversed rod
+  constraints:
+    - name: rod
+      type: DISTANCE
+      body1: floor
+      body2: ball
+      point1: [0.44, -0.13, -0.54]
+      point2: [0.11, 0.07, 0.29]
+# case two rods
+  constraints:
+    - name: rod
+      type: DISTANCE
+      body1: ball
+      body2: floor
+      point1: [0.11, 0.07, 0.29]
+      point2: [0.44, -0.13, -0.54]
+    - name: brace
+      type: DISTANCE
+      body1: floor
+      body2: ball
+      point1: [-0.3, -0.28, 0.4]
+      point2: [0.04, 0.08, 0.37]
+# case rod and plane
+  constraints:
+    - name: rod
+      type: DISTANCE
+      body1: ball
+      body2: floor
+      point1: [0.11, 0.07, 0.29]
+      point2: [0.44, -0.13, -0.54]
+  joints:
+    - name: guide
+      type: POINT_PLANE
+      body1: ball
+      body2: floor
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+# case rod and torque
+  constraints:
+    - name: rod
+      type: DISTANCE
+      body1: ball
+      body2: floor
+      point1: [0.11, 0.07, 0.29]
+      point2: [0.44, -0.13, -0.54]
+  motors:
+    - name: drive
+      type: ROTATION
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0, 0, 1]
+      actuation_type: FORCE
+      actuation_function:
+        type: RAMP
+        intercept: 0.2
+        slope: 2.0
+# case rsda_linear_spring
+  joints:
+    - name: j
+      type: REVOLUTE
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+  rsdas:
+    - name: r
+      type: RSDA
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+      free_angle: 6.0
+      spring_coefficient: 40
+      preload: 0.6
+# case rsda_nonlinear_spring
+  joints:
+    - name: j
+      type: REVOLUTE
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+  rsdas:
+    - name: r
+      type: RSDA
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+      free_angle: 6.0
+      preload: 0.4
+      spring_curve_data:
+        - [-1, -30]
+        - [0, 0]
+        - [0.5, 25]
+        - [1, 40]
+# case rsda_linear_damper
+  joints:
+    - name: j
+      type: REVOLUTE
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+  rsdas:
+    - name: r
+      type: RSDA
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+      damping_coefficient: 0.5
+# case rsda_nonlinear_damper
+  joints:
+    - name: j
+      type: REVOLUTE
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+  rsdas:
+    - name: r
+      type: RSDA
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+      damping_curve_data:
+        - [-2, -1.5]
+        - [0, 0]
+        - [2, 1]
+# case rsda_linear_spring_damper
+  joints:
+    - name: j
+      type: REVOLUTE
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+  rsdas:
+    - name: r
+      type: RSDA
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+      free_angle: 6.0
+      spring_coefficient: 40
+      damping_coefficient: 0.5
+      preload: -0.3
+# case rsda_tilted
+  rsdas:
+    - name: r
+      type: RSDA
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+      free_angle: 6.0
+      spring_coefficient: 40
+      damping_coefficient: 0.5
+      preload: -0.3
+# case rsda_tilted_reversed
+  rsdas:
+    - name: r
+      type: RSDA
+      body1: floor
+      body2: ball
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+      free_angle: 6.0
+      spring_coefficient: 40
+      damping_coefficient: 0.5
+      preload: -0.3
+# case rsda_nonlinear_spring_damper
+  joints:
+    - name: j
+      type: REVOLUTE
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+  rsdas:
+    - name: r
+      type: RSDA
+      body1: ball
+      body2: floor
+      location: [0.05, 0, 0.3]
+      axis: [0.2, 0.1, 1]
+      free_angle: 6.0
+      preload: 0.4
+      spring_curve_data:
+        - [-1, -30]
+        - [0, 0]
+        - [0.5, 25]
+        - [1, 40]
+      damping_curve_data:
+        - [-2, -1.5]
+        - [0, 0]
+        - [2, 1]
+# case bushing_lock
+  joints:
+    - name: guide
+      type: LOCK
+      body1: ball
+      body2: floor
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+      bushing_data:
+        stiffness_linear: 100
+        damping_linear: 1
+        stiffness_rotational: 20
+        damping_rotational: 1
+# case bushing_revolute
+  joints:
+    - name: guide
+      type: REVOLUTE
+      body1: ball
+      body2: floor
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+      bushing_data:
+        stiffness_linear: 100
+        damping_linear: 1
+        stiffness_rotational: 20
+        damping_rotational: 1
+# case bushing_spherical
+  joints:
+    - name: guide
+      type: SPHERICAL
+      body1: ball
+      body2: floor
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+      bushing_data:
+        stiffness_linear: 100
+        damping_linear: 1
+        stiffness_rotational: 20
+        damping_rotational: 1
+# case bushing_universal
+  joints:
+    - name: guide
+      type: UNIVERSAL
+      body1: ball
+      body2: floor
+      location: [0.1, 0, 0.3]
+      axis1: [1, 0, 0]
+      axis2: [0, 1, 0]
+      bushing_data:
+        stiffness_linear: 100
+        damping_linear: 1
+        stiffness_rotational: 20
+        damping_rotational: 1
+# case bushing_reversed
+  joints:
+    - name: guide
+      type: SPHERICAL
+      body1: floor
+      body2: ball
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+      bushing_data:
+        stiffness_linear: 100
+        damping_linear: 1
+        stiffness_rotational: 20
+        damping_rotational: 1
+# case bushing_dry_first
+  joints:
+    - name: guide
+      type: SPHERICAL
+      body1: ball
+      body2: payload
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+      bushing_data:
+        stiffness_linear: 100
+        damping_linear: 1
+        stiffness_rotational: 20
+        damping_rotational: 1
+  bodies:
+    - name: payload
+      location: [0.1, 0, 0.3]
+      mass: 2
+      inertia:
+        moments: [0.1, 0.1, 0.1]
+        products: [0, 0, 0]
+# case bushing_elastic
+  joints:
+    - name: guide
+      type: SPHERICAL
+      body1: ball
+      body2: floor
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+      bushing_data:
+        stiffness_linear: 100
+        damping_linear: 0
+        stiffness_rotational: 20
+        damping_rotational: 1
+# case bushing_viscous
+  joints:
+    - name: guide
+      type: SPHERICAL
+      body1: ball
+      body2: floor
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+      bushing_data:
+        stiffness_linear: 0
+        damping_linear: 1
+        stiffness_rotational: 20
+        damping_rotational: 1

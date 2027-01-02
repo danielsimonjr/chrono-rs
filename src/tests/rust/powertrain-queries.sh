@@ -28,9 +28,9 @@
 # Schedule: throttle ramps, a driveshaft speed ramp that changes sign; the automatic pairs go to
 # reverse at 2 s, the simple ones through neutral (2.0 to 2.2 s) first; the manual pair shifts up at
 # steps 85 and 120 and down at 175 and 200 with the clutch pressed around the first shifts. The shaft
-# pairs never select neutral: there the compiled ChShaftsGearbox takes the ratio 1e20
-# (CHRONO_NEUTRAL_GEAR_RATIO, ChTransmission.cpp:24), which holds the ingear shaft to the housing
-# and, with SPARSE_QR, sets the engine motorshaft speed to 0 within one step.
+# pairs never select neutral: when the fixture was written, the compiled ChShaftsGearbox took the
+# ratio 1e20 there, which held the ingear shaft to the housing and, with SPARSE_QR, set the engine
+# motorshaft speed to 0 within one step. The transmissions now remove the gearbox in neutral.
 # The program reads private members, so it is built with -fno-access-control.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono build directory with Chrono_vehicle}")

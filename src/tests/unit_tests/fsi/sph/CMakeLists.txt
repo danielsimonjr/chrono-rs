@@ -13,6 +13,7 @@ set(TESTS
     utest_FSI-SPH_rigid_bce_state
     utest_FSI-SPH_rigid_geometry
     utest_FSI-SPH_marker_getters
+    utest_FSI-SPH_rk2_mcc_strain_rate
 )
 
 if(CH_ENABLE_MODULE_FEA)

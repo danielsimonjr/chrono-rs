@@ -1308,11 +1308,13 @@ fn attach_driveline(attach: fn(track::M113TrackPair) -> Option<track::M113TrackP
 }
 
 #[no_mangle]
-pub extern "C" fn track_pair_disconnect_bds() -> bool {
-    PAIR.with_borrow_mut(|pair| {
-        pair.as_mut()
-            .is_some_and(track::M113TrackPair::disconnect_bds)
-    })
+pub extern "C" fn track_pair_disconnect_bds(compiled_quirks: u32) -> bool {
+    let disconnect = if compiled_quirks != 0 {
+        track::M113TrackPair::disconnect_bds_compiled
+    } else {
+        track::M113TrackPair::disconnect_bds
+    };
+    PAIR.with_borrow_mut(|pair| pair.as_mut().is_some_and(disconnect))
 }
 
 #[no_mangle]

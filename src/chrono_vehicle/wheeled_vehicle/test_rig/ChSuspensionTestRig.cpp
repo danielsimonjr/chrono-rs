@@ -46,6 +46,7 @@ class TestRigTerrain : public ChTerrain {
   public:
     TestRigTerrain(int naxles, const std::vector<double>& x);
     virtual double GetHeight(const ChVector3d& loc) const override;
+    virtual ChVector3d GetPoint(const ChVector3d& loc) const override;
     virtual ChVector3d GetNormal(const ChVector3d& loc) const override;
     virtual float GetCoefficientFriction(const ChVector3d& loc) const override;
     int m_naxles;
@@ -70,6 +71,10 @@ double TestRigTerrain::GetHeight(const ChVector3d& loc) const {
         }
     }
     return (loc.y() < 0) ? m_height_R[axle] : m_height_L[axle];
+}
+
+ChVector3d TestRigTerrain::GetPoint(const ChVector3d& loc) const {
+    return ChVector3d(loc.x(), loc.y(), GetHeight(loc));
 }
 
 ChVector3d TestRigTerrain::GetNormal(const ChVector3d& loc) const {

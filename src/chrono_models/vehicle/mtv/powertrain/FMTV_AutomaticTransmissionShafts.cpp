@@ -48,21 +48,17 @@ void FMTV_AutomaticTransmissionShafts::SetGearRatios(std::vector<double>& fwd, d
 }
 
 void FMTV_AutomaticTransmissionShafts::SetTorqueConverterCapacityFactorMap(std::shared_ptr<ChFunctionInterp>& map) {
-    double rpm_to_radsec = CH_2PI / 60.;
-
-    map->AddPoint(-100.0 * rpm_to_radsec, 200.00);
-    map->AddPoint(0 * rpm_to_radsec, 200.00);
-    map->AddPoint(500 * rpm_to_radsec, 300);
-    map->AddPoint(1000 * rpm_to_radsec, 500);
-    map->AddPoint(1200 * rpm_to_radsec, 572);
-    map->AddPoint(1400 * rpm_to_radsec, 664);
-    map->AddPoint(1600 * rpm_to_radsec, 713);
-    map->AddPoint(1800 * rpm_to_radsec, 733);
-    map->AddPoint(2000 * rpm_to_radsec, 725);
-    map->AddPoint(2100 * rpm_to_radsec, 717);
-    map->AddPoint(2200 * rpm_to_radsec, 707);
-    map->AddPoint(2400 * rpm_to_radsec, 682);
-    map->AddPoint(2700 * rpm_to_radsec, -400);
+    map->AddPoint(0.0, 6.962);
+    map->AddPoint(0.1, 6.962);
+    map->AddPoint(0.2, 7.053);
+    map->AddPoint(0.3, 7.083);
+    map->AddPoint(0.4, 7.174);
+    map->AddPoint(0.5, 7.265);
+    map->AddPoint(0.6, 7.355);
+    map->AddPoint(0.7, 7.507);
+    map->AddPoint(0.8, 7.689);
+    map->AddPoint(0.9, 7.931);
+    map->AddPoint(1.0, 15.135);
 }
 
 void FMTV_AutomaticTransmissionShafts::SetTorqeConverterTorqueRatioMap(std::shared_ptr<ChFunctionInterp>& map) {

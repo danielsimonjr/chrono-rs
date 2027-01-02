@@ -156,9 +156,9 @@ void CRMTerrain::Synchronize(double time) {
     SPHMoveAABB2AABB(m_rearAABB, m_IfrontAABB);
 
     // Update moving patch parameters for next shift
-    m_Irear += m_Ishift;   // X grid coordinate of rear-most SPH particles
-    m_Ifront += m_Ishift;  // X grid coordinate of front-most SPH particles
-    UpdateAABBs();         // source and destination AABBs
+    m_Irear += m_Ishift + 1;   // X grid coordinate of rear-most SPH particles
+    m_Ifront += m_Ishift + 1;  // X grid coordinate of front-most SPH particles
+    UpdateAABBs();             // source and destination AABBs
 
     // Update computational domain (do not change BC types)
     domainAABB.min.x() += m_spacing * (m_Ishift + 1);

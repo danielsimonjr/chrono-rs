@@ -252,7 +252,7 @@ void Duro_Vehicle::Initialize(const ChCoordsys<>& chassisPos, double chassisFwdV
 
     // Initialize the driveline subsystem
     std::vector<int> driven_susp_indexes(m_driveline->GetNumDrivenAxles());
-    driven_susp_indexes[0] = 1;
+    driven_susp_indexes[0] = 0;
     driven_susp_indexes[1] = 1;
     m_driveline->Initialize(m_chassis, m_axles, driven_susp_indexes);
 

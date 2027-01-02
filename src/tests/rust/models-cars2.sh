@@ -62,7 +62,7 @@
 #        radius, chassis point; then the elements as kind 8;
 #      kind 11 SolidAxle without trackbar (106): kind 7 without the trackbar
 #        mass, inertia, radius and points: CityBus_SolidAxleFront and Rear
-#        declare no trackbar (see WithoutTrackbar below), and their tables
+#        are read without trackbar (see WithoutTrackbar below), and their tables
 #        hold a SolidAxle description without the Trackbar object.
 #    Variants: 0 BMW_E90_AntiRollBarFront, 1 BMW_E90_AntiRollBarRear, 2
 #    BMW_E90_MacPhersonStrut, 3 Gator_SingleWishbone, 4 Gator_RigidSuspension,
@@ -464,9 +464,9 @@ static std::vector<double> front_panhard_values(TP& x) {
     return v;
 }
 
-// CityBus_SolidAxleFront and CityBus_SolidAxleRear do not override the pure trackbar getters of ChSolidAxle
-// (ChSolidAxle.h:188, 205 and 224), so neither can be constructed. This derived class supplies them, unused, to read
-// the getters that the classes declare.
+// Before #976, CityBus_SolidAxleFront and CityBus_SolidAxleRear did not override the pure trackbar getters of
+// ChSolidAxle, so neither could be constructed. The tables hold no trackbar since then. This derived class replaces the
+// getters, unused, so that the generator reads the other getters with either version of the classes.
 template <class B>
 struct WithoutTrackbar : B {
     using B::B;

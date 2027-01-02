@@ -285,7 +285,7 @@ fn described(kind: usize, d: &Value) -> Vec<f64> {
                     v.extend(vec3(d, &format!("{link}|Location Chassis")));
                     v.extend(vec3(d, &format!("{link}|Location Axle")));
                 }
-                // The CityBus solid axles declare no trackbar.
+                // The descriptions of the CityBus solid axles hold no trackbar.
                 assert_eq!(get(d, "Trackbar").is_none(), kind == 11);
                 let links = ["Trackbar", "Tierod", "Draglink", "Bell Crank"];
                 for link in &links[usize::from(kind == 11)..] {

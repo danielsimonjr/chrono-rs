@@ -51,6 +51,12 @@ void ChAutomaticTransmissionSimpleMap::Synchronize(double time,
         }
     }
 
+    if (m_current_gear == 0) {
+        m_motorshaft_speed = 0;
+        m_driveshaft_torque = 0;
+        return;
+    }
+
     // Set speed of the motorshaft (transmission output to the engine)
     m_motorshaft_speed = std::abs(driveshaft_speed) / m_current_gear_ratio;
 
