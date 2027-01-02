@@ -28,6 +28,11 @@ TEST(TrackDrivelineBDSDisconnect, ZeroesReportedTorqueAndStopsDriveTransmission)
     TrackedVehicle vehicle(GetVehicleDataFile("M113/vehicle/M113_Vehicle_SinglePin_BDS.json"), ChContactMethod::SMC);
     vehicle.Initialize(ChCoordsys<>(VNULL, QUNIT));
     vehicle.GetChassis()->SetFixed(true);
+    // Converge the solver, so that its remainder does not change the shaft speed after the disconnect.
+    auto solver = vehicle.GetSystem()->GetSolver()->AsIterative();
+    ASSERT_NE(solver, nullptr);
+    solver->SetMaxIterations(500);
+    solver->SetTolerance(0);
 
     auto driveline = vehicle.GetDriveline();
     ASSERT_NE(driveline, nullptr);
