@@ -157,8 +157,8 @@ assert.throws(() => world.trackAssembly(left, { ...parts, M113_SprocketSinglePin
 assert.equal(world.trackAssembly(left, parts).shoes, 63);
 console.log("tracked model rejections: ok");
 
-// BrakeType: the M113 and Marder assemblies build one brake whatever their brake type. trackedJson gives the brake
-// of the requested type, and with compiledQuirks the brake of the classes.
+// BrakeType: trackedJson gives the brake of the requested type, and with compiledQuirks the one brake that the M113
+// and Marder assemblies built before #996 whatever their brake type.
 function brakeOf(name, brake, quirks) {
     const text = models.trackedJson(name, brake, quirks);
     const file = JSON.parse(text).Brake["Input File"];

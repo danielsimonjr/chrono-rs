@@ -19,11 +19,10 @@
 //! The Marder wrapper has no setters for the shoe type, the driveline and the
 //! M113 options: [TrackedModel] refuses them for it.
 //!
-//! The M113 and Marder track assemblies take a `BrakeType` and ignore it:
-//! every M113 assembly builds `M113_BrakeSimple` and the Marder assembly
-//! `Marder_BrakeShafts` ([super::tracked_json]). By default the brake follows
-//! `SetBrakeType`, as the wrappers document it; with
-//! [TrackedModel::set_compiled_quirks] the brake of the compiled classes.
+//! The brake follows `SetBrakeType` ([super::tracked_json]). Before #996 the
+//! M113 and Marder track assemblies ignored their `BrakeType`: every M113
+//! assembly built `M113_BrakeSimple` and the Marder assembly
+//! `Marder_BrakeShafts`. [TrackedModel::set_compiled_quirks] gives those brakes.
 //!
 //! `SetCollisionSystemType` chooses a collision back-end and has no
 //! counterpart: the caller gives the contacts of the vehicle
@@ -258,8 +257,8 @@ impl TrackedModel {
         &self.options
     }
 
-    /// Build the brake of the compiled assembly classes in place of the brake
-    /// of `SetBrakeType` (see the module documentation).
+    /// Build the brake of the assembly classes before #996 in place of the
+    /// brake of `SetBrakeType` (see the module documentation).
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
     }

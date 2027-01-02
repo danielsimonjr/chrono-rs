@@ -792,6 +792,7 @@ fn hmmwv_lumped_tires_match_cpp() {
         ([5, 1, 1, 2], NodeCloud),
         ([5, 1, 1, 2], TriangleMesh),
         ([10, 1, 2, 2], NodeCloud),
+        ([10, 1, 2, 2], TriangleMesh),
     ];
     assert_eq!(rows.len(), 32 * cases.len());
     for ((resolution, surface), grid) in cases.into_iter().zip(rows.as_chunks::<32>().0) {

@@ -7,7 +7,7 @@
 #    LMTV_Vehicle_Shafts, MTV_Vehicle_Shafts (walking beam), mrole_VehicleFull and mrole_VehicleFull_Shafts (AWD). The part names are the
 #    class names of the compiled subsystems, the locations and limits come from the getters. Documented and compiled
 #    values: UAZBUS_SAEVehicle drives the suspension indexes [1, 1] (UAZBUS_SAEVehicle.cpp:105-107) and LMTV_Vehicle too
-#    (LMTV_Vehicle.cpp:142-145), both differentials of a 4WD driveline on the rear axle; the description holds [0, 1].
+#    before #1077, both differentials of a 4WD driveline on the rear axle; the description holds [0, 1].
 #    A wheelbase of a two-axle class that differs from the axle distance by more than 1 % is a compiled value (as
 #    models-vehicles.sh).
 #  - placement.csv: each description of the table, and UAZBUS_Vehicle, Duro_Vehicle and U401_Vehicle of vehicles.tsv,

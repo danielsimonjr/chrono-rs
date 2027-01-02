@@ -1304,7 +1304,9 @@ tire-visual.csv	tire-visual		visual.csv
 track-bds.csv	track-drive	?	-
 track-belt.csv	track-drive	?	-
 track-brakes.csv	track-drive	?	-
-track-contact.csv	track-contact		cpp.csv
+# Historical pre-#945 sprocket body-B sum; regenerate with pre-#945 ChTrackContactManager (e.g. aa38b275b).
+track-contact.csv	track-contact	?	-
+track-contact-corrected.csv	track-contact		torques.csv
 track-outputs.csv	track-outputs		cpp.csv
 track-ancf.csv	track-ancf		track-ancf.csv
 track-drive.csv	track-drive	?	-

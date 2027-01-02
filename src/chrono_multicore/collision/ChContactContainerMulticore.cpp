@@ -123,16 +123,12 @@ void ChContactContainerMulticore::ReportAllContacts(std::shared_ptr<ReportContac
                 break;
             }
             case ChContactMethod::SMC: {
-                // Convert force and torque to the contact frame.
+                // Convert force and torque (both in abs frame, torque at contact point) to the contact frame.
                 // Consistent with the normal direction, use force and torque on body B.
-                auto force_abs = ToChVector(ct_force[2 * i + 1]);                       // in abs frame
-                auto torque_loc = ToChVector(ct_torque[2 * i + 1]);                     // in body frame, at body origin
-                auto force_loc = bodyB->TransformDirectionParentToLocal(force_abs);     // in body frame
-                auto ptB_loc = bodyB->TransformPointParentToLocal(pB);                  // in body frame
-                force = contact_plane.transpose() * force_abs;                          // in contact frame
-                auto torque_loc1 = torque_loc - ptB_loc.Cross(force_loc);               // in body frame, at contact
-                auto torque_abs = bodyB->TransformDirectionLocalToParent(torque_loc1);  // in abs frame, at contact
-                torque = contact_plane.transpose() * torque_abs;                        // in contact frame, at contact
+                auto force_abs = ToChVector(ct_force[2 * i + 1]);    // in abs frame
+                auto torque_abs = ToChVector(ct_torque[2 * i + 1]);  // in abs frame, at contact
+                force = contact_plane.transpose() * force_abs;       // in contact frame
+                torque = contact_plane.transpose() * torque_abs;     // in contact frame, at contact
                 break;
             }
         }

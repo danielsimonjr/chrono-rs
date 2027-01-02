@@ -1,4 +1,5 @@
 set(TESTS
+    utest_POST_blender_background
     utest_POST_gnuplot
 )
 

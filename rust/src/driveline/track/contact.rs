@@ -35,11 +35,10 @@
 //! * [TrackContactManager::rows] holds the collected numbers; Chrono writes them as
 //!   text with six significant digits.
 //! * [TrackContactManager::sprocket_resistive_torque] is the torque on the sprocket,
-//!   as Chrono documents it: the force and torque of a contact with the sprocket as
-//!   body A change sign. Chrono adds them with the sign of body B
-//!   (ChTrackContactManager.cpp, `GetSprocketResistiveTorque`), so its sum depends on
-//!   the order of the two bodies in each contact;
-//!   [TrackContactManager::compiled_quirks] keeps that sum.
+//!   as current Chrono implements it (#945): the force and torque of a contact with
+//!   the sprocket as body A change sign. Pre-#945 Chrono added them with the sign of
+//!   body B, so its sum depended on the order of the two bodies in each contact;
+//!   [TrackContactManager::compiled_quirks] keeps that historical sum.
 
 use super::Rgb;
 use crate::cxx_text::stream;
@@ -183,7 +182,7 @@ pub struct ContactSegment {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrackContactManager {
     /// Add the stored forces and torques of the sprocket with the sign of body B in
-    /// [Self::sprocket_resistive_torque], as the C++ code does. False by default.
+    /// [Self::sprocket_resistive_torque], as pre-#945 C++ code did. False by default.
     pub compiled_quirks: bool,
     flags: u32,
     collect: bool,
@@ -482,9 +481,9 @@ impl TrackContactManager {
     /// `side` (0 left, 1 right) about its gear center `center` (m), in world axes and
     /// N·m: the sum of the moments of the stored forces and of the stored torques.
     /// The contact container reports both on body B, so they change sign where the
-    /// sprocket is body A; with [Self::compiled_quirks] they keep the sign of body B,
-    /// as in the C++ code. `None` for a side without a sprocket or before the first
-    /// `process` call.
+    /// sprocket is body A, matching current C++ (#945); with [Self::compiled_quirks]
+    /// they keep the historical pre-#945 sign of body B. `None` for a side without a
+    /// sprocket or before the first `process` call.
     pub fn sprocket_resistive_torque(&self, side: usize, center: Vec3) -> Option<Vec3> {
         self.parts.as_ref()?.sprocket.get(side).copied().flatten()?;
         let list = &self.lists[1 + side];
