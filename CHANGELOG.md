@@ -197,6 +197,7 @@ The GitHub workflows run in three lanes: documentation, CPU and GPU. [docs/ci-la
 - Tests that need an NVIDIA GPU (CUDA, OptiX, Vulkan, WebGPU and WebGL) run on the runner with the label `cuda` when the repository variable `CUDA_RUNNER` is `on`.
 - Each job has a time limit. The C++ workflows also run once a week on the main branch.
 - Linux container jobs are limited to six CPUs on every runner that is not hosted by GitHub, whatever its label is.
+- The check of the YAML integrator histories compares every generated row with its checked-in row, so a fixture can grow without a workflow edit. The former row counts are the minimum.
 - The `ci-gate` status ignores GitHub dynamic agent runs, such as Copilot code review.
 
 ## [Fixed] Contact across intact peridynamic bonds
