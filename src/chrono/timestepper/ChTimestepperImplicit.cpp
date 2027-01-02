@@ -668,45 +668,64 @@ void ChTimestepperEulerImplicitProjected::OnAdvance(double dt) {
 
     L *= (1.0 / dt);  // Note it is not -(1.0/dt) because we assume StateSolveCorrection already flips sign of Dl
 
+    // The projection needs a tentative state in the integrable object. Save the
+    // pre-step state so a failed second solve cannot commit half a time step.
+    const ChState Xold(X);
+    const double Told = T;
+    A.setZero(V.size(), integrable);
+    integrable->StateGatherAcceleration(A);
+    integrable->StateGatherReactions(Dl);
+
     X += V * dt;
 
     T += dt;
 
     // 2. Position stabilization (single Newton step on constraints, with mass matrix as metric)
 
-    // Note: scatter accelerations here because we reuse and overwrite Vold for the stabilization step
     integrable->StateScatter(X, V, T, UpdateFlags::UPDATE_ALL);   // state -> system
     integrable->StateScatterAcceleration((V - Vold) * (1 / dt));  // state -> system auxiliary data
     integrable->StateScatterReactions(L);                         // state -> system auxiliary data
 
-    Dl.setZero(integrable->GetNumConstraints());
     R.setZero(integrable->GetNumCoordsVelLevel());
     Qc.setZero(integrable->GetNumConstraints());
     L.setZero(integrable->GetNumConstraints());
-    Vold.setZero(integrable->GetNumCoordsVelLevel(), integrable);
+    ChStateDelta dpos;
+    dpos.setZero(integrable->GetNumCoordsVelLevel(), integrable);
 
     //
     // [ M       Cq' ] [ dpos ] = [  0 ]
     // [ Cq       0  ] [ -l   ] = [ -C ]
 
-    integrable->LoadConstraint_C(Qc, 1.0, 0.0, false, 0);
+    try {
+        integrable->LoadConstraint_C(Qc, 1.0, 0.0, false, 0);
 
-    integrable->StateSolveCorrection(       //
-        Vold, L, R, Qc,                     //
-        1.0,                                // factor for M
-        0,                                  // factor for dF/dv
-        0,                                  // factor for dF/dx
-        X, V, T,                            // not needed
-        false,                              // do not scatter update to Xnew Vnew T+dt before computing correction
-        UpdateFlags::UPDATE_ALL_NO_VISUAL,  // no need for full update, since no scatter
-        true,                               // always call the solver's Setup
-        call_analyze                        // if true, call the solver's Setup analyze phase
-    );
+        integrable->StateSolveCorrection(       //
+            dpos, L, R, Qc,                     //
+            1.0,                                // factor for M
+            0,                                  // factor for dF/dv
+            0,                                  // factor for dF/dx
+            X, V, T,                            // not needed
+            false,                              // do not scatter update to Xnew Vnew T+dt before computing correction
+            UpdateFlags::UPDATE_ALL_NO_VISUAL,  // no need for full update, since no scatter
+            true,                               // always call the solver's Setup
+            call_analyze                        // if true, call the solver's Setup analyze phase
+        );
+    } catch (...) {
+        X = Xold;
+        V = Vold;
+        T = Told;
+        L = Dl;
+        call_analyze = true;
+        integrable->StateScatter(X, V, T, UpdateFlags::UPDATE_ALL);
+        integrable->StateScatterAcceleration(A);
+        integrable->StateScatterReactions(L);
+        throw;
+    }
 
     num_step_setups++;
     num_step_solves++;
 
-    X += Vold;  // here we used 'Vold' as 'dpos' to recycle Vold and avoid allocating a new vector dpos
+    X += dpos;
 
     // -------
 

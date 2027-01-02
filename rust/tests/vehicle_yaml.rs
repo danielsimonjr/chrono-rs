@@ -101,7 +101,13 @@ fn parser(case: usize, files: &BTreeMap<String, String>, quirks: bool) -> Vehicl
 }
 
 fn rows(kind: f64, case: usize) -> Vec<Vec<f64>> {
-    CSV.lines()
+    let table = if case >= 8 {
+        include_str!("vehicle-yaml-mixed.csv")
+    } else {
+        CSV
+    };
+    table
+        .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .filter(|r: &Vec<f64>| r[0] == kind && r[1] == case as f64)
         .collect()
@@ -278,6 +284,67 @@ fn polaris_on_a_plane() {
 #[test]
 fn hmmwv_with_shafts_on_two_patches() {
     replay(1);
+}
+
+/// Same wrapper, inputs and tolerances as case 1. Switch exactly one powertrain component.
+#[test]
+fn hmmwv_mixed_powertrains() {
+    for (case, component, invalid) in [
+        (
+            8,
+            "AutomaticTransmission",
+            "vehicle/hmmwv/powertrain/HMMWV_AutomaticTransmissionSimpleCVT.json",
+        ),
+        (
+            9,
+            "Engine",
+            "vehicle/sedan/powertrain/Sedan_ManualTransmissionShafts.json",
+        ),
+    ] {
+        let mut scenes = sections(SCENES);
+        let model = scenes["hmmwv.yaml"].replace(
+            &format!("{component}Shafts"),
+            &format!("{component}SimpleMap"),
+        );
+        let mut files = model_files(model.clone());
+        scenes.insert("hmmwv.yaml", model);
+        let load = |name: &str| scenes.get(name).or_else(|| files.get(name)).cloned();
+        let desc = VehicleDescription::load(&scenes["1.yaml"], &load, "", &|name| {
+            files.contains_key(name)
+        })
+        .unwrap();
+        let transmission = desc.model.transmission_json.clone();
+        let mut p = VehicleParser::new(desc, true).unwrap();
+        p.create_vehicle(&view(&files)).unwrap();
+        let c = p.created_mut().unwrap();
+        let head = &rows(0., case)[0];
+        // Only the shaft side should install train components. A map-only fallback
+        // would leave all three empty and an all-shaft fallback would fill all three.
+        assert_eq!(
+            [
+                c.train.engines.len(),
+                c.train.transmissions.len(),
+                c.train.converters.len()
+            ],
+            if case == 8 { [1, 0, 0] } else { [0, 1, 1] }
+        );
+        assert_eq!(
+            [c.world.bodies().len() as f64, c.train.shafts.len() as f64],
+            head[8..10]
+        );
+        let (heads, parts) = (rows(1., case), rows(2., case));
+        assert_eq!((heads.len(), parts.len()), (11, 12));
+        let worst = compare(c, &heads, &parts, STEPS[1], head[7], |n| driver(1, n));
+        println!("mixed case {case}: {worst:?}");
+        for (w, t) in worst.into_iter().zip(TOLERANCES[1]) {
+            assert!(w <= t, "case {case}: {w:e} above {t:e}");
+        }
+        // Neither a mixed shaft-engine CVT nor a mixed manual shaft gearbox is supported.
+        let before = format!("{c:?}");
+        files.insert(transmission, read(invalid).unwrap());
+        assert!(p.create_vehicle(&view(&files)).is_err());
+        assert_eq!(format!("{:?}", p.created().unwrap()), before);
+    }
 }
 
 #[test]
