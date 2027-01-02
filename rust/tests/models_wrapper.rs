@@ -788,34 +788,54 @@ fn hmmwv_lumped_tires_validate_configuration() {
         .initialize_lumped_tires(&|_| None, resolution, ground(-0.1))
         .unwrap();
     assert!(!m.world.compiled_quirks().revolute_spherical_jacobian);
+    full.set_tire_type(TireKind::Ancf);
+    assert!(!full.set_tire_contact_surface_type(ContactSettings {
+        family: 15,
+        ..Default::default()
+    }));
+    assert!(full
+        .initialize_lumped_tires(&|_| None, resolution, ground(0.))
+        .is_err());
+    assert!(full
+        .initialize_ancf4_tires(&|_| None, [90, 2, 4, 6], ground(0.))
+        .is_err());
+    full.set_tire_type(TireKind::Reissner);
+    assert!(full
+        .initialize_ancf4_tires(&|_| None, resolution, ground(0.))
+        .is_err());
 }
 
 #[test]
-fn hmmwv_lumped_tires_match_cpp() {
+fn hmmwv_ancf4_tires_match_cpp() {
+    use chrono_rs::tire_fea::links::ContactSurfaceType::{NodeCloud, TriangleMesh};
+    let cases = [
+        (TireKind::Ancf4Lumped, [5, 1, 1, 2]),
+        (TireKind::Ancf4Lumped, [10, 1, 2, 2]),
+        (TireKind::Ancf, [5, 1, 1, 1]),
+    ];
     let rows: Vec<Vec<f64>> = include_str!("models-hmmwv-coupled.csv")
         .lines()
         .map(|r| r.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    use chrono_rs::tire_fea::links::ContactSurfaceType::{NodeCloud, TriangleMesh};
-    let cases = [
-        ([5, 1, 1, 2], NodeCloud),
-        ([5, 1, 1, 2], TriangleMesh),
-        ([10, 1, 2, 2], NodeCloud),
-        ([10, 1, 2, 2], TriangleMesh),
-    ];
-    assert_eq!(rows.len(), 32 * cases.len());
-    for ((resolution, surface), grid) in cases.into_iter().zip(rows.as_chunks::<32>().0) {
-        for (name, block) in ["HMMWV_Reduced", "HMMWV_Full"]
+    assert_eq!(rows.len(), 64 * cases.len());
+    for ((tire, resolution), grid) in cases.into_iter().zip(rows.as_chunks::<64>().0) {
+        for (surface, pair) in [NodeCloud, TriangleMesh]
             .into_iter()
-            .zip(grid.as_chunks::<16>().0)
+            .zip(grid.as_chunks::<32>().0)
         {
-            check_lumped_model(name, resolution, surface, block);
+            for (name, block) in ["HMMWV_Reduced", "HMMWV_Full"]
+                .into_iter()
+                .zip(pair.as_chunks::<16>().0)
+            {
+                check_ancf4_model(name, tire, resolution, surface, block);
+            }
         }
     }
 }
 
-fn check_lumped_model(
+fn check_ancf4_model(
     name: &str,
+    tire: TireKind,
     resolution: [usize; 4],
     surface: chrono_rs::tire_fea::links::ContactSurfaceType,
     rows: &[Vec<f64>],
@@ -825,7 +845,7 @@ fn check_lumped_model(
     let elements = 2 * circ * (bead + side + tread);
     let nodes = elements + circ;
     let mut model = VehicleModel::new(name).unwrap();
-    model.set_tire_type(TireKind::Ancf4Lumped);
+    model.set_tire_type(tire);
     model.set_compiled_quirks(true);
     model.set_contact_method(ContactMethod::Smc);
     let ground = |height| (Vec3::new(-1., 0., height), Vec3::new(10., 10., 0.2));
@@ -836,9 +856,12 @@ fn check_lumped_model(
     }));
     let mut free = [[0.; 2]; 8];
     for (hit, z) in [-0.1, 0.45].into_iter().enumerate() {
-        let (mut m, tires) = model
-            .initialize_lumped_tires(&|_| None, resolution, ground(z))
-            .unwrap();
+        let (mut m, tires) = if tire == TireKind::Ancf4Lumped {
+            model.initialize_lumped_tires(&|_| None, resolution, ground(z))
+        } else {
+            model.initialize_ancf4_tires(&|_| None, resolution, ground(z))
+        }
+        .unwrap();
         assert_eq!(
             m.world.compiled_quirks().revolute_spherical_jacobian,
             name == "HMMWV_Full"

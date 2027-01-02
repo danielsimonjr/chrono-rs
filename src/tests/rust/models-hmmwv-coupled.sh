@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Usage: bash models-hmmwv-coupled.sh BUILD OUT (requires Chrono_vehicle and FEA)
-# For each grid (5/1/1/2 then 10/1/2/2), HMMWV_Reduced then HMMWV_Full (16 rows each).
+# For each grid (lumped 5/1/1/2 and 10/1/2/2, layered 5/1/1/1), HMMWV_Reduced then HMMWV_Full (16 rows each).
 # Each grid runs node clouds followed by swept triangle surfaces.
-# Each run uses four coarse ANCF4 lumped tires with and without ground contact.
+# Each run uses four coarse ANCF4 tires with and without ground contact.
 # Fields: raised box, step, wheel (FL FR RL RR), lowest node, total contacts,
 # ground Fz (N), xyz vectors for hub position, hub velocity, rim node 0 velocity,
 # lowest node position and velocity, all in world axes (m, m/s).
@@ -26,10 +26,10 @@ cat > "$tmp/main.cpp" <<'CPP'
 using namespace chrono;
 using namespace chrono::vehicle;
 template <class T>
-void run(bool hit, bool triangles = false) {
+void run(bool hit, bool triangles, bool layered) {
     T model;
     model.SetContactMethod(ChContactMethod::SMC);
-    model.SetTireType(TireModelType::ANCF_LUMPED);
+    model.SetTireType(layered ? TireModelType::ANCF : TireModelType::ANCF_LUMPED);
     using Surface = ChTire::ContactSurfaceType;
     model.SetTireContactSurfaceType(triangles ? Surface::TRIANGLE_MESH : Surface::NODE_CLOUD, 0.01, 7);
     model.Initialize();
@@ -69,16 +69,14 @@ void run(bool hit, bool triangles = false) {
         }
     }
 }
-int main(int, char** argv) {
+int main(int argc, char** argv) {
     SetVehicleDataPath(std::string(argv[1]) + "/data/vehicle/");
-    run<hmmwv::HMMWV_Reduced>(false);
-    run<hmmwv::HMMWV_Reduced>(true);
-    run<hmmwv::HMMWV_Full>(false);
-    run<hmmwv::HMMWV_Full>(true);
-    run<hmmwv::HMMWV_Reduced>(false, true);
-    run<hmmwv::HMMWV_Reduced>(true, true);
-    run<hmmwv::HMMWV_Full>(false, true);
-    run<hmmwv::HMMWV_Full>(true, true);
+    for (bool triangles : {false, true}) {
+        for (bool hit : {false, true})
+            run<hmmwv::HMMWV_Reduced>(hit, triangles, argc > 2);
+        for (bool hit : {false, true})
+            run<hmmwv::HMMWV_Full>(hit, triangles, argc > 2);
+    }
 }
 CPP
 models="$root/src/chrono_models/vehicle"
@@ -87,6 +85,15 @@ flags=(-std=c++17 -O1 -DNDEBUG -fno-access-control -DEIGEN_DONT_PARALLELIZE -DCH
 objects=()
 for f in "$tmp/main.cpp" "$models"/hmmwv/*.cpp "$models"/hmmwv/*/*.cpp; do
     [[ "$f" == "$models/hmmwv/HMMWV.cpp" ]] && continue
+    # The multilayer class has no resolution setter. Override just its four
+    # division constants in a temporary source file. Keep all plies, materials
+    # and inflation pressure intact. The lumped cases use a different class.
+    if [[ "$f" == "$models/hmmwv/tire/HMMWV_ANCFTire.cpp" ]]; then
+        sed -E 's/(::m_num_elements_[bst] = )[246];/\11;/; s/::m_div_circumference = 90;/::m_div_circumference = 5;/' \
+            "$f" > "$tmp/HMMWV_ANCFTire.cpp"
+        f="$tmp/HMMWV_ANCFTire.cpp"
+        test "$(grep -Ec '::m_num_elements_[bst] = 1;|::m_div_circumference = 5;' "$f")" = 4
+    fi
     obj="$tmp/${#objects[@]}.o"
     "${CXX:-$compiler}" "${flags[@]}" -c "$f" -o "$obj"
     objects+=("$obj")
@@ -102,5 +109,6 @@ for grid in '5, 1, 1, 2' '10, 1, 2, 2'; do
         -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/run"
     OMP_NUM_THREADS=1 "$tmp/run" "$root" | grep -E '^[01],' >> "$tmp/rows.csv"
 done
-test "$(wc -l < "$tmp/rows.csv")" = 128
+OMP_NUM_THREADS=1 "$tmp/run" "$root" layered | grep -E '^[01],' >> "$tmp/rows.csv"
+test "$(wc -l < "$tmp/rows.csv")" = 192
 mv "$tmp/rows.csv" "$out/models-hmmwv-coupled.csv"
