@@ -19,6 +19,9 @@
 #ifndef SPH_PARTICLE_RELOCATOR_CUH
 #define SPH_PARTICLE_RELOCATOR_CUH
 
+#include <functional>
+#include <utility>
+
 #include "chrono_fsi/sph/ChFsiDataTypesSPH.h"
 #include "chrono_fsi/sph/physics/SphMarkerType.cuh"
 
@@ -38,7 +41,10 @@ class SphParticleRelocator {
         Real mu0;
     };
 
-    SphParticleRelocator(FsiDataManager& data_mgr, const DefaultProperties& props);
+    /// Return the initial confining and consolidation pressures at the destination.
+    using MccPressureCallback = std::function<std::pair<Real, Real>(Real3)>;
+
+    SphParticleRelocator(FsiDataManager& data_mgr, const DefaultProperties& props, MccPressureCallback mcc_pressure = {});
     ~SphParticleRelocator() {}
 
     /// Shift all particles of specified type by the given vector.
@@ -51,8 +57,12 @@ class SphParticleRelocator {
     void MoveAABB2AABB(MarkerType type, const RealAABB& aabb_src, const IntAABB& aabb_dest, Real spacing);
 
   private:
+    bool RelocatesMcc(MarkerType type) const;
+    Real3 InitialCamClayState(Real3 pos) const;
+
     FsiDataManager& m_data_mgr;  ///< FSI data manager
     DefaultProperties m_props;   ///< particle density and pressure after relocation
+    MccPressureCallback m_mcc_pressure;
 };
 
 /// @} fsisph_physics

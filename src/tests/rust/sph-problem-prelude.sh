@@ -8,6 +8,7 @@ cat <<'CPP'
 #include <cmath>
 #include <cassert>
 #include <fstream>
+#include <functional>
 #include <initializer_list>
 #include <iomanip>
 #include <iostream>
@@ -58,7 +59,8 @@ struct FsiDataManager {
 class SphParticleRelocator {
   public:
     struct DefaultProperties { Real rho0; Real mu0; };
-    SphParticleRelocator(FsiDataManager& d, const DefaultProperties& p) : m_d(d), m_props(p) {}
+    SphParticleRelocator(FsiDataManager& d, const DefaultProperties& p, std::function<std::pair<Real, Real>(Real3)>)
+        : m_d(d), m_props(p) {}
     void Shift(MarkerType type, const Real3& shift);
     void MoveAABB2AABB(MarkerType type, const RealAABB& aabb_src, const IntAABB& aabb_dest, Real spacing);
     FsiDataManager& m_d;
@@ -78,7 +80,8 @@ void SphParticleRelocator::Shift(MarkerType type, const Real3& shift) {
     size_t a, b;
     range(m_d, type, a, b);
     shift_op op(shift, m_props);
-    for (size_t i = a; i < b; i++) op(std::tie(m_d.pos[i], m_d.vel[i], m_d.rpm[i], m_d.tau_d[i], m_d.tau_o[i], m_d.pc[i]));
+    for (size_t i = a; i < b; i++)
+        op(std::make_tuple(i - a, std::tie(m_d.pos[i], m_d.vel[i], m_d.rpm[i], m_d.tau_d[i], m_d.tau_o[i], m_d.pc[i])));
 }
 void SphParticleRelocator::MoveAABB2AABB(MarkerType type, const RealAABB& aabb_src, const IntAABB& aabb_dest, Real spacing) {
     size_t a, b;
@@ -114,7 +117,12 @@ struct FsiBody { std::shared_ptr<ChBody> body; std::shared_ptr<utils::ChBodyGeom
 class ChFsiFluidSystemSPH {
   public:
     struct FsiSphBody { std::shared_ptr<FsiBody> fsi_body; std::vector<ChVector3d> bce; bool check_embedded = true; };
-    struct ParticlePropertiesCallback { virtual ~ParticlePropertiesCallback() {} virtual void set(const ChFsiFluidSystemSPH&, const ChVector3d&) {} };
+    struct ParticlePropertiesCallback {
+        virtual ~ParticlePropertiesCallback() {}
+        virtual void set(const ChFsiFluidSystemSPH&, const ChVector3d&) {}
+        Real p0 = 0;
+        Real consolidation_pressure = 0;
+    };
     std::vector<FsiSphBody> m_bodies;
     std::unique_ptr<FsiDataManager> m_data_mgr = std::make_unique<FsiDataManager>();
     double rho0 = 1000, mu0 = 0.001;

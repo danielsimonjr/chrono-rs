@@ -1809,11 +1809,31 @@ fn granular_block_cam_clay_euler() {
 fn five_patch_moves_keep_the_mass_and_reset_the_moved_particles() {
     let all = rows();
     let head = all.iter().find(|r| r[0] == 1. && r[1] == 6.).unwrap();
+    let c = config(head);
+    let expected_state = |pos: Vec3| {
+        let weight = c.rho0 * c.gravity.z.abs();
+        let pressure = (weight * (head[18] - pos.z) + c.base_pressure).max(weight * c.d0 / 4.);
+        let pc = 1.01 * pressure;
+        let g = c.granular;
+        let sv =
+            g.mcc_v_lambda - g.mcc_lambda * (pc / 1000.).ln() + g.mcc_kappa * (pc / pressure).ln();
+        [pc, 0., sv]
+    };
     for quirks in [false, true] {
-        let mut t = patch(head, &config(head));
+        let mut t = patch(head, &c);
         t.set_compiled_quirks(quirks);
         let (mut sys, _) = build(head, None, None, Some(&t), &[]);
         let (nf, mass, s) = (sys.num_fluid(), sys.marker_mass(), head[5]);
+        let mut shifted = sys.clone();
+        assert!(shifted.shift_particles(-s * Vec3::Z));
+        for i in 0..nf {
+            let a = shifted.state();
+            close3(
+                a.pc_ev_sv[i],
+                &expected_state(a.position[i]),
+                "shifted Cam-Clay state",
+            );
+        }
         // The grid points of the 0.2 x 0.1 x 0.08 m block at 0.01 m, without the wheel of the case.
         let points = [19, 20, 21].map(|k| (head[k] / s).round() as usize + 1);
         assert_eq!((nf, mass), (points.iter().product(), head[14]));
@@ -1850,7 +1870,11 @@ fn five_patch_moves_keep_the_mass_and_reset_the_moved_particles() {
                 assert!(on_dest(a.position[i]), "move {mv} particle {i}");
                 assert_eq!(a.velocity[i], Vec3::ZERO, "move {mv} particle {i}");
                 assert_eq!(a.rho_pres_mu[i][..3], [head[16], 0., head[17]]);
-                assert_eq!(a.pc_ev_sv[i], Vec3::ZERO, "move {mv} particle {i}");
+                close3(
+                    a.pc_ev_sv[i],
+                    &expected_state(a.position[i]),
+                    "moved Cam-Clay state",
+                );
             }
             if mv == 0 {
                 // The first move takes particles that never moved: their pcEvSv is the depth state.

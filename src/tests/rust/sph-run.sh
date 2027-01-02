@@ -851,17 +851,23 @@ cat <<'CPP'
         Markers orig;
         orig.resize(n);
         const double gz = std::abs(paramsD.gravity.z), c2 = paramsD.Cs * paramsD.Cs;
+        const bool mcc = crm && paramsD.rheology_model_crm == RheologyCRM::MCC;
+        auto mcc_pressure = [&](double pressure) {
+            return std::max(pressure, double(paramsD.rho0) * gz * paramsD.d0 / 4);
+        };
+        auto mcc_state = [&](Real pressure) {
+            Real pc = 1.01 * pressure;
+            Real sv = paramsD.mcc_v_lambda - paramsD.mcc_lambda * std::log(pc / 1000.) +
+                      paramsD.mcc_kappa * std::log(pc / pressure);
+            return mR3(pc, 0.0, sv);
+        };
         for (size_t i = 0; i < nf; i++) {
             // DepthPressurePropertiesCallback::set
             double p0 = paramsD.rho0 * gz * (k.zero - fluid[i].z);
             double rho = paramsD.rho0 + p0 / c2;
             p0 += paramsD.base_pressure;
-            double pc = 0;
-            if (crm && paramsD.rheology_model_crm == RheologyCRM::MCC) {
-                double p0_min = paramsD.rho0 * gz * paramsD.d0 / 4;
-                p0 = std::max(p0, p0_min);
-                pc = 1.01 * p0;
-            }
+            if (mcc)
+                p0 = mcc_pressure(p0);
             orig.pos[i] = mR4(fluid[i], paramsD.h);
             // The lateral flow of case 16 (ParticlePropertiesCallback::v0), else at rest.
             orig.vel[i] = k.id == 16 ? mR3(12, -11, 0) : mR3(0);
@@ -869,11 +875,8 @@ cat <<'CPP'
             if (crm) {
                 orig.td[i] = mR3(-p0);
                 orig.to[i] = mR3(0);
-                if (paramsD.rheology_model_crm == RheologyCRM::MCC) {
-                    Real p1 = 1000;
-                    Real Sv = paramsD.mcc_v_lambda - paramsD.mcc_lambda * std::log(pc / p1) + paramsD.mcc_kappa * std::log(pc / p0);
-                    orig.pc[i] = mR3(pc, 0.0, Sv);
-                }
+                if (mcc)
+                    orig.pc[i] = mcc_state(p0);
             }
         }
         for (size_t i = 0; i < nw + nb + nm; i++) {
@@ -1188,7 +1191,7 @@ cat <<'CPP'
                 const SphParticleRelocator::DefaultProperties props{paramsD.rho0, paramsD.mu0};
                 auto refs = [&](size_t j) { return std::tie(orig.pos[j], orig.vel[j], orig.rpm[j], orig.td[j], orig.to[j], orig.pc[j]); };
                 const shift_op shift(mR3(mv[0], mv[1], mv[2]), props);
-                for (size_t j = nf; j < nf + nw; j++) shift(refs(j));
+                for (size_t j = nf; j < nf + nw; j++) shift(std::make_tuple(j - nf, refs(j)));
                 const inaabb_op inside(RealAABB(mR3(mv[3], mv[4], mv[5]), mR3(mv[6], mv[7], mv[8])));
                 std::vector<size_t> order;
                 for (size_t j = 0; j < nf; j++) if (inside(refs(j))) order.push_back(j);
@@ -1203,7 +1206,17 @@ cat <<'CPP'
                 int3 lo, hi;
                 lo.x = int(mv[9]); lo.y = int(mv[10]); lo.z = int(mv[11]);
                 hi.x = int(mv[12]); hi.y = int(mv[13]); hi.z = int(mv[14]);
-                const togrid_op grid(IntAABB(lo, hi), paramsD.d0, props);
+                const IntAABB dest(lo, hi);
+                const togrid_op destination(dest, paramsD.d0, props);
+                std::vector<Real3> initial;
+                if (mcc) {
+                    for (size_t q = 0; q < n_move; q++) {
+                        const Real3 pos = destination.position(int(q));
+                        const double pressure = paramsD.rho0 * gz * (k.zero - pos.z) + paramsD.base_pressure;
+                        initial.push_back(mcc_state(mcc_pressure(pressure)));
+                    }
+                }
+                const togrid_op grid(dest, paramsD.d0, props, mcc ? initial.data() : nullptr);
                 for (size_t q = 0; q < n_move; q++) grid(std::make_tuple(int(q), refs(q)));
                 dmin = mR3(mv[15], mv[16], mv[17]);
                 dmax = mR3(mv[18], mv[19], mv[20]);

@@ -217,13 +217,17 @@ void FsiDataManager::AddSphParticle(Real3 pos, Real rho, Real pres, Real mu, Rea
         sphMarkers_H->tauXyXzYzH.push_back(tau_offdiag);
         sphMarkers_H->tauXxYyZzH.push_back(tau_diag);
         if (paramsH->rheology_model_crm == RheologyCRM::MCC) {
-            // Initial condition from https://docs.itascacg.com/flac3d700/common/models/camclay/doc/modelcamclay.html#modelcamclay-ss1
-            Real confining_stress = pres;
-            Real p1 = 1000;
-            Real Sv = paramsH->mcc_v_lambda - paramsH->mcc_lambda * std::log(pc / p1) + paramsH->mcc_kappa * std::log(pc / confining_stress);
-            sphMarkers_H->pcEvSvH.push_back(mR3(pc, 0.0, Sv));
+            sphMarkers_H->pcEvSvH.push_back(InitialCamClayState(pres, pc));
         }
     }
+}
+
+Real3 FsiDataManager::InitialCamClayState(Real pressure, Real pc) const {
+    // Initial condition from https://docs.itascacg.com/flac3d700/common/models/camclay/doc/modelcamclay.html#modelcamclay-ss1
+    constexpr Real p1 = 1000;
+    const Real sv = paramsH->mcc_v_lambda - paramsH->mcc_lambda * std::log(pc / p1) +
+                    paramsH->mcc_kappa * std::log(pc / pressure);
+    return mR3(pc, 0.0, sv);
 }
 
 void FsiDataManager::AddBceMarker(MarkerType type, Real3 pos, Real3 vel) {

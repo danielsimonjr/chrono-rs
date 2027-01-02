@@ -675,7 +675,11 @@ void ChFsiProblemSPH::CreateParticleRelocator() {
     props.rho0 = m_sysSPH->GetDensity();
     props.mu0 = m_sysSPH->GetViscosity();
 
-    m_relocator = chrono_types::make_unique<SphParticleRelocator>(*m_sysSPH->m_data_mgr, props);
+    auto mcc_pressure = [this](Real3 pos) {
+        m_props_cb->set(*m_sysSPH, ChVector3d(pos.x, pos.y, pos.z));
+        return std::make_pair(Real(m_props_cb->p0), Real(m_props_cb->consolidation_pressure));
+    };
+    m_relocator = chrono_types::make_unique<SphParticleRelocator>(*m_sysSPH->m_data_mgr, props, mcc_pressure);
 }
 
 void ChFsiProblemSPH::BCEShift(const ChVector3d& shift_dist) {

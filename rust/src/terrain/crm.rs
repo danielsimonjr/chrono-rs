@@ -20,8 +20,8 @@
 //! points (1 m patch, spacing 0.1 m, shift 0.3 m: 9 coincident particles after the second move),
 //! and with a shift below half the spacing the particles stop following the walls. The indices
 //! advance by `shift + 1` here; [CrmTerrain::set_compiled_quirks] restores the compiled update.
-//! [CrmTerrain::synchronize_system] resets every marker array of a moved particle, its Cam-Clay
-//! state (pcEvSv) included, as the relocator functors of SphParticleRelocator.cu do.
+//! [CrmTerrain::synchronize_system] restores the initial Cam-Clay state (pcEvSv) for each moved
+//! particle at the destination, as the relocator functors of SphParticleRelocator.cu do.
 
 use crate::geometry::{Aabb, IntAabb};
 use crate::math::Vec3;
