@@ -945,6 +945,7 @@ mbs-yaml-kinds.csv	mbs-yaml-kinds		mbs-yaml-kinds.csv
 mbs-yaml-solvers.csv	mbs-yaml-solvers		mbs-yaml-solvers.csv
 parser-fluid-yaml.csv	parser-fluid-yaml		parser-fluid-yaml.csv
 parser-fsi-commands.csv	parser-fsi-motors		parser-fsi-commands.csv
+parser-fsi-mesh.csv	parser-fsi-motors		parser-fsi-mesh.csv
 parser-fsi-motors.csv	parser-fsi-motors		parser-fsi-motors.csv
 parser-fsi-yaml.csv	parser-fsi-yaml		parser-fsi-yaml.csv
 rig-crm-yaml.csv	rig-crm-yaml		rig-crm-yaml.csv
