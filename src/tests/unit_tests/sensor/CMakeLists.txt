@@ -8,6 +8,7 @@
 # also build in a sensor module with no ray-tracing backend selected.
 set(TESTS
     utest_SEN_gps
+    utest_SEN_noise_random_walks
     utest_SEN_rng_streams      # RNG stream-id packing and derivation; no rendering involved
 )
 
@@ -56,6 +57,7 @@ if(CH_USE_SENSOR_OPTIX)
     utest_SEN_optixengine
     utest_SEN_optixgeometry
     utest_SEN_optixpipeline
+    utest_SEN_phys_cam_defocus_bounds
     utest_SEN_volumetric_shader
   )
   # Only meaningful when NVRTC reads shaders from the build tree. With NVRTC off the shaders are

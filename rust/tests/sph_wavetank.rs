@@ -899,3 +899,75 @@ fn grid_bce_is_selected_by_registration_order() {
         assert_eq!(setup.fsi.fluid().num_body_markers(i), Some(count));
     }
 }
+
+// #776, utest_FSI-SPH_flex2D_pruning.cpp. The checked face points along +Z.
+// Each pattern prunes the same number of particles but at different heights.
+#[test]
+fn shell_pruning_uses_each_surfaces_pattern() {
+    use std::collections::BTreeSet;
+    use ShellPattern::{Centered, Inward, Outward};
+    let shell = |z, pattern, remove_center| FeaSurface::Shell {
+        nodes: vec![
+            Vec3::new(0., 0., z),
+            Vec3::new(0.09, 0., z),
+            Vec3::new(0., 0.09, z),
+        ],
+        triangles: vec![ShellTriangle {
+            nodes: [0, 1, 2],
+            owns_node: [true; 3],
+            owns_edge: [true; 3],
+        }],
+        pattern,
+        remove_center,
+    };
+    for (pattern, omit, other_omit, bottom, solid) in [
+        (Centered, true, false, 3, 30),
+        (Inward, false, true, 2, 30),
+        (Outward, false, true, 4, 30),
+        (Centered, true, true, 3, 24),
+        (Centered, false, false, 3, 36),
+    ] {
+        let mut expected = BTreeSet::new();
+        for x in -4..=4 {
+            for y in -4..=4 {
+                for z in 0..=8 {
+                    if !(bottom..bottom + 3).contains(&z) || x < 0 || y < 0 || x + y > 2 {
+                        expected.insert([x, y, z]);
+                    }
+                }
+            }
+        }
+        for first in [true, false] {
+            let mut p = Problem::new(Grid::Cartesian, 0.05, 3).unwrap();
+            for checked in [first, !first] {
+                let surface = if checked {
+                    shell(0.2, pattern, omit)
+                } else {
+                    shell(0.35, Centered, other_omit)
+                };
+                p.add_fea_surface(surface, checked).unwrap();
+            }
+            p.construct_box(Vec3::new(0.4, 0.4, 0.4), Vec3::ZERO, 0)
+                .unwrap();
+            let props = ParticleProperties {
+                viscosity: 1.,
+                ..properties()
+            };
+            let (s, _) = Fluid::from_problem(&mut p, config(0.05), &props, &[]).unwrap();
+            let state = s.state();
+            assert_eq!(s.num_fluid(), 711);
+            assert_eq!(
+                state.rho_pres_mu.iter().filter(|r| r[3] == 3.).count(),
+                solid
+            );
+            let cells: BTreeSet<_> = state
+                .position
+                .iter()
+                .zip(&state.rho_pres_mu)
+                .filter(|(_, r)| r[3] == -1.)
+                .map(|(v, _)| [v.x, v.y, v.z].map(|x| (x / 0.05).round() as i32))
+                .collect();
+            assert_eq!(cells, expected);
+        }
+    }
+}

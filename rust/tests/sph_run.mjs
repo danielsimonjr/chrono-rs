@@ -716,4 +716,26 @@ for (const bad of [{ viscosityMethod: "laminar" }, { granular: { muS: 0.7, mu2: 
     await assert.rejects(createSphRun(module, { ...big, problem: "crm", zeroHeight: 40, ...bad }));
 await assert.rejects(createSphRun(module, { ...big, proximitySearchSteps: 0 }));
 await assert.rejects(createSphRun(module, { ...big, proximitySearchSteps: 1.5 }));
+// Issue #1024 / #966: fluid markers > 40h outside a non-periodic domain axis fail step() unchanged,
+// markers outside by <= 40h stay excluded (zeroed velocity), BCE markers remain exempt, and periodic axes keep wrapping.
+{
+    const base = { spacing: 0.05, h: 0.05, layers: 2, domain: { min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5], periodic: [false, false, false] } };
+    const near = await createSphRun(module, { ...base, velocity: [1, 2, 3], box: { size: [0.05, 0.05, 0.05], pos: [2.0, 0, 0], sides: 0 } });
+    const nearBefore = near.state().markers.map(m => m.position);
+    near.step(1e-4);
+    const nearAfter = near.state().markers;
+    nearAfter.forEach((m, i) => {
+        assert.deepEqual(m.position, nearBefore[i]);
+        assert.deepEqual(m.velocity, [0, 0, 0]);
+    });
+    const far = await createSphRun(module, { ...base, velocity: [1, 2, 3], box: { size: [0.05, 0.05, 0.05], pos: [3.0, 0, 0], sides: 0 } });
+    const farBefore = JSON.stringify(far.state());
+    assert.throws(() => far.step(1e-4));
+    assert.equal(JSON.stringify(far.state()), farBefore);
+    const bceFar = await createSphRun(module, {
+        ...base, box: { size: [0.1, 0.1, 0.1], pos: [0, 0, 0], sides: 0 },
+        bodies: [{ pos: [10, 0, 0], shapes: [{ kind: "sphere", radius: 0.05 }] }],
+    });
+    bceFar.step(1e-4);
+}
 console.log(`sph_run: ${checked} rows, largest relative error ${largest()}, memory at the largest system ${peak} bytes, ${widest} at the widest support, ${implicitPeak} for the implicit step, ${coupledPeak} for a coupled patch`);

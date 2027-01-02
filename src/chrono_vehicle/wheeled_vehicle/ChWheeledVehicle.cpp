@@ -32,6 +32,13 @@ ChWheeledVehicle::ChWheeledVehicle(const std::string& name, ChContactMethod cont
 
 ChWheeledVehicle::ChWheeledVehicle(const std::string& name, ChSystem* system) : ChVehicle(name, system), m_parking_on(false) {}
 
+ChWheeledVehicle::~ChWheeledVehicle() {
+    for (const auto& axle : m_axles) {
+        if (axle)
+            axle->ReleaseTires();
+    }
+}
+
 // Initialize a tire and attach it to one of the vehicle's wheels.
 void ChWheeledVehicle::InitializeTire(std::shared_ptr<ChTire> tire, std::shared_ptr<ChWheel> wheel, VisualizationType tire_vis, ChTire::CollisionType tire_coll) {
     wheel->m_tire = tire;
@@ -145,11 +152,14 @@ void ChWheeledVehicle::ApplyParkingBrake(bool lock) {
     if (m_parking_on == lock)
         return;
 
+    bool applied = false;
     for (auto& axle : m_axles) {
-        if (!axle->m_suspension->IsSteerable())
+        if (!axle->m_suspension->IsSteerable()) {
             axle->m_suspension->ApplyParkingBrake(lock);
+            applied = true;
+        }
     }
-    m_parking_on = lock;
+    m_parking_on = lock ? applied : false;
 }
 
 // Set visualization type for the various subsystems
@@ -346,7 +356,11 @@ double ChWheeledVehicle::GetSteeringAngle(int axle, VehicleSide side) const {
 // Estimate the maximum steering angle based on a bicycle model, from the vehicle minimum turning radius, the wheelbase,
 // and the track of the front suspension.
 double ChWheeledVehicle::GetMaxSteeringAngle() const {
-    return std::asin(GetWheelbase() / (GetMinTurningRadius() - 0.5 * GetWheeltrack(0)));
+    double denom = GetMinTurningRadius() - 0.5 * GetWheeltrack(0);
+    if (denom <= 0.0)
+        return CH_PI_2;
+    double ratio = GetWheelbase() / denom;
+    return std::asin(ChClamp(ratio, -1.0, 1.0));
 }
 
 // -----------------------------------------------------------------------------

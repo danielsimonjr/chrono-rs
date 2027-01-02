@@ -587,10 +587,9 @@ void ChFsiProblemSPH::ProcessFeaMesh1D(ChFsiFluidSystemSPH::FsiSphMesh1D& m) {
 }
 
 void ChFsiProblemSPH::ProcessFeaMesh2D(ChFsiFluidSystemSPH::FsiSphMesh2D& m) {
-    // If the mesh BCEs do not include the central marker, regenerate them. Otherwise, use existing BCEs
-    bool regenerate_bce = m_sysSPH->m_pattern2D == BcePatternMesh2D::CENTERED && m_sysSPH->m_remove_center2D;
+    // Only centered layers can omit the surface. Keep one-sided layers on their original side.
     std::vector<ChVector3d> bce;
-    if (regenerate_bce) {
+    if (m.missing_center) {
         std::vector<ChVector3i> bce_ids;
         std::vector<ChVector3d> bce_coords;
         m_sysSPH->CreateFeaMesh2DBce(m.fsi_mesh, BcePatternMesh2D::CENTERED, false, bce_ids, bce_coords, bce);
