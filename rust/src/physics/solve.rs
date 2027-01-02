@@ -4,12 +4,30 @@
 use super::{nonnegative, Error, System};
 use crate::{
     joints::{Joint, Mode},
-    linear::{CsrMatrix, SparseLu},
-    solver::lumped_acceleration,
+    linear::{CsrMatrix, SparseLu, SparseQr},
+    solver::{lumped_acceleration, Constraint},
     timestepper::ConstraintPenalty,
 };
 
+/// Factors for the same full-rank KKT equations. Keep the
+/// selected method across modified Newton iterations and never fall back.
+pub(super) enum CorrectionFactors {
+    Lu(SparseLu),
+    Qr(SparseQr),
+}
+
 impl System {
+    /// Reject dependent constraints before the YAML parser commits an
+    /// instance. The numerical rank can change later, so each requested
+    /// factorization performs the same check at the trial configuration.
+    pub(crate) fn check_rigid_qr(&self) -> Result<(), Error> {
+        let n = self.active_count() * 6;
+        let diagonal = self.mass_diagonal(&vec![0.; n], 1.)?;
+        let rows = self.load_constraint_jacobians()?;
+        self.factor_correction(diagonal, &rows, [0.; 2], true)
+            .map(|_| ())
+    }
+
     /// Unilateral distance limits require projection. Contact and actuator
     /// solves are separate paths. A single shape has no possible body pair.
     pub(super) fn check_rigid_solve(&self, projected: bool) -> Result<(), Error> {
@@ -92,7 +110,8 @@ impl System {
                 vec![],
             ));
         }
-        let lu = self.factor_correction(diagonal, &self.load_constraint_jacobians()?, [0.; 2])?;
+        let lu =
+            self.factor_correction(diagonal, &self.load_constraint_jacobians()?, [0.; 2], false)?;
         Self::solve_correction(&lu, r, qc)
     }
 
@@ -104,7 +123,87 @@ impl System {
         diagonal: Vec<f64>,
         rows: &[super::ConstraintRow],
         [c_v, c_x]: [f64; 2],
-    ) -> Result<SparseLu, Error> {
+        use_qr: bool,
+    ) -> Result<CorrectionFactors, Error> {
+        Self::factor_rigid(
+            diagonal,
+            rows.iter().map(|row| row.jacobian.iter().copied()),
+            use_qr,
+            |entries| {
+                if !self.bushings.is_empty() && (c_v != 0. || c_x != 0.) {
+                    let offsets = self.velocity_offsets();
+                    for mount in &self.bushings {
+                        let jac = mount.jacobians(&self.bodies).ok_or(Error::InvalidBody)?;
+                        // A fixed end has no solver rows, but still owns its six
+                        // local rows and columns in the twelve-coordinate block.
+                        let active = [mount.a, mount.b].map(|id| offsets[id]);
+                        let indices = (0..12).filter_map(|j| active[j / 6].map(|o| (j, o + j % 6)));
+                        for (i, row) in indices.clone() {
+                            for (j, col) in indices.clone() {
+                                let value = -c_v * jac.damping[i][j] - c_x * jac.stiffness[i][j];
+                                if value != 0. {
+                                    entries.push((row, col, value));
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            },
+        )
+    }
+
+    /// Solve the linearized velocity equations with the same descriptor as
+    /// the implicit corrections. The right hand side is now [M v_free, -bias]
+    /// and the multiplier is an impulse. Fixed bodies have zero inverse mass
+    /// and contribute no columns, just as in load_constraint_jacobians.
+    /// Bushings replace the diagonal mass block by M + h R + h² K.
+    pub(crate) fn solve_linearized_qr(
+        inverse: &[f64],
+        free: &[f64],
+        rows: &mut [Constraint],
+        stiffness: Option<&crate::joints::implicit::Stiffness>,
+    ) -> Result<Vec<f64>, Error> {
+        let mut columns = vec![None; inverse.len()];
+        let mut mass = Vec::new();
+        let mut momentum = Vec::new();
+        for (i, (&inv, &v)) in inverse.iter().zip(free).enumerate() {
+            if inv > 0. {
+                columns[i] = Some(mass.len());
+                mass.push(inv.recip());
+                momentum.push(v / inv);
+            }
+        }
+        let jacobians = rows.iter().map(|row| {
+            row.jacobian()
+                .iter()
+                .filter_map(|&(j, value)| columns[j].map(|column| (column, value)))
+        });
+        let factors = Self::factor_rigid(mass, jacobians, true, |entries| {
+            if let Some(loads) = stiffness {
+                loads
+                    .append_to_descriptor(&columns, &mut momentum, entries)
+                    .ok_or(Error::ConstraintFailure)?;
+            }
+            Ok(())
+        })?;
+        let bias: Vec<_> = rows.iter().map(|row| row.bias).collect();
+        let (velocity, impulses) = Self::solve_correction(&factors, &momentum, &bias)?;
+        for (row, impulse) in rows.iter_mut().zip(impulses) {
+            row.lambda = impulse;
+        }
+        Ok(columns
+            .into_iter()
+            .map(|column| column.map_or(0., |j| velocity[j]))
+            .collect())
+    }
+
+    fn factor_rigid<R: Iterator<Item = (usize, f64)>>(
+        diagonal: Vec<f64>,
+        rows: impl ExactSizeIterator<Item = R>,
+        use_qr: bool,
+        add_bushings: impl FnOnce(&mut Vec<(usize, usize, f64)>) -> Result<(), Error>,
+    ) -> Result<CorrectionFactors, Error> {
         let n = diagonal.len();
         let m = rows.len();
         // Bound assembly and sparse fill. More rows than velocities imply
@@ -117,48 +216,39 @@ impl System {
             .enumerate()
             .map(|(i, m)| (i, i, m))
             .collect();
-        if !self.bushings.is_empty() && (c_v != 0. || c_x != 0.) {
-            let offsets = self.velocity_offsets();
-            for mount in &self.bushings {
-                let jac = mount.jacobians(&self.bodies).ok_or(Error::InvalidBody)?;
-                // A fixed end has no solver rows, but still owns its six
-                // local rows and columns in the twelve-coordinate block.
-                let active = [mount.a, mount.b].map(|id| offsets[id]);
-                let indices = (0..12).filter_map(|j| active[j / 6].map(|o| (j, o + j % 6)));
-                for (i, row) in indices.clone() {
-                    for (j, col) in indices.clone() {
-                        let value = -c_v * jac.damping[i][j] - c_x * jac.stiffness[i][j];
-                        if value != 0. {
-                            entries.push((row, col, value));
-                        }
-                    }
-                }
-            }
-        }
-        for (i, row) in rows.iter().enumerate() {
-            for &(j, value) in &row.jacobian {
+        add_bushings(&mut entries)?;
+        for (i, row) in rows.enumerate() {
+            for (j, value) in row {
                 entries.extend([(n + i, j, value), (j, n + i, value)]);
             }
         }
-        CsrMatrix::from_triplets(n + m, entries)
-            .and_then(|m| m.factor_lu_with_limit(1_000_000))
-            .map_err(|_| Error::ConstraintFailure)
+        const FILL_LIMIT: usize = 1_000_000;
+        if use_qr {
+            SparseQr::from_triplets_with_limit(n + m, n + m, entries, FILL_LIMIT)
+                .map(CorrectionFactors::Qr)
+        } else {
+            CsrMatrix::from_triplets(n + m, entries)
+                .and_then(|m| m.factor_lu_with_limit(FILL_LIMIT))
+                .map(CorrectionFactors::Lu)
+        }
+        .map_err(|_| Error::ConstraintFailure)
     }
 
     /// Solve with the factors of [Self::factor_correction]: `Dv` and the multipliers `L` for the residuals `R` and
     /// `Qc`. The symmetric descriptor unknown is `[Dv, -L]`.
     pub(super) fn solve_correction(
-        lu: &SparseLu,
+        factors: &CorrectionFactors,
         r: &[f64],
         qc: &[f64],
     ) -> Result<(Vec<f64>, Vec<f64>), Error> {
         let n = r.len();
-        if lu.size() != n + qc.len() {
-            return Err(Error::ConstraintFailure);
-        }
         let mut rhs = r.to_vec();
         rhs.extend(qc.iter().map(|v| -v));
-        let mut solution = lu.solve(&rhs).map_err(|_| Error::ConstraintFailure)?;
+        let mut solution = match factors {
+            CorrectionFactors::Lu(lu) => lu.solve(&rhs),
+            CorrectionFactors::Qr(qr) => qr.solve(&rhs).map(|fit| fit.x),
+        }
+        .map_err(|_| Error::ConstraintFailure)?;
         let mut lambda = solution.split_off(n);
         for l in &mut lambda {
             *l = -*l;

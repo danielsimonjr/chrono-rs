@@ -688,3 +688,62 @@ fn fetched_multipliers_of_a_universal_joint_on_markers_follow_the_option() {
         assert_eq!(s.state_gather_reactions().unwrap(), expected);
     }
 }
+
+#[test]
+fn rotation_motor_gap_is_independent_of_speed() {
+    // At identity the driven gap is -sin(offset/2), exactly -offset/2
+    // to f64 precision here. HHT can scale this by more than 2^30.
+    let offset = 2_f64.powi(-46);
+    let scale = 2_f64.powi(30);
+    for speed in [0., 1024., -1024.] {
+        let mut s = System::new(Vec3::ZERO);
+        for _ in 0..2 {
+            s.add_body(Body::new(1., Vec3::ZERO).unwrap());
+        }
+        let motor =
+            Joint::rotation_speed(0, 1, Frame::IDENTITY, speed, offset, s.bodies()).unwrap();
+        s.joints.push(motor);
+        let mut c = [0.; 6];
+        let mut ct = [0.; 6];
+        s.load_constraint_c(&mut c, scale, None).unwrap();
+        s.load_constraint_ct(&mut ct, 1.).unwrap();
+        assert_eq!(c[5], -offset * scale / 2.);
+        assert_eq!(ct[5], -speed / 2.);
+    }
+}
+
+#[test]
+fn imposed_translation_gap_is_independent_of_speed() {
+    let offset = 2_f64.powi(-46);
+    let scale = 2_f64.powi(30);
+    for speed in [0., 1024., -1024.] {
+        let mut s = System::new(Vec3::ZERO);
+        for _ in 0..2 {
+            s.add_body(Body::new(1., Vec3::ZERO).unwrap());
+        }
+        let zero = MotorFunction::Constant(0.);
+        let motion = MotorFunction::Ramp {
+            intercept: offset,
+            slope: speed,
+        };
+        s.joints.push(
+            Joint::motion_imposed(
+                0,
+                1,
+                Frame::IDENTITY,
+                Frame::IDENTITY,
+                [zero, zero, motion],
+                [zero; 3],
+                AngleSequence::CardanXyz,
+                s.bodies(),
+            )
+            .unwrap(),
+        );
+        let mut c = [0.; 6];
+        let mut ct = [0.; 6];
+        s.load_constraint_c(&mut c, scale, None).unwrap();
+        s.load_constraint_ct(&mut ct, 1.).unwrap();
+        assert_eq!(c[2], -offset * scale);
+        assert_eq!(ct[2], -speed);
+    }
+}

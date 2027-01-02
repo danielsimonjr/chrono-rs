@@ -37,6 +37,165 @@ pub struct MotionImposedLink {
 }
 
 impl MotionImposedLink {
+    /// ChLinkMateGeneric::Initialize and ChMarker::ImposeAbsoluteTransform
+    /// use the transpose of the cached body matrix. Roundoff in the gap is
+    /// scaled by the inverse time step.
+    pub(crate) fn set_marker_frame(&mut self, bodies: &[crate::physics::Body], frame: Frame) {
+        use crate::{joints::lock::cross_q, mbd_matrix::Matrix, rotation::raw_quat_matrix};
+        let local = |index: usize| {
+            let b = &bodies[index];
+            let p = Matrix(raw_quat_matrix(b.raw_quaternion().unwrap_or(b.orientation)))
+                .transpose()
+                * (frame.position - b.position);
+            let q = cross_q(
+                b.raw_quaternion().unwrap_or(b.orientation).conjugate(),
+                frame.rotation,
+            );
+            (p, q)
+        };
+        (self.p1, self.q1) = local(self.a);
+        (self.p2, self.q2) = local(self.b);
+    }
+
+    fn guide_markers(
+        &self,
+        bodies: &[crate::physics::Body],
+        angle: Option<f64>,
+    ) -> [(Vec3, Quat); 2] {
+        use crate::{joints::lock::cross_q, mbd_matrix::Matrix, rotation::raw_quat_matrix};
+        let world = |index: usize, point: Vec3, axis: Quat| {
+            let b = &bodies[index];
+            (
+                b.position
+                    + Matrix(raw_quat_matrix(b.raw_quaternion().unwrap_or(b.orientation))) * point,
+                cross_q(b.raw_quaternion().unwrap_or(b.orientation), axis),
+            )
+        };
+        let mut first = world(self.a, self.p1, self.q1);
+        if let Some(angle) = angle {
+            // ChLinkMotorRotationSpeed::Update rotates the world marker
+            // before expressing the shadow frame relative to marker 2.
+            first.1 = cross_q(first.1, Quat::from_axis_angle(Vec3::Z, angle).conjugate());
+        }
+        [first, world(self.b, self.p2, self.q2)]
+    }
+
+    /// ChLinkMateGeneric::Update for a motor guide. Use the
+    /// marker matrices that generated the gap, including the local frame
+    /// for Jr2 and the relative-quaternion projection for Jw1 and Jw2.
+    pub(crate) fn guide_jacobians(
+        &self,
+        bodies: &[crate::physics::Body],
+        rows: &mut [crate::physics::ConstraintRow],
+        angle: Option<f64>,
+    ) {
+        use crate::{
+            joints::lock::cross_q,
+            mbd_matrix::{eigen_mul as mul, eigen_mul_packed as packet, star33, Matrix},
+            rotation::raw_quat_matrix,
+        };
+        let a = &bodies[self.a];
+        let b = &bodies[self.b];
+        let [(p1, q1), (p2, q2)] = self.guide_markers(bodies, angle);
+        let ra = Matrix(raw_quat_matrix(a.raw_quaternion().unwrap_or(a.orientation)));
+        let rb = Matrix(raw_quat_matrix(b.raw_quaternion().unwrap_or(b.orientation)));
+        let x = Matrix(raw_quat_matrix(q2)).transpose();
+        let r1 = mul(packet(x, ra), star33(self.p1));
+        let reach = rb.transpose() * (p1 - p2);
+        let r2 = mul(
+            Matrix(raw_quat_matrix(self.q2)).transpose(),
+            star33(self.p2 + reach),
+        );
+        let residual = cross_q(q2.conjugate(), q1);
+        let mut p = star33(residual.vector() * 0.5);
+        for (i, row) in p.0.iter_mut().enumerate() {
+            row[i] = residual.w * 0.5;
+        }
+        let proj = packet(p.transpose(), x);
+        let w1 = mul(proj, ra);
+        let w2 = mul(proj, rb);
+        for (r, i) in rows.iter_mut().zip((0..6).filter(|&i| self.mask[i])) {
+            let mut entries = r.jacobian.iter_mut();
+            let mut write = |t: [f64; 3], w: [f64; 3]| {
+                for ((_, v), x) in entries.by_ref().take(6).zip(t.into_iter().chain(w)) {
+                    *v = x;
+                }
+            };
+            if a.is_active() {
+                if i < 3 {
+                    write(x.0[i], r1.0[i].map(|x| -x));
+                } else {
+                    write([0.; 3], w1.0[i - 3]);
+                }
+            }
+            if b.is_active() {
+                if i < 3 {
+                    write(x.0[i].map(|x| -x), r2.0[i]);
+                } else {
+                    write([0.; 3], w2.0[i - 3].map(|x| -x));
+                }
+            }
+        }
+    }
+
+    /// ChLinkMotorLinearSpeed::Update subtracts the auxiliary state directly
+    /// from the third mate coordinate, including during stabilization.
+    pub(crate) fn guide_gaps(
+        &self,
+        bodies: &[crate::physics::Body],
+        aux: f64,
+        angle: Option<f64>,
+    ) -> impl Iterator<Item = f64> {
+        use crate::{joints::lock::cross_q, mbd_matrix::Matrix, rotation::raw_quat_matrix};
+        let [(p1, q1), (p2, q2)] = self.guide_markers(bodies, angle);
+        let dp = Matrix(raw_quat_matrix(q2)).transpose() * (p1 - p2);
+        let dq = cross_q(q2.conjugate(), q1);
+        [dp.x, dp.y, dp.z - aux, dq.x, dq.y, dq.z]
+            .into_iter()
+            .zip(self.mask)
+            .filter_map(|(v, active)| active.then_some(v))
+    }
+
+    /// Translation rows of a stationary lock or a linear position motor.
+    /// Both use unshifted markers. For the motor, pass the trial time
+    /// to evaluate its imposed Z coordinate.
+    pub(crate) fn marker_gaps(
+        &self,
+        bodies: &[crate::physics::Body],
+        motor_time: Option<f64>,
+        raw: bool,
+    ) -> impl Iterator<Item = f64> {
+        use crate::mbd_matrix::Matrix;
+        let rotation = |q| Matrix(crate::rotation::raw_quat_matrix(q));
+        let a = &bodies[self.a];
+        let b = &bodies[self.b];
+        let orientation = |body: &crate::physics::Body| {
+            if raw {
+                body.raw_quaternion().unwrap_or(body.orientation)
+            } else {
+                body.orientation
+            }
+        };
+        let p1 = a.position + rotation(orientation(a)) * self.p1;
+        let p2 = b.position + rotation(orientation(b)) * self.p2;
+        let gap = if let Some(time) = motor_time {
+            // ChLinkMotorLinearPosition::Update subtracts the prescribed
+            // translation from the measured distance along frame 2's Z.
+            let mut gap = rotation(b.orientation * self.q2).transpose() * (p1 - p2);
+            gap.z -= sample(self.position[2], time)[0];
+            gap
+        } else {
+            // ChLinkMarkers::UpdateRelMarkerCoords transforms the world
+            // separation to body 2, then to the local marker axes.
+            let local = rotation(orientation(b)).transpose() * (p1 - p2);
+            rotation(self.q2).transpose() * local
+        };
+        [gap.x, gap.y, gap.z]
+            .into_iter()
+            .zip(self.mask)
+            .filter_map(|(value, active)| active.then_some(value))
+    }
+
     /// The fixed marker axes of a YAML mate at the projected pose.
     pub(crate) fn marker_axes(&self, bodies: &[crate::physics::Body]) -> Option<[Quat; 2]> {
         Some([
@@ -346,6 +505,7 @@ pub(super) fn append(
     time: f64,
     dt: f64,
     speed: f64,
+    split: bool,
     constraints: &mut Vec<Constraint>,
 ) -> Result<(), ()> {
     if !link.valid() {
@@ -373,7 +533,10 @@ pub(super) fn append(
             jac.extend(row(link.b, part(7)));
         }
         jac.extend(components(6 * link.b + 3, part(10)));
-        let bias = (r[0] / dt).clamp(-speed, speed) + rates[i];
+        // rows() requests C alone at full recovery speed and Ct alone
+        // at zero. The ordinary velocity solve still needs both terms.
+        let rate = if split && speed > 0. { 0. } else { rates[i] };
+        let bias = (r[0] / dt).clamp(-speed, speed) + rate;
         if !bias.is_finite() {
             return Err(());
         }

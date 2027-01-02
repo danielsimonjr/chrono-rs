@@ -139,7 +139,18 @@ impl System {
         scale: f64,
         clamp: Option<f64>,
     ) -> Result<(), Error> {
-        let rows = self.rows_for(qc, scale)?;
+        self.load_constraint_c_with(qc, scale, clamp, |_| {})
+    }
+
+    pub(super) fn load_constraint_c_with(
+        &self,
+        qc: &mut [f64],
+        scale: f64,
+        clamp: Option<f64>,
+        update: impl FnOnce(&mut [ConstraintRow]),
+    ) -> Result<(), Error> {
+        let mut rows = self.rows_for(qc, scale)?;
+        update(&mut rows);
         if clamp.is_some_and(|v| !v.is_finite() || v < 0.) {
             return Err(Error::ConstraintFailure);
         }

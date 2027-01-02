@@ -71,6 +71,18 @@ impl RotationSpeedLink {
         Some(crate::robot::motor::unwrap_turns(self.measured, z))
     }
 
+    pub(crate) fn set_marker_frame(&mut self, bodies: &[Body], frame: Frame) {
+        self.mate.set_marker_frame(bodies, frame);
+    }
+
+    /// The speed motor retains the translational rows and replaces the
+    /// spindle rotation rows using the shadow angle, always including rz.
+    pub(crate) fn guide(&self) -> (MotionImposedLink, f64) {
+        let mut mate = self.mate;
+        mate.mask[3..].copy_from_slice(&self.rotation_mask());
+        (mate, self.target)
+    }
+
     /// The position rows of the spindle, which the mate carries.
     fn position_mask(&self) -> [bool; 6] {
         let m = self.spindle.mask();
@@ -286,20 +298,43 @@ pub(super) fn append(
     time: f64,
     dt: f64,
     recovery_speed: f64,
+    split: bool,
     constraints: &mut Vec<Constraint>,
 ) -> Result<(), ()> {
     if !link.valid() || !(link.target + link.speed * dt).is_finite() {
         return Err(());
     }
-    motion_imposed::append(link.mate, previous, time, dt, recovery_speed, constraints)?;
+    motion_imposed::append(
+        link.mate,
+        previous,
+        time,
+        dt,
+        recovery_speed,
+        split,
+        constraints,
+    )?;
     let (first, second) = super::pair(link.mate.a, link.mate.b, previous).ok_or(())?;
     let (q_a, q_b) = (first.frame().rotation, second.frame().rotation);
     let (q1, q2) = link.frames(previous).ok_or(())?;
     // The shadow frame `frame1 * QuatFromAngleZ(target)*` seen from frame 2, and P = 0.5 (e0 I + [v]x) of it.
-    let residual = q2.conjugate() * q1 * Quat::from_axis_angle(Vec3::Z, -link.target);
+    let residual = if split {
+        // ChLinkMotorRotationAngle rotates frame 1 before expressing it
+        // in frame 2. HHT amplifies even small changes in that order.
+        let shadow = q1 * Quat::from_axis_angle(Vec3::Z, link.target).conjugate();
+        q2.conjugate() * shadow
+    } else {
+        // Preserve the combined velocity projection's evaluation order.
+        q2.conjugate() * q1 * Quat::from_axis_angle(Vec3::Z, -link.target)
+    };
     let v = residual.vector();
     let c = [residual.x, residual.y, residual.z];
-    let rates = [0., 0., -0.5 * link.speed];
+    // rows() requests C alone in the full pass and Ct alone with a
+    // zero recovery speed. The ordinary velocity solve uses both.
+    let rates = if split && recovery_speed > 0. {
+        [0.; 3]
+    } else {
+        [0., 0., -0.5 * link.speed]
+    };
     let active = link.rotation_mask();
     for (i, e) in [Vec3::X, Vec3::Y, Vec3::Z].into_iter().enumerate() {
         if !active[i] {

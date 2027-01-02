@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
-# Usage: bash mbs-yaml-bushings.sh BUILD OUT [--qr]
-# Generate the committed LU comparison, or measure factorization sensitivity with --qr.
-# Method (0 full HHT, 1 adaptive HHT, 2 implicit Euler, 3 projected Euler).
+# Usage: bash mbs-yaml-bushings.sh BUILD OUT [--qr|--both]
+# Generate the 312-row LU reference, or compare both solvers over 396 rows with --both.
+# Method (0 full HHT, 1 modified Newton HHT, 2 implicit Euler, 3 projected Euler, 4 linearized Euler).
 # Step and solver counts followed by pose, velocity and world spin of arm and tip.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/mbs-yaml-prelude.sh"
 mbs_yaml_init "$@"
 case "${3:-}" in
-    "") solver=SPARSE_LU; table=mbs-yaml-bushings.csv ;;
-    --qr) solver=SPARSE_QR; table=mbs-yaml-bushings-qr.csv ;;
-    *) echo "Expected --qr or no third argument" >&2; exit 1 ;;
+    ""|--qr|--both) ;;
+    *) echo "Expected --qr, --both or no third argument" >&2; exit 1 ;;
 esac
 cat > reference.cpp <<'CPP'
 #include "chrono_parsers/yaml/ChParserMbsYAML.h"
@@ -22,9 +21,10 @@ using namespace chrono;
 using namespace chrono::parsers;
 
 int main(int argc, char** argv) {
-    if (argc != 4)
+    if (argc != 5)
         return 1;
     const std::string solver = argv[3];
+    const size_t method_count = std::stoul(argv[4]);
     std::ofstream out(argv[1]);
     out << std::setprecision(17);
     std::ifstream file(argv[2]);
@@ -37,9 +37,9 @@ int main(int argc, char** argv) {
             (name.empty() ? head : texts[name]) += line + "\n";
     }
     const std::vector<std::string> cases = {"bushing_lock", "bushing_revolute", "bushing_spherical", "bushing_universal", "fixed_a", "fixed_b", "guided_arm"};
-    const std::vector<std::string> methods = {"HHT", "HHT", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED"};
+    const std::vector<std::string> methods = {"HHT", "HHT", "EULER_IMPLICIT", "EULER_IMPLICIT_PROJECTED", "EULER_IMPLICIT_LINEARIZED"};
     // Keep the original 144 HHT rows first. The Euler cases also exercise a nonempty projection.
-    for (size_t m = 0; m < methods.size(); ++m)
+    for (size_t m = 0; m < method_count; ++m)
     for (size_t c = 0; c < (m < 2 ? 6 : cases.size()); ++c)
     for (int r = 0; r < 2; ++r) {
         ChParserMbsYAML parser;
@@ -77,5 +77,16 @@ int main(int argc, char** argv) {
 }
 CPP
 mbs_yaml_build
-./reference "$out/$table" "$root/rust/tests/mbs-yaml-bushings.yaml" "$solver"
-awk -F, 'NF != 34 || /nan|inf/ { exit 1 } END { if (NR != 312) exit 1 }' "$out/$table"
+generate() {
+    local table=$1 solver=$2 methods=$3 rows=$4
+    ./reference "$out/$table" "$root/rust/tests/mbs-yaml-bushings.yaml" "$solver" "$methods"
+    awk -v rows="$rows" -F, 'NF != 34 || /nan|inf/ { exit 1 } END { if (NR != rows) exit 1 }' "$out/$table"
+}
+case "${3:-}" in
+    "") generate mbs-yaml-bushings.csv SPARSE_LU 4 312 ;;
+    --both)
+        generate mbs-yaml-bushings-both.csv SPARSE_LU 5 396
+        generate mbs-yaml-bushings-qr.csv SPARSE_QR 5 396
+        ;;
+    --qr) generate mbs-yaml-bushings-qr.csv SPARSE_QR 5 396 ;;
+esac

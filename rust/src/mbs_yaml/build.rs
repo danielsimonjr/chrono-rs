@@ -35,10 +35,10 @@ use crate::joints::{
 use crate::links::TorsionCurve;
 use crate::loads::{Bushing, LoadFunction, Modulation};
 use crate::math::{Frame, Quat, Vec3};
-use crate::physics::{BbContactSettings, Body, Smc, System};
+use crate::physics::{BbContactSettings, Body, PositionDrive, Smc, SpeedDrive, System, YamlDrives};
 use crate::rotation_spline::{from_rot_vec, rot_vec};
 use crate::setpoint::Setpoint;
-use crate::shaft::MotorFunction;
+use crate::shaft::{MotorFunction, SetpointState};
 use crate::solver::{Apgd, ChronoPsor};
 use crate::timestepper::Type;
 use crate::tsda::{ForceLaw, Response};
@@ -241,6 +241,30 @@ pub struct BuiltMotor {
     pub(super) history: Setpoint,
     /// The setpoint at the end of the previous step (see [`Model::compiled_quirks`]).
     previous: Option<f64>,
+    // Integrated command and its last scattered derivative for implicit speed drives.
+    speed_state: [f64; 2],
+}
+
+// Store a trial sample directly. Reconstructing a ramp from the tangent
+// would evaluate its intercept and slope a second time at the trial time.
+fn position_setpoint(value: f64, rate: f64) -> MotorFunction {
+    MotorFunction::Setpoint(SetpointState {
+        value,
+        rate,
+        ..Default::default()
+    })
+}
+
+impl PositionDrive for BuiltMotor {
+    fn command_at(&self, time: f64) -> Option<MotorFunction> {
+        // Preserve the analytic sine used by the rotation motor. General
+        // functions supply both the current position and its derivative.
+        if let Some(command) = self.sine_command() {
+            return Some(command);
+        }
+        let [value, rate] = self.sample(time)?;
+        Some(position_setpoint(value, rate))
+    }
 }
 
 impl BuiltMotor {
@@ -261,18 +285,48 @@ impl BuiltMotor {
         Some([value, rate])
     }
 
+    /// One command for the current implicit solve. Controller setpoints are held
+    /// across all Newton corrections, while prescribed functions follow trial time.
+    fn trial_function(&self) -> LoadFunction {
+        if self.function == FunctionSpec::Controller {
+            let value = self.history.held()[0];
+            return LoadFunction::new(move |_: f64| value);
+        }
+        let spec = self.function.clone();
+        LoadFunction::new(move |t| sample_function(&spec, t).map_or(f64::NAN, |s| s[0]))
+    }
+
+    fn sine_command(&self) -> Option<MotorFunction> {
+        match self.function {
+            FunctionSpec::Sine {
+                amplitude,
+                frequency,
+                phase,
+                shift,
+            } => Some(MotorFunction::Sine {
+                amplitude,
+                frequency_hz: frequency,
+                phase,
+                shift,
+            }),
+            _ => None,
+        }
+    }
+
     /// Apply this command at the start of one multibody step, including an FSI substep.
     pub(crate) fn drive(&self, system: &mut System, compiled_quirks: bool) -> Option<()> {
         let t = system.time();
         let [mut value, rate] = self.sample(t)?;
+        let implicit = uses_implicit_corrections(system);
         // Analytic forces are evaluated at each trial time. ChFunctionSetpoint
         // holds the controller command for all corrections of the outer step.
-        let law =
-            if system.implicit_stepper().is_some() && self.function != FunctionSpec::Controller {
-                modulation(&self.function)?
-            } else {
-                Modulation::Constant(value)
-            };
+        let law = if implicit && self.function != FunctionSpec::Controller {
+            // Start general laws at the current sample. The implicit
+            // view resamples these at each subsequent trial time.
+            modulation(&self.function).unwrap_or(Modulation::Constant(value))
+        } else {
+            Modulation::Constant(value)
+        };
         let mut joint = self.joint.map(|i| system.joints.get_mut(i));
         let joint = joint.as_mut().and_then(Option::as_deref_mut);
         let ok = match self.kind {
@@ -283,11 +337,17 @@ impl BuiltMotor {
                         .filter(|_| self.function == FunctionSpec::Controller)
                         .unwrap_or(value);
                 }
-                if self.linear {
-                    joint?.set_z_position(MotorFunction::Ramp {
-                        intercept: value - rate * t,
-                        slope: rate,
-                    })
+                if self.linear && self.function == FunctionSpec::Controller {
+                    joint?.set_z_position(position_setpoint(value, rate))
+                } else if self.linear {
+                    let command =
+                        self.sine_command()
+                            .filter(|_| implicit)
+                            .unwrap_or(MotorFunction::Ramp {
+                                intercept: value - rate * t,
+                                slope: rate,
+                            });
+                    joint?.set_z_position(command)
                 } else {
                     joint?.set_rotation_angle(value, rate)
                 }
@@ -416,6 +476,7 @@ pub struct Model {
     pub description: MbsDescription,
     // Only referenced OBJ files are retained when a model is cloned for a trial.
     collision_assets: BTreeMap<String, Arc<str>>,
+    legacy_euler_force_seed: bool,
     /// Reproduce the compiled C++ instead of the documented behaviour. Set when built
     /// ([`Model::build_with`]): the build then accepts the silent fallbacks of
     /// [`FALLBACKS`] and gives each body the initial velocities of its COM frame, as
@@ -489,6 +550,33 @@ struct Builder<'a> {
     first_meshes: &'a [(String, usize)],
 }
 
+// Linearized Krylov solves enter RigidWorld once without installing a
+// persistent Newton stepper. They need the same trial commands and rollback.
+fn linearized_krylov(system: &System) -> bool {
+    system.timestepper_type() == Type::EulerImplicitLinearized
+        && matches!(system.joint_solver, Solver::Krylov(_))
+}
+
+fn uses_implicit_corrections(system: &System) -> bool {
+    system.implicit_stepper().is_some() || linearized_krylov(system)
+}
+
+fn rigid_krylov(integrator: Type, kind: SolverType) -> Option<crate::linear::IterativeLsMethod> {
+    use crate::linear::IterativeLsMethod;
+    match (integrator, kind) {
+        (Type::EulerImplicitLinearized, SolverType::Bicgstab) => Some(IterativeLsMethod::Bicgstab),
+        (
+            Type::EulerImplicit | Type::EulerImplicitProjected | Type::EulerImplicitLinearized,
+            SolverType::Minres,
+        ) => Some(IterativeLsMethod::Minres),
+        (
+            Type::EulerImplicit | Type::EulerImplicitProjected | Type::EulerImplicitLinearized,
+            SolverType::Gmres,
+        ) => Some(IterativeLsMethod::Gmres),
+        _ => None,
+    }
+}
+
 impl Builder<'_> {
     fn body_id(&self, part: Part, name: &str, body: &str) -> Result<usize, BuildError> {
         match self.ids.get(body) {
@@ -538,6 +626,41 @@ impl Builder<'_> {
             );
         }
         self.system.set_timestepper_type(kind).map_err(invalid)?;
+        let solver = &self.d.sim.solver;
+        let krylov = rigid_krylov(kind, solver.kind);
+        if krylov.is_some() {
+            let can_seed = matches!(
+                (kind, solver.kind),
+                (
+                    Type::EulerImplicitLinearized,
+                    SolverType::Minres | SolverType::Gmres
+                ) | (Type::EulerImplicitProjected, SolverType::Minres)
+            );
+            if solver.warm_start && !can_seed {
+                return refuse(
+                    Part::Integrator,
+                    kind.name(),
+                    format!("{} requires a cold start", solver.kind.name()),
+                );
+            }
+            if !(1..=crate::linear::ITERATIVE_LS_MAX_ITERATIONS as i32)
+                .contains(&solver.max_iterations)
+                || !solver.tolerance.is_finite()
+                || solver.tolerance < 0.
+            {
+                return refuse(
+                    Part::Solver,
+                    solver.kind.name(),
+                    "requires max_iterations in 1..=100000 and a nonnegative finite tolerance",
+                );
+            }
+        } else if solver.kind == SolverType::Bicgstab {
+            return refuse(
+                Part::Integrator,
+                kind.name(),
+                "BICGSTAB requires linearized Euler with a cold start",
+            );
+        }
         let Some(stepper) = self.system.implicit_stepper() else {
             return Ok(());
         };
@@ -568,15 +691,27 @@ impl Builder<'_> {
         self.system
             .set_implicit_stepper(stepper.kind, controls)
             .map_err(invalid)?;
-        let solver = &self.d.sim.solver;
-        if !matches!(solver.kind, SolverType::SparseLu | SolverType::Psor)
-            || (solver.warm_start && (solver.kind != SolverType::Psor || kind == Type::Hht))
-        {
-            return refuse(
-                Part::Integrator,
-                kind.name(),
-                "implicit corrections require SPARSE_LU or PSOR (warm starts only for Euler)",
-            );
+        match solver.kind {
+            SolverType::Psor | SolverType::Apgd | SolverType::BarzilaiBorwein => {}
+            SolverType::SparseLu | SolverType::SparseQr if !solver.warm_start => {}
+            _ if krylov.is_some() => {}
+            SolverType::Minres | SolverType::Gmres => {
+                return refuse(
+                    Part::Integrator,
+                    kind.name(),
+                    format!(
+                        "{} requires implicit, linearized or projected Euler",
+                        solver.kind.name()
+                    ),
+                );
+            }
+            _ => {
+                return refuse(
+                    Part::Integrator,
+                    kind.name(),
+                    "implicit corrections require PSOR, APGD, BARZILAI_BORWEIN or cold-start SPARSE_LU or SPARSE_QR",
+                )
+            }
         }
         Ok(())
     }
@@ -584,43 +719,50 @@ impl Builder<'_> {
     /// The implicit view supports bilateral models and, with a direct solve, elastic bushings.
     fn check_implicit_model(&self) -> Result<(), BuildError> {
         let kind = self.system.timestepper_type();
-        if kind == Type::EulerImplicitLinearized {
+        if kind == Type::EulerImplicitLinearized
+            && !linearized_krylov(&self.system)
+            && self.d.sim.solver.kind != SolverType::SparseQr
+        {
             return Ok(());
         }
         let stiff = matches!(
             kind,
-            Type::Hht | Type::EulerImplicit | Type::EulerImplicitProjected
-        ) && self.d.sim.solver.kind == SolverType::SparseLu;
-        if (!stiff && self.d.joints.iter().any(|(_, j)| j.bushing.is_some()))
-            || !self.d.fea_beams.is_empty()
-            || !self.d.fea_constraints.is_empty()
-        {
+            Type::Hht
+                | Type::EulerImplicit
+                | Type::EulerImplicitProjected
+                | Type::EulerImplicitLinearized
+        ) && matches!(
+            self.d.sim.solver.kind,
+            SolverType::SparseLu | SolverType::SparseQr
+        );
+        if !self.d.fea_beams.is_empty() || !self.d.fea_constraints.is_empty() {
             return refuse(
                 Part::Integrator,
                 kind.name(),
-                "requires rigid bodies, with elastic bushings only under SPARSE_LU",
+                "finite elements are unsupported for this solver and integrator",
             );
         }
-        if self.d.motors.iter().any(|(_, m)| {
-            m.actuation != MotorActuation::Force
-                || !matches!(
-                    m.function,
-                    FunctionSpec::Constant(_)
-                        | FunctionSpec::Sine { .. }
-                        | FunctionSpec::Controller
-                )
-        }) {
+        if !stiff && self.d.joints.iter().any(|(_, j)| j.bushing.is_some()) {
             return refuse(
                 Part::Integrator,
                 kind.name(),
-                "only constant, sinusoidal or controller force or torque motors",
+                "requires rigid bodies, with bushings only under SPARSE_LU or SPARSE_QR",
             );
+        }
+        for (_, motor) in &self.d.motors {
+            if motor.actuation == MotorActuation::None {
+                return refuse(
+                    Part::Integrator,
+                    kind.name(),
+                    "unsupported implicit motor drive",
+                );
+            }
         }
         Ok(())
     }
 
-    /// The step size and the iterations of BARZILAI_BORWEIN, PSOR or APGD. The linear solvers have no iterations: one linear system
-    /// without inequalities has one solution, which the port solves directly.
+    /// The step size and the requested iteration budget, if the selected method
+    /// uses an iterative solver for this model.
     fn simulation(&mut self) -> Result<(f64, Option<usize>), BuildError> {
         self.set_integrator()?;
         let s = &self.d.sim;
@@ -647,12 +789,12 @@ impl Builder<'_> {
         {
             return refuse(Part::Simulation, "contact_method", "SMC settings rejected");
         }
+        if let Some(method) = rigid_krylov(self.system.timestepper_type(), v.kind) {
+            self.system.joint_solver = Solver::Krylov(method);
+            return Ok((i.time_step, Some(v.max_iterations as usize)));
+        }
         match v.kind {
-            SolverType::SparseLu
-            | SolverType::SparseQr
-            | SolverType::Minres
-            | SolverType::Gmres
-            | SolverType::Bicgstab => {
+            SolverType::SparseLu | SolverType::SparseQr => {
                 self.system.joint_solver = Solver::Psor;
                 return Ok((i.time_step, None));
             }
@@ -688,7 +830,8 @@ impl Builder<'_> {
             }
             SolverType::Apgd => {
                 self.system.joint_solver = Solver::Apgd;
-                if self.quirks {
+                // The linearized fixtures predate the APGD line search fix.
+                if self.quirks && i.kind == IntegratorType::EulerImplicitLinearized {
                     self.system
                         .set_compiled_quirks(crate::physics::CompiledQuirks {
                             apgd_search: true,
@@ -745,12 +888,26 @@ impl Builder<'_> {
         if count == 0 {
             return Ok(());
         }
+        if self.d.sim.solver.kind == SolverType::SparseQr {
+            return refuse(
+                Part::Solver,
+                "SPARSE_QR",
+                "requires rigid bilateral rows without collision geometry",
+            );
+        }
         let kind = self.system.timestepper_type();
         if kind != Type::EulerImplicitLinearized {
             return refuse(
                 Part::Integrator,
                 kind.name(),
                 "collision geometry requires linearized Euler",
+            );
+        }
+        if linearized_krylov(&self.system) {
+            return refuse(
+                Part::Solver,
+                self.d.sim.solver.kind.name(),
+                "linearized Krylov solvers require a contact-free bilateral model",
             );
         }
         use crate::collision::ModelDefaults;
@@ -826,8 +983,21 @@ impl Builder<'_> {
         Ok(())
     }
 
+    fn uses_rigid_krylov(&self) -> bool {
+        rigid_krylov(self.system.timestepper_type(), self.d.sim.solver.kind).is_some()
+    }
+
     fn bodies(&mut self, assets: &BTreeMap<String, Arc<str>>) -> Result<Vec<String>, BuildError> {
         let mut names = Vec::new();
+        let descriptor_frames = self.quirks
+            && self.uses_rigid_krylov()
+            && (linearized_krylov(&self.system)
+                || self.d.sim.solver.kind == SolverType::Gmres
+                    && self
+                        .d
+                        .motors
+                        .iter()
+                        .any(|(_, m)| m.linear && m.actuation == MotorActuation::Speed));
         for (name, b) in &self.d.bodies {
             let invalid = |reason: &str| refuse::<Body>(Part::Body, name, reason);
             if !b.fixed
@@ -845,7 +1015,29 @@ impl Builder<'_> {
                 )?;
             }
             let reference = self.frame * Frame::new(b.pos, b.rot);
-            let com = reference * b.com;
+            // ChBodyAuxRef::SetFrameCOMToRef stores the inverse, then
+            // SetFrameRefToAbs inverts it again. Preserve the two products
+            // and raw ChFrame rotation for small constraint gaps.
+            let (com, inverse) = if descriptor_frames
+                && (b.rot.norm() - 1.).abs() <= 1e-12
+                && (b.com.rotation.norm() - 1.).abs() <= 1e-12
+            {
+                use crate::{joints::lock::cross_q, mbd_matrix::Matrix, rotation::raw_quat_matrix};
+                let compose = |frame: Frame, p: Vec3, q: Quat| Frame {
+                    position: frame.position + Matrix(raw_quat_matrix(frame.rotation)) * p,
+                    rotation: cross_q(frame.rotation, q),
+                };
+                let reference = compose(self.frame, b.pos, b.rot);
+                let rotation = Matrix(raw_quat_matrix(b.com.rotation));
+                let inverse = Frame {
+                    position: -(rotation.transpose() * b.com.position),
+                    rotation: b.com.rotation.conjugate(),
+                };
+                let com = compose(reference, -(rotation * inverse.position), b.com.rotation);
+                (com, inverse)
+            } else {
+                (reference * b.com, b.com.inverse())
+            };
             let mut body = if b.inertia_products == Vec3::ZERO {
                 let mut body = match Body::new(if b.fixed { 1. } else { b.mass }, com.position) {
                     Ok(body) => body,
@@ -853,12 +1045,12 @@ impl Builder<'_> {
                 };
                 body.orientation = com.rotation;
                 body.inertia = b.inertia_moments;
-                body.reference_to_com = b.com.inverse();
+                body.reference_to_com = inverse;
                 body
             } else {
                 match Body::from_local_inertia(b.mass, com, b.inertia_moments, b.inertia_products) {
                     Ok(mut body) => {
-                        body.reference_to_com = body.reference_to_com * b.com.inverse();
+                        body.reference_to_com = body.reference_to_com * inverse;
                         body
                     }
                     Err(_) => invalid("invalid mass or inertia")?,
@@ -869,6 +1061,14 @@ impl Builder<'_> {
             if !b.fixed && self.quirks {
                 body.velocity = b.lin_vel;
                 body.angular_velocity = com.rotation.rotate(b.ang_vel);
+                if descriptor_frames && b.inertia_products == Vec3::ZERO {
+                    let w = b.ang_vel * 0.5;
+                    let q = body.orientation;
+                    let derivative = crate::joints::lock::cross_q(q, Quat::new(0., w.x, w.y, w.z));
+                    body.rotation_state = Some((q, Some(derivative)));
+                    body.angular_velocity = crate::mbd_matrix::gw(q) * derivative;
+                    body.orientation = q.normalized();
+                }
             } else if !b.fixed {
                 let w = reference.rotation.rotate(b.ang_vel);
                 body.angular_velocity = w;
@@ -972,9 +1172,14 @@ impl Builder<'_> {
                     bodies,
                 ),
             };
-            let Some(joint) = joint else {
+            let Some(mut joint) = joint else {
                 return refuse(Part::Joint, name, "invalid joint geometry");
             };
+            if self.quirks && linearized_krylov(&self.system) {
+                if let Joint::MotionImposed(link) = &mut joint {
+                    link.set_marker_frame(bodies, f);
+                }
+            }
             let states = [a, b].map(|i| lock_state(&bodies[i]));
             let Some(mount) = WrapperJoint::new(j.kind, &full, states, f, None) else {
                 return refuse(Part::Joint, name, "invalid joint geometry");
@@ -1260,7 +1465,23 @@ impl Builder<'_> {
                 _ => Some(Joint::mate(b1, b2, frame, frame, mask, bodies)),
             };
             let joint = match joint {
-                Some(Some(joint)) => {
+                Some(Some(mut joint)) => {
+                    let force_guide = self.quirks
+                        && linearized_krylov(&self.system)
+                        && matches!(kind, MotorKind::LinearForce | MotorKind::RotationTorque);
+                    if kind == MotorKind::RotationSpeed
+                        && self.quirks
+                        && linearized_krylov(&self.system)
+                    {
+                        if let Joint::RotationSpeed(link) = &mut joint {
+                            link.set_marker_frame(bodies, frame);
+                        }
+                    }
+                    if force_guide || kind == MotorKind::LinearSpeed && self.uses_rigid_krylov() {
+                        if let Joint::MotionImposed(link) = &mut joint {
+                            link.set_marker_frame(bodies, frame);
+                        }
+                    }
                     self.system.joints.push(joint);
                     Some(self.system.joints.len() - 1)
                 }
@@ -1295,6 +1516,7 @@ impl Builder<'_> {
                 angle: 0.,
                 history: Setpoint::default(),
                 previous: None,
+                speed_state: [0.; 2],
             });
         }
         Ok(out)
@@ -1564,6 +1786,7 @@ impl Model {
             parser: ParserYaml::of(&d, compiled_quirks),
             description: d,
             collision_assets,
+            legacy_euler_force_seed: false,
             curves: Vec::new(),
             system,
             starts: Vec::new(),
@@ -1655,6 +1878,15 @@ impl Model {
             ..
         } = b;
         system.force_update();
+        if self.description.sim.solver.kind == SolverType::SparseQr
+            && system.check_rigid_qr().is_err()
+        {
+            return refuse(
+                Part::Solver,
+                "SPARSE_QR",
+                "corrections require a full-rank rigid system within sparse storage limits",
+            );
+        }
         for (i, m) in motors.iter_mut().enumerate() {
             m.track_angle(system.bodies());
             // The motors of all instances share one compiled function object.
@@ -1710,7 +1942,7 @@ impl Model {
     pub fn end_time(&self) -> f64 {
         self.end_time
     }
-    /// Iterations of BARZILAI_BORWEIN, PSOR or APGD, or None for a linear solver, which is solved directly.
+    /// Configured iteration budget for BARZILAI_BORWEIN, PSOR, APGD or a supported Krylov method.
     pub fn max_iterations(&self) -> Option<usize> {
         self.iterations
     }
@@ -1777,11 +2009,21 @@ impl Model {
         Some(())
     }
 
+    /// Reproduce the archived implicit Euler PSOR histories in which the
+    /// next Newton solve was seeded with the previous force instead of its impulse.
+    pub fn set_legacy_euler_force_seed(&mut self, on: bool) {
+        self.legacy_euler_force_seed = on;
+    }
+
     /// Replay the pre-#580 PSOR behavior for an archived YAML model. Only HHT corrections use a non-unit mass factor.
     pub fn set_legacy_psor_mass_factor(&mut self, on: bool) {
         let mut quirks = self.system.compiled_quirks();
         quirks.psor_mass_factor = on;
         self.system.set_compiled_quirks(quirks);
+    }
+
+    pub(crate) fn rolls_back_controllers(&self) -> bool {
+        uses_implicit_corrections(self.system())
     }
 
     /// Like [Self::step], reporting the selected integrator on failure. A failed solve cannot publish a trial state.
@@ -1814,11 +2056,12 @@ impl Model {
             c.drive(&mut trial, self.compiled_quirks)?;
         }
         self.drive(&mut trial)?;
-        if self.singular {
+        let speeds = if self.singular {
             drift(&mut trial, self.timestep)?;
+            Vec::new()
         } else {
-            self.solve(&mut trial, self.timestep)?;
-        }
+            self.solve(&mut trial, self.timestep)?
+        };
         for (_, id) in &self.tsdas {
             trial.spring_state(*id)?;
         }
@@ -1826,6 +2069,9 @@ impl Model {
             self.stale = self.system.bodies().iter().map(accelerations).collect();
         }
         self.system = trial;
+        for drive in speeds {
+            self.motors[drive.motor].speed_state = drive.state;
+        }
         self.stepped = self.starts.len();
         for c in &mut self.controllers {
             c.remember();
@@ -1847,9 +2093,9 @@ impl Model {
     }
 
     /// `ChSystem::DoStepDynamics` of `system` with the solver of the solver file.
-    pub(crate) fn solve(&self, system: &mut System, dt: f64) -> Option<()> {
+    pub(crate) fn solve(&self, system: &mut System, dt: f64) -> Option<Vec<SpeedDrive>> {
         let solver = &self.description.sim.solver;
-        if system.implicit_stepper().is_some() {
+        if uses_implicit_corrections(system) {
             // The trial starts with the previous body loads in compiled mode.
             // Publish the new commands at the first scatter, once per outer step.
             let pending = self
@@ -1875,13 +2121,161 @@ impl Model {
                     );
                 }
             }
-            return system
-                .advance_yaml_implicit(dt, lock_masks, solver.warm_start, pending, &self.curves)
-                .ok();
+            // The compact modulation handles constants, ramps and sines directly.
+            // The remaining prescribed functions live only for this trial solve.
+            let mut motor_functions = Vec::new();
+            let mut positions = Vec::new();
+            let mut linear_positions = Vec::new();
+            let mut force_guides = Vec::new();
+            let mut speeds = Vec::new();
+            for (id, motor) in self.motors.iter().enumerate() {
+                if self.compiled_quirks
+                    && linearized_krylov(system)
+                    && matches!(
+                        motor.kind,
+                        MotorKind::LinearForce | MotorKind::RotationTorque
+                    )
+                {
+                    force_guides.extend(motor.joint);
+                }
+                if self.compiled_quirks
+                    && system.timestepper_type() == Type::Hht
+                    && motor.kind == MotorKind::LinearPosition
+                {
+                    linear_positions.push(motor.joint?);
+                }
+                // Linear sine laws are already sampled by the imposed motion
+                // joint. Other time-dependent position commands must be
+                // refreshed when the integrator scatters a trial state.
+                if matches!(
+                    motor.kind,
+                    MotorKind::LinearPosition | MotorKind::RotationAngle
+                ) && !matches!(
+                    (&motor.function, motor.linear),
+                    (FunctionSpec::Constant(_), _) | (FunctionSpec::Sine { .. }, true)
+                ) {
+                    positions.push((motor.joint?, motor as &dyn PositionDrive));
+                }
+                if matches!(
+                    motor.kind,
+                    MotorKind::LinearSpeed | MotorKind::RotationSpeed
+                ) {
+                    speeds.push(SpeedDrive {
+                        motor: id,
+                        joint: motor.joint?,
+                        linear: motor.linear,
+                        command: motor.trial_function(),
+                        state: motor.speed_state,
+                    });
+                }
+                if motor.load.is_some()
+                    && motor.function != FunctionSpec::Controller
+                    && modulation(&motor.function).is_none()
+                {
+                    motor_functions.push((motor.load?, motor.trial_function()));
+                }
+            }
+            // Populate adds bodies in the reference build's unordered-map
+            // iteration order. Permute only the private descriptor, retaining
+            // each public body index and the declared order of instances.
+            let mut slots = Vec::new();
+            let descriptor_frames = self.compiled_quirks
+                && (linearized_krylov(system)
+                    || solver.kind == SolverType::Gmres && speeds.iter().any(|d| d.linear));
+            // Implicit GMRES also needs the reference reduction order for
+            // Newton convergence without changing how joint frames are built.
+            let implicit_gmres = self.compiled_quirks
+                && solver.kind == SolverType::Gmres
+                && system.timestepper_type() == Type::EulerImplicit;
+            if descriptor_frames || implicit_gmres {
+                let order = crate::gnu_order::string_order(
+                    self.description
+                        .bodies
+                        .iter()
+                        .map(|(name, _)| name.as_str()),
+                )?;
+                let mut next = 0;
+                let mut rank = vec![None; system.bodies().len()];
+                for &start in &self.starts {
+                    for &offset in &order {
+                        let id = start + offset;
+                        if system.bodies().get(id)?.is_active() {
+                            rank[id] = Some(next);
+                            next += 1;
+                        }
+                    }
+                }
+                for (body, rank) in system.bodies().iter().zip(rank) {
+                    if body.is_active() {
+                        slots.push(rank?);
+                    }
+                }
+            }
+            let drives = YamlDrives {
+                descriptor_frames: descriptor_frames && !slots.is_empty(),
+                slots,
+                krylov: rigid_krylov(system.timestepper_type(), solver.kind).map(|method| {
+                    crate::linear::IterativeLsOptions {
+                        method,
+                        warm_start: solver.warm_start,
+                        max_iterations: Some(solver.max_iterations as usize),
+                        // ChIterativeSolverLS keeps Eigen's machine epsilon when the YAML tolerance is zero.
+                        tolerance: (solver.tolerance > 0.).then_some(solver.tolerance),
+                        precondition: solver.enable_diagonal_preconditioner,
+                        ..Default::default()
+                    }
+                }),
+                bb_diagonal: solver.enable_diagonal_preconditioner,
+                legacy_euler_seed_scale: (self.legacy_euler_force_seed
+                    && system.timestepper_type() == Type::EulerImplicit
+                    && solver.kind == SolverType::Psor)
+                    .then_some(1. / dt),
+                positions: &positions,
+                linear_positions,
+                force_guides,
+                functions: motor_functions,
+                speeds: &mut speeds,
+                curves: &self.curves,
+            };
+            system
+                .advance_yaml_implicit(
+                    dt,
+                    lock_masks,
+                    solver.warm_start,
+                    solver.kind == SolverType::SparseQr,
+                    pending,
+                    drives,
+                )
+                .ok()?;
+            return Some(speeds);
         }
         system
-            .step_yaml(dt, solver.enable_diagonal_preconditioner, solver.warm_start)
-            .ok()
+            .step_yaml(
+                dt,
+                solver.enable_diagonal_preconditioner,
+                solver.warm_start,
+                match solver.kind {
+                    SolverType::SparseLu => crate::joints::DirectBilateral::Schur,
+                    SolverType::SparseQr => crate::joints::DirectBilateral::SparseQr,
+                    _ => crate::joints::DirectBilateral::None,
+                },
+            )
+            .ok()?;
+        // Linearized Euler solves at the start with sample_function's
+        // portable sine. Even one ulp can change the BB iterate. Resample
+        // at the accepted time so the final gap uses the new position.
+        for motor in &self.motors {
+            if matches!(
+                motor.kind,
+                MotorKind::LinearPosition | MotorKind::RotationAngle
+            ) && !matches!(motor.function, FunctionSpec::Constant(_))
+            {
+                // The velocity solve may have used the preceding position.
+                // Publish the current setpoint, as on an implicit scatter.
+                motor.drive(system, false)?;
+            }
+        }
+        Some(Vec::new())
     }
 }
 

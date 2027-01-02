@@ -6,13 +6,13 @@
 //! A model with FEA beams runs on [Motion], which takes ANCF cables and the
 //! bodies on their ends; its `meshes` can be coupled (`LoadMeshesYAML`), its
 //! bodies cannot. Not ported: points of STL files. The settings that [Model]
-//! or [Motion] refuse (integrators other than Euler implicit linearized,
-//! solvers without a port) are refused.
+//! or [Motion] refuse are rejected here too. Speed motors require linearized
+//! Euler with a solver that keeps their state in the coupling checkpoint.
 use super::{read_points, Adapter, AddedMassFrame, Error, Mbs, Participant};
 use crate::math::Vec3;
 use crate::mbs_yaml::build::{sample_function, Model};
 use crate::mbs_yaml::cable::Motion;
-use crate::mbs_yaml::description::MbsDescription;
+use crate::mbs_yaml::description::{MbsDescription, MotorActuation};
 use crate::mbs_yaml::syntax::{tree, At, Context};
 use crate::mbs_yaml::utils::{read_vec3, FunctionSpec};
 use crate::physics::System;
@@ -101,7 +101,8 @@ impl Mbs {
     /// `Err` is [Error::Model] for a model that cannot be read or built, a
     /// file that is missing or that has no usable points or added mass, and a
     /// coupling body that the model lacks; [Error::Yaml] for an invalid
-    /// `precice_adapter_config`.
+    /// `precice_adapter_config`. The adapter also returns [Error::Model]
+    /// for speed motors whose state the coupling checkpoint cannot restore.
     pub fn from_yaml<P: Participant>(
         precice_xml: &str,
         input: &str,
@@ -129,6 +130,15 @@ impl Mbs {
         )
         .map_err(|_| Error::Model)?;
         let d = &model.description;
+        // The coupling checkpoint saves the system. Reject speed drives
+        // that store auxiliary state in the YAML model.
+        if model.rolls_back_controllers()
+            && d.motors
+                .iter()
+                .any(|(_, m)| m.actuation == MotorActuation::Speed)
+        {
+            return Err(Error::Model);
+        }
 
         let mut adapter = Adapter::new(precice_xml, &model.name)?;
         adapter.set_compiled_quirks(compiled_quirks);

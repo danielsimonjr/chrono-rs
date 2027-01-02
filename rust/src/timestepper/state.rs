@@ -3,7 +3,7 @@
 use crate::{
     linear::LinearError::{self, InvalidInput, NumericalBreakdown},
     math::{Quat, Vec3},
-    rotation_spline::{from_rot_vec, rot_vec},
+    rotation_spline::{from_rot_vec_with, rot_vec},
 };
 
 const MAX_VELOCITIES: usize = 1 << 20;
@@ -110,6 +110,15 @@ impl StateLayout {
     /// Advance x alone or the packed state. Quaternion increments multiply on
     /// the right, with no sign canonicalization or implicit renormalization.
     pub fn increment(&self, state: &[f64], delta: &[f64]) -> Result<Vec<f64>, LinearError> {
+        self.increment_with(state, delta, f64::sin_cos)
+    }
+
+    pub(crate) fn increment_with(
+        &self,
+        state: &[f64],
+        delta: &[f64],
+        sin_cos: fn(f64) -> (f64, f64),
+    ) -> Result<Vec<f64>, LinearError> {
         if delta.len() != self.tangent_size(state.len())? {
             return Err(InvalidInput);
         }
@@ -121,7 +130,7 @@ impl StateLayout {
             let end = offset + 3;
             out.extend((start..end).map(|j| state[j + i] + delta[j]));
             let angle = Vec3::new(delta[end], delta[end + 1], delta[end + 2]);
-            let q = quat(state, end + i) * from_rot_vec(angle);
+            let q = quat(state, end + i) * from_rot_vec_with(angle, sin_cos);
             out.extend([q.w, q.x, q.y, q.z]);
             start = end + 3;
         }

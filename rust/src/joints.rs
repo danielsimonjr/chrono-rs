@@ -483,6 +483,15 @@ pub enum Solver {
     Krylov(crate::linear::IterativeLsMethod),
 }
 
+/// Direct bilateral solve requested for one YAML linearized step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum DirectBilateral {
+    #[default]
+    None,
+    Schur,
+    SparseQr,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct SolverSettings {
     pub recovery_speed: Option<f64>,
@@ -490,6 +499,7 @@ pub(crate) struct SolverSettings {
     pub time: f64,
     /// Solve [Solver::ChronoBb] without the diagonal preconditioner of ChSolverBB.
     pub bb_unscaled: bool,
+    pub direct_bilateral: DirectBilateral,
     /// Gather the last accepted step's joint multipliers for the YAML solver.
     pub warm_start_joints: bool,
     pub bb_contact: crate::physics::BbContactSettings,
@@ -578,8 +588,8 @@ fn lock_rows(
 // For nearly aligned hinge axes, atan2(y, x) can round differently from
 // y / x even at angles below sqrt(epsilon). A one-bit difference in this
 // constraint changes the BB iterate during braking. Use the same corrected
-// atan2 as tire camber only in this small-angle range on Windows.
-// Native Linux and Wasm retain their compiled replay conventions.
+// atan2 as tire camber in this small-angle range on native hosts.
+// WebAssembly retains its compiled replay convention.
 fn hinge_angle(sine: f64, cosine: f64, correct_small_angles: bool) -> f64 {
     if correct_small_angles && cosine > 0. && sine <= f64::EPSILON.sqrt() * cosine {
         crate::math::camber_atan2(sine, cosine)
@@ -636,7 +646,7 @@ fn angular_rows(
             let dot = x.dot(y);
             let sine = cross.norm();
             let error = if sine > 0.0 {
-                cross.normalized() * hinge_angle(sine, dot, cfg!(windows))
+                cross.normalized() * hinge_angle(sine, dot, cfg!(not(target_arch = "wasm32")))
             } else if dot < 0.0 {
                 basis[0] * std::f64::consts::PI
             } else {
@@ -1107,6 +1117,7 @@ pub(crate) async fn project_phases(
                     settings.time,
                     dt,
                     link_speed,
+                    settings.rows_only.is_some(),
                     &mut constraints,
                 )
                 .map_err(|()| fail)?;
@@ -1124,6 +1135,7 @@ pub(crate) async fn project_phases(
                     settings.time,
                     dt,
                     link_speed,
+                    settings.rows_only.is_some(),
                     &mut constraints,
                 )
                 .map_err(|()| fail)?;
@@ -1352,6 +1364,17 @@ pub(crate) async fn project_phases(
             friction.push(coefficients);
         }
     }
+    let rigid_qr = settings.direct_bilateral == DirectBilateral::SparseQr;
+    if rigid_qr
+        && (shafts.is_some()
+            || block.is_some()
+            || contact_start != constraints.len()
+            || constraints
+                .iter()
+                .any(|row| !row.is_bilateral() || row.compliance != 0.))
+    {
+        return Err(StepFailure::UnsupportedSolver);
+    }
     if matches!(solver, Solver::Krylov(_))
         && (shafts.is_some()
             || stiffness.is_some()
@@ -1385,7 +1408,9 @@ pub(crate) async fn project_phases(
         )?),
         _ => None,
     };
-    let mut reduced = match stiffness.filter(|_| block.is_none()) {
+    // QR includes the stiffness in the full descriptor. Reducing it here
+    // would factor the bushing block twice and change the right hand side.
+    let mut reduced = match stiffness.filter(|_| block.is_none() && !rigid_qr) {
         Some(stiffness) => Some(
             stiffness
                 .reduce(&inv, &mut free, &mut constraints, contact_start)
@@ -1404,7 +1429,31 @@ pub(crate) async fn project_phases(
         return Err(StepFailure::UnsupportedSolver);
     }
     laps.lap(Phase::LsSetup).await?;
-    let (mut velocity, stats) = if rows.is_empty() {
+    // A small residual from a projected sweep can accumulate along a clamped
+    // position drive. For a rigid bilateral system solve the Schur equations
+    // directly, using the same factorization as the stalled-solve correction.
+    // Only the Schur path retains a fallback. A QR request uses the full
+    // velocity descriptor and must fail if the system cannot be factored.
+    let direct = if rigid_qr {
+        Some(
+            crate::physics::System::solve_linearized_qr(&inv, &free, rows, stiffness)
+                .map_err(|_| StepFailure::SingularSystem)?,
+        )
+    } else if settings.direct_bilateral == DirectBilateral::Schur
+        && stiffness.is_none()
+        && shafts.is_none()
+        && !rows.is_empty()
+        && rows.iter().all(Constraint::is_bilateral)
+    {
+        crate::solver::refine(&inv, &free, rows, VELOCITY_TOLERANCE)
+    } else {
+        None
+    };
+    // A bushing without a guide has no constraint rows, but still needs
+    // the velocity computed from the stiffness and damping blocks.
+    let (mut velocity, stats) = if let Some(velocity) = direct {
+        (velocity, None)
+    } else if rows.is_empty() {
         (free, None)
     } else if let Solver::Krylov(method) = solver {
         (krylov::solve(method, &inv, &free, rows)?, None)
@@ -1783,7 +1832,7 @@ pub use AnchorReaction as UniversalReaction;
 
 // ChSolverBB as Chrono Vehicle uses it. Rolling and spinning resistance are refused:
 // ChSolverBB projects sliding friction cones only.
-fn chrono_bb(
+pub(crate) fn chrono_bb(
     (max_iterations, precondition, warm_start): (usize, bool, bool),
     inv: &[f64],
     free: &[f64],
@@ -1843,15 +1892,30 @@ pub(crate) fn rows(
         )
         .map(|p| p.rows)
     };
-    let split = |(row, rate): (Constraint, Constraint)| {
+    let split = |motor, (mut row, rate): (Constraint, Constraint)| {
         // A one-sided row keeps its distance to the limit in the second set too, and its `Ct` is zero.
         let ct = if row.is_unilateral() { 0. } else { rate.bias };
-        let c = row.bias - ct;
+        // Preserve linear and angular gaps even for rates much larger
+        // than C. Recovering it as (C + Ct) - Ct loses precision in HHT,
+        // where the position residual is scaled by 1 / (beta * h²).
+        let c = if motor {
+            let gap = row.bias;
+            row.bias += ct;
+            gap
+        } else {
+            row.bias - ct
+        };
         (row, [c, ct])
     };
     let (full, rates) = (build(f64::MAX)?, build(0.)?);
-    let joint = |(rows, rates): (Vec<_>, Vec<_>)| rows.into_iter().zip(rates).map(split).collect();
-    Ok(full.into_iter().zip(rates).map(joint).collect())
+    let joint = |((rows, rates), link): ((Vec<_>, Vec<_>), &Joint)| {
+        let motor = matches!(link, Joint::RotationSpeed(_) | Joint::MotionImposed(_));
+        rows.into_iter()
+            .zip(rates)
+            .map(|pair| split(motor, pair))
+            .collect()
+    };
+    Ok(full.into_iter().zip(rates).zip(joints).map(joint).collect())
 }
 
 /// The loads of the [LinkReaction] of a joint at the pose of `bodies` for given multipliers of its [rows]. None for a joint that reports

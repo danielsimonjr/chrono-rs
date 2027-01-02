@@ -198,5 +198,24 @@ for (const r of records) {
     assert.deepEqual(Array.from(s.stateGatherReactions()), historical(r.rest[6]));
     s.setCompiledQuirks({ revoluteSphericalJacobian: true });
 }
+// The tiny angle offset must survive a large Ct, including at HHT scales.
+for (const speed of [0, 1024, -1024]) {
+    const offset = 2 ** -46, scale = 2 ** 30;
+    s.reset();
+    for (let i = 0; i < 2; i++) s.addBody({ mass: 1 });
+    s.addRotationSpeedMotor(0, 1, { position: [0, 0, 0], rotation: [1, 0, 0, 0] }, { speed, offset });
+    assert.equal(s.loadConstraintC(Array(6).fill(0), scale)[5], -offset * scale / 2);
+    assert.ok(s.loadConstraintCt(Array(6).fill(0), 1)[5] === -speed / 2);
+}
+// A translation of 2^-46 m also survives a large positive or negative Ct.
+for (const speed of [0, 1024, -1024]) {
+    const offset = 2 ** -46, scale = 2 ** 30;
+    s.reset();
+    for (let i = 0; i < 2; i++) s.addBody({ mass: 1 });
+    const origin = { position: [0, 0, 0], rotation: [1, 0, 0, 0] };
+    s.addMotionImposed(0, 1, origin, origin, [still, still, ramp(offset, speed)], [still, still, still]);
+    assert.equal(s.loadConstraintC(Array(6).fill(0), scale)[2], -offset * scale);
+    assert.ok(s.loadConstraintCt(Array(6).fill(0), 1)[2] === -speed);
+}
 console.log(`system-constraint-rows.csv: ${samples} samples of ${records.length} records (${equal} with equal rows, ` +
     `${mapped} rows in another basis), largest error ${worst}`);
