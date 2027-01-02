@@ -253,8 +253,8 @@ void ChTrackAssembly::SetOutput(bool state) {
         suspension->SetOutput(state);
     for (auto roller : m_rollers)
         roller->SetOutput(state);
-    if (GetNumTrackShoes() > 0)
-        GetTrackShoe(0)->SetOutput(state);
+    for (size_t i = 0; i < GetNumTrackShoes(); ++i)
+        GetTrackShoe(i)->SetOutput(state);
 }
 
 // -----------------------------------------------------------------------------
@@ -270,11 +270,15 @@ std::vector<std::shared_ptr<ChBody>> ChTrackAssembly::GetBodyList() const {
     {
         auto b = m_idler->GetBodyList();
         bodies.insert(bodies.end(), b.begin(), b.end());
+        auto w = m_idler->GetIdlerWheel()->GetBodyList();
+        bodies.insert(bodies.end(), w.begin(), w.end());
     }
 
     for (auto& suspension : m_suspensions) {
         auto b = suspension->GetBodyList();
         bodies.insert(bodies.end(), b.begin(), b.end());
+        auto w = suspension->GetRoadWheel()->GetBodyList();
+        bodies.insert(bodies.end(), w.begin(), w.end());
     }
 
     for (auto& roller : m_rollers) {
@@ -431,8 +435,8 @@ void ChTrackAssembly::SaveCheckpoint(ChCheckpoint& database) const {
         roller->SaveCheckpoint(database);
     }
 
-    for (int i = 0; i < GetNumTrackShoes(); i++) {
-        GetTrackShoe(0)->SaveCheckpoint(database);
+    for (size_t i = 0; i < GetNumTrackShoes(); i++) {
+        GetTrackShoe(i)->SaveCheckpoint(database);
     }
 }
 
@@ -454,8 +458,8 @@ void ChTrackAssembly::LoadCheckpoint(ChCheckpoint& database) {
         roller->LoadCheckpoint(database);
     }
 
-    for (int i = 0; i < GetNumTrackShoes(); i++) {
-        GetTrackShoe(0)->LoadCheckpoint(database);
+    for (size_t i = 0; i < GetNumTrackShoes(); i++) {
+        GetTrackShoe(i)->LoadCheckpoint(database);
     }
 }
 

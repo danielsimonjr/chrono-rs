@@ -41,6 +41,7 @@ const double CityBus_SolidAxleFront::m_axleTubeMass = 100.0;  // 44.958;
 const double CityBus_SolidAxleFront::m_tierodMass = 5.0;      // 1.633;
 const double CityBus_SolidAxleFront::m_draglinkMass = 2.5;    // 0.464;
 const double CityBus_SolidAxleFront::m_bellCrankMass = 2.5;   // 0.218;
+const double CityBus_SolidAxleFront::m_trackbarMass = 5.0;    // 2.0;
 
 const double CityBus_SolidAxleFront::m_spindleRadius = 0.10;
 const double CityBus_SolidAxleFront::m_spindleWidth = 0.05;
@@ -51,6 +52,7 @@ const double CityBus_SolidAxleFront::m_knuckleRadius = 0.02;
 const double CityBus_SolidAxleFront::m_tierodRadius = 0.01;
 const double CityBus_SolidAxleFront::m_draglinkRadius = 0.01;
 const double CityBus_SolidAxleFront::m_bellCrankRadius = 0.01;
+const double CityBus_SolidAxleFront::m_trackbarRadius = 0.01;
 
 const ChVector3d CityBus_SolidAxleFront::m_axleTubeCOM(0, 0, 0);
 
@@ -62,6 +64,7 @@ const ChVector3d CityBus_SolidAxleFront::m_knuckleInertia(.0219, .019, .0219);  
 const ChVector3d CityBus_SolidAxleFront::m_tierodInertia(2.604, .00025, 2.604);  //(0.252, 0.01, 0.252);
 const ChVector3d CityBus_SolidAxleFront::m_draglinkInertia(.05, .0001, .05);     //(0.005, 0.005, 0.001);
 const ChVector3d CityBus_SolidAxleFront::m_bellCrankInertia(.05, .0001, .05);    //(0.001, 0.001, 0.001);
+const ChVector3d CityBus_SolidAxleFront::m_trackbarInertia(0.5, 0.01, 0.5);      //(0.1, 0.01, 0.1);
 
 const double CityBus_SolidAxleFront::m_axleInertia = 0.4;
 
@@ -79,6 +82,7 @@ const double CityBus_SolidAxleRear::m_axleTubeMass = 100.0;  // 44.958;
 const double CityBus_SolidAxleRear::m_tierodMass = 5.0;      // 1.633;
 const double CityBus_SolidAxleRear::m_draglinkMass = 2.5;    // 0.464;
 const double CityBus_SolidAxleRear::m_bellCrankMass = 2.5;   // 0.218;
+const double CityBus_SolidAxleRear::m_trackbarMass = 5.0;    // 2.0;
 
 const double CityBus_SolidAxleRear::m_spindleRadius = 0.10;
 const double CityBus_SolidAxleRear::m_spindleWidth = 0.05;
@@ -89,6 +93,7 @@ const double CityBus_SolidAxleRear::m_knuckleRadius = 0.05;
 const double CityBus_SolidAxleRear::m_tierodRadius = 0.01;
 const double CityBus_SolidAxleRear::m_draglinkRadius = 0.01;
 const double CityBus_SolidAxleRear::m_bellCrankRadius = 0.01;
+const double CityBus_SolidAxleRear::m_trackbarRadius = 0.01;
 
 const ChVector3d CityBus_SolidAxleRear::m_axleTubeCOM(0, 0, 0);
 
@@ -100,6 +105,7 @@ const ChVector3d CityBus_SolidAxleRear::m_knuckleInertia(.0219, .019, .0219);   
 const ChVector3d CityBus_SolidAxleRear::m_tierodInertia(2.604, .00025, 2.604);  //(0.252, 0.01, 0.252);
 const ChVector3d CityBus_SolidAxleRear::m_draglinkInertia(.05, .0001, .05);     //(0.005, 0.005, 0.001);
 const ChVector3d CityBus_SolidAxleRear::m_bellCrankInertia(.05, .0001, .05);    //(0.001, 0.001, 0.001);
+const ChVector3d CityBus_SolidAxleRear::m_trackbarInertia(0.5, 0.01, 0.5);      //(0.1, 0.01, 0.1);
 
 const double CityBus_SolidAxleRear::m_axleInertia = 0.4;
 
@@ -173,6 +179,10 @@ const ChVector3d CityBus_SolidAxleFront::getLocation(PointId which) {
             return ChVector3d(0, 0.2, -0.05);
         case DRAGLINK_C:
             return ChVector3d(0.4125, -.14, -.15);
+        case TRACKBAR_A:
+            return ChVector3d(-0.1, 0.6, -0.02);
+        case TRACKBAR_C:
+            return ChVector3d(-0.1, -0.6, 0.02);
         default:
             return ChVector3d(0, 0, 0);
     }
@@ -219,6 +229,10 @@ const ChVector3d CityBus_SolidAxleRear::getLocation(PointId which) {
             return ChVector3d(-.5, 0.2, -0.05);
         case DRAGLINK_C:
             return ChVector3d(0.4125, -0.2, -.15);
+        case TRACKBAR_A:
+            return ChVector3d(-0.1, 0.6, -0.02);
+        case TRACKBAR_C:
+            return ChVector3d(-0.1, -0.6, 0.02);
         default:
             return ChVector3d(0, 0, 0);
     }

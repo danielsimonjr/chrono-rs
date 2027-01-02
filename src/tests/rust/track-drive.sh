@@ -43,6 +43,10 @@
 # powertrain.csv starts at 44 rad/s on each gear and appends throttle,
 # requested mode, gear, ratio, engine speed, engine torque, transmission
 # motor speed, next driveshaft torque and disconnect flag after the BDS columns.
+# The archived powertrain.csv is historical from step 49, where the driveline disconnects: the
+# C++ before #989 kept the last differential torque and the driveshaft load. It now gives zero
+# for both, so those rows of a new file differ. Rust replays the archived rows with
+# disconnect_bds_compiled.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -181,6 +185,7 @@ struct ChTrackDrivelineBDS : ChDrivelineTV {
     std::shared_ptr<ChShaftsClutch> m_clutch;
     std::shared_ptr<ChShaftsGearboxAngled> m_conicalgear;
     std::shared_ptr<ChShaftsPlanetary> m_differential;
+    bool m_connected = true;
     // M113_DrivelineBDS.cpp
     ChVector3d m_dir_motor_block = VECT_X, m_dir_axle = VECT_Y;
     double GetDriveshaftInertia() const {return .5;}
@@ -881,7 +886,7 @@ int main(int argc, char** argv) {
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -ffunction-sections -fdata-sections -Wl,--gc-sections \
-    -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
+    -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     "$root/src/chrono/multicore_math/real3.cpp" "$root/src/chrono/multicore_math/real4.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
 layout="$(dirname "$0")/../../../rust/tests/track-single-pin.csv"

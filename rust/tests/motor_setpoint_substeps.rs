@@ -14,6 +14,10 @@
 use std::f64::consts::TAU;
 
 use chrono_rs::{
+    chrono_io::{
+        output::{OutputFormat, OutputMode},
+        output_database::OutputDatabase,
+    },
     drive::Drive,
     joints::{Joint, Solver},
     math::{Frame, Quat, Vec3},
@@ -210,6 +214,16 @@ fn setpoint_output_keeps_turns_and_projects_the_last_reaction() {
             assert_eq!(expected[..2], v[..2]);
             let reading = |system: &System| {
                 let frame = system.output_components().unwrap();
+                // The snapshot below is compared at full precision with C++.
+                // Check that the public writer forwards it at this frame and system time.
+                let mut actual =
+                    OutputDatabase::new(OutputFormat::Ascii, OutputMode::Frames, false).unwrap();
+                let mut expected = actual.clone();
+                system.write_output(step as i32, &mut actual).unwrap();
+                expected
+                    .write(step as i32, system.time(), &[&frame], &[])
+                    .unwrap();
+                assert_eq!(actual.finish().unwrap(), expected.finish().unwrap());
                 let (motors, sign) = if scene == 1 {
                     (frame.lin_motors, 1.)
                 } else {

@@ -22,6 +22,13 @@ pub const MAX_MESHES: usize = 256;
 /// Most links between mesh nodes and bodies of one system, removed ones included.
 pub const MAX_MESH_LINKS: usize = 4096;
 
+#[derive(Clone, Copy)]
+enum MeshAssembly {
+    Velocity,
+    Projection,
+    FloatingTrial,
+}
+
 #[derive(Debug)]
 struct MeshItem {
     mesh: Mesh,
@@ -62,6 +69,8 @@ impl MeshLink {
 /// The meshes of a [System], their links to bodies and links between nodes.
 #[derive(Debug, Default)]
 pub(super) struct MeshItems {
+    use_qr: bool,
+    krylov: Option<crate::linear::IterativeLsOptions>,
     // None at the index of a removed mesh.
     meshes: Vec<Option<MeshItem>>,
     // None at the index of a removed link.
@@ -79,6 +88,8 @@ impl Clone for MeshItems {
         Self {
             meshes: self.meshes.iter().map(|m| m.as_ref().map(copy)).collect(),
             links: self.links.clone(),
+            use_qr: self.use_qr,
+            krylov: self.krylov,
         }
     }
 }
@@ -397,18 +408,50 @@ impl System {
         })
     }
 
+    /// Select QR on the private mechanical copy of a dry-cable FSI assembly.
+    pub(crate) fn enable_mesh_qr(&mut self) -> Option<()> {
+        self.meshes.as_mut()?.use_qr = true;
+        Some(())
+    }
+
+    /// Use the specified cold Krylov solve for the entire bilateral system.
+    pub(crate) fn set_mesh_krylov(
+        &mut self,
+        options: crate::linear::IterativeLsOptions,
+    ) -> Option<()> {
+        self.meshes.as_mut()?.krylov = Some(options);
+        Some(())
+    }
+
     /// The parts of the meshes and the rows of their links in the step `dt`. The bodies of `next` that the step leaves
     /// out are marked fixed.
     pub(super) fn begin_mesh_step(&mut self, dt: f64) -> Result<Option<MeshStep>, Error> {
+        self.assemble_mesh_step(dt, MeshAssembly::Velocity)
+    }
+
+    fn assemble_mesh_step(
+        &mut self,
+        dt: f64,
+        mode: MeshAssembly,
+    ) -> Result<Option<MeshStep>, Error> {
+        let project = !matches!(mode, MeshAssembly::Velocity);
         if self.mesh_count() == 0 {
             return Ok(None);
         }
         let Some(mut items) = self.meshes.clone() else {
             return Ok(None);
         };
-        let recovery = self.solver_settings.recovery_speed.unwrap_or(0.6);
+        let recovery = if project {
+            f64::INFINITY
+        } else {
+            self.solver_settings.recovery_speed.unwrap_or(0.6)
+        };
         let gravity = self.gravity;
-        let mut block = Block::default();
+        let mut block = Block {
+            use_qr: items.use_qr,
+            krylov: items.krylov,
+            ..Default::default()
+        };
         let mut parts: Vec<(usize, usize, JoinedStep)> = Vec::new();
         let mut stored = 0;
         let mut fail = |id: Option<usize>| {
@@ -425,7 +468,12 @@ impl System {
             };
             item.mesh.set_gravity(gravity).map_err(|_| fail(Some(id)))?;
             let first = block.rhs.len();
-            let (mut part, matrix) = match item.mesh.begin_joined(dt, recovery) {
+            let assembled = match mode {
+                MeshAssembly::Velocity => item.mesh.begin_joined(dt, recovery),
+                MeshAssembly::Projection => item.mesh.joined_mass(),
+                MeshAssembly::FloatingTrial => item.mesh.floating_trial(),
+            };
+            let (mut part, matrix) = match assembled {
                 Ok(found) => found,
                 Err(crate::ancf_core::Error::SolveFailed) => return Err(fail(None)),
                 Err(_) => return Err(fail(Some(id))),
@@ -475,7 +523,11 @@ impl System {
             if !mesh.joined_link_valid(body_link) {
                 return Err(fail(Some(link.mesh)));
             }
-            let inactive = self.next[body].fixed;
+            let inactive = if project {
+                !self.bodies[body].is_active()
+            } else {
+                self.next[body].fixed
+            };
             if inactive && mesh.node_fixed(node) == Some(true) {
                 link_rows.push(0);
                 continue;
@@ -499,6 +551,110 @@ impl System {
             link_rows,
             block: Some(block),
         }))
+    }
+
+    /// Evaluate the dry cable at the trial state. This does not integrate
+    /// the nodes. The caller owns the complete implicit iteration.
+    pub(crate) fn floating_mesh_block(&mut self) -> Option<Block> {
+        let mut step = self
+            .assemble_mesh_step(1., MeshAssembly::FloatingTrial)
+            .ok()??;
+        let block = step.take_block();
+        self.meshes = Some(step.items);
+        Some(block)
+    }
+
+    pub(crate) fn scatter_floating_mesh_reactions(&mut self, mut lambda: &[f64]) -> Option<()> {
+        let step = self
+            .assemble_mesh_step(1., MeshAssembly::Projection)
+            .ok()??;
+        let links = &mut self.meshes.as_mut()?.links;
+        for (link, count) in links.iter_mut().flatten().zip(step.link_rows) {
+            let (values, rest) = lambda.split_at_checked(count)?;
+            link.reaction.fill(0.);
+            link.reaction.get_mut(..count)?.copy_from_slice(values);
+            lambda = rest;
+        }
+        lambda.is_empty().then_some(())
+    }
+
+    /// One projected Euler correction on a trial TDPF system. Assemble
+    /// [M Jᵀ; J 0] at the tentative pose with right hand side [0; -C].
+    /// No velocity, acceleration, reaction or motor clock takes a second step.
+    pub(crate) fn project_floating_cables(&mut self, load: usize) -> Option<()> {
+        let mut step = self
+            .assemble_mesh_step(1., MeshAssembly::Projection)
+            .ok()??;
+        let mut block = step.take_block();
+        // The public Jacobian packs active bodies. WorldRow retains every
+        // body slot, including a fixed support before a moving body.
+        let active: Vec<_> = self
+            .bodies
+            .iter()
+            .enumerate()
+            .filter_map(|(i, b)| b.is_active().then_some(i))
+            .collect();
+        for mut row in self.load_constraint_jacobians().ok()? {
+            if row.unilateral {
+                return None;
+            }
+            for (column, _) in &mut row.jacobian {
+                *column = 6 * active.get(*column / 6)? + *column % 6;
+            }
+            block.rows.push(WorldRow {
+                world: row.jacobian,
+                block: Vec::new(),
+                bias: row.gap,
+            });
+        }
+        if block.rows.is_empty() {
+            return Some(());
+        }
+        let mut inverse = Vec::with_capacity(6 * self.bodies.len());
+        for b in &self.bodies {
+            if b.is_active() {
+                let m = b.mass().recip();
+                let i = b.inertia;
+                inverse.extend([m, m, m, i.x.recip(), i.y.recip(), i.z.recip()]);
+            } else {
+                inverse.extend([0.; 6]);
+            }
+        }
+        let mass = self.projection_added_mass(load)?;
+        let delta = block.position_delta(&mass, inverse)?;
+        let (rigid, nodes) = delta.split_at(6 * self.bodies.len());
+        let initial: Vec<_> = self.bodies.iter().map(|b| b.frame().rotation).collect();
+        for (b, d) in self.bodies.iter_mut().zip(rigid.as_chunks::<6>().0) {
+            if !b.is_active() {
+                continue;
+            }
+            b.position += Vec3::new(d[0], d[1], d[2]);
+            let dq = crate::math::Quat::from_rotation_vector(Vec3::new(d[3], d[4], d[5]))?;
+            // ChStateScatter restores the same body-local angular velocity
+            // at the projected pose. Body stores angular velocity in world axes.
+            let local = b.orientation.conjugate().rotate(b.angular_velocity);
+            b.orientation = (b.orientation * dq).normalized();
+            b.angular_velocity = b.orientation.rotate(local);
+            if !b.position.is_finite()
+                || !b.orientation.is_finite()
+                || !b.angular_velocity.is_finite()
+            {
+                return None;
+            }
+        }
+        for (id, [first, second]) in &mut self.link_reactions {
+            first.project_pair(second, self.joints[*id], &self.bodies, &initial)?;
+        }
+        for (id, start, _) in step.parts {
+            let mesh = &mut step.items.meshes[id].as_mut()?.mesh;
+            let (x, v) = mesh.state();
+            let x = mesh
+                .increment_state(&x, nodes.get(start..start + v.len())?)
+                .ok()?;
+            mesh.set_state(&x, &v).ok()?;
+        }
+        self.meshes = Some(step.items);
+        Some(())
     }
 
     /// The items at the end of the step, from the solution of the block.

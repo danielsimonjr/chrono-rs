@@ -138,7 +138,7 @@ impl SliderAssembly {
 
     /// With no target perform one ChSystem dynamics step. Otherwise
     /// advance a frame using the actual time after each adaptive step.
-    /// A non-dividing internal step may overshoot the requested target.
+    /// A final partial trial lands on the requested target.
     /// Carry control to the next call to retain the internal step and
     /// success count. A failed frame leaves it and the system unchanged.
     pub fn do_hht_dynamics(

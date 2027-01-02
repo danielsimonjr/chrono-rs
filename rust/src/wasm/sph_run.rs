@@ -386,7 +386,7 @@ fn create_yaml(kind: u32, quirks: bool) -> Result<Built, String> {
             let d = FsiDescription::load_with(text, &read, reference, &exists, options)
                 .map_err(|e| e.to_string())?;
             Ok(Built::Coupled(Box::new(
-                d.sph_system().map_err(|e| e.to_string())?,
+                d.sph_system_with(options).map_err(|e| e.to_string())?,
             )))
         }
         _ => Err("unknown kind".into()),
@@ -667,6 +667,24 @@ pub extern "C" fn sph_fsi_scheme(scheme: u32) -> i32 {
     })
 }
 
+/// The last FSI exchange in mesh node order: count, then position, velocity, acceleration
+/// and fluid force per node (absolute axes, SI).
+#[no_mangle]
+pub extern "C" fn sph_fsi_nodes() -> i32 {
+    FSI.with_borrow(|slot| {
+        let Some(f) = slot else { return -1 };
+        let nodes = f.fsi.nodes();
+        let mut out = Vec::with_capacity(1 + 12 * nodes.len());
+        out.push(nodes.len() as f64);
+        for (n, force) in nodes.iter().zip(f.fsi.node_forces()) {
+            for v in [n.pos, n.vel, n.acc, force] {
+                out.extend([v.x, v.y, v.z]);
+            }
+        }
+        publish(out) as i32
+    })
+}
+
 /// Publish the coupled system: time, co-simulation step, fluid and multibody steps, the number
 /// of FSI bodies, fluid particles and wall markers, then per FSI body its multibody index,
 /// position (m), quaternion, velocity (m/s), angular velocity (rad/s, absolute axes), and the
@@ -696,7 +714,12 @@ pub extern "C" fn sph_fsi_state() -> i32 {
         for (i, id) in f.fsi.bodies().enumerate() {
             let b = f.system.body(id)?;
             let (force, torque) = f.fsi.body_load(i)?;
-            let (p, q, v, w) = (b.position, b.orientation, b.velocity, b.angular_velocity);
+            let (p, q, v, w) = (
+                b.position,
+                f.com_rotation(id)?,
+                b.velocity,
+                b.angular_velocity,
+            );
             out.extend([id as f64, p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z]);
             out.extend([
                 w.x, w.y, w.z, force.x, force.y, force.z, torque.x, torque.y, torque.z,

@@ -3,7 +3,7 @@
 # Optional SWEEPS sets the Barzilai-Borwein iteration limit. Omit for the default of 150.
 # Steps the compiled Duro_Vehicle and U401_Vehicle classes (BrakeType::SHAFTS, NSC) on a flat RigidTerrain patch
 # (friction 0.9f) with Synchronize and Advance for 200 steps of 1 ms from rest at (0, 0, 0.5), Initialize as their
-# classes do, with the driven suspension indexes [1, 1] of Duro_Vehicle.cpp:255-256 and U401_Vehicle.cpp:125-126.
+# classes do. The recorded rows have the driven suspension indexes [1, 1] of both classes before #1077.
 # Variant 0: Duro_Vehicle with Duro_EngineShafts, Duro_AutomaticTransmissionShafts and Duro_TMeasyTire; variant 1:
 # U401_Vehicle with U401_EngineSimpleMap, U401_AutomaticTransmissionSimpleMap and U401_TMeasyTire.
 # Driver inputs by step i: settle with no input for i < 50, throttle 1 from i = 50, steering 0.5 from i = 120.

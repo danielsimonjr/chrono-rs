@@ -189,11 +189,11 @@ void ChShaftsDriveline4WD::Initialize(std::shared_ptr<ChChassis> chassis,
     m_rear_differentialbox->SetPosDt(omega_rear_differentialbox);
 
     // Front conical gear
-    double omega_front_shaft = omega_front_differentialbox / GetFrontConicalGearRatio();
+    double omega_front_shaft = -omega_front_differentialbox / GetFrontConicalGearRatio();
     m_front_shaft->SetPosDt(omega_front_shaft);
 
     // Rear conical gear
-    double omega_rear_shaft = omega_rear_differentialbox / GetRearConicalGearRatio();
+    double omega_rear_shaft = -omega_rear_differentialbox / GetRearConicalGearRatio();
     m_rear_shaft->SetPosDt(omega_rear_shaft);
 
     // Central differential
@@ -257,8 +257,10 @@ double ChShaftsDriveline4WD::GetSpindleTorque(int axle, VehicleSide side) const 
 void ChShaftsDriveline4WD::Disconnect() {
     m_front_differential->SetDisabled(true);
     m_rear_differential->SetDisabled(true);
+    m_central_differential->SetDisabled(true);
     m_front_clutch->SetDisabled(true);
     m_rear_clutch->SetDisabled(true);
+    m_central_clutch->SetDisabled(true);
 }
 
 }  // end namespace vehicle

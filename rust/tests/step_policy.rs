@@ -240,6 +240,15 @@ fn redundant_assembly_retains_setup_and_termination_counts() {
             assert_eq!(terminated as u64, assembly.num_terminated());
             let step = assembly.step_counts();
             let total = assembly.counts();
+            if frame == 7 {
+                // The first six steps leave a short tail. Share it evenly
+                // across two solves without changing the proposal.
+                let steps = &trace.substeps;
+                assert_eq!(steps.len(), 8);
+                assert_eq!(steps[6].time - steps[5].time, steps[7].time - steps[6].time);
+                assert_eq!(steps[7].time, frame as f64 * DT);
+                assert_eq!(control.step_size, 9. / 2048.);
+            }
             for s in trace.substeps {
                 let r = rows.next().unwrap();
                 assert_eq!(r.len(), 64);

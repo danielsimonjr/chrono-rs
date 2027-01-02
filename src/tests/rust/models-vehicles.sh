@@ -12,13 +12,12 @@
 #    limits come from the getters. Where a compiled vehicle contradicts its
 #    documentation, the description holds the documented value and a compiled
 #    row (models-doc.h) holds the compiled value:
-#    - Duro_Vehicle, U401_Vehicle and UAZBUS_Vehicle drive the suspension
-#      indexes [1, 1] (Duro_Vehicle.cpp, U401_Vehicle.cpp,
-#      UAZBUS_Vehicle.cpp:125-127): both differentials of the 4WD driveline on
-#      the rear axle. The description holds the front and rear axles [0, 1]
+#    - Before #1077 and #1076 Duro_Vehicle, U401_Vehicle and UAZBUS_Vehicle
+#      drove the suspension indexes [1, 1]: both differentials of the 4WD
+#      driveline on the rear axle. The description holds the front and rear axles [0, 1]
 #      that a 4WD driveline drives.
-#    - Duro_Vehicle and U401_Vehicle return a wheelbase of 2.3 m with the axles
-#      3.88 m and 1.72 m apart, mrole_VehicleReduced returns 4.225 m (the
+#    - Before #1073 Duro_Vehicle and U401_Vehicle returned a wheelbase of 2.3 m
+#      with the axles 3.88 m and 1.72 m apart, mrole_VehicleReduced returns 4.225 m (the
 #      comment of mrole_Vehicle.h names the four-axle mrole) with the axles
 #      3.378 m apart. The description holds the axle distance. Variants 5 to
 #      11 apply this rule where GetWheelbase and the axle distance differ by

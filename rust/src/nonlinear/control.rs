@@ -31,8 +31,7 @@ impl Default for StepControl {
 }
 
 /// ChTimestepperImplicit step adjustment and termination policy.
-/// Unlike the original exact-interval convenience methods, explicit policies
-/// follow Chrono through the first substep reaching or passing the endpoint.
+/// Explicit policies use Chrono's proposal and endpoint handling.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StepPolicy {
     /// False requests a single step with a zero endpoint acceleration guess.
@@ -96,9 +95,8 @@ impl Network {
         self.controlled(dt, load, control, None)
     }
 
-    /// Apply Chrono step control. A final substep may overshoot dt when
-    /// the adjusted internal step does not divide the interval. The load
-    /// stays at the requested value beyond dt.
+    /// Apply Chrono step control, shortening the final trial to reach the
+    /// requested load at the end of the interval.
     pub fn step_with_policy(
         &mut self,
         dt: f64,
@@ -154,15 +152,7 @@ impl Network {
                 Ok(Some((current.iterations, terminated)))
             },
         )?;
-        current.time = if policy.is_none() || (current.time - dt).abs() < control.min_step.min(1e-6)
-        {
-            end
-        } else {
-            self.state.time + current.time
-        };
-        if !current.time.is_finite() {
-            return Err(LinearError::NumericalBreakdown);
-        }
+        current.time = end;
         *control = next_control;
         self.state = current;
         Ok(report)
@@ -170,6 +160,27 @@ impl Network {
 }
 
 impl StepControl {
+    /// Lost low bits of a positive duration sum (Neumaier summation).
+    /// Account for accepted steps only. For 32 steps of 1 ms / 32, using
+    /// the rounded sum alone would shorten the last solve by 92 ulps.
+    pub(crate) fn duration_error(elapsed: f64, h: f64, next: f64) -> f64 {
+        (elapsed.max(h) - next) + elapsed.min(h)
+    }
+
+    /// Limit the solve itself, retaining the proposal for the next call.
+    /// Absorb roundoff at an exact division without skipping a short step.
+    pub(crate) fn trial_step(step: f64, remaining: f64, min_step: f64) -> (f64, bool) {
+        let margin = min_step.min(1e-6).min(step * 1e-6);
+        if step >= remaining || remaining - step < margin {
+            (remaining, true)
+        } else if remaining - step < 0.5 * step {
+            // Share a short remainder between two solves. Constraint corrections scale as 1/h^2.
+            (0.5 * remaining, false)
+        } else {
+            (step, false)
+        }
+    }
+
     /// The complete ChTimestepperImplicit::SaveInternalState block.
     /// Chrono uses an initial internal step of 1e6 before the first Advance.
     /// Solver tolerances, policy and cumulative counts are stored separately.
@@ -223,7 +234,6 @@ impl StepControl {
         policy: Option<StepPolicy>,
         mut trial: impl FnMut(f64, f64, bool) -> Result<Option<(usize, bool)>, LinearError>,
     ) -> Result<StepReport, LinearError> {
-        let clip = policy.is_none();
         let policy = policy.unwrap_or_default();
         let StepControl {
             step_size,
@@ -242,38 +252,29 @@ impl StepControl {
 
         let mut step = if step_size == 0. || !policy.enabled {
             dt
-        } else if clip {
-            step_size.min(dt)
         } else {
-            step_size
+            step_size.min(dt)
         };
         if !policy.enabled {
             successful_steps = 0;
         } else if successful_steps >= policy.required_successful_steps {
             let larger = (step * policy.increase_factor).min(dt);
-            if larger > step + min_step {
+            if larger > step {
                 step = larger;
                 successful_steps = 0;
             }
-        } else {
-            step = step.min(dt);
         }
         let mut report = StepReport::default();
         let mut elapsed = 0.;
+        let mut correction = 0.;
         for _ in 0..max_attempts {
-            let remaining = dt - elapsed;
-            let margin = if clip {
-                min_step.min(1e-6).min(step * 1e-6)
-            } else {
-                min_step.min(1e-6)
-            };
-            let last = step >= remaining || remaining - step < margin;
-            let h = if last && clip { remaining } else { step };
+            let remaining = (dt - elapsed) - correction;
+            let (h, last) = Self::trial_step(step, remaining, min_step);
             let target = elapsed + h;
             if !target.is_finite() || target <= elapsed {
                 return Err(LinearError::NumericalBreakdown);
             }
-            match trial(h, target, last) {
+            match trial(h, if last { dt } else { target }, last) {
                 Ok(None) => {
                     report.rejected += 1;
                     report.iterations += max_iterations;
@@ -289,6 +290,7 @@ impl StepControl {
                     } else {
                         0
                     };
+                    correction += Self::duration_error(elapsed, h, target);
                     elapsed = target;
                     if last || elapsed >= dt {
                         self.step_size = step;
@@ -309,5 +311,41 @@ impl StepControl {
             }
         }
         Err(LinearError::NoConvergence)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StepControl;
+
+    #[test]
+    fn final_duration_retains_exact_subdivisions_and_real_tails() {
+        let interval = 0.001;
+        let h = interval / 32.;
+        for dt in [interval, interval - 1e-13, interval + 1e-13] {
+            let mut control = StepControl {
+                step_size: h,
+                ..StepControl::default()
+            };
+            let mut calls = 0;
+            let report = control
+                .advance(dt, 1, None, |step, target, last| {
+                    calls += 1;
+                    if calls == 7 {
+                        // Refresh the Jacobian and retry without consuming time.
+                        return Ok(None);
+                    }
+                    if last {
+                        assert_eq!(calls, 33);
+                        assert_eq!(target, dt);
+                        assert_eq!(step, h + (dt - interval));
+                    } else {
+                        assert_eq!(step, h);
+                    }
+                    Ok(Some((1, false)))
+                })
+                .unwrap();
+            assert_eq!((report.accepted, report.rejected), (32, 1));
+        }
     }
 }

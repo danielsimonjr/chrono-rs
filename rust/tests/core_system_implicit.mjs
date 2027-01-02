@@ -2,7 +2,7 @@
 // (core-system-implicit.csv), with the same tolerances.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createSystem } from "../web/chrono.mjs";
+import { createSpringNetwork, createSystem } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -90,6 +90,68 @@ for (const row of rows) {
     });
 }
 assert.equal(failures, 3);
+
+// Unit-speed endpoint and controller continuation checks from core-system-implicit.sh.
+for (const stepControl of [false, true]) {
+    for (const [warmup, dt, solves, following] of [
+        [1, 0.025, 3, 0.01], [1, 0.020, 2, 0.01], [5, 0.002, 1, 0.002],
+        [5, 0.025, 2, 0.02], [5, 0.020, 1, 0.02],
+    ]) {
+        sys.reset([0, 0, 0]);
+        sys.addBody({ mass: 1 });
+        sys.setVelocity(0, [1, 0, 0]);
+        sys.setTimestepperType("HHT");
+        sys.setImplicitStepper({ stepControl });
+        for (let i = 0; i < warmup; ++i) sys.step(0.01);
+        let target = warmup * 0.01;
+        for (const [interval, expected] of [[dt, solves], [following, 1]]) {
+            target += interval;
+            sys.step(interval);
+            assert.ok(Math.abs(sys.time - target) < 1e-12);
+            assert.ok(Math.abs(sys.state(0).position[0] - target) < 1e-12);
+            assert.ok(Math.abs(sys.state(0).velocity[0] - 1) < 1e-12);
+            assert.equal(sys.implicitStepper().stepSolves, stepControl ? expected : 1);
+        }
+    }
+}
+
+// CheckGrowth in core-system-implicit.sh, including the shared nonlinear controller.
+for (const [first, minStep, increaseFactor, warmup, expected] of [
+    [1e-10, 1e-10, 2, 5, [12, 6, 3, 3]],
+    [0.001, 0.001, 2, 5, [12, 6, 3, 3]],
+    [0.001, 0.0005, 2, 5, [12, 6, 3, 3]],
+    [0.001, 0.001, 1.5, 5, [16, 11, 8, 5]],
+    [0.001, 0.00025, 1.5, 5, [16, 11, 8, 5]],
+    [0.001, 0.001, 2, 4, [24, 12, 6, 3]],
+    [0.001, 0.001, 2, 6, [12, 6, 3, 3]],
+]) {
+    sys.reset([0, 0, 0]);
+    sys.addBody({ mass: 1 });
+    sys.setVelocity(0, [1, 0, 0]);
+    sys.setTimestepperType("HHT");
+    sys.setImplicitStepper({ stepControl: true, minStep, increaseFactor });
+    const net = await createSpringNetwork(module, { masses: [1], springs: [] });
+    net.initialize({ velocity: [1] });
+    let control = { minStep, policy: { increaseFactor } };
+    for (let i = 0; i < warmup; ++i) {
+        sys.step(first);
+        control = net.stepControlled(first, [0], control);
+    }
+    let target = warmup * first;
+    for (const solves of expected) {
+        target += 24 * first;
+        sys.step(24 * first);
+        control = net.stepControlled(24 * first, [0], control);
+        assert.equal(sys.implicitStepper().stepSolves, solves);
+        assert.deepEqual([control.accepted, control.rejected], [solves, 0]);
+        assert.ok(Math.abs(sys.time - target) < 1e-12);
+        assert.ok(Math.abs(sys.state(0).position[0] - target) < 1e-12);
+        assert.ok(Math.abs(sys.state(0).velocity[0] - 1) < 1e-12);
+        assert.ok(Math.abs(net.state().time - target) < 1e-12);
+        assert.ok(Math.abs(net.state().displacement[0] - target) < 1e-12);
+        assert.ok(Math.abs(net.state().velocity[0] - 1) < 1e-12);
+    }
+}
 
 // The same type keeps its stepper; another type makes a new one with the C++ defaults.
 scene(1, "HHT");

@@ -8,6 +8,7 @@ set(TESTS
     utest_JOINT_distance_unilateral
     utest_JOINT_rackpinion
     utest_JOINT_revsph
+    utest_JOINT_revsph_jacobian
     utest_JOINT_motion_imposed
     utest_JOINT_linactuator
     utest_JOINT_transpring

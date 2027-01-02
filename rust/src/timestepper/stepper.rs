@@ -5,6 +5,7 @@ use super::integrable::{advance, state_solve_a, Correction, Integrable};
 use super::{ConstraintPenalty, ExplicitMethod};
 use crate::constrained_hht::{AdaptiveHht, JacobianUpdate};
 use crate::linear::LinearError;
+use crate::nonlinear::StepControl;
 use crate::solver::print_number as general;
 use std::fmt::Write;
 
@@ -1086,16 +1087,17 @@ impl<S: Integrable> Timestepper<S> {
             self.successes = 0;
         } else if self.successes >= c.successful_steps {
             let larger = (self.h * c.increase_factor).min(dt);
-            if larger > self.h + c.min_step {
+            if larger > self.h {
                 self.h = larger;
                 self.successes = 0;
                 if self.talks() {
                     let _ = writeln!(self.log, "  Increase stepsize to {}", general(self.h));
                 }
             }
-        } else {
-            self.h = self.h.min(dt);
         }
+        self.h = self.h.min(dt);
+        let mut elapsed = 0.;
+        let mut correction = 0.;
         let mut trials = 0;
         loop {
             if trials == c.max_trials {
@@ -1103,7 +1105,8 @@ impl<S: Integrable> Timestepper<S> {
             }
             trials += 1;
             // PrepareStep.
-            let h = self.h;
+            let remaining = (dt - elapsed) - correction;
+            let (h, last) = StepControl::trial_step(self.h, remaining, c.min_step);
             let mut anew = if c.step_control {
                 self.a.clone()
             } else {
@@ -1221,7 +1224,7 @@ impl<S: Integrable> Timestepper<S> {
                 false
             } else if c.step_control {
                 self.successes = 0;
-                self.h *= c.decrease_factor;
+                self.h = h * c.decrease_factor;
                 let report = self.convergence_report();
                 if self.talks() {
                     let h = general(self.h);
@@ -1260,15 +1263,15 @@ impl<S: Integrable> Timestepper<S> {
                 true
             };
             if accept {
-                self.time += h;
-                if (self.time - end).abs() < c.min_step.min(1e-6) {
-                    self.time = end;
-                }
+                let next = elapsed + h;
+                correction += StepControl::duration_error(elapsed, h, next);
+                elapsed = next;
+                self.time = if last { end } else { self.time + h };
                 self.x = xnew;
                 self.v = vnew;
                 self.a = anew;
                 self.l = lnew;
-                if self.time >= end {
+                if last || elapsed >= dt {
                     break;
                 }
             }
