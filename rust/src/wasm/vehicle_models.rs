@@ -1528,6 +1528,31 @@ pub extern "C" fn vehicle_model_lumped_surface_steps(
     steps: usize,
     surface: u32,
 ) -> usize {
+    vehicle_model_ancf4_steps(
+        circ, bead, side, tread, size, family, cx, cy, cz, lx, ly, lz, dt, steps, surface, true,
+    )
+}
+
+/// Coupled ANCF4 steps with the selected tire. Legacy callers require the lumped class.
+#[no_mangle]
+pub extern "C" fn vehicle_model_ancf4_steps(
+    circ: usize,
+    bead: usize,
+    side: usize,
+    tread: usize,
+    size: f64,
+    family: u32,
+    cx: f64,
+    cy: f64,
+    cz: f64,
+    lx: f64,
+    ly: f64,
+    lz: f64,
+    dt: f64,
+    steps: usize,
+    surface: u32,
+    lumped_only: bool,
+) -> usize {
     use crate::{
         math::Vec3,
         tire_fea::links::{ContactSettings, ContactSurfaceType},
@@ -1550,8 +1575,13 @@ pub extern "C" fn vehicle_model_lumped_surface_steps(
                 surface,
             })
             .then_some(())?;
+        if lumped_only
+            && model.options().tire != crate::vehicle_models::wrapper::TireKind::Ancf4Lumped
+        {
+            return None;
+        }
         model
-            .initialize_lumped_tires(
+            .initialize_ancf4_tires(
                 &|file| files.get(file).map(|t| (*t).to_owned()),
                 [circ, bead, side, tread],
                 (Vec3::new(cx, cy, cz), Vec3::new(lx, ly, lz)),

@@ -46223,6 +46223,31 @@ export async function createVehicleModels(source) {
         if (n < 0) throw new RangeError(`unknown vehicle model entry: ${name}`);
         return pathString(wasm, n);
     }
+    // SetMeshResolution and a coupled, zero-input HMMWV run on a fixed SMC box.
+    // Ground force is the tire's contribution in world axes. Distances in m, times in s.
+    const tireSteps = run => (name, { resolution, ground, dt, steps = 1, tireContactSurface = {}, ...options }) => {
+        const { type = "nodeCloud", size = 0.01, family = 13 } = tireContactSurface;
+        check((type === "nodeCloud" || type === "triangleMesh") && Number.isFinite(size) && size > 0
+            && Number.isInteger(family) && family >= 0 && family < 15);
+        check(Array.isArray(resolution) && resolution.length === 4
+            && resolution.every(x => Number.isInteger(x) && x > 0 && x <= 1024));
+        check(ground && [ground.center, ground.lengths].every(v =>
+            Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)));
+        check(ground.lengths.every(x => x > 0));
+        check(Number.isFinite(dt) && dt > 0 && Number.isInteger(steps) && steps >= 1 && steps <= 64);
+        writeText(wasm, wrapperText(name, options));
+        const n = run(...resolution, size, family, ...ground.center,
+            ...ground.lengths, dt, steps, Number(type === "triangleMesh"));
+        check(n > 0);
+        const data = geometryResult(wasm, n);
+        let at = 0;
+        const take = () => Array.from(data.subarray(at, at += 3));
+        const state = () => ({ position: take(), velocity: take() });
+        const nodes = (n / (4 * steps) - 10) / 6;
+        return Array.from({ length: steps }, () => Array.from({ length: 4 }, () => ({
+            contacts: data[at++], groundForce: take(), hub: state(), nodes: Array.from({ length: nodes }, state),
+        })));
+    };
     return {
         classes() {
             return get(0).trim().split("\n").map(line => {
@@ -46463,33 +46488,10 @@ export async function createVehicleModels(source) {
             return JSON.parse(pathString(wasm, n));
         },
         tir(file) { return get(2, file); },
-        // SetMeshResolution and a coupled, zero-input HMMWV run on a fixed SMC box.
-        // Ground force is the tire's contribution in world axes. Distances in m, times in s.
-        lumpedTireSteps(name, { resolution, ground, dt, steps = 1, tireContactSurface = {}, ...options }) {
-            const { type = "nodeCloud", size = 0.01, family = 13 } = tireContactSurface;
-            check((type === "nodeCloud" || type === "triangleMesh") && Number.isFinite(size) && size > 0
-                && Number.isInteger(family) && family >= 0 && family < 15);
-            check(Array.isArray(resolution) && resolution.length === 4
-                && resolution.every(x => Number.isInteger(x) && x > 0 && x <= 1024));
-            check(ground && [ground.center, ground.lengths].every(v =>
-                Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)));
-            check(ground.lengths.every(x => x > 0));
-            check(Number.isFinite(dt) && dt > 0 && Number.isInteger(steps) && steps >= 1 && steps <= 64);
-            writeText(wasm, wrapperText(name, options));
-            const n = wasm.vehicle_model_lumped_surface_steps(...resolution, size, family, ...ground.center,
-                ...ground.lengths, dt, steps, Number(type === "triangleMesh"));
-            check(n > 0);
-            const data = geometryResult(wasm, n);
-            let at = 0;
-            const take = () => Array.from(data.subarray(at, at += 3));
-            const state = () => ({ position: take(), velocity: take() });
-            const nodes = (n / (4 * steps) - 10) / 6;
-            return Array.from({ length: steps }, () => Array.from({ length: 4 }, () => ({
-                contacts: data[at++], groundForce: take(), hub: state(), nodes: Array.from({ length: nodes }, state),
-            })));
-        },
+        lumpedTireSteps: tireSteps(wasm.vehicle_model_lumped_surface_steps),
+        ancf4TireSteps: tireSteps((...args) => wasm.vehicle_model_ancf4_steps(...args, false)),
         // HMMWV::Initialize through the creation of four deformable tires on the initial spindle frames.
-        // Returns initial mesh snapshots. Use lumpedTireSteps for coupled ANCF4 steps at explicit resolution.
+        // Returns initial mesh snapshots. Use ancf4TireSteps for coupled ANCF4 steps at explicit resolution.
         initializeDeformableTires(name, { tireContactSurface, ...options } = {}) {
             let type = -1, size = 0.01, family = 13;
             if (tireContactSurface !== undefined) {
