@@ -19,8 +19,10 @@ use super::utils::{
 use crate::fsi::FrameAcceleration as CoupledFrame;
 use crate::math::Vec3;
 use crate::tdpf::{Heave, HeaveConfig, HeaveModel};
+use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// `ChParserCfdYAML::FluidSystemType`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,6 +120,8 @@ pub struct FsiDescription {
     pub mbs: MbsDescription,
     /// FSI bodies by multibody body name, with their collision shapes (material -1).
     pub bodies: Vec<(String, BodyGeometry)>,
+    /// Wavefront text of rigid SPH meshes by resolved filename, shared across cloned descriptions.
+    pub rigid_mesh_files: BTreeMap<String, Arc<str>>,
     pub node_directions: NodeDirections,
     pub meshes: Vec<FsiMesh>,
     /// Co-simulation step (required), end time (-1 for none) and gravity.
@@ -167,7 +171,8 @@ impl FsiDescription {
     /// `ChParserFsiYAML(file)`: read the wrapper `text`, then the multibody wrapper with its
     /// model and solver files and the type of the fluid file through `read`, by names
     /// relative to the folder of the wrapper. `reference` is that folder and `exists`
-    /// answers for mesh files.
+    /// answers for mesh files. For rigid SPH meshes, `read` supplies the OBJ text by
+    /// the same resolved name. Missing contents are diagnosed when building the system.
     pub fn load(
         text: &str,
         read: &dyn Fn(&str) -> Option<String>,
@@ -214,6 +219,7 @@ impl FsiDescription {
                 fluid_model,
                 mbs,
                 bodies: Vec::new(),
+                rigid_mesh_files: BTreeMap::new(),
                 node_directions: NodeDirections::None,
                 meshes: Vec::new(),
                 step: 0.,
@@ -226,6 +232,18 @@ impl FsiDescription {
                 notes: Vec::new(),
             };
             d.read_fsi(&a.must("fsi")?, reference, exists)?;
+            if d.fluid == FluidType::Sph {
+                for (_, geometry) in &d.bodies {
+                    for mesh in &geometry.coll_meshes {
+                        if !d.rigid_mesh_files.contains_key(&mesh.filename) {
+                            if let Some(obj) = read(&mesh.filename) {
+                                d.rigid_mesh_files
+                                    .insert(mesh.filename.clone(), Arc::from(obj));
+                            }
+                        }
+                    }
+                }
+            }
             // ChParserYAML::LoadSimData, then the simulation block.
             if let Some(v) = a.opt("output") {
                 d.output = OutputSettings::read(&v)?;
@@ -415,10 +433,10 @@ impl FsiDescription {
     /// [`crate::sph::problem::Problem::from_description`] with the configuration of
     /// [`crate::sph::run::Config::from_description`] (fluid gravity from the wrapper, as
     /// `problemSPH->SetGravitationalAcceleration`), each body of the multibody model whose name
-    /// is an FSI body (`FindBodiesByName`) with its collision spheres, boxes and cylinders and
+    /// is an FSI body (`FindBodiesByName`) with its spheres, boxes, cylinders, closed OBJ meshes and
     /// the embedded check, and the coupling of [`crate::sph::problem::Problem::build_fsi`] with
     /// the fluid step of the SPH file. Refused: a TDPF fluid, FSI meshes,
-    /// and mesh or hull collision shapes of an FSI body. Set external commands on the returned [`SphFsi`].
+    /// and hull shapes of an FSI body. The untransformed mesh origin must lie inside the solid. Set external commands on the returned [`SphFsi`].
     /// Prescribed motors follow their functions at the beginning of every multibody substep.
     pub fn sph_system(&self) -> Result<SphFsi, BuildError> {
         self.sph_system_of(None)
@@ -426,7 +444,7 @@ impl FsiDescription {
 
     /// [`FsiDescription::sph_system`] on a built multibody model of the wrapper, or on a new one.
     pub(super) fn sph_system_of(&self, model: Option<&Model>) -> Result<SphFsi, BuildError> {
-        use crate::sph::problem::{Problem, RigidBody, Shape};
+        use crate::sph::problem::{BodyMesh, Problem, RigidBody, Shape};
         use crate::sph::run::Config;
         let f = &self.fluid_file;
         let FluidModel::Sph(d) = &self.fluid_model else {
@@ -473,9 +491,54 @@ impl FsiDescription {
         config.gravity = self.gravity;
         let mut rigid = Vec::new();
         let mut names = Vec::new();
+        if let Some((name, _)) = self.bodies.iter().find(|(_, g)| !g.coll_hulls.is_empty()) {
+            return fluid_refusal(name, "hull shapes are not supported");
+        }
+        let mut assets = BTreeMap::new();
         for (name, g) in &self.bodies {
-            if !g.coll_meshes.is_empty() || !g.coll_hulls.is_empty() {
-                return fluid_refusal(name, "mesh and hull shapes are not supported");
+            let mut meshes = Vec::new();
+            for m in &g.coll_meshes {
+                let asset = match assets.entry(&m.filename) {
+                    std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                    std::collections::btree_map::Entry::Vacant(e) => {
+                        let Some(text) = self.rigid_mesh_files.get(&m.filename) else {
+                            return fluid_refusal(
+                                name,
+                                format!("missing rigid mesh {}", m.filename),
+                            );
+                        };
+                        let Ok(obj) = crate::surface::ConnectedAsset::from_obj(text, true, true)
+                        else {
+                            return fluid_refusal(
+                                name,
+                                format!("invalid rigid mesh {}", m.filename),
+                            );
+                        };
+                        if obj.mesh.faces().is_empty()
+                            || crate::surface::edge_faces(obj.mesh.faces())
+                                .values()
+                                .any(|f| f.len() != 2)
+                        {
+                            return fluid_refusal(
+                                name,
+                                "rigid mesh must be a closed triangle surface",
+                            );
+                        }
+                        e.insert(obj.mesh)
+                    }
+                };
+                // TrimeshShape transforms the default interior point (the OBJ origin)
+                // with the vertices. The sweep radius plays no part in BCE generation.
+                let Some(mesh) = BodyMesh::new(
+                    asset.vertices(),
+                    asset.faces(),
+                    Vec3::ZERO,
+                    m.scale,
+                    crate::math::Frame::new(m.pos, m.rot),
+                ) else {
+                    return fluid_refusal(name, "invalid rigid mesh transform");
+                };
+                meshes.push(mesh);
             }
             let mut shapes: Vec<Shape> = g
                 .coll_spheres
@@ -502,6 +565,10 @@ impl FsiDescription {
                 .enumerate()
                 .filter(|(_, n)| *n == name)
             {
+                // Problem indexes mesh ownership by FSI registration order, not the MBS body id.
+                for mesh in &meshes {
+                    problem.add_body_mesh(rigid.len(), mesh.clone());
+                }
                 rigid.push(RigidBody {
                     id,
                     shapes: shapes.clone(),

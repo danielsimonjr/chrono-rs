@@ -212,7 +212,8 @@ mod tests {
             0.1,
             -0.7,
         ];
-        let bits = |r: [f64; 3]| r.map(f64::to_bits);
+        // Rust does not specify the sign and payload of a computed NaN, so each NaN counts as the same value.
+        let bits = |r: [f64; 3]| r.map(|x| if x.is_nan() { f64::NAN } else { x }.to_bits());
         let mut state = 0x9E37_79B9_7F4A_7C15u64;
         let mut pick = || {
             state ^= state << 13;
