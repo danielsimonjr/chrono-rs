@@ -10155,7 +10155,9 @@ export async function createFluidYamlParser(source, text, files = {}, reference 
 
 // ChParserFsiYAML: the parser of an FSI wrapper. `wrapper` is the text of that file and `files` maps the names of the multibody and
 // fluid files, their dependencies and rigid SPH OBJ files (resolved names) to their texts. `reference` and `options` as for createFluidYamlParser. A wrapper
-// with a potential-flow fluid takes free FSI bodies, LOCK, REVOLUTE and PRISMATIC joints, and springs without force at the start.
+// with a potential-flow fluid takes moving wet and dry bodies, all eight rigid joints, TSDA springs,
+// body loads and linear or rotary motors. Use setLoad(name, vector) for load controllers and
+// setActuation(name, value) for motor controllers on the returned floating system.
 export async function createFsiYamlParser(source, wrapper, files = {}, reference = ".", options = {}) {
     const { wasm, field, put, answer, numbers, info } = await fluidYamlParser(source, 1, wrapper, files, reference, options);
     const file = phase => {
@@ -10195,6 +10197,12 @@ export async function createFsiYamlParser(source, wrapper, files = {}, reference
                 const b = v.slice(13 * i, 13 * i + 13);
                 return { position: b.slice(0, 3), rotation: b.slice(3, 7), velocity: b.slice(7, 10), angularVelocity: b.slice(10) };
             }) };
+        },
+        // Zero-based mechanical mesh and node indices. Includes cables outside fsi_meshes.
+        cableNode(mesh, node) {
+            check([mesh, node].every(i => Number.isInteger(i) && i >= 0 && i < 2 ** 32));
+            const v = numbers(answer(wasm.fluid_parser_cable_node(mesh, node)));
+            return { position: v.slice(0, 3), velocity: v.slice(3) };
         },
         // Output(time): writes the frame of each phase that is due, at most one of each. Returns { mbs, fluid }: the frames, or null.
         output(time) {
@@ -10250,7 +10258,7 @@ function sineFrame(frame) {
 // multibody model of the wrapper, the explicit SPH step of its fluid file and the ChFsiSystemSPH that couples them
 // (CONCURRENT by default). Include rigid OBJ text under its resolved data path in the multibody and fluid file catalog. step(dt) is
 // ChFsiSystem::DoStepDynamics (dt = 0: the step of the wrapper); state() gives the time, the step sizes, each FSI
-// body (multibody index, position, rotation, velocity, angular velocity, and the fluid force and torque of the last
+// body (multibody index, COM position and rotation, world linear and angular velocities, and the fluid force and torque of the last
 // exchange) and the markers. Throws with the reason for a wrapper that the readers or the builder refuse.
 // An explicit rigid wrapper permits 2^17 markers. Above 2^15 markers, allow 384 MiB for a fresh
 // instance and at most 2^23 neighbor entries per step. A rejected preflight preserves the live model.
@@ -10314,6 +10322,14 @@ function sphFsiHandle(wasm, markers) {
         // null clears it.
         setFrameAcceleration(frame) {
             check(wasm.sph_fsi_frame(...sineFrame(frame)) === 1);
+        },
+        // FEA nodes at the last exchange, in fsi_meshes order then beam order (absolute axes, SI).
+        nodes() {
+            const d = geometryResult(wasm, wasm.sph_fsi_nodes());
+            return Array.from({ length: d[0] }, (_, i) => {
+                const k = 1 + 12 * i;
+                return { position: v3(d, k), velocity: v3(d, k + 3), acceleration: v3(d, k + 6), force: v3(d, k + 9) };
+            });
         },
         state() {
             const d = geometryResult(wasm, wasm.sph_fsi_state());
@@ -42354,6 +42370,17 @@ function tdpfFloatingHandle(wasm, bodies) {
     return {
         state: () => state(run(0)),
         reset: () => state(run(1)),
+        setActuation(motor, value) {
+            check(Number.isFinite(value));
+            writeText(wasm, motor);
+            check(wasm.tdpf_floating_set_actuation(value));
+        },
+        // Controller loads act on the bodies. The loads returned by step are fluid loads only.
+        setLoad(controller, load) {
+            const [x, y, z] = vector(load);
+            writeText(wasm, controller);
+            check(wasm.tdpf_floating_set_load(x, y, z));
+        },
         step(h) {
             const data = run(2, h);
             return { ...state(data), loads: groups(data.subarray(1 + 13 * bodies), 6).map(load) };
@@ -42365,12 +42392,13 @@ function tdpfFloatingHandle(wasm, bodies) {
         // false, frame1, frame2), or { kind: "spring", body1, body2, point1, point2, stiffness
         // (N/m), damping (N·s/m) } as ChLinkTSDA; absolute at the current poses. `recovery` is the
         // clamp of C / h (m/s, ChSystem::SetMaxPenetrationRecoverySpeed). Throws on invalid links.
-        // ChFsiSystemTDPF::SetBodyAddedMassBlocks: per body 6 rows of 6N values (kg, kg·m,
-        // kg·m², inertial frame about the body reference), unshifted. Throws on another size.
+        // ChFsiSystemTDPF::SetBodyAddedMassBlocks: N hydrodynamic bodies, each with 6 rows of
+        // 6N values (kg, kg·m, kg·m², inertial frame about the body reference), unshifted.
+        // Wasm checks N against the fluid model, which excludes any dry bodies.
         setAddedMassBlocks(blocks) {
-            check(Array.isArray(blocks) && blocks.length === bodies);
+            check(Array.isArray(blocks) && blocks.length > 0 && blocks.length <= bodies);
             const input = blocks.flat(2);
-            check(input.length === 36 * bodies * bodies && input.every(v => typeof v === "number"));
+            check(input.length === 36 * blocks.length ** 2 && input.every(v => typeof v === "number"));
             writeVectors(wasm, wasm.mesh_values, input);
             check(wasm.tdpf_floating_added_mass());
         },
@@ -42380,7 +42408,7 @@ function tdpfFloatingHandle(wasm, bodies) {
             const frame = f => [...f.position, ...f.rotation];
             const input = list.flatMap(l => l.kind === "spring"
                 ? [3, body(l.body1), body(l.body2), ...l.point1, ...l.point2, l.stiffness, l.damping, 0, 0, 0, 0, 0, 0]
-                : [["lock", "revolute", "prismatic"].indexOf(l.kind), body(l.body1), body(l.body2),
+                : [["lock", "revolute", "prismatic", "spring", "spherical", "cylindrical", "pointLine", "pointPlane", "universal"].indexOf(l.kind), body(l.body1), body(l.body2),
                     ...frame(l.frame1), ...frame(l.frame2)]);
             check(input.length === 17 * list.length && input.every(v => typeof v === "number"));
             writeVectors(wasm, wasm.mesh_values, input);

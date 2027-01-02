@@ -2153,6 +2153,15 @@ impl System {
         self.springs.get(id).map(|link| &link.geometry)
     }
 
+    /// Validated TSDA law for a coupled solver that supplies its own endpoint kinematics.
+    pub(crate) fn spring_force_law(&self, id: usize) -> Option<&ForceLaw> {
+        let spring = self.springs.get(id)?;
+        if spring.ode.is_some() {
+            return None;
+        }
+        spring.law.as_ref()
+    }
+
     /// Sample a translational spring by zero-based insertion order without applying loads.
     /// A fixed or asleep body moves at its stored velocities. Coincident anchors have no defined axis,
     /// so their speed and force are zero. Unknown IDs or invalid states return None.
@@ -2298,6 +2307,14 @@ impl System {
     /// Look up a rotational spring by its insertion index.
     pub fn torsion(&self, id: usize) -> Option<&crate::links::Link> {
         self.torsion.get(id)
+    }
+
+    /// Advance the winding counters at the accepted pose. Trial poses
+    /// must leave the last accepted angle and number of turns intact.
+    pub(crate) fn track_torsion(&mut self) {
+        for link in &mut self.torsion {
+            link.track(&self.bodies);
+        }
     }
 
     /// Add a rotational spring with its rest angle at the current pose.
@@ -3540,10 +3557,8 @@ impl System {
         for (id, link) in self.trial_springs.drain(..) {
             self.springs[id].ode = Some(link);
         }
-        for link in &mut self.torsion {
-            link.track(&self.next);
-        }
         std::mem::swap(&mut self.bodies, &mut self.next);
+        self.track_torsion();
         for (id, fixed) in inactive {
             let (old, body) = (&self.next[id], &mut self.bodies[id]);
             body.fixed = fixed;

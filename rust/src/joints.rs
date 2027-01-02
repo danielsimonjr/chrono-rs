@@ -717,6 +717,44 @@ pub struct AnchorReaction {
 }
 
 impl AnchorReaction {
+    /// Projected Euler scatters the reaction on marker 2 before the
+    /// position solve. ChLink::GetReaction1 transfers its opposite at the
+    /// final pose, including the new arm between the markers.
+    pub(crate) fn project_pair(
+        &mut self,
+        second: &mut Self,
+        joint: Joint,
+        bodies: &[Body],
+        initial: &[Quat],
+    ) -> Option<()> {
+        let Joint::Anchored {
+            a,
+            b,
+            local_a,
+            local_b,
+            ..
+        } = joint
+        else {
+            return Some(());
+        };
+        let (first_body, second_body) = pair(a, b, bodies)?;
+        let first_point = first_body.position + first_body.frame().rotation.rotate(local_a);
+        let rotation = second_body.frame().rotation;
+        let second_point = second_body.position + rotation.rotate(local_b);
+        let turn = rotation * initial[b].conjugate();
+        let force = turn.rotate(second.force);
+        let torque = turn.rotate(second.torque);
+        *second = Self::new(second_point, second_body.position, force, torque).ok()?;
+        *self = Self::new(
+            first_point,
+            first_body.position,
+            -force,
+            -torque + (first_point - second_point).cross(force),
+        )
+        .ok()?;
+        Some(())
+    }
+
     /// Projected Euler stores reaction 2 before stabilizing positions.
     /// Keep that wrench in its marker axes and shift its opposite between
     /// the final anchors, as ChLink::GetReaction1 does.
