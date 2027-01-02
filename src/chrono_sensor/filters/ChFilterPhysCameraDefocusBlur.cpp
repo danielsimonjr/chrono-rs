@@ -165,7 +165,7 @@ ChFilterPhysCameraDefocusBlur::ChFilterPhysCameraDefocusBlur(
     std::string name
 ) :
     m_focal_length(focal_length), m_focus_dist(focus_dist), m_aperture_num(aperture_num), m_pixel_size(pixel_size),
-    m_defocus_gain(defocus_gain), m_defocus_bias(defocus_bias), ChFilter(name)
+    m_defocus_gain(defocus_gain), m_defocus_bias(defocus_bias), m_cuda_stream(nullptr), ChFilter(name)
 {}
 
 CH_SENSOR_API void ChFilterPhysCameraDefocusBlur::Initialize(
