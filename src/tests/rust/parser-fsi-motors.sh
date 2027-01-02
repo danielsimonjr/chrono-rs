@@ -7,6 +7,7 @@
 # torque, then external force and torque for the controller replay), step, time,
 # ball Z and Z speed, quaternion Z, angular speed Z and
 # vertical SPH force on the ball. All quantities are in SI units.
+# Mesh fixture fields are group (0 fluid, 1 solid), X, Y and Z after pruning.
 set -euo pipefail
 build=$(realpath "${1:?Provide the shared Chrono build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -28,6 +29,16 @@ cat > "$tmp/main.cpp" <<'CPP'
 
 int main(int argc, char** argv) {
     std::cout.setstate(std::ios_base::failbit);
+    if (std::string(argv[1]) == "mesh") {
+        using namespace chrono::fsi::sph;
+        chrono::parsers::ChParserFsiYAML parser("./mesh.yaml");
+        parser.CreateFsiSystem();
+        auto sph = std::dynamic_pointer_cast<ChFsiFluidSystemSPH>(parser.GetFluidSystem());
+        for (auto group : {MarkerGroup::FLUID, MarkerGroup::SOLID})
+            for (auto p : sph->GetPositions(group))
+                std::printf("%d,%.17g,%.17g,%.17g\n", int(group == MarkerGroup::SOLID), p.x, p.y, p.z);
+        return 0;
+    }
     chrono::parsers::ChParserFsiYAML parser("./motor.yaml");
     parser.CreateFsiSystem();
     auto fsi = parser.GetFsiSystem();
@@ -146,3 +157,6 @@ for k in {0..7}; do
     OMP_NUM_THREADS=1 ./actual "$k" "${amplitudes[k]}"
 done | grep -E '^[0-7],' > "$out/parser-fsi-commands.csv"
 awk -F, 'NF != 8 || /nan|inf/ {exit 1} END {if (NR != 40) exit 1}' "$out/parser-fsi-commands.csv"
+
+OMP_NUM_THREADS=1 ./actual mesh > "$out/parser-fsi-mesh.csv"
+awk -F, 'NF != 4 || /nan|inf/ {exit 1} END {if (NR != 725) exit 1}' "$out/parser-fsi-mesh.csv"
