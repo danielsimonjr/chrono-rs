@@ -165,6 +165,10 @@ Change Log
 
 # Unreleased (development branch) 
 
+## [Added] Rust and WebAssembly tracked vehicle support
+
+- Support four elements across M113 ANCF webs within the portable sparse solver budget.
+
 ## [Changed] Continuous integration lanes
 
 The GitHub workflows run in three lanes: documentation, CPU and GPU. [docs/ci-lanes.md](docs/ci-lanes.md) lists the lane, the path filter and the time limit of each workflow.

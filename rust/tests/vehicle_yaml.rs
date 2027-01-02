@@ -705,6 +705,11 @@ fn three_elements_across_ancf_webs_replay_both_steps() {
     band_step(1, 3);
 }
 
+#[test]
+fn four_elements_across_ancf_webs_replay_both_steps() {
+    band_step(1, 4);
+}
+
 fn band_step(length: usize, width: usize) {
     let mut scenes = sections(SCENES);
     let model = scenes["m113.yaml"].replace("SinglePin_BDS", "BandANCF");
@@ -770,7 +775,7 @@ fn band_step(length: usize, width: usize) {
             .any(|&force| force != 0.)));
     }
     // Reject grids that exceed the supported dimensions.
-    for unsupported in [web(5, 1), web(1, 4), web(3, 2), web(2, 3), full] {
+    for unsupported in [web(5, 1), web(1, 5), web(3, 2), web(2, 3), full] {
         files.insert(shoe.into(), unsupported);
         assert!(p.create_vehicle(&view(&files)).is_err());
         assert_eq!(p.created().unwrap().world.time(), 2e-5);

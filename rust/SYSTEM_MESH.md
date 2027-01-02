@@ -17,7 +17,7 @@
 The [Wasm adapter](src/wasm/assembly/system_meshes.rs) moves the mesh from the builder into the instance's world.
 Subsequent selection accesses that mesh. Removing one leaves a hole until the whole list is cleared.
 A body link must be detached before its mesh can be removed. The shared limits are 256 mesh slots,
-4,096 link slots, 65,536 force accumulators and 200,000 surface faces.
+4,220 link slots, 65,536 force accumulators and 200,000 surface faces.
 
 ## Step order
 
