@@ -160,9 +160,11 @@ const band = (await text("vehicle-yaml-band.csv")).trim().split("\n").map(l => l
 for (const [length, width] of [[1, 1], [2, 1], [1, 2], [2, 2], [3, 1], [4, 1], [1, 3], [1, 4], [3, 4]]) {
     const model = scenes["m113.yaml"].replace("SinglePin_BDS", "BandANCF");
     const files = await filesOf(3, model);
-    // C++ requires SMC in debug builds. The replay keeps NSC, disables
-    // collisions and checks the constrained motion against the SMC rows.
-    const extra = { "m113.yaml": model, "lu_nsc.yaml": scenes["lu_nsc.yaml"].replace("1e-3", "1e-5") };
+    // Replay the stock grid in SMC and retain the smaller Release NSC controls.
+    const solver = length === 3 && width === 4
+        ? scenes["lu_smc.yaml"].replace("5e-4", "1e-5")
+        : scenes["lu_nsc.yaml"].replace("1e-3", "1e-5");
+    const extra = { "m113.yaml": model, "lu_nsc.yaml": solver };
     const shoe = "M113/track_shoe/M113_TrackShoeBandANCF.json";
     const web = (l, w) => files[shoe].replace('"Number Elements Length": 3', `"Number Elements Length": ${l}`)
         .replace('"Number Elements Width": 4', `"Number Elements Width": ${w}`);
