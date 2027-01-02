@@ -274,6 +274,8 @@ pub struct Problem {
     grid_bce: BTreeSet<usize>,
     /// FEA surfaces with their embedded check.
     surfaces: Vec<(FeaSurface, bool)>,
+    // Used only for ProcessFeaMesh1D. The FSI interface registers its own live markers.
+    pub(crate) checked_cables: Vec<FeaSurface>,
     /// The 1-D and the 2-D surface of each mesh of `add_fea_mesh`, as numbers in `surfaces`.
     fea_meshes: Vec<[Option<usize>; 2]>,
     /// The body markers of the last [Problem::prepare].
@@ -340,6 +342,7 @@ impl Problem {
             references: Vec::new(),
             grid_bce: BTreeSet::new(),
             surfaces: Vec::new(),
+            checked_cables: Vec::new(),
             fea_meshes: Vec::new(),
             body_bce: Vec::new(),
         })

@@ -1,5 +1,15 @@
 # table	generator	options	output file
 # Run: bash src/tests/rust/<generator>.sh BUILD OUT <options>, then compare OUT/<output file> with rust/tests/<table>.
+# With SEA-Stack, use parser-fsi-sea --projected for parser-fsi-sea-projected.csv.
+# With SEA-Stack, use parser-fsi-sea --cable for parser-fsi-dry-cable.csv and parser-fsi-cable-links.csv.
+# Use --cable-hht for the HHT dry cable and linked cases.
+# Use --cable-implicit for the implicit dry cable and linked cases.
+# Use --cable-projected for the projected dry cable and linked cases.
+# Use --cable-hht-legacy with Chrono_core before 62ea45934 for the HHT bushing subset.
+# Use --cable-implicit-legacy with Chrono_core before 62ea45934 for the implicit bushing subset.
+# Use --cable-projected-legacy with Chrono_core before 62ea45934 for the projected bushing subset.
+# Use --cable-legacy with Chrono_core before 62ea45934 for parser-fsi-cable-links-legacy.csv.
+# With SEA-Stack and #838, use parser-fsi-sea --anchored for parser-fsi-anchored.csv and --inertia for parser-fsi-inertia.csv.
 # archive-free, archive-hinge, archive-multi and archive-restart take the option before BUILD.
 # A line with ? and - has no fresh output: its generator needs a module, a Wasm runtime or a post-processing step that the build ship does not have.
 ancf-cable.csv	ancf-cable		ancf-cable.csv
@@ -940,9 +950,46 @@ wheel-rig-yaml.csv	wheel-rig-yaml		wheel-rig-yaml.csv
 vehicle-yaml-band.csv	vehicle-yaml		vehicle-yaml-band.csv
 vehicle-yaml.csv	vehicle-yaml		vehicle-yaml.csv
 mbs-yaml-kinds.csv	mbs-yaml-kinds		mbs-yaml-kinds.csv
+mbs-yaml-map-forces.csv	mbs-yaml-kinds		mbs-yaml-map-forces.csv
 mbs-yaml-solvers.csv	mbs-yaml-solvers		mbs-yaml-solvers.csv
 parser-fluid-yaml.csv	parser-fluid-yaml		parser-fluid-yaml.csv
+parser-fsi-body-loads.csv	parser-fsi-reactions		parser-fsi-body-loads.csv
+# Pass --anchored with the inactive-body residual correction from #838.
+parser-fsi-anchored.csv	parser-fsi-sea	?	-
+parser-fsi-dry-frames.csv	parser-fsi-sea	?	-
+parser-fsi-dry.csv	parser-fsi-reactions		parser-fsi-dry.csv
+parser-fsi-dry-cable.csv	parser-fsi-sea	?	-
+parser-fsi-cable-links.csv	parser-fsi-sea	?	-
+parser-fsi-cable-links-legacy.csv	parser-fsi-sea	?	-
+parser-fsi-cable-links-hht.csv	parser-fsi-sea	?	-
+parser-fsi-cable-links-implicit.csv	parser-fsi-sea	?	-
+parser-fsi-cable-links-projected.csv	parser-fsi-sea	?	-
+parser-fsi-cable-links-hht-legacy.csv	parser-fsi-sea	?	-
+parser-fsi-cable-links-implicit-legacy.csv	parser-fsi-sea	?	-
+parser-fsi-cable-links-projected-legacy.csv	parser-fsi-sea	?	-
+parser-fsi-dry-cable-hht.csv	parser-fsi-sea	?	-
+parser-fsi-dry-cable-implicit.csv	parser-fsi-sea	?	-
+parser-fsi-dry-cable-projected.csv	parser-fsi-sea	?	-
+parser-fsi-inertia.csv	parser-fsi-sea	?	-
+parser-fsi-joints.csv	parser-fsi-reactions		parser-fsi-joints.csv
+parser-fsi-reactions.csv	parser-fsi-reactions		parser-fsi-reactions.csv
+parser-fsi-springs.csv	parser-fsi-reactions		parser-fsi-springs.csv
+parser-fsi-tdpf-motors.csv	parser-fsi-reactions		parser-fsi-tdpf-motors.csv
+# Use a core from before 62ea45934 and pass --legacy as the third argument.
+# Use --hht and --hht-legacy for the HHT fixtures.
+parser-fsi-sea-hht-legacy.csv	parser-fsi-sea	?	-
+parser-fsi-sea-hht.csv	parser-fsi-sea	?	-
+# Use --implicit and --implicit-legacy for the corresponding Euler fixtures.
+parser-fsi-sea-implicit-legacy.csv	parser-fsi-sea	?	-
+parser-fsi-sea-implicit.csv	parser-fsi-sea	?	-
+parser-fsi-sea-legacy.csv	parser-fsi-sea	?	-
+parser-fsi-sea-projected.csv	parser-fsi-sea	?	-
+parser-fsi-sea.csv	parser-fsi-sea	?	-
+parser-fsi-wet-frames.csv	parser-fsi-sea	?	-
 parser-fsi-commands.csv	parser-fsi-motors		parser-fsi-commands.csv
+parser-fsi-cable-krylov.csv	parser-fsi-motors		parser-fsi-cable-krylov.csv
+parser-fsi-cable.csv	parser-fsi-motors		parser-fsi-cable.csv
+parser-fsi-compound.csv	parser-fsi-motors		parser-fsi-compound.csv
 parser-fsi-mesh.csv	parser-fsi-motors		parser-fsi-mesh.csv
 parser-fsi-motors.csv	parser-fsi-motors		parser-fsi-motors.csv
 parser-fsi-yaml.csv	parser-fsi-yaml		parser-fsi-yaml.csv
@@ -1257,7 +1304,9 @@ tire-visual.csv	tire-visual		visual.csv
 track-bds.csv	track-drive	?	-
 track-belt.csv	track-drive	?	-
 track-brakes.csv	track-drive	?	-
-track-contact.csv	track-contact		cpp.csv
+# Historical pre-#945 sprocket body-B sum; regenerate with pre-#945 ChTrackContactManager (e.g. aa38b275b).
+track-contact.csv	track-contact	?	-
+track-contact-corrected.csv	track-contact		torques.csv
 track-outputs.csv	track-outputs		cpp.csv
 track-ancf.csv	track-ancf		track-ancf.csv
 track-drive.csv	track-drive	?	-

@@ -306,8 +306,9 @@ ChVector3d ChTrackContactManager::GetSprocketResistiveTorque(VehicleSide side) c
 
     ChVector3d torque(0);
     for (auto& c : contacts) {
-        ChVector3d F = c.m_csys * c.m_force;
-        ChVector3d T = c.m_csys * c.m_torque;
+        double sign = c.m_body_a ? -1.0 : 1.0;
+        ChVector3d F = sign * (c.m_csys * c.m_force);
+        ChVector3d T = sign * (c.m_csys * c.m_torque);
         torque += (c.m_point - spoint).Cross(F) + T;
     }
 
@@ -339,6 +340,7 @@ bool ChTrackContactManager::OnReportContact(const ChVector3d& pA,
             info.m_csys = plane_coord;
             info.m_force = react_forces;
             info.m_torque = react_torques;
+            info.m_body_a = true;
             m_chassis_contacts.push_back(info);
         }
         if (modB == m_chassis->GetBody().get()) {
@@ -346,6 +348,7 @@ bool ChTrackContactManager::OnReportContact(const ChVector3d& pA,
             info.m_csys = plane_coord;
             info.m_force = react_forces;
             info.m_torque = react_torques;
+            info.m_body_a = false;
             m_chassis_contacts.push_back(info);
         }
     }
@@ -357,6 +360,7 @@ bool ChTrackContactManager::OnReportContact(const ChVector3d& pA,
             info.m_csys = plane_coord;
             info.m_force = react_forces;
             info.m_torque = react_torques;
+            info.m_body_a = true;
             m_sprocket_L_contacts.push_back(info);
         }
         if (modB == m_sprocket_L->GetGearBody().get()) {
@@ -364,6 +368,7 @@ bool ChTrackContactManager::OnReportContact(const ChVector3d& pA,
             info.m_csys = plane_coord;
             info.m_force = react_forces;
             info.m_torque = react_torques;
+            info.m_body_a = false;
             m_sprocket_L_contacts.push_back(info);
         }
     }
@@ -374,6 +379,7 @@ bool ChTrackContactManager::OnReportContact(const ChVector3d& pA,
             info.m_csys = plane_coord;
             info.m_force = react_forces;
             info.m_torque = react_torques;
+            info.m_body_a = true;
             m_sprocket_R_contacts.push_back(info);
         }
         if (modB == m_sprocket_R->GetGearBody().get()) {
@@ -381,6 +387,7 @@ bool ChTrackContactManager::OnReportContact(const ChVector3d& pA,
             info.m_csys = plane_coord;
             info.m_force = react_forces;
             info.m_torque = react_torques;
+            info.m_body_a = false;
             m_sprocket_R_contacts.push_back(info);
         }
     }
@@ -392,6 +399,7 @@ bool ChTrackContactManager::OnReportContact(const ChVector3d& pA,
             info.m_csys = plane_coord;
             info.m_force = react_forces;
             info.m_torque = react_torques;
+            info.m_body_a = true;
             m_shoe_L_contacts.push_back(info);
         }
         if (modB == m_shoe_L->GetShoeBody().get() && modA != m_sprocket_L->GetGearBody().get()) {
@@ -399,6 +407,7 @@ bool ChTrackContactManager::OnReportContact(const ChVector3d& pA,
             info.m_csys = plane_coord;
             info.m_force = react_forces;
             info.m_torque = react_torques;
+            info.m_body_a = false;
             m_shoe_L_contacts.push_back(info);
         }
     }
@@ -409,6 +418,7 @@ bool ChTrackContactManager::OnReportContact(const ChVector3d& pA,
             info.m_csys = plane_coord;
             info.m_force = react_forces;
             info.m_torque = react_torques;
+            info.m_body_a = true;
             m_shoe_R_contacts.push_back(info);
         }
         if (modB == m_shoe_R->GetShoeBody().get() && modA != m_sprocket_R->GetGearBody().get()) {
@@ -416,6 +426,7 @@ bool ChTrackContactManager::OnReportContact(const ChVector3d& pA,
             info.m_csys = plane_coord;
             info.m_force = react_forces;
             info.m_torque = react_torques;
+            info.m_body_a = false;
             m_shoe_R_contacts.push_back(info);
         }
     }
@@ -427,6 +438,7 @@ bool ChTrackContactManager::OnReportContact(const ChVector3d& pA,
             info.m_csys = plane_coord;
             info.m_force = react_forces;
             info.m_torque = react_torques;
+            info.m_body_a = true;
             m_idler_L_contacts.push_back(info);
         }
         if (modB == m_idler_L->GetWheelBody().get()) {
@@ -434,6 +446,7 @@ bool ChTrackContactManager::OnReportContact(const ChVector3d& pA,
             info.m_csys = plane_coord;
             info.m_force = react_forces;
             info.m_torque = react_torques;
+            info.m_body_a = false;
             m_idler_L_contacts.push_back(info);
         }
     }
@@ -444,6 +457,7 @@ bool ChTrackContactManager::OnReportContact(const ChVector3d& pA,
             info.m_csys = plane_coord;
             info.m_force = react_forces;
             info.m_torque = react_torques;
+            info.m_body_a = true;
             m_idler_R_contacts.push_back(info);
         }
         if (modB == m_idler_R->GetWheelBody().get()) {
@@ -451,6 +465,7 @@ bool ChTrackContactManager::OnReportContact(const ChVector3d& pA,
             info.m_csys = plane_coord;
             info.m_force = react_forces;
             info.m_torque = react_torques;
+            info.m_body_a = false;
             m_idler_R_contacts.push_back(info);
         }
     }

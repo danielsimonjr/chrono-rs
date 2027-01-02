@@ -181,8 +181,9 @@ impl TrackSpec {
 
 impl ShaftDriveline {
     /// `ChTrackDrivelineBDS::Disconnect` of a driveline that [TrackSpec::install] built:
-    /// disable the differential, so that the sprockets turn free of the driveshaft. The
-    /// locking clutch stays between the two sprockets, as compiled. `None`, with the train
+    /// disable the differential, so that the sprockets turn free of the driveshaft. This
+    /// leaves the locking clutch between the two sprockets;
+    /// [crate::vehicle_models::tracked_sync::TrackedDrive::disconnect_driveline] disables it. `None`, with the train
     /// unchanged, for IDs that do not match it or a second call.
     pub fn disconnect_sprockets(&self, train: &mut Train) -> Option<()> {
         let &[differential] = self.differentials.as_slice() else {

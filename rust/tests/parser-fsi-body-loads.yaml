@@ -1,0 +1,109 @@
+  body_loads:
+    - name: push
+      type: FORCE
+      body: payload
+      local_load: false
+      point: [0.2, 0.05, 0.1]
+      local_point: true
+      load: [3, -4, 2]
+      modulation_function:
+        type: RAMP
+        intercept: 0.75
+        slope: -12.5
+    - name: support
+      type: TORQUE
+      body: floor
+      local_load: true
+      load: [1, 0, 0]
+---
+  body_loads:
+    - name: push
+      type: FORCE
+      body: payload
+      local_load: true
+      point: [0.2, 0.05, 0.1]
+      local_point: false
+      load: [3, -4, 2]
+      modulation_function:
+        type: RAMP
+        intercept: 0.75
+        slope: -12.5
+---
+  body_loads:
+    - name: twist
+      type: TORQUE
+      body: payload
+      local_load: false
+      load: [-0.4, 0.25, 0.3]
+      modulation_function:
+        type: RAMP
+        intercept: 0.75
+        slope: -12.5
+---
+  body_loads:
+    - name: push
+      type: FORCE
+      body: payload
+      local_load: true
+      point: [0.2, 0.05, 0.1]
+      local_point: false
+      load: [3, -4, 2]
+      modulation_function:
+        type: RAMP
+        intercept: 0.75
+        slope: -12.5
+    - name: twist
+      type: TORQUE
+      body: payload
+      local_load: true
+      load: [-0.4, 0.25, 0.3]
+      modulation_function:
+        type: RAMP
+        intercept: 0.75
+        slope: -12.5
+---
+  load_controllers:
+    - name: push
+      type: FORCE
+      body: payload
+      local_load: false
+      point: [0.2, 0.05, 0.1]
+      local_point: true
+    - name: support
+      type: TORQUE
+      body: floor
+      local_load: true
+---
+  load_controllers:
+    - name: twist
+      type: TORQUE
+      body: payload
+      local_load: true
+---
+  load_controllers:
+    - name: push
+      type: FORCE
+      body: payload
+      local_load: false
+      point: [0.2, 0.05, 0.1]
+      local_point: true
+---
+  load_controllers:
+    - name: twist
+      type: TORQUE
+      body: payload
+      local_load: true
+---
+  load_controllers:
+    - name: push
+      type: FORCE
+      body: ball
+      local_load: false
+      point: [0.2, 0.05, 0.1]
+      local_point: true
+---
+  load_controllers:
+    - name: twist
+      type: TORQUE
+      body: ball
+      local_load: true

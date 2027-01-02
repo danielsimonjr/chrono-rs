@@ -284,7 +284,7 @@ impl TMeasyModel {
         // ChFunctionSineStep blends on signed forward speed.
         let u = ((vx - 1.) / 2.).clamp(0., 1.);
         let tau = std::f64::consts::TAU;
-        let wave = if cfg!(windows) {
+        let wave = if cfg!(not(target_arch = "wasm32")) {
             crate::math::turn_sin_cos(tau * u).0
         } else {
             (tau * u).sin()
@@ -325,11 +325,12 @@ pub(super) fn reported_slip(vx: f64, omega: f64, previous_radius: f64) -> Option
     (vx.is_finite() && slip.is_finite()).then_some(slip)
 }
 
-// The Windows CRT rounds both moments differently near standstill. In the
-// coupled HMMWV solve that changes the BB iteration path before steering.
-// Preserve the existing Linux and Wasm arithmetic for their paired replays.
+// Native libm implementations (Windows CRT, glibc 2.35 vs 2.39) round both
+// moments differently near standstill. In the coupled HMMWV solve that changes
+// the BB iteration path before steering. Use the portable arithmetic on native
+// targets and preserve the existing WebAssembly arithmetic for Wasm replays.
 fn camber_angle(z: f64, y: f64) -> f64 {
-    if cfg!(windows) {
+    if cfg!(not(target_arch = "wasm32")) {
         crate::math::camber_atan2(z, y)
     } else {
         z.atan2(y)
@@ -337,7 +338,7 @@ fn camber_angle(z: f64, y: f64) -> f64 {
 }
 
 fn rolling_factor(omega: f64) -> f64 {
-    if cfg!(windows) {
+    if cfg!(not(target_arch = "wasm32")) {
         crate::math::rolling_tanh(omega)
     } else {
         omega.tanh()

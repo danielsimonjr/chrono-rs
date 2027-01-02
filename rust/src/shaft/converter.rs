@@ -26,8 +26,8 @@ pub struct ConverterState {
 /// A map of finite points with increasing speed ratios, as ChFunctionInterp
 /// takes them, whose values over the speed ratios that [Converter::evaluate]
 /// looks up (0 to 1) are positive (`positive`) or not negative. Points outside
-/// 0 to 1 are accepted: `FMTV_AutomaticTransmissionShafts` gives its capacity
-/// factor map in rad/s from -10.5 to 283, which reads 200 to 202 there.
+/// 0 to 1 are accepted, as `ChFunctionInterp` evaluates and clamps them beyond
+/// the `[0, 1]` speed-ratio lookup range.
 pub(crate) fn valid_map(map: &[[f64; 2]], positive: bool) -> bool {
     let sign = |y: f64| y.is_finite() && if positive { y > 0. } else { y >= 0. };
     !map.is_empty()

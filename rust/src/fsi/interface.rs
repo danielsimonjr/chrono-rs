@@ -367,6 +367,15 @@ impl Interface {
         })
     }
 
+    // Each ANCF beam in the YAML model has its own local numbering. Offset only
+    // the map into the shared FSI node table, leaving element connectivity local.
+    pub(super) fn append_cable(&mut self, mut mesh: FsiMesh1D, first: usize) {
+        for node in &mut mesh.nodes {
+            *node += first;
+        }
+        self.meshes_1d.push(mesh);
+    }
+
     /// `AddFeaMesh2D`: expose the triangles with xyz nodes of `surface`. Returns as
     /// [Self::add_fea_mesh_1d].
     pub fn add_fea_mesh_2d(&mut self, surface: &ContactSurface) -> Option<usize> {

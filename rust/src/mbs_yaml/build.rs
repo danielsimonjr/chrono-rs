@@ -40,7 +40,7 @@ use crate::rotation_spline::{from_rot_vec, rot_vec};
 use crate::setpoint::Setpoint;
 use crate::shaft::MotorFunction;
 use crate::solver::{Apgd, ChronoPsor};
-use crate::timestepper::Type;
+use crate::timestepper::{ImplicitControls, Type};
 use crate::tsda::{ForceLaw, Response};
 use std::collections::BTreeMap;
 use std::f64::consts::FRAC_PI_2;
@@ -253,12 +253,23 @@ impl BuiltMotor {
     }
 
     /// The value and the derivative that the motor takes in the step that starts at `t`.
-    fn sample(&self, t: f64) -> Option<[f64; 2]> {
+    pub(super) fn sample(&self, t: f64) -> Option<[f64; 2]> {
         if self.function != FunctionSpec::Controller {
             return sample_function(&self.function, t);
         }
         let [value, rate, _] = self.history.held();
         Some([value, rate])
+    }
+
+    pub(super) fn set_trial_speed(&self, system: &mut System, speed: f64) -> Option<()> {
+        let start = system.time();
+        let joint = system.joints.get_mut(self.joint?)?;
+        if self.linear {
+            joint.set_z_speed(speed, start)
+        } else {
+            joint.set_rotation_speed(speed)
+        }
+        .then_some(())
     }
 
     /// Apply this command at the start of one multibody step, including an FSI substep.
@@ -375,15 +386,23 @@ pub struct BuiltController {
 impl BuiltController {
     /// Install the command at the start of one multibody step, including an FSI substep.
     pub(crate) fn drive(&self, system: &mut System, compiled_quirks: bool) -> Option<()> {
+        self.drive_load(system.loads.get_mut(self.load)?, compiled_quirks);
+        Some(())
+    }
+
+    pub(crate) fn drive_load(&self, load: &mut crate::loads::BodyLoad, compiled_quirks: bool) {
         let value = match self.previous {
             Some(previous) if compiled_quirks => previous,
             _ => self.value,
         };
-        let load = system.loads.get_mut(self.load)?;
         // `SetForce(load, local_load)`: global axes are not those of the model frame.
         load.vector = value;
         load.modulation = Modulation::Constant(1.);
-        Some(())
+    }
+
+    pub(crate) fn reset_command(&mut self) {
+        self.value = Vec3::ZERO;
+        self.previous = None;
     }
 
     pub(crate) fn remember(&mut self) {
@@ -489,6 +508,36 @@ struct Builder<'a> {
     first_meshes: &'a [(String, usize)],
 }
 
+impl super::description::IntegratorSettings {
+    pub(super) fn configure_newton(
+        &self,
+        controls: &mut ImplicitControls,
+    ) -> Result<(), BuildError> {
+        if !(1..=crate::physics::MAX_STEP_SOLVES as i32).contains(&self.max_iterations) {
+            return refuse(
+                Part::Integrator,
+                self.kind.name(),
+                "max_iterations must be in 1..=100000",
+            );
+        }
+        controls.max_iterations = self.max_iterations as usize;
+        controls.relative_tolerance = self.rtol;
+        controls.state_tolerance = self.atol_states;
+        controls.multiplier_tolerance = self.atol_multipliers;
+        // Do not commit a step that C++ marks as having exhausted its Newton iteration budget.
+        controls.accept_terminated = false;
+        if self.kind == IntegratorType::Hht {
+            controls.jacobian_update = if self.use_modified_newton {
+                JacobianUpdate::EveryStep
+            } else {
+                JacobianUpdate::EveryIteration
+            };
+            controls.step_control = self.use_stepsize_control;
+        }
+        Ok(())
+    }
+}
+
 impl Builder<'_> {
     fn body_id(&self, part: Part, name: &str, body: &str) -> Result<usize, BuildError> {
         match self.ids.get(body) {
@@ -543,27 +592,7 @@ impl Builder<'_> {
         };
         let mut controls = stepper.controls;
         if matches!(kind, Type::EulerImplicit | Type::Hht) {
-            if !(1..=crate::physics::MAX_STEP_SOLVES as i32).contains(&i.max_iterations) {
-                return refuse(
-                    Part::Integrator,
-                    kind.name(),
-                    "max_iterations must be in 1..=100000",
-                );
-            }
-            controls.max_iterations = i.max_iterations as usize;
-            controls.relative_tolerance = i.rtol;
-            controls.state_tolerance = i.atol_states;
-            controls.multiplier_tolerance = i.atol_multipliers;
-            // Do not commit a step that C++ marks as having exhausted its Newton iteration budget.
-            controls.accept_terminated = false;
-        }
-        if kind == Type::Hht {
-            controls.jacobian_update = if i.use_modified_newton {
-                JacobianUpdate::EveryStep
-            } else {
-                JacobianUpdate::EveryIteration
-            };
-            controls.step_control = i.use_stepsize_control;
+            i.configure_newton(&mut controls)?;
         }
         self.system
             .set_implicit_stepper(stepper.kind, controls)
@@ -1107,20 +1136,15 @@ impl Builder<'_> {
             };
             // The element starts at zero angle, so a free angle acts as a constant torque.
             let preload = preload + k * r.free_angle;
-            let id = self.system.torsion_count();
+            // ChParserMbsYAML takes model_frame * (SetFromAxisX(axis) * Ry(pi/2)).
+            // The model frame turns the transverse axis too, which matters under tilt.
             let tabulated = !(spring.is_empty() && damper.is_empty());
-            let added = if tabulated && self.system.implicit_stepper().is_some() {
+            let added =
                 self.system
-                    .add_model_rsda(a, b, r.axis, self.frame.rotation, [k, c, preload])
-                    .is_some()
-            } else {
-                self.system
-                    .add_torsion(a, b, self.direction(r.axis), k, c, preload)
-                    .is_ok()
-            };
-            if !added {
+                    .add_model_rsda(a, b, r.axis, self.frame.rotation, [k, c, preload]);
+            let Some(id) = added else {
                 return refuse(Part::Rsda, name, "invalid torque law or axis");
-            }
+            };
             if tabulated {
                 // The table laws of ChForceFunctors have one evaluation for a TSDA and an RSDA.
                 let Some(law) = ForceFunctor::nonlinear_spring_damper(spring, damper, preload)
@@ -1584,6 +1608,17 @@ impl Model {
     /// the model unchanged, without a model file, for an invalid frame, above [`super::instances::MAX_INSTANCES`]
     /// instances or [`super::instances::MAX_PARTS`] elements of several instances, and for a part that cannot be built.
     pub fn populate(&mut self, model_frame: Frame, prefix: &str) -> Result<usize, BuildError> {
+        self.populate_for(model_frame, prefix, false)
+    }
+
+    /// A TDPF cable uses the joined body and mesh solve. Rigid-only
+    /// factorization would omit the cable rows and the added mass.
+    pub(super) fn populate_for(
+        &mut self,
+        model_frame: Frame,
+        prefix: &str,
+        tdpf: bool,
+    ) -> Result<usize, BuildError> {
         let instance = self.starts.len();
         if !self.description.has_model {
             self.created += usize::from(self.compiled_quirks);
@@ -1620,7 +1655,13 @@ impl Model {
             mounts: Vec::new(),
             first_meshes: &self.meshes,
         };
-        b.check_implicit_model()?;
+        let mesh_qr = tdpf
+            && !b.d.fea_beams.is_empty()
+            && b.d.sim.solver.kind == SolverType::SparseQr
+            && b.system.timestepper_type() == Type::EulerImplicitLinearized;
+        if !mesh_qr {
+            b.check_implicit_model()?;
+        }
         let body_names = b.bodies(&self.collision_assets)?;
         let (joints, bushings) = b.joints()?;
         let constraints = b.constraints()?;
@@ -1655,6 +1696,9 @@ impl Model {
             ..
         } = b;
         system.force_update();
+        if mesh_qr && system.enable_mesh_qr().is_none() {
+            return refuse(Part::Solver, "SPARSE_QR", "expected a TDPF cable mesh");
+        }
         for (i, m) in motors.iter_mut().enumerate() {
             m.track_angle(system.bodies());
             // The motors of all instances share one compiled function object.
@@ -1843,7 +1887,12 @@ impl Model {
         for m in &self.motors {
             m.drive(system, self.compiled_quirks)?;
         }
-        system.sample_torsion_curves(&self.curves)
+        Self::apply_rsda_curves(system, &self.curves)
+    }
+
+    /// Evaluate each nonlinear torque law once at the start of the step.
+    pub(super) fn apply_rsda_curves(system: &mut System, curves: &[TorsionCurve]) -> Option<()> {
+        system.sample_torsion_curves(curves)
     }
 
     /// `ChSystem::DoStepDynamics` of `system` with the solver of the solver file.
