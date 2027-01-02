@@ -154,8 +154,8 @@ fn band_parts_match_the_real_classes() {
                 if angle >= -std::f64::consts::PI {
                     near(torque, compiled, 1e-15, &context, &mut worst);
                 } else {
-                    // Chrono wraps with 2 pi - angle and then subtracts 2 pi: the result is -angle.
-                    // The documented wrap is angle + 2 pi.
+                    // Historical rows: before #1038 Chrono wrapped with 2 pi - angle and then subtracted 2 pi,
+                    // so the result was -angle. Chrono and this port now wrap with angle + 2 pi.
                     let wrong = r[4] - r[2] * -angle - r[3] * rate;
                     near(compiled, wrong, 1e-15, &context, &mut worst);
                     near(
@@ -314,7 +314,7 @@ fn bending_spring_wraps_the_angle_as_documented() {
     let c = spring.torque(-4., 0.).unwrap();
     let d = spring.torque(-4. + TAU, 0.).unwrap();
     assert!((c - d).abs() < 1e-9);
-    // Chrono maps -4 rad to +4 rad: its torque would be 5 - 1000 * 4.
+    // Before #1038 Chrono mapped -4 rad to +4 rad, with the torque 5 - 1000 * 4.
     assert!((c - (5. - 1000. * (-4. + TAU))).abs() < 1e-9);
     assert!((c - (5. - 1000. * 4.)).abs() > 1e3);
     for bad in [
