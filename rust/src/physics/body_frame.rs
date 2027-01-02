@@ -130,6 +130,18 @@ impl Body {
         Ok(())
     }
 
+    /// Set the rotation's second derivative without changing the linear acceleration.
+    pub fn set_rot_dt2(&mut self, q_dtdt: Quat) -> Result<(), Error> {
+        self.set_coordsys_dt2(self.acceleration, q_dtdt)
+    }
+
+    /// `ChBodyAuxRef::SetAngAccLocal` in the COM axes, in rad/s².
+    pub fn set_angular_acceleration_local(&mut self, a: Vec3) -> Result<(), Error> {
+        let (dt, _) = self.quaternion_derivatives()?;
+        let q = self.orientation;
+        self.set_rot_dt2(dt * q.conjugate() * dt + q * Quat::from_scalar_vector(0., a * 0.5))
+    }
+
     fn keep_along(&mut self, q_dt: Quat) {
         let s = (q_dt * self.orientation.conjugate()).w;
         self.rate_along = (s != 0.).then_some((self.orientation, self.angular_velocity, s));

@@ -113,3 +113,64 @@ const back = rotate(offsets[1].orientation, inverse.position).map((x, i) => x + 
 back.forEach(x => assert.ok(Math.abs(x) < 1e-15));
 assert.ok(Math.abs(mul(offsets[1].orientation, inverse.orientation)[0] - 1) < 1e-15);
 console.log(`core-body-motion: ${rows.length} rows, Wasm matches`);
+
+// ChBodyAuxRef reads after acceleration scatter and a change of mounting.
+{
+    const system = await createSystem(module);
+    const id = system.addBody({}), plain = system.addBody({});
+    system.setReferenceToCom(id, { position: [1, 0, 0] });
+    for (const az of [-2, 4, 0]) {
+        system.setGravity([0, 0, az]);
+        system.step(0.125);
+        for (const i of [id, plain]) {
+            assert.equal(system.movingFrame(i).acceleration[2], az);
+            assert.equal(system.referenceFrame(i).acceleration[2], az);
+        }
+        system.openOutput({ format: "ascii" });
+        assert.ok(system.writeOutput(1));
+        const text = system.finishOutput();
+        for (const kind of ["COM", "REF"]) {
+            const rows = [...text.matchAll(new RegExp(kind + " acc: +([^|]+)\\|", "g"))];
+            assert.deepEqual(rows.map(row => Number(row[1].trim().split(/\s+/)[2])), [az, az]);
+        }
+    }
+    system.setAcceleration(id, [1, 2, 3]);
+    system.setAngularAcceleration(id, [0, 0, 5]);
+    assert.deepEqual(system.referenceFrame(id).acceleration, [1, 7, 3]);
+
+    const spin = system.addBody({ position: [3, 0, 0] });
+    system.setAngularVelocity(spin, [0, 0, 2]);
+    const h = Math.SQRT1_2, orientation = [h, 0, 0, h];
+    const close = (actual, expected) => actual.forEach((x, j) => assert.ok(Math.abs(x - expected[j]) < 1e-10));
+    const state = system.movingFrame(spin);
+    for (const d of [1, -0.5]) {
+        system.setReferenceToCom(spin, { position: [d, 0, 0], orientation });
+        const ref = system.referenceFrame(spin);
+        assert.deepEqual(system.movingFrame(spin), state);
+        close(ref.position, [3 + d, 0, 0]);
+        close(ref.orientation, orientation);
+        close(ref.velocity, [0, 2 * d, 0]);
+        close(ref.acceleration, [-4 * d, 0, 0]);
+        system.restore(system.checkpoint());
+        assert.deepEqual(system.referenceFrame(spin), ref);
+    }
+
+    // The body turns the REF arm onto world Y. Spin adds -4 m/s² along Y.
+    system.setReferenceToCom(spin, { position: [1, 0, 0] });
+    system.setOrientation(spin, orientation);
+    system.setAcceleration(spin, [2, 8, 1]);
+    system.setAngularAccelerationLocal(spin, [0, -3, 0]);
+    close(system.referenceFrame(spin).angularAcceleration, [3, 0, 0]);
+    close(system.referenceFrame(spin).acceleration, [2, 4, 4]);
+    system.setRotDt2(spin, [-3 * h, 0, 0, h]);
+    close(system.referenceFrame(spin).angularAcceleration, [0, 0, 4]);
+    close(system.referenceFrame(spin).acceleration, [-2, 4, 1]);
+    system.setCoordsysDt2(spin, [1, 0, 0], [-h, 0, 0, -h]);
+    const before = system.referenceFrame(spin);
+    close(before.acceleration, [1, -4, 0]);
+    close(before.angularAcceleration, [0, 0, 0]);
+    assert.throws(() => system.setAngularAccelerationLocal(spin, [Infinity, 0, 0]), RangeError);
+    assert.throws(() => system.setRotDt2(spin, [0, NaN, 0, 0]), RangeError);
+    assert.throws(() => system.setCoordsysDt2(spin, [0, 0, 0, 0], [1, 2, 3]), RangeError);
+    assert.deepEqual(system.referenceFrame(spin), before);
+}

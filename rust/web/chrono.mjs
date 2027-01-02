@@ -6464,6 +6464,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         setRotDt: (i, qdt) => bodyMotion(i, 4, [qdt]),
         setAngularVelocityLocal: (i, w) => bodyMotion(i, 5, [w]),
         setCoordsysDt: (i, velocity, qdt) => bodyMotion(i, 6, [velocity, qdt]),
+        setRotDt2: (i, qdd) => bodyMotion(i, 7, [qdd]),
+        setAngularAccelerationLocal: (i, alpha) => bodyMotion(i, 8, [alpha]),
+        setCoordsysDt2(i, acceleration, qdd) {
+            check(acceleration?.length === 3 && qdd?.length === 4);
+            bodyMotion(i, 9, [acceleration, qdd]);
+        },
         // ChBodyAuxRef::GetFrameCOMToRef: the center-of-mass frame in the reference frame (the inverse of referenceToCom).
         frameComToReference: i => frameResult(wasm, wasm.body_reference?.(id(i), 2), false),
         linearMomentum: i => query(i, 5, zero),

@@ -48,6 +48,11 @@ void ChBodyAuxRef::SetFrameCOMToRef(const ChFramed& frame) {
     }
 }
 
+void ChBodyAuxRef::SetFrameRefToCOM(const ChFramed& frame) {
+    ref_to_com = frame;
+    ref_to_abs = TransformLocalToParent(ref_to_com);
+}
+
 void ChBodyAuxRef::SetFrameRefToAbs(const ChFramed& frame) {
     auto cog_to_abs = frame.TransformLocalToParent(ref_to_com.GetInverse());
     ChBody::SetCoordsys(cog_to_abs.GetCoordsys());
@@ -115,6 +120,35 @@ void ChBodyAuxRef::SetAngVelParent(const ChVector3<>& w) {
 
 void ChBodyAuxRef::SetCoordsysDt(const ChCoordsysd& csys_dt) {
     ChBody::SetCoordsysDt(csys_dt);
+    ref_to_abs = TransformLocalToParent(ref_to_com);
+}
+
+void ChBodyAuxRef::SetPosDt2(const ChVector3<>& acc) {
+    ChBody::SetPosDt2(acc);
+    ref_to_abs = TransformLocalToParent(ref_to_com);
+}
+
+void ChBodyAuxRef::SetLinAcc(const ChVector3<>& acc) {
+    SetPosDt2(acc);
+}
+
+void ChBodyAuxRef::SetRotDt2(const ChQuaternion<>& q_dtdt) {
+    ChBody::SetRotDt2(q_dtdt);
+    ref_to_abs = TransformLocalToParent(ref_to_com);
+}
+
+void ChBodyAuxRef::SetAngAccLocal(const ChVector3<>& a) {
+    ChBody::SetAngAccLocal(a);
+    ref_to_abs = TransformLocalToParent(ref_to_com);
+}
+
+void ChBodyAuxRef::SetAngAccParent(const ChVector3<>& a) {
+    ChBody::SetAngAccParent(a);
+    ref_to_abs = TransformLocalToParent(ref_to_com);
+}
+
+void ChBodyAuxRef::SetCoordsysDt2(const ChCoordsysd& csys_dtdt) {
+    ChBody::SetCoordsysDt2(csys_dtdt);
     ref_to_abs = TransformLocalToParent(ref_to_com);
 }
 

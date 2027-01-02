@@ -67,7 +67,7 @@ class ChApi ChBodyAuxRef : public ChBody {
 
     /// Set the auxiliary reference frame with respect to the COM frame.
     /// Note that this does not move the body absolute COM (the COM is fixed).
-    void SetFrameRefToCOM(const ChFramed& frame) { ref_to_com = frame; }
+    void SetFrameRefToCOM(const ChFramed& frame);
 
     /// Get the auxiliary reference frame with respect to the COM frame.
     const ChFramed& GetFrameRefToCOM() const { return ref_to_com; }
@@ -101,6 +101,14 @@ class ChApi ChBodyAuxRef : public ChBody {
     virtual void SetAngVelLocal(const ChVector3<>& w) override;
     virtual void SetAngVelParent(const ChVector3<>& w) override;
     virtual void SetCoordsysDt(const ChCoordsysd& csys_dt) override;
+
+    // Acceleration scatter can follow the last Update of a step.
+    virtual void SetPosDt2(const ChVector3<>& acc) override;
+    virtual void SetLinAcc(const ChVector3<>& acc) override;
+    virtual void SetRotDt2(const ChQuaternion<>& q_dtdt) override;
+    virtual void SetAngAccLocal(const ChVector3<>& a) override;
+    virtual void SetAngAccParent(const ChVector3<>& a) override;
+    virtual void SetCoordsysDt2(const ChCoordsysd& csys_dtdt) override;
 
   private:
     ChFrameMoving<> ref_to_com;  ///< auxiliary REF location, relative to COM
