@@ -8,10 +8,7 @@
 //! body does, until [System::remove_all_meshes] frees all indices. Units: m, kg, s, N.
 use super::{object::ObjectInfo, Body, Error, LinkKind, StepFailure, System};
 use crate::{
-    ancf_core::{
-        BodyPose, JoinedStep, Link, MAX_ACCUMULATORS, MAX_ELEMENTS, MAX_MATRIX_ENTRIES,
-        MAX_UNKNOWNS,
-    },
+    ancf_core::{BodyPose, JoinedStep, Link, MAX_ACCUMULATORS, MAX_ELEMENTS, MAX_UNKNOWNS},
     fea::{contact::mesh_surface::MAX_FACES, step::Mesh},
     joints::implicit::{Block, BlockSolution, WorldRow},
     math::Vec3,
@@ -20,7 +17,8 @@ use crate::{
 /// Most meshes that one system holds, removed ones included.
 pub const MAX_MESHES: usize = 256;
 /// Most links between mesh nodes and bodies of one system, removed ones included.
-pub const MAX_MESH_LINKS: usize = 4096;
+/// Two edges, five nodes per edge and two links per node on 211 M113 treads.
+pub const MAX_MESH_LINKS: usize = 211 * 2 * 5 * 2;
 
 #[derive(Clone, Copy)]
 enum MeshAssembly {
@@ -69,12 +67,25 @@ impl MeshLink {
 /// The meshes of a [System], their links to bodies and links between nodes.
 #[derive(Debug, Default)]
 pub(super) struct MeshItems {
+    stock_belts: bool,
     use_qr: bool,
     krylov: Option<crate::linear::IterativeLsOptions>,
     // None at the index of a removed mesh.
     meshes: Vec<Option<MeshItem>>,
     // None at the index of a removed link.
     links: Vec<Option<MeshLink>>,
+}
+
+impl MeshItems {
+    fn push_link(&mut self, link: MeshLink) -> usize {
+        let id = self.links.len();
+        // Keep the final allocation bounded instead of doubling 4096 slots.
+        if id == self.links.capacity() && id > MAX_MESH_LINKS / 2 {
+            self.links.reserve_exact(MAX_MESH_LINKS - id);
+        }
+        self.links.push(Some(link));
+        id
+    }
 }
 
 impl Clone for MeshItems {
@@ -88,6 +99,7 @@ impl Clone for MeshItems {
         Self {
             meshes: self.meshes.iter().map(|m| m.as_ref().map(copy)).collect(),
             links: self.links.clone(),
+            stock_belts: self.stock_belts,
             use_qr: self.use_qr,
             krylov: self.krylov,
         }
@@ -130,15 +142,41 @@ impl System {
     /// ([Self::set_mesh_automatic_gravity]). None, with the system unchanged, for a system that holds [MAX_MESHES]
     /// meshes or whose meshes would have more than [MAX_UNKNOWNS] unknowns, [MAX_ELEMENTS] elements, [MAX_ACCUMULATORS]
     /// force accumulators or [MAX_FACES] faces of mesh surfaces together.
-    pub fn add_mesh(&mut self, mut mesh: Mesh) -> Option<usize> {
+    pub fn add_mesh(&mut self, mesh: Mesh) -> Option<usize> {
+        self.insert_mesh(mesh, false)
+    }
+
+    /// Only the belt builder uses the two independent 3×4 shell assemblies.
+    /// Each track must still fit the per-mesh velocity and matrix limits.
+    pub(crate) fn add_stock_belt(&mut self, mesh: Mesh, treads: usize) -> Option<usize> {
+        if !(2..=106).contains(&treads)
+            || mesh.node_count() != 20 * treads
+            || mesh.element_count() != 12 * treads
+            || unknowns(&mesh) != 120 * treads
+            || (0..mesh.element_count()).any(|i| {
+                !matches!(
+                    mesh.element(i),
+                    Some((_, crate::fea::step::Element::ShellAncf(_)))
+                )
+            })
+        {
+            return None;
+        }
+        self.insert_mesh(mesh, true)
+    }
+
+    fn insert_mesh(&mut self, mut mesh: Mesh, stock_belts: bool) -> Option<usize> {
         let held = self.meshes.as_deref();
         let total = |count: fn(&Mesh) -> usize| {
             let held = held.iter().flat_map(|items| items.meshes.iter().flatten());
             count(&mesh) + held.map(|m| count(&m.mesh)).sum::<usize>()
         };
-        if held.is_some_and(|items| items.meshes.len() >= MAX_MESHES)
-            || total(unknowns) > MAX_UNKNOWNS
-            || total(Mesh::element_count) > MAX_ELEMENTS
+        if held.is_some_and(|items| {
+            items.stock_belts != stock_belts
+                || items.meshes.len() >= if stock_belts { 2 } else { MAX_MESHES }
+        }) || (stock_belts && total(Mesh::element_count) > 211 * 12)
+            || (!stock_belts
+                && (total(unknowns) > MAX_UNKNOWNS || total(Mesh::element_count) > MAX_ELEMENTS))
             || total(Mesh::accumulator_count) > MAX_ACCUMULATORS
             || total(Mesh::surface_face_count) > MAX_FACES
         {
@@ -146,6 +184,7 @@ impl System {
         }
         mesh.set_time(self.time);
         let items = self.meshes.get_or_insert_with(Box::default);
+        items.stock_belts = stock_belts;
         items.meshes.push(Some(MeshItem {
             mesh,
             info: ObjectInfo::new(),
@@ -169,7 +208,11 @@ impl System {
 
     /// Mesh `id`, to change its nodes, elements, loads and own links. A step fails with [StepFailure::Mesh] when a link
     /// of the system no longer fits its node.
+    /// The two stock 3×4 belt meshes are sealed and expose only immutable mesh access.
     pub fn mesh_mut(&mut self, id: usize) -> Option<&mut Mesh> {
+        if self.meshes.as_ref()?.stock_belts {
+            return None;
+        }
         self.mesh_item_mut(id).map(|m| &mut m.mesh)
     }
 
@@ -271,12 +314,11 @@ impl System {
         if !valid || repeated || items.links.len() >= MAX_MESH_LINKS {
             return None;
         }
-        items.links.push(Some(MeshLink {
+        let id = items.push_link(MeshLink {
             mesh,
             link: Connection::Body(link),
             reaction: vec![0.; Mesh::link_rows(&link)],
-        }));
-        let id = items.links.len() - 1;
+        });
         self.mark_link(LinkKind::Mesh);
         Some(id)
     }
@@ -288,7 +330,8 @@ impl System {
         self.mesh(a.0)?.joined_point(a.1)?;
         self.mesh(b.0)?.joined_point(b.1)?;
         let items = self.meshes.as_deref_mut()?;
-        if a == b
+        if items.stock_belts
+            || a == b
             || items.links.len() >= MAX_MESH_LINKS
             || items
                 .links
@@ -299,15 +342,14 @@ impl System {
         {
             return None;
         }
-        let id = items.links.len();
-        items.links.push(Some(MeshLink {
+        let id = items.push_link(MeshLink {
             mesh: a.0,
             link: Connection::NodePair {
                 node: a.1,
                 other: b,
             },
             reaction: vec![0.; 3],
-        }));
+        });
         self.mark_link(LinkKind::Mesh);
         Some(id)
     }
@@ -448,6 +490,7 @@ impl System {
         };
         let gravity = self.gravity;
         let mut block = Block {
+            stock_belts: items.stock_belts,
             use_qr: items.use_qr,
             krylov: items.krylov,
             ..Default::default()
@@ -479,7 +522,7 @@ impl System {
                 Err(_) => return Err(fail(Some(id))),
             };
             stored += matrix.stored_values();
-            if stored > MAX_MATRIX_ENTRIES {
+            if stored > block.matrix_limit() {
                 return Err(fail(None));
             }
             block.matrices.push((first, matrix));
@@ -694,5 +737,69 @@ impl System {
             }
         }
         Ok(items)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        ancf_core::MAX_MATRIX_ENTRIES, fea::step::Element, linear::IterativeLsOptions, shell_ancf,
+    };
+
+    #[test]
+    fn stock_belt_assembly_modes_keep_solver_options_and_matrix_budget() {
+        let mut belt = Mesh::new_mixed([0.; 3]).unwrap();
+        let layer = shell_ancf::Layer {
+            thickness: 0.01,
+            angle: 0.,
+            material: shell_ancf::Material::isotropic(500., 2e6, 0.3).unwrap(),
+        };
+        // Two stock 3-by-4 webs with no body or node links.
+        for tread in 0..2 {
+            let first = belt.node_count();
+            for x in 0..4 {
+                for y in 0..5 {
+                    let node = [0.1 * (5 * tread + x) as f64, 0.1 * y as f64, 0., 0., 0., 1.];
+                    belt.add_node(&node, &[0.; 6], false).unwrap();
+                }
+            }
+            for x in 0..3 {
+                for y in 0..4 {
+                    let a = first + 5 * x + y;
+                    let ids = [a, a + 5, a + 6, a + 1];
+                    let reference = belt.gather(&ids).unwrap().try_into().unwrap();
+                    let shell =
+                        shell_ancf::Element::new(&reference, 0.1, 0.1, &[layer], 0.01).unwrap();
+                    belt.add_element(&ids, Element::ShellAncf(Box::new(shell)))
+                        .unwrap();
+                }
+            }
+        }
+        let mut world = System::new(Vec3::ZERO);
+        assert_eq!(world.add_stock_belt(belt, 2), Some(0));
+        world.enable_mesh_qr().unwrap();
+        let krylov = IterativeLsOptions {
+            max_iterations: Some(23),
+            ..Default::default()
+        };
+        world.set_mesh_krylov(krylov).unwrap();
+        for mode in [
+            MeshAssembly::Velocity,
+            MeshAssembly::Projection,
+            MeshAssembly::FloatingTrial,
+        ] {
+            let block = world
+                .assemble_mesh_step(1e-5, mode)
+                .unwrap()
+                .unwrap()
+                .take_block();
+            assert_eq!(block.matrices.len(), 1);
+            assert!(!block.rhs.is_empty());
+            assert!(block.stock_belts);
+            assert_eq!(block.matrix_limit(), 2 * MAX_MATRIX_ENTRIES);
+            assert!(block.use_qr);
+            assert_eq!(block.krylov, Some(krylov));
+        }
     }
 }

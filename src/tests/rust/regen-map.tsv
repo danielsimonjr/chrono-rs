@@ -1402,7 +1402,9 @@ vehicle-cosim-granular-nsc-rig.csv	vehicle-cosim-granular-omp		vehicle-cosim-gra
 vehicle-cosim-granular-omp.csv	vehicle-cosim-granular-omp		vehicle-cosim-granular-omp.csv
 vehicle-cosim-granular-rig.csv	vehicle-cosim-granular-omp		vehicle-cosim-granular-rig.csv
 vehicle-cosim-tracked.csv	vehicle-cosim-tracked		vehicle-cosim-tracked.csv
+vehicle-cosim-tracked-ancf.csv	vehicle-cosim-tracked		vehicle-cosim-tracked-ancf.csv
 vehicle-cosim-tracked-band.csv	vehicle-cosim-tracked		vehicle-cosim-tracked-band.csv
+vehicle-cosim-tracked-band-bushing.csv	vehicle-cosim-tracked-steps	--band-bushing	vehicle-cosim-tracked-band-bushing.csv
 vehicle-cosim-tracked-json.csv	vehicle-cosim-tracked-steps	--json	vehicle-cosim-tracked-json.csv
 vehicle-cosim-tracked-rollers.csv	vehicle-cosim-tracked-steps	--rollers	vehicle-cosim-tracked-rollers.csv
 vehicle-cosim-tracked-double-pin.csv	vehicle-cosim-tracked-steps	--double-pin	vehicle-cosim-tracked-double-pin.csv

@@ -85,32 +85,45 @@ fn initialization_and_step_zero_match_the_compiled_node() {
 }
 
 #[test]
-fn band_bushing_pad_and_first_exchange_match_both_ranks() {
-    let trace = Trace::parse(include_str!("vehicle-cosim-tracked-band.csv")).unwrap();
-    let json = data("M113/vehicle/M113_Vehicle_BandBushing.json").unwrap();
-    let model = InitialTrackedVehicle::from_files(&json, data).unwrap();
-    assert_eq!(model.shoe_mass(), 1.8 + 0.33);
-    let geometry = model.shoe_geometry();
-    assert_eq!(geometry.boxes.len(), 1);
-    assert_eq!(geometry.materials.len(), 1);
-    let pad = &geometry.boxes[0];
-    assert_eq!(pad.material, 0);
-    assert!((pad.pos.z + 0.01794).abs() <= POSE);
-    assert!((pad.dims.z - 0.016328).abs() <= POSE);
+fn band_pads_and_first_exchange_match_both_ranks() {
+    for (csv, vehicle, web_mass) in [
+        (
+            include_str!("vehicle-cosim-tracked-band.csv"),
+            "BandBushing",
+            0.33,
+        ),
+        (
+            include_str!("vehicle-cosim-tracked-ancf.csv"),
+            "BandANCF",
+            2.0,
+        ),
+    ] {
+        let trace = Trace::parse(csv).unwrap();
+        let json = data(&format!("M113/vehicle/M113_Vehicle_{vehicle}.json")).unwrap();
+        let model = InitialTrackedVehicle::from_files(&json, data).unwrap();
+        assert_eq!(model.shoe_mass(), 1.8 + web_mass);
+        let geometry = model.shoe_geometry();
+        assert_eq!(geometry.boxes.len(), 1);
+        assert_eq!(geometry.materials.len(), 1);
+        let pad = &geometry.boxes[0];
+        assert_eq!(pad.material, 0);
+        assert!((pad.pos.z + 0.01794).abs() <= POSE);
+        assert!((pad.dims.z - 0.016328).abs() <= POSE);
 
-    let loc = Vec3::new(-5., 0., 0.5);
-    let run = TrackedReplay::run(&trace, model, loc, 0., 1e-3, 1).unwrap();
-    assert!(run.stopped.is_some());
-    assert_eq!(
-        (run.vehicle.num_shoes(0), run.vehicle.num_shoes(1)),
-        (105, 106)
-    );
-    for calls in &run.traffic {
-        assert_eq!(calls.len(), 14);
+        let loc = Vec3::new(-5., 0., 0.5);
+        let run = TrackedReplay::run(&trace, model, loc, 0., 1e-3, 1).unwrap();
+        assert!(run.stopped.is_some());
+        assert_eq!(
+            (run.vehicle.num_shoes(0), run.vehicle.num_shoes(1)),
+            (105, 106)
+        );
+        for calls in &run.traffic {
+            assert_eq!(calls.len(), 14);
+        }
+        let error = run.error(&trace).unwrap();
+        println!("{vehicle}: {error:?}");
+        assert!(error.iter().all(|&x| x <= POSE), "{error:?}");
     }
-    let error = run.error(&trace).unwrap();
-    println!("band bushing: {error:?}");
-    assert!(error.iter().all(|&x| x <= POSE), "{error:?}");
 }
 
 #[test]
@@ -134,9 +147,11 @@ fn a_moved_vehicle_or_a_bad_trace_fails() {
     let nan = Vec3::new(f64::NAN, 0., 0.);
     assert!(TrackedReplay::run(&trace, vehicle(), nan, 0., 1e-3, 3).is_err());
     assert!(TrackedReplay::run(&trace, vehicle(), Vec3::ZERO, 0., 0., 3).is_err());
-    // An ANCF band and a missing part are refused.
+    // Mixing web types on opposite sides and a missing part are refused.
     let band = data("M113/vehicle/M113_Vehicle_BandANCF.json").unwrap();
-    assert!(InitialTrackedVehicle::from_files(&band, data).is_err());
+    let mixed = band.replace("BandANCF_Right", "BandBushing_Right");
+    assert_ne!(mixed, band);
+    assert!(InitialTrackedVehicle::from_files(&mixed, data).is_err());
     let json = data("M113/vehicle/M113_Vehicle_SinglePin.json").unwrap();
     assert!(InitialTrackedVehicle::from_files(&json, |_| None).is_err());
 }

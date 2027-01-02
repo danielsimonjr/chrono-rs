@@ -18,6 +18,8 @@ pub enum StepFailure {
     SingularSystem,
     /// The linear system of the finite element meshes and the bodies has more entries than a step may store.
     StorageLimit,
+    /// The requested sparse QR factorization of a stock-belt system exceeds the given storage limit.
+    SparseQrStorageLimit(usize),
     /// The selected solver needs a symmetric matrix, and stiff loads act beside limits or contacts.
     UnsupportedSolver,
     /// The selected Krylov method requires a bilateral linearized rigid step.
@@ -46,6 +48,12 @@ impl std::fmt::Display for StepFailure {
             }
             Self::StorageLimit => {
                 f.write_str("the linear system of the meshes and bodies is too large")
+            }
+            Self::SparseQrStorageLimit(limit) => {
+                write!(
+                    f,
+                    "sparse QR factorization exceeds its {limit}-entry storage limit"
+                )
             }
             Self::UnsupportedKrylov => f.write_str(
                 "Krylov joint solvers require bilateral rigid rows and linearized implicit Euler",

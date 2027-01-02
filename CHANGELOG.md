@@ -5,6 +5,7 @@ Change Log
 ==========
 
 - [Unreleased (development branch)](#unreleased-development-branch)
+  - [\[Added\] Rust and WebAssembly tracked vehicle support](#added-rust-and-webassembly-tracked-vehicle-support)
   - [\[Fixed\] Solver type selection in Chrono::Multicore NSC](#fixed-solver-type-selection-in-chronomulticore-nsc)
   - [\[Changed\] Continuous integration lanes](#changed-continuous-integration-lanes)
   - [\[Fixed\] Clutches, brakes and freewheels with linear solvers](#fixed-clutches-brakes-and-freewheels-with-linear-solvers)
@@ -166,6 +167,16 @@ Change Log
 - [Release 4.0.0 (2019-02-22)](#release-400-2019-02-22)
 
 # Unreleased (development branch) 
+
+## [Added] Rust and WebAssembly tracked vehicle support
+
+- Support four elements across M113 ANCF webs within the portable sparse solver budget.
+- Advance the factory 3-by-4 M113 ANCF belts with a condensed sparse solve.
+- Honor explicit QR and Krylov solver requests in systems with stock M113 ANCF belts.
+- Report the sparse QR storage limit when an explicit QR solve of stock M113 ANCF belts exceeds it.
+- Support smooth contact materials for M113 ANCF treads.
+- Advance matching M113 bushing bands in tracked co-simulation.
+- Exchange initial track shoe data for matching M113 ANCF bands in tracked co-simulation.
 
 ## [Fixed] Solver type selection in Chrono::Multicore NSC
 

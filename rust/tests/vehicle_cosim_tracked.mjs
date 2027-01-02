@@ -84,13 +84,18 @@ assert.equal(run.addendumRadius, 0.2605);
 
 // One ground pad per band shoe. Both ranks exchange all 211 shoe states
 // and forces before the initialization-only model refuses the dynamics step.
-const bandTrace = readFileSync(new URL("vehicle-cosim-tracked-band.csv", import.meta.url), "utf8");
-const band = await replayTrackedVehicle(wasm, bandTrace, files["M113/vehicle/M113_Vehicle_BandBushing.json"], files, { ...options, steps: 1 });
-assert.equal(band.stopped, true);
-assert.deepEqual(band.calls, [14, 14]);
-assert.deepEqual(band.shoes, [105, 106]);
-assert.equal(band.shoeMass, 1.8 + 0.33);
-assert.ok(Object.values(band.error).every(e => e >= 0 && e <= POSE), JSON.stringify(band.error));
+for (const [kind, file, webMass] of [
+    ["BandBushing", "vehicle-cosim-tracked-band.csv", 0.33],
+    ["BandANCF", "vehicle-cosim-tracked-ancf.csv", 2],
+]) {
+    const bandTrace = readFileSync(new URL(file, import.meta.url), "utf8");
+    const band = await replayTrackedVehicle(wasm, bandTrace, files[`M113/vehicle/M113_Vehicle_${kind}.json`], files, { ...options, steps: 1 });
+    assert.equal(band.stopped, true);
+    assert.deepEqual(band.calls, [14, 14]);
+    assert.deepEqual(band.shoes, [105, 106]);
+    assert.equal(band.shoeMass, 1.8 + webMass);
+    assert.ok(Object.values(band.error).every(e => e >= 0 && e <= POSE), JSON.stringify(band.error));
+}
 
 // The replay can fail: a vehicle 1 mm off.
 const off = await replayTrackedVehicle(wasm, trace, vehicle, files, { ...options, location: [-5.001, 0, 0.5] });
@@ -107,7 +112,10 @@ assert.ok(init.calls[0] < 18 && Object.values(init.error).every(e => e >= 0 && e
 const refused = async (...args) => assert.rejects(replayTrackedVehicle(wasm, ...args));
 await refused(trace, vehicle, {}, options);
 await refused("M,0,0", vehicle, files, options);
-await refused(trace, files["M113/vehicle/M113_Vehicle_BandANCF.json"], files, options);
+const ancf = files["M113/vehicle/M113_Vehicle_BandANCF.json"];
+const mixed = ancf.replace("BandANCF_Right", "BandBushing_Right");
+assert.notEqual(mixed, ancf);
+await refused(trace, mixed, files, options);
 await refused(trace, vehicle, files, { ...options, stepSize: 0 });
 await refused(trace, vehicle, files, { ...options, location: [NaN, 0, 0] });
 await refused(trace, vehicle, { ...files, "a\0b": "x" }, options);

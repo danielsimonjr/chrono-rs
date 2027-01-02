@@ -99,14 +99,14 @@ flexible[shoe] = flexible[shoe].replace('"Number Elements Length": 3', '"Number 
     .replace('"Number Elements Width": 4', '"Number Elements Width": 1');
 coarse.world.setNsc(null);
 assert.throws(() => coarse.addTrackedVehicle(ancf, flexible), RangeError);
-coarse.world.setNsc();
+coarse.world.setSmc();
 assert.equal(coarse.addTrackedVehicle(ancf, flexible).chassis, 0);
 
 // TrackedVehicle::Initialize assigns the speed to the chassis. All treads
 // and the translational and slope rates of the two meshes start at rest.
 const bandSpeeds = (await readFile(new URL("track-vehicle-band-speed.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
-const bandGrids = [[1, 1], [2, 1], [1, 2], [2, 2], [3, 1], [4, 1]];
+const bandGrids = [[1, 1], [2, 1], [1, 2], [2, 2], [3, 1], [4, 1], [1, 3], [1, 4], [3, 4]];
 assert.equal(bandSpeeds.length, 2 * bandGrids.length);
 for (const [index, r] of bandSpeeds.entries()) {
     const [length, width] = bandGrids[Math.floor(index / 2)];
@@ -118,7 +118,8 @@ for (const [index, r] of bandSpeeds.entries()) {
         .replace('"Number Elements Width": 4', '"Number Elements Width": ' + width);
     const coupled = await createShaftCoupledSystem(module, [0, 0, 0]);
     coupled.world.setJointSolver("psor");
-    coupled.world.setNsc();
+    if (length === 3 && width === 4) coupled.world.setSmc();
+    else coupled.world.setNsc();
     const vehicle = coupled.addTrackedVehicle(ancf, files, {
         position: rows[4].slice(4, 7), rotation: rows[4].slice(7, 11), speed: r[2],
     });
@@ -127,10 +128,31 @@ for (const [index, r] of bandSpeeds.entries()) {
     const meshes = coupled.world.meshIds();
     assert.equal(meshes.length, 2);
     for (const [side, shoes] of vehicle.shoes.entries()) {
+        if (length === 3 && width === 4) {
+            for (const id of shoes) {
+                assert.deepEqual(coupled.world.hertzMaterial(id), { young: 1e7, poisson: Math.fround(0.3) });
+                const { kn, kt, gn, gt } = coupled.world.smcMaterial(id);
+                assert.deepEqual([kn, kt, gn, gt], [2e5, 2e5, 40, 20]);
+            }
+        }
         const tread = Math.max(...shoes.map(id => Math.hypot(...coupled.world.state(id).velocity)));
         const mesh = coupled.world.mesh(meshes[side]);
         const { nodes, elements } = mesh.counts();
-        const rates = mesh.state().v;
+        const state = mesh.state();
+        const rates = state.v;
+        if (length === 3 && width === 4) {
+            const first = mesh.node(0, "xyzD");
+            assert.deepEqual(first.x, state.x.slice(0, 6));
+            assert.deepEqual(first.v, rates.slice(0, 6));
+            const a = mesh.nodeAcceleration(0);
+            assert.equal(a.length, 6);
+            const changed = [...first.x];
+            changed[0] += 0.01;
+            assert.throws(() => mesh.setNodeState(0, { x: changed, v: first.v, a }), RangeError);
+            assert.throws(() => mesh.setState(state), RangeError);
+            assert.deepEqual(mesh.node(0, "xyzD"), first);
+            assert.deepEqual(mesh.state(), state);
+        }
         assert.equal(rates.length, 6 * nodes);
         values.push(shoes.length, tread, nodes, elements, Math.max(...rates.map(Math.abs)));
     }

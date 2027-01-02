@@ -8,7 +8,7 @@
 //! through its response `J_i K⁻¹ J_jᵀ`; one more solution with their impulses gives all velocities and multipliers.
 use super::{Stiffness, RESIDUAL};
 use crate::{
-    linear::{CsrMatrix, LinearError, SparseLu, SparseQr},
+    linear::{Condensed, CsrMatrix, LinearError, SparseLu, SparseQr},
     physics::StepFailure,
     solver::Constraint,
 };
@@ -20,6 +20,8 @@ const MAX_FACTOR_ENTRIES: usize = if cfg!(target_arch = "wasm32") {
 } else {
     1 << 27
 };
+/// Most entries and Givens rotations that the sparse QR factorization can store.
+const MAX_QR_FACTOR_ENTRIES: usize = 1_000_000;
 /// Most stored entries of the system itself, those of the meshes and of the rows together.
 const MAX_MATRIX_ENTRIES: usize = crate::ancf_core::MAX_MATRIX_ENTRIES;
 /// Most stored entries of the responses of the rows that stay for the solver of the world.
@@ -48,8 +50,11 @@ pub(crate) struct WorldRow {
 /// The unknowns of the meshes in the system of the step.
 #[derive(Default)]
 pub(crate) struct Block {
+    /// Use the stock-belt assembly budget and default condensed factorization.
+    pub stock_belts: bool,
     /// Use full-rank QR for the complete bordered system, including the body rows.
     pub use_qr: bool,
+    /// Use a cold iterative solve for a system with only bilateral rows.
     pub krylov: Option<crate::linear::IterativeLsOptions>,
     /// The matrix of each mesh with its first unknown, in order: together they cover all unknowns.
     pub matrices: Vec<(usize, CsrMatrix)>,
@@ -68,6 +73,11 @@ impl CableCorrection {
         block: &Block,
         rows: &[Vec<f64>],
     ) -> Option<Self> {
+        // The floating cable correction requires reusable direct factors.
+        if block.krylov.is_some() {
+            return None;
+        }
+        let matrix_limit = block.matrix_limit();
         let end = width + block.rhs.len();
         let mut entries = Vec::new();
         for (i, &value) in rigid.iter().enumerate().filter(|(_, x)| **x != 0.) {
@@ -75,7 +85,7 @@ impl CableCorrection {
         }
         for (k, row) in rows.iter().enumerate() {
             for (j, &value) in row.iter().enumerate().filter(|(_, x)| **x != 0.) {
-                if entries.len() + 2 > MAX_MATRIX_ENTRIES {
+                if entries.len() + 2 > matrix_limit {
                     return None;
                 }
                 entries.push((j, end + k, value));
@@ -83,10 +93,8 @@ impl CableCorrection {
             }
         }
         let blocks: Vec<_> = block.matrices.iter().map(|(i, m)| (width + i, m)).collect();
-        let matrix =
-            CsrMatrix::bordered(end + rows.len(), &blocks, entries, MAX_MATRIX_ENTRIES).ok()?;
-        let factors =
-            Factored::new(matrix, None, width..end, vec![0.; rows.len()], block.use_qr).ok()?;
+        let matrix = CsrMatrix::bordered(end + rows.len(), &blocks, entries, matrix_limit).ok()?;
+        let factors = Factored::new(matrix, None, width..end, vec![0.; rows.len()], block).ok()?;
         Some(Self(factors))
     }
 
@@ -106,6 +114,16 @@ pub(crate) struct BlockSolution {
 }
 
 impl Block {
+    /// A pair of stock belts can each use the existing per-mesh budget.
+    /// Other systems share one budget as before.
+    pub(crate) fn matrix_limit(&self) -> usize {
+        if self.stock_belts {
+            2 * MAX_MATRIX_ENTRIES
+        } else {
+            MAX_MATRIX_ENTRIES
+        }
+    }
+
     /// Solve the bilateral position correction with the same sparse
     /// factorization and independent-row checks as the velocity solve.
     pub(crate) fn position_delta(
@@ -160,6 +178,7 @@ const NONE: usize = usize::MAX;
 enum Factors {
     Lu(SparseLu),
     Qr(SparseQr),
+    Belts(Condensed),
 }
 
 /// The system matrix with its factors. `compliance` is zero, or the one of each redundant row.
@@ -183,7 +202,7 @@ impl Factored {
         shifted: Option<CsrMatrix>,
         mesh: std::ops::Range<usize>,
         compliance: Vec<f64>,
-        use_qr: bool,
+        block: &Block,
     ) -> Result<Self, (LinearError, CsrMatrix)> {
         let first_row = mesh.end;
         if first_row + compliance.len() == 0 {
@@ -194,13 +213,15 @@ impl Factored {
                 compliance,
             });
         }
-        let factors = if use_qr {
-            // Limit stored Givens rotations as well as nonzero entries on both targets.
-            matrix.factor_qr_with_limit(1_000_000).map(Factors::Qr)
+        let target = shifted.as_ref().unwrap_or(&matrix);
+        let factors = if block.use_qr {
+            matrix
+                .factor_qr_with_limit(MAX_QR_FACTOR_ENTRIES)
+                .map(Factors::Qr)
+        } else if block.stock_belts {
+            Condensed::build(target, mesh, MAX_FACTOR_ENTRIES.min(1 << 21)).map(Factors::Belts)
         } else {
-            shifted
-                .as_ref()
-                .unwrap_or(&matrix)
+            target
                 .factor_lu_joined(mesh, MAX_FACTOR_ENTRIES)
                 .map(Factors::Lu)
         };
@@ -241,6 +262,7 @@ impl Factored {
             let step = match factors {
                 Factors::Lu(lu) => lu.solve(&left).ok()?,
                 Factors::Qr(qr) => qr.solve(&left).ok()?.x,
+                Factors::Belts(belts) => belts.solve(&left).ok()?,
             };
             let next: Vec<f64> = x.iter().zip(&step).map(|(a, b)| a + b).collect();
             self.matrix.multiply(&next, &mut product);
@@ -334,7 +356,7 @@ impl Joined {
         let total = rhs.len();
         let blocks: Vec<(usize, &CsrMatrix)> =
             block.matrices.iter().map(|(i, m)| (base + i, m)).collect();
-        let matrix = CsrMatrix::bordered(total, &blocks, entries.clone(), MAX_MATRIX_ENTRIES)
+        let matrix = CsrMatrix::bordered(total, &blocks, entries.clone(), block.matrix_limit())
             .map_err(failure)?;
         if let Some(options) = block.krylov {
             // The response to limits and contacts needs a factored system.
@@ -381,14 +403,16 @@ impl Joined {
             .sum()
         };
         let none = vec![0.; removed.len()];
-        let direct = Factored::new(matrix, None, base..size, none, block.use_qr)
-            .map_err(|(e, m)| (failure(e), m));
+        let direct = Factored::new(matrix, None, base..size, none, block);
         let direct = match direct {
             Ok(f) => match f.solve(&rhs, 0.) {
                 Some(x) => Ok((f, x)),
                 None => Err(f.matrix),
             },
-            Err((StepFailure::StorageLimit, _)) => return Err(StepFailure::StorageLimit),
+            Err((LinearError::StorageLimit, _)) if block.stock_belts && block.use_qr => {
+                return Err(StepFailure::SparseQrStorageLimit(MAX_QR_FACTOR_ENTRIES));
+            }
+            Err((LinearError::StorageLimit, _)) => return Err(StepFailure::StorageLimit),
             Err((_, matrix)) => Err(matrix),
         };
         let (system, solution) = match direct {
@@ -404,13 +428,13 @@ impl Joined {
                     .map(|&i| PROXIMAL * moved(&constraints[i]).max(f64::MIN_POSITIVE))
                     .collect();
                 entries.extend((size..).zip(&soft).map(|(i, &c)| (i, i, -c)));
-                let shifted = CsrMatrix::bordered(total, &blocks, entries, MAX_MATRIX_ENTRIES);
+                let shifted = CsrMatrix::bordered(total, &blocks, entries, block.matrix_limit());
                 let f = Factored::new(
                     matrix,
                     Some(shifted.map_err(failure)?),
                     base..size,
                     soft,
-                    false,
+                    block,
                 )
                 .map_err(|(e, _)| failure(e))?;
                 let x = f.solve(&rhs, 0.).ok_or(SINGULAR)?;
@@ -507,5 +531,157 @@ impl Joined {
             constraints[i].lambda = -solution[first_row + k];
         }
         Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::linear::IterativeLsOptions;
+
+    fn mesh_block(stock_belts: bool) -> Block {
+        Block {
+            stock_belts,
+            matrices: vec![(0, CsrMatrix::from_triplets(1, [(0, 0, 2.)]).unwrap())],
+            rhs: vec![4.],
+            ..Default::default()
+        }
+    }
+
+    fn join(
+        block: &Block,
+        free: &mut [f64; 2],
+        rows: &[Constraint],
+        scalar: usize,
+    ) -> Result<Joined, StepFailure> {
+        Joined::new(
+            &Stiffness::default(),
+            block,
+            1,
+            (&[1., 0.], free),
+            rows,
+            scalar,
+        )
+    }
+
+    fn repeated_rows() -> [Constraint; 2] {
+        [
+            Constraint::bilateral(vec![(1, 1.)], -1.),
+            Constraint::bilateral(vec![(1, 1.)], -1.),
+        ]
+    }
+
+    #[test]
+    fn stock_belts_use_condensed_factors_with_or_without_a_shift() {
+        let block = mesh_block(true);
+        assert_eq!(block.matrix_limit(), 2 * MAX_MATRIX_ENTRIES);
+        let mut free = [3., 0.];
+        let solved = join(&block, &mut free, &[], 0).unwrap().system.unwrap();
+        assert!(matches!(solved.factors, Some(Factors::Belts(_))));
+        assert!((free[1] - 2.).abs() < ACCURACY);
+
+        let solved = join(&block, &mut free, &repeated_rows(), 2)
+            .unwrap()
+            .system
+            .unwrap();
+        assert!(matches!(solved.factors, Some(Factors::Belts(_))));
+        assert!(solved.compliance.iter().all(|&value| value > 0.));
+        assert!((free[1] - 1.).abs() < ACCURACY);
+    }
+
+    #[test]
+    fn stock_belts_honor_qr_and_reject_dependent_rows() {
+        let mut block = mesh_block(true);
+        block.use_qr = true;
+        let mut free = [3., 0.];
+        let rows = repeated_rows();
+        let solved = join(&block, &mut free, &rows[..1], 1)
+            .unwrap()
+            .system
+            .unwrap();
+        assert!(matches!(solved.factors, Some(Factors::Qr(_))));
+        assert!((free[1] - 1.).abs() < ACCURACY);
+
+        let mut free = [3., 0.];
+        assert_eq!(
+            join(&block, &mut free, &rows, 2).err(),
+            Some(StepFailure::SingularSystem)
+        );
+        assert_eq!(free, [3., 0.]);
+    }
+
+    #[test]
+    fn stock_belts_report_the_qr_storage_limit() {
+        let size = 1_000;
+        let entries =
+            (0..size).flat_map(|i| (0..size).map(move |j| (i, j, if i == j { 2. } else { 1. })));
+        let block = Block {
+            stock_belts: true,
+            use_qr: true,
+            matrices: vec![(0, CsrMatrix::from_triplets(size, entries).unwrap())],
+            rhs: vec![4.; size],
+            ..Default::default()
+        };
+        // The rigid diagonal adds one entry beyond the QR budget.
+        let inverse = vec![1.; size + 1];
+        let mut free = vec![3.; size + 1];
+        let error = Joined::new(
+            &Stiffness::default(),
+            &block,
+            1,
+            (&inverse, &mut free),
+            &[],
+            0,
+        )
+        .err()
+        .expect("explicit QR must reject the oversized factorization");
+        assert_eq!(
+            error.to_string(),
+            "sparse QR factorization exceeds its 1000000-entry storage limit"
+        );
+        assert_eq!(free, vec![3.; size + 1]);
+    }
+
+    #[test]
+    fn stock_belts_honor_krylov_without_direct_fallback() {
+        let mut block = mesh_block(true);
+        block.krylov = Some(IterativeLsOptions::default());
+        let mut free = [3., 0.];
+        assert!(join(&block, &mut free, &[], 0).unwrap().system.is_none());
+        assert!((free[0] - 3.).abs() < ACCURACY);
+        assert!((free[1] - 2.).abs() < ACCURACY);
+
+        let row = Constraint::unilateral(vec![(0, 1.)], 0.);
+        for scalar in [0, 1] {
+            // The same unilateral row can be a contact or a scalar limit.
+            let mut free = [3., 0.];
+            assert_eq!(
+                join(&block, &mut free, std::slice::from_ref(&row), scalar).err(),
+                Some(StepFailure::UnsupportedKrylov)
+            );
+            assert_eq!(free, [3., 0.]);
+        }
+
+        block.krylov.as_mut().unwrap().max_iterations = Some(0);
+        let mut free = [3., 0.];
+        assert_eq!(
+            join(&block, &mut free, &[], 0).err(),
+            Some(StepFailure::SingularSystem)
+        );
+        assert_eq!(free, [3., 0.]);
+    }
+
+    #[test]
+    fn non_stock_meshes_keep_lu_as_the_default() {
+        let block = mesh_block(false);
+        assert_eq!(block.matrix_limit(), MAX_MATRIX_ENTRIES);
+        let mut free = [3., 0.];
+        let solved = join(&block, &mut free, &repeated_rows(), 2)
+            .unwrap()
+            .system
+            .unwrap();
+        assert!(matches!(solved.factors, Some(Factors::Lu(_))));
+        assert!(solved.compliance.iter().all(|&value| value > 0.));
+        assert!((free[1] - 1.).abs() < ACCURACY);
     }
 }

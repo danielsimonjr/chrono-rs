@@ -616,17 +616,17 @@ fn invalid_height_maps_are_refused() {
     assert_eq!(height(&p), before);
 }
 
-/// The full 3×4 ANCF web exceeds the shared solver limits.
+/// Both factory band models install without editing the shoe files.
 #[test]
-fn full_size_ancf_track_is_refused() {
-    for (kind, ok) in [("Bushing", true), ("ANCF", false)] {
+fn factory_band_models_install() {
+    for kind in ["Bushing", "ANCF"] {
         let mut p = parser(3, &data(3), true);
         let model = sections(SCENES)["m113.yaml"].replace("SinglePin_BDS", &format!("Band{kind}"));
         let files = model_files(model);
         p.description.model.vehicle_json =
             format!("vehicle/M113/vehicle/M113_Vehicle_Band{kind}.json");
-        assert_eq!(p.create_vehicle(&view(&files)).is_ok(), ok, "{kind}");
-        assert_eq!(p.vehicle().is_some(), ok);
+        p.create_vehicle(&view(&files)).unwrap();
+        assert!(p.vehicle().is_some(), "{kind}");
     }
 }
 
@@ -700,14 +700,35 @@ fn longer_ancf_web_grids_transfer_forces_on_both_tracks() {
     }
 }
 
+#[test]
+fn three_elements_across_ancf_webs_replay_both_steps() {
+    band_step(1, 3);
+}
+
+#[test]
+fn four_elements_across_ancf_webs_replay_both_steps() {
+    band_step(1, 4);
+}
+
+#[test]
+fn stock_belt_advances_with_both_tracks_and_all_attachments() {
+    band_step(3, 4);
+}
+
 fn band_step(length: usize, width: usize) {
     let mut scenes = sections(SCENES);
     let model = scenes["m113.yaml"].replace("SinglePin_BDS", "BandANCF");
     let mut files = model_files(model.clone());
     scenes.insert("m113.yaml", model);
-    // C++ requires SMC in debug builds. The collision-disabled Release NSC run
-    // matched the SMC rows byte for byte, so the replay keeps NSC.
-    scenes.insert("lu_nsc.yaml", scenes["lu_nsc.yaml"].replace("1e-3", "1e-5"));
+    // The stock belt uses the SMC setup from the generator. Keep the
+    // smaller grids as Release NSC controls with collisions disabled.
+    let stock = (length, width) == (3, 4);
+    let solver = if stock {
+        scenes["lu_smc.yaml"].replace("5e-4", "1e-5")
+    } else {
+        scenes["lu_nsc.yaml"].replace("1e-3", "1e-5")
+    };
+    scenes.insert("lu_nsc.yaml", solver);
     let get = |name: &str| scenes.get(name).or_else(|| files.get(name)).cloned();
     let d = VehicleDescription::load(&scenes["3.yaml"], &get, "", &|name| {
         files.contains_key(name)
@@ -730,6 +751,8 @@ fn band_step(length: usize, width: usize) {
     assert_eq!(p.timestep(), 1e-5);
     p.create_vehicle(&view(&files)).unwrap();
     let c = p.created_mut().unwrap();
+    assert_eq!(c.world.smc().is_some(), stock);
+    assert_eq!(c.world.nsc().is_some(), !stock);
     assert_eq!(c.world.mesh_count(), 2);
     // Both end sections of each web have position and slope links.
     let links = 4 * (width + 1);
@@ -739,6 +762,14 @@ fn band_step(length: usize, width: usize) {
         let mesh = c.world.mesh(id).unwrap();
         assert_eq!(mesh.element_count(), length * width * count);
         assert_eq!(mesh.node_count(), (length + 1) * (width + 1) * count);
+    }
+    if stock {
+        // No third mesh or cross-web node links may use the two-track budget.
+        assert!(c.world.mesh_mut(0).is_none());
+        assert!(c.world.add_mesh_node_link((0, 0), (1, 0)).is_none());
+        let extra = chrono_rs::fea::step::Mesh::new_mixed([0.; 3]).unwrap();
+        assert!(c.world.add_mesh(extra).is_none());
+        assert_eq!(c.world.mesh_count(), 2);
     }
     let case = (10 * length + width) as f64;
     let rows = |kind| {
@@ -765,7 +796,14 @@ fn band_step(length: usize, width: usize) {
             .any(|&force| force != 0.)));
     }
     // Reject grids that exceed the supported dimensions.
-    for unsupported in [web(5, 1), web(1, 3), web(1, 4), web(3, 2), web(2, 3), full] {
+    for unsupported in [
+        web(5, 1),
+        web(1, 5),
+        web(3, 2),
+        web(2, 3),
+        web(3, 5),
+        web(4, 4),
+    ] {
         files.insert(shoe.into(), unsupported);
         assert!(p.create_vehicle(&view(&files)).is_err());
         assert_eq!(p.created().unwrap().world.time(), 2e-5);

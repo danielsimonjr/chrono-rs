@@ -167,7 +167,7 @@ fn initialize_json_at_speed() {
 }
 
 #[test]
-fn coarse_ancf_requires_nsc_before_installation() {
+fn coarse_ancf_requires_a_chrono_contact_method_before_installation() {
     use chrono_rs::{
         coupled::Couplings, joints::Solver, physics::System, shaft::checkpoint::Train,
         vehicle_models::tracked_sync::TrackedDrive,
@@ -195,8 +195,9 @@ fn coarse_ancf_requires_nsc_before_installation() {
     assert!(world.set_nsc(None));
     assert!(install(&mut world).is_err());
     assert!(world.bodies().is_empty() && world.mesh_count() == 0);
-    assert!(world.set_nsc(Some(Default::default())));
+    assert!(world.set_smc(Some(Default::default())));
     let car = install(&mut world).unwrap();
+    assert!(world.smc().is_some());
     assert_eq!(car.installed.chassis.body, 0);
     assert_eq!(world.mesh_count(), 2);
 }
@@ -211,7 +212,17 @@ fn band_tracks_start_at_rest_when_only_the_chassis_has_speed() {
         Vec3::new(1.5, -0.7, 0.9),
         Quat::from_axis_angle(Vec3::Z, 0.4) * Quat::from_axis_angle(Vec3::X, 0.05),
     );
-    let grids = [(1, 1), (2, 1), (1, 2), (2, 2), (3, 1), (4, 1)];
+    let grids = [
+        (1, 1),
+        (2, 1),
+        (1, 2),
+        (2, 2),
+        (3, 1),
+        (4, 1),
+        (1, 3),
+        (1, 4),
+        (3, 4),
+    ];
     let mut count = 0;
     for line in include_str!("track-vehicle-band-speed.csv").lines() {
         let row: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
@@ -235,7 +246,11 @@ fn band_tracks_start_at_rest_when_only_the_chassis_has_speed() {
         };
         let mut world = System::new(Vec3::ZERO);
         world.joint_solver = Solver::Psor;
-        assert!(world.set_nsc(Some(Default::default())));
+        if (length, width) == (3, 4) {
+            assert!(world.set_smc(Some(Default::default())));
+        } else {
+            assert!(world.set_nsc(Some(Default::default())));
+        }
         let mut train = Train::default();
         let mut links = Couplings::default();
         let car = TrackedDrive::install_json(
@@ -253,7 +268,14 @@ fn band_tracks_start_at_rest_when_only_the_chassis_has_speed() {
         for t in &car.installed.tracks {
             let mut tread = 0.0_f64;
             for &id in &t.shoes {
-                let speed = world.body(id).unwrap().velocity.norm();
+                let body = world.body(id).unwrap();
+                if world.smc().is_some() {
+                    assert_eq!(body.hertz_material.young, 1e7);
+                    assert_eq!(body.hertz_material.poisson, f64::from(0.3_f32));
+                    let m = body.smc_material;
+                    assert_eq!([m.kn, m.kt, m.gn, m.gt], [2e5, 2e5, 40., 20.]);
+                }
+                let speed = body.velocity.norm();
                 assert!(speed.is_finite());
                 tread = tread.max(speed);
             }
