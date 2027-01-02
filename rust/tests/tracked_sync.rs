@@ -17,7 +17,7 @@ use chrono_rs::{
     vehicle_models::{
         tracked::arm_bushing_data,
         tracked_model::{DrivelineTypeTv, TrackShoeType, TrackedModel},
-        tracked_sync::{InstalledTrackBrake, TrackedDrive},
+        tracked_sync::{InstalledTrackBrake, InstalledTrackLine, TrackedDrive},
         wrapper::{EngineKind, TransmissionKind},
     },
 };
@@ -529,7 +529,8 @@ fn a_simple_brake_stays_within_its_maximum_torque() {
     }
 }
 
-/// ChTrackDrivelineBDS.cpp:149 disables the differential, whose last reaction GetSprocketTorque keeps returning.
+/// Before #989, GetSprocketTorque of a disconnected ChTrackDrivelineBDS kept returning the last reaction of the
+/// differential. The C++ now returns zero; compiled_quirks keeps the old torques.
 #[test]
 fn a_disconnected_driveline_transmits_no_torque() {
     for quirks in [false, true] {
@@ -547,6 +548,72 @@ fn a_disconnected_driveline_transmits_no_torque() {
         run.step(4, 5);
         let after = run.car.sprocket_torques(&run.train).unwrap();
         assert_eq!(after, if quirks { torques } else { [0.; 2] });
+    }
+}
+
+/// ChTrackDrivelineBDS::Disconnect removes the load of the driveshaft at once and Synchronize applies none after it.
+#[test]
+fn a_disconnected_driveshaft_takes_no_torque() {
+    let mut m = model(4);
+    m.set_compiled_quirks(false);
+    let mut run = build(&m, [Vec3::X, Vec3::Y]);
+    for n in 0..5 {
+        run.step(4, n);
+    }
+    let InstalledTrackLine::Bds(line) = &run.car.line else {
+        panic!("BDS driveline");
+    };
+    let drive = line.drive;
+    assert!(run.car.powertrain_torque(&run.train).unwrap().abs() > 1.);
+    assert!(run.train.shafts[drive].torque.abs() > 1.);
+    run.car.disconnect_driveline(&mut run.train).unwrap();
+    assert_eq!(run.train.shafts[drive].torque, 0.);
+    for n in 5..10 {
+        run.step(4, n);
+        assert!(run.car.powertrain_torque(&run.train).unwrap().abs() > 1.);
+        assert_eq!(run.train.shafts[drive].torque, 0.);
+    }
+}
+
+/// ChTrackDrivelineBDS::Disconnect disables the locking clutch. A later LockDifferential sets the modulation of the
+/// disabled clutch, so the axles stay apart. compiled_quirks keeps the clutch engaged.
+#[test]
+fn a_disconnected_driveline_does_not_lock() {
+    for quirks in [false, true] {
+        // The axle speeds some steps after a disconnect that leaves them apart.
+        let speeds = |before: bool, after: bool| {
+            let mut m = model(4);
+            m.set_compiled_quirks(quirks);
+            let mut run = build(&m, [Vec3::X, Vec3::Y]);
+            assert!(run.car.lock_differential(&mut run.train, before));
+            for n in 0..5 {
+                run.step(0xff, n);
+            }
+            run.car.disconnect_driveline(&mut run.train).unwrap();
+            assert!(run.car.lock_differential(&mut run.train, after));
+            let [left, right] = run.car.axles;
+            run.train.shafts[left].speed = 10.;
+            run.train.shafts[right].speed = 0.;
+            for n in 5..15 {
+                run.car
+                    .synchronize(&mut run.world, &mut run.train, &driver(n))
+                    .unwrap();
+                run.car
+                    .advance(&mut run.world, &mut run.train, &mut run.links, DT)
+                    .unwrap();
+            }
+            run.car.axles.map(|a| run.train.shafts[a].speed)
+        };
+        let gap = |[l, r]: [f64; 2]| (l - r).abs();
+        let (open, asked) = (speeds(false, false), speeds(false, true));
+        let (engaged, released) = (speeds(true, true), speeds(true, false));
+        if quirks {
+            assert!(gap(asked) < gap(open) - 1e-3, "{asked:?} {open:?}");
+            assert_ne!(engaged, released);
+        } else {
+            assert_eq!(asked, open);
+            assert_eq!(engaged, released);
+        }
     }
 }
 

@@ -340,11 +340,10 @@ impl TrackRecord {
     }
 
     /// `ChTrackAssembly::GetBodyList`: the bodies of the sprocket, idler,
-    /// suspensions, rollers and shoes. The C++ lists of the idler and of the
-    /// suspensions are those of `ChPart` and miss their wheels
-    /// (`ChTrackAssembly.cpp:268`, `:273`), against the documentation of
-    /// `ChTrackedVehicle::GetBodyList` ("all bodies"); `compiled_quirks`
-    /// leaves the wheels out.
+    /// suspensions, rollers and shoes. Before #1060 the C++ lists of the idler
+    /// and of the suspensions were those of `ChPart` and missed their wheels,
+    /// against the documentation of `ChTrackedVehicle::GetBodyList` ("all
+    /// bodies"); `compiled_quirks` leaves the wheels out.
     pub fn body_list(&self, compiled_quirks: bool) -> Vec<&BodyItem> {
         let wheels = std::iter::once(&self.idler.wheel.part)
             .chain(self.suspensions.iter().map(|s| &s.wheel.part))

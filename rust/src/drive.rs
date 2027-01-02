@@ -950,7 +950,7 @@ impl Drive {
     /// A and B. The product keeps the signs of the body quaternions, as compiled, so it has a period of two turns.
     fn angular_residual(&self, neutral: Quat, held: f64, first: Frame, second: Frame) -> Quat {
         let half = 0.5 * held;
-        let (sin, cos) = if cfg!(windows) {
+        let (sin, cos) = if cfg!(not(target_arch = "wasm32")) {
             crate::math::motor_sin_cos(half)
         } else {
             half.sin_cos()

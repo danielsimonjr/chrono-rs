@@ -26,7 +26,8 @@
 namespace chrono {
 namespace vehicle {
 
-ChTrackSuspension::ChTrackSuspension(const std::string& name, bool has_shock, bool lock_arm) : ChPart(name), m_has_shock(has_shock), m_lock_arm(lock_arm), m_track(nullptr) {}
+ChTrackSuspension::ChTrackSuspension(const std::string& name, bool has_shock, bool lock_arm)
+    : ChPart(name), m_type(GuidePinType::CENTRAL_PIN), m_has_shock(has_shock), m_lock_arm(lock_arm), m_track(nullptr) {}
 
 void ChTrackSuspension::Initialize(std::shared_ptr<ChChassis> chassis, const ChVector3d& location, ChTrackAssembly* track) {
     m_parent = chassis;
@@ -38,6 +39,7 @@ void ChTrackSuspension::Initialize(std::shared_ptr<ChChassis> chassis, const ChV
     Construct(chassis, location, track);
 
     m_road_wheel->Initialize(chassis, GetCarrierBody(), location, track);
+    m_type = m_road_wheel->GetType();
 
     // Set collision flags for the road wheel body
     m_road_wheel->GetBody()->GetCollisionModel()->SetFamily(VehicleCollisionFamily::TRACK_WHEEL_FAMILY);

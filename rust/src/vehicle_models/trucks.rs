@@ -517,16 +517,16 @@ impl TireOperation {
     }
 }
 
-/// The defaults of the `fmtv::LMTV` and `mrole::mrole` constructors (LMTV.cpp, mrole.cpp): those of
-/// [TRUCK_DEFAULTS] with the shaft engine and the shaft automatic transmission.
+/// The defaults of the Duro, LMTV and mrole constructors: those of [TRUCK_DEFAULTS]
+/// with the shaft engine and the shaft automatic transmission.
 const SHAFT_DEFAULTS: ModelOptions = ModelOptions {
     engine: EngineKind::Shafts,
     transmission: TransmissionKind::AutomaticShafts,
     ..TRUCK_DEFAULTS
 };
 
-/// The defaults of the `duro::Duro` and `unimog::U401` constructors
-/// (Duro.cpp, U401.cpp): NSC, simple-map engine and automatic simple-map
+/// The defaults of the `unimog::U401` constructor (U401.cpp):
+/// NSC, simple-map engine and automatic simple-map
 /// transmission, simple brakes, rigid tires, Pitman arm steering, the chassis
 /// at (0, 0, 1) m.
 const TRUCK_DEFAULTS: ModelOptions = ModelOptions {
@@ -556,15 +556,15 @@ const TRUCK_DEFAULTS: ModelOptions = ModelOptions {
 /// The truck wrappers of [super::wrapper], data of [super::wrapper::VehicleModel]: `duro::Duro`, `unimog::U401`,
 /// `uaz::UAZBUS`, `uaz::UAZBUS_SAE`, `fmtv::LMTV`, `fmtv::MTV`, `mrole::mrole_Full` and `mrole::mrole_Reduced`. Each lists the
 /// classes that its `Initialize` builds as compiled. Duro builds only the shaft engine and the shaft automatic
-/// transmission (the simple-map and simple cases are commented out in Duro.cpp), so its default simple-map choice
-/// leaves the vehicle without powertrain; U401 and the UAZBUS build only the simple-map pair. A tire type that Duro
+/// transmission (the simple-map and simple cases are commented out in Duro.cpp), which are its default choice
+/// since #1074; another choice leaves the vehicle without powertrain. U401 and the UAZBUS build only the simple-map pair. A tire type that Duro
 /// or U401 does not handle falls through to the TMsimple tire, one that the UAZBUS does not handle to its TMeasy
 /// tire; LMTV and mrole leave the wheels without tires, which their `Initialize` then calls: such a type is refused.
 ///
 /// The compiled `mrole_Reduced::Initialize` crashes: `mrole::Initialize` puts tires on the axles 2 and 3 of every
 /// vehicle (mrole.cpp:158, 202, 228, 254) and `mrole_VehicleReduced` has two. The port puts them on those two.
-/// The vehicle classes other than those of mrole pass the driven axles `[1, 1]` to ChShaftsDriveline4WD, so both
-/// differentials turn the rear axle; the port drives both axles unless
+/// UAZBUS_SAE passes the driven axles `[1, 1]` to ChShaftsDriveline4WD, as Duro, U401 and LMTV did before #1077 and
+/// UAZBUS before #1076, so both differentials turn the rear axle; the port drives both axles unless
 /// [super::wrapper::VehicleModel::set_compiled_quirks] is on. The bodies of the roll stabilizer of the Duro come after
 /// those of its subsystems ([add_stabilizer]). `mrole` builds a driveline for each `SetDriveType`.
 pub const WRAPPERS: [ModelClasses; 9] = [
@@ -588,7 +588,7 @@ pub const WRAPPERS: [ModelClasses; 9] = [
             (TireKind::Ancf4Lumped, "Duro_TMsimpleTire"),
             (TireKind::Reissner, "Duro_TMsimpleTire"),
         ],
-        defaults: TRUCK_DEFAULTS,
+        defaults: SHAFT_DEFAULTS,
     },
     ModelClasses {
         name: "U401",

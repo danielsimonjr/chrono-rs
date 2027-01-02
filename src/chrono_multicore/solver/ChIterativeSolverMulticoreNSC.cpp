@@ -19,7 +19,38 @@ using namespace chrono;
 #define xstr(s) str(s)
 #define str(s) #s
 
+static bool MatchesSolverType(const ChSolverMulticore* solver, SolverType type) {
+    if (!solver)
+        return false;
+    switch (type) {
+        case SolverType::APGD:
+            return dynamic_cast<const ChSolverMulticoreAPGD*>(solver) != nullptr;
+        case SolverType::APGDREF:
+            return dynamic_cast<const ChSolverMulticoreAPGDREF*>(solver) != nullptr;
+        case SolverType::BB:
+            return dynamic_cast<const ChSolverMulticoreBB*>(solver) != nullptr;
+        case SolverType::SPGQP:
+            return dynamic_cast<const ChSolverMulticoreSPGQP*>(solver) != nullptr;
+        case SolverType::JACOBI:
+            return dynamic_cast<const ChSolverMulticoreJacobi*>(solver) != nullptr;
+        case SolverType::GAUSS_SEIDEL:
+            return dynamic_cast<const ChSolverMulticoreGS*>(solver) != nullptr;
+        case SolverType::CONJUGATE_GRADIENT:
+            return dynamic_cast<const ChSolverMulticoreCG*>(solver) != nullptr;
+        case SolverType::MINIMUM_RESIDUAL:
+            return dynamic_cast<const ChSolverMulticoreMinRes*>(solver) != nullptr;
+        default:
+            return true;
+    }
+}
+
 void ChIterativeSolverMulticoreNSC::RunTimeStep() {
+    // Synchronize the active solver instance if settings.solver.solver_type was modified directly.
+    const SolverType requested_solver = data_manager->settings.solver.solver_type;
+    if (!MatchesSolverType(solver, requested_solver)) {
+        ChangeSolverType(requested_solver);
+    }
+
     // Compute the offsets and number of constrains depending on the solver mode
     const auto num_rigid_contacts = data_manager->cd_data ? data_manager->cd_data->num_rigid_contacts : 0;
 
@@ -368,31 +399,37 @@ void ChIterativeSolverMulticoreNSC::PreSolve() {
 }
 
 void ChIterativeSolverMulticoreNSC::ChangeSolverType(SolverType type) {
-    data_manager->settings.solver.solver_type = type;
-
-    if (this->solver) {
-        delete (this->solver);
-    }
+    ChSolverMulticore* new_solver = nullptr;
     switch (type) {
         case SolverType::APGD:
-            solver = new ChSolverMulticoreAPGD();
+            new_solver = new ChSolverMulticoreAPGD();
             break;
         case SolverType::APGDREF:
-            solver = new ChSolverMulticoreAPGDREF();
+            new_solver = new ChSolverMulticoreAPGDREF();
             break;
         case SolverType::BB:
-            solver = new ChSolverMulticoreBB();
+            new_solver = new ChSolverMulticoreBB();
             break;
         case SolverType::SPGQP:
-            solver = new ChSolverMulticoreSPGQP();
+            new_solver = new ChSolverMulticoreSPGQP();
             break;
         case SolverType::JACOBI:
-            solver = new ChSolverMulticoreJacobi();
+            new_solver = new ChSolverMulticoreJacobi();
             break;
         case SolverType::GAUSS_SEIDEL:
-            solver = new ChSolverMulticoreGS();
+            new_solver = new ChSolverMulticoreGS();
+            break;
+        case SolverType::CONJUGATE_GRADIENT:
+            new_solver = new ChSolverMulticoreCG();
+            break;
+        case SolverType::MINIMUM_RESIDUAL:
+            new_solver = new ChSolverMulticoreMinRes();
             break;
         default:
-            break;
+            return;
     }
+
+    data_manager->settings.solver.solver_type = type;
+    delete this->solver;
+    this->solver = new_solver;
 }

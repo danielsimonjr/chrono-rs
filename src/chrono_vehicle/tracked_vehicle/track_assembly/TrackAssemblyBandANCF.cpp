@@ -211,7 +211,7 @@ void TrackAssemblyBandANCF::Create(const rapidjson::Document& d) {
     ChVector3d E_steel = ReadVectorJSON(d["Layer Materials"]["Steel"]["E"]);
     ChVector3d nu_steel = ReadVectorJSON(d["Layer Materials"]["Steel"]["nu"]);
     ChVector3d G_steel = ReadVectorJSON(d["Layer Materials"]["Steel"]["G"]);
-    SetRubberLayerMaterial(rho_steel, E_steel, nu_steel, G_steel);
+    SetSteelLayerMaterial(rho_steel, E_steel, nu_steel, G_steel);
 
     double rho_rubber = d["Layer Materials"]["Rubber"]["Density"].GetDouble();
     ChVector3d E_rubber = ReadVectorJSON(d["Layer Materials"]["Rubber"]["E"]);
