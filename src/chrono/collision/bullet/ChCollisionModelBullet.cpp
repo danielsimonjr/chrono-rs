@@ -134,9 +134,10 @@ void ChCollisionModelBullet::Populate() {
             case ChCollisionShape::Type::BOX: {
                 auto shape_box = std::static_pointer_cast<ChCollisionShapeBox>(shape);
                 auto len = shape_box->GetLengths();
-                model->SetSafeMargin(std::min((double)safe_margin, 0.1 * std::min(std::min(len.x(), len.y()), len.z())));
+                auto box_margin = std::min((double)safe_margin, 0.1 * std::min(std::min(len.x(), len.y()), len.z()));
+                model->SetSafeMargin(box_margin);
                 auto bt_shape = chrono_types::make_shared<cbtBoxShape>(cbtVector3CH(len / 2 + ChVector3d(envelope)));
-                bt_shape->setMargin((cbtScalar)full_margin);
+                bt_shape->setMargin((cbtScalar)(envelope + box_margin));
                 InjectShape(shape, bt_shape, frame);
                 break;
             }
@@ -144,10 +145,11 @@ void ChCollisionModelBullet::Populate() {
                 auto shape_cylinder = std::static_pointer_cast<ChCollisionShapeCylinder>(shape);
                 auto height = shape_cylinder->GetHeight();
                 auto radius = shape_cylinder->GetRadius();
-                model->SetSafeMargin(std::min((double)safe_margin, 0.2 * std::min(radius, height / 2)));
+                auto cyl_margin = std::min((double)safe_margin, 0.2 * std::min(radius, height / 2));
+                model->SetSafeMargin(cyl_margin);
                 ChVector3d size(radius, radius, height / 2);
                 auto bt_shape = chrono_types::make_shared<cbtCylinderShapeZ>(cbtVector3CH(size + ChVector3d(envelope)));
-                bt_shape->setMargin((cbtScalar)full_margin);
+                bt_shape->setMargin((cbtScalar)(envelope + cyl_margin));
                 InjectShape(shape, bt_shape, frame);
                 break;
             }
@@ -155,10 +157,11 @@ void ChCollisionModelBullet::Populate() {
                 auto shape_capsule = std::static_pointer_cast<ChCollisionShapeCapsule>(shape);
                 auto height = shape_capsule->GetHeight();
                 auto radius = shape_capsule->GetRadius();
-                model->SetSafeMargin(std::min((double)safe_margin, 0.2 * std::min(radius, height / 2)));
+                auto cap_margin = std::min((double)safe_margin, 0.2 * std::min(radius, height / 2));
+                model->SetSafeMargin(cap_margin);
                 // the envelope added to the radius also extends the capsule ends, so the axis length is unchanged
                 auto bt_shape = chrono_types::make_shared<cbtCapsuleShapeZ>((cbtScalar)(radius + envelope), (cbtScalar)height);
-                bt_shape->setMargin((cbtScalar)full_margin);
+                bt_shape->setMargin((cbtScalar)(envelope + cap_margin));
                 InjectShape(shape, bt_shape, frame);
                 break;
             }
@@ -167,9 +170,10 @@ void ChCollisionModelBullet::Populate() {
                 auto height = shape_rcyl->GetHeight();
                 auto radius = shape_rcyl->GetRadius();
                 auto sradius = shape_rcyl->GetSweepRadius();
-                model->SetSafeMargin(std::min((double)safe_margin, 0.2 * std::min(radius, height / 2)));
+                auto rcyl_margin = std::min((double)safe_margin, 0.2 * std::min(radius, height / 2));
+                model->SetSafeMargin(rcyl_margin);
                 auto bt_shape = chrono_types::make_shared<cbtRoundedCylinderShape>((cbtScalar)(radius + envelope), (cbtScalar)(height / 2 + envelope), sradius);
-                bt_shape->setMargin((cbtScalar)full_margin);
+                bt_shape->setMargin((cbtScalar)(envelope + rcyl_margin));
                 InjectShape(shape, bt_shape, frame);
                 break;
             }
@@ -177,9 +181,10 @@ void ChCollisionModelBullet::Populate() {
                 auto shape_rbox = std::static_pointer_cast<ChCollisionShapeRoundedBox>(shape);
                 auto len = shape_rbox->GetLengths();
                 auto sradius = shape_rbox->GetSweepRadius();
-                model->SetSafeMargin(std::min((double)safe_margin, 0.1 * std::min(std::min(len.x(), len.y()), len.z())));
+                auto rbox_margin = std::min((double)safe_margin, 0.1 * std::min(std::min(len.x(), len.y()), len.z()));
+                model->SetSafeMargin(rbox_margin);
                 auto bt_shape = chrono_types::make_shared<cbtRoundedBoxShape>(cbtVector3CH(len / 2 + ChVector3d(envelope)), sradius);
-                bt_shape->setMargin((cbtScalar)full_margin);
+                bt_shape->setMargin((cbtScalar)(envelope + rbox_margin));
                 InjectShape(shape, bt_shape, frame);
                 break;
             }
@@ -190,14 +195,15 @@ void ChCollisionModelBullet::Populate() {
                 auto axis_vert = shape_barrel->axis_vert;
                 auto axis_hor = shape_barrel->axis_hor;
                 auto R_offset = shape_barrel->R_offset;
-                model->SetSafeMargin(std::min((double)safe_margin, 0.15 * std::min(std::min(axis_vert / 2, axis_hor / 2), Y_high - Y_low)));
+                auto barrel_margin = std::min((double)safe_margin, 0.15 * std::min(std::min(axis_vert / 2, axis_hor / 2), Y_high - Y_low));
+                model->SetSafeMargin(barrel_margin);
                 auto sY_low = (cbtScalar)(Y_low - envelope);
                 auto sY_high = (cbtScalar)(Y_high + envelope);
                 auto sR_vert = (cbtScalar)(axis_vert / 2 + envelope);
                 auto sR_hor = (cbtScalar)(axis_hor / 2 + envelope);
                 auto sR_offset = (cbtScalar)(R_offset);
                 auto bt_shape = chrono_types::make_shared<cbtBarrelShape>(sY_low, sY_high, sR_vert, sR_hor, sR_offset);
-                bt_shape->setMargin((cbtScalar)full_margin);
+                bt_shape->setMargin((cbtScalar)(envelope + barrel_margin));
                 InjectShape(shape, bt_shape, frame);
                 break;
             }
