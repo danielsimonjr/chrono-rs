@@ -314,8 +314,8 @@ impl InitialTrackedVehicle {
     /// to the vehicle data directory) to its text. The shoe ground contact
     /// geometry takes the materials and the shapes flagged "Ground Contact"
     /// of the left shoe file. Band-bushing tracks send only the pad box and
-    /// pad material. The tread and web contribute to the shared mass. This
-    /// initial exchange does not enable band dynamics in the stepped node.
+    /// pad material. The tread and web contribute to the shared mass.
+    /// For dynamics, use the three-file constructor of SteppedTrackedVehicle.
     pub fn from_files(
         vehicle_json: &str,
         mut read: impl FnMut(&str) -> Option<String>,

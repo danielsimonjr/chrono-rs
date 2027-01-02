@@ -1,8 +1,9 @@
 //! The contacts of the shoes of a tracked vehicle with the teeth of the sprockets, for a system that detects them in its
 //! steps: the custom collision callback that `ChSprocket::Initialize` registers.
 use super::{
-    DoublePinBodies, DoublePinFeature, DoublePinShoe, DoublePinSprocket, DoublePinTopology,
-    SinglePinContacts, TrackAssembly, TrackAssemblyParts, TrackMaterials, TrackShoe,
+    BandContacts, BandFeature, DoublePinBodies, DoublePinFeature, DoublePinShoe, DoublePinSprocket,
+    DoublePinTopology, SinglePinContacts, TrackAssembly, TrackAssemblyParts, TrackMaterials,
+    TrackShoe,
 };
 use crate::{
     geometry::Contact,
@@ -23,14 +24,14 @@ fn guide_material() -> ContactMaterialData {
 }
 
 /// Let the steps of `world` detect the contacts of the shoes of two tracks with the teeth of their sprockets, as
-/// `ChSprocket::Initialize` does for single-pin and double-pin tracks, its lateral contact of the guide pin included. A
+/// `ChSprocket::Initialize` does for single-pin, double-pin and band-bushing tracks, its lateral contact of the guide pin included. A
 /// contact of a tooth takes the materials of the sprocket and of the shoe cylinders, one of a guide pin those without
 /// friction of the callback.
 ///
 /// The contacts come from [System::register_custom_collision_callback], so [System::custom_contacts] stays free, and their
 /// materials from [System::register_add_contact_callback].
 ///
-/// None, with `world` unchanged, for a band track, a track without shoes, bodies that are not in the world,
+/// None, with `world` unchanged, for an ANCF band track, a track without shoes, bodies that are not in the world,
 /// a system without a contact law, and a system that already has an add-contact callback.
 pub fn connect_sprockets(
     world: &mut System,
@@ -41,6 +42,7 @@ pub fn connect_sprockets(
 
 enum Teeth {
     Single(SinglePinContacts),
+    Band(Box<BandContacts>),
     Double(DoublePinSprocket, DoublePinShoe, Vec<[usize; 2]>, bool),
 }
 
@@ -87,7 +89,14 @@ pub(crate) fn connect_sprockets_with_quirks(
                     .collect::<Option<_>>()?;
                 Teeth::Double(sprocket, shoe.shoe, connectors, compiled_quirks)
             }
-            _ => return None,
+            TrackShoe::Band(shoe) => {
+                if shoe.ancf().is_some() {
+                    return None;
+                }
+                let mut contacts = BandContacts::new(&parts.sprocket, shoe)?;
+                contacts.compiled_quirks = compiled_quirks;
+                Teeth::Band(Box::new(contacts))
+            }
         };
         next.register_custom_collision_callback(Arc::new(move |world: &System| {
             sprocket_hits(world, &contacts, gear, &shoes)
@@ -171,6 +180,11 @@ fn sprocket_hits(world: &System, contacts: &Teeth, gear: usize, shoes: &[usize])
                 Teeth::Single(single) => {
                     for h in single.query(at, shoe, true)? {
                         add(h.guide, id, h.contact);
+                    }
+                }
+                Teeth::Band(band) => {
+                    for h in band.contacts(at, shoe, true)? {
+                        add(h.feature == BandFeature::GuidePin, id, h.contact);
                     }
                 }
                 Teeth::Double(sprocket, spec, connectors, quirks) => {

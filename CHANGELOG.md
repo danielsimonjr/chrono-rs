@@ -171,6 +171,7 @@ Change Log
 - Support four elements across M113 ANCF webs within the portable sparse solver budget.
 - Advance the factory 3-by-4 M113 ANCF belts with a condensed sparse solve.
 - Support smooth contact materials for M113 ANCF treads.
+- Advance matching M113 bushing bands in tracked co-simulation.
 
 ## [Changed] Continuous integration lanes
 

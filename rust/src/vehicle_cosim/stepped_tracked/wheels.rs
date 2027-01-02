@@ -1,7 +1,7 @@
 //! Internal shoe contacts. Terrain loads and analytical sprocket contacts are separate.
 use crate::{
-    collision::{CollisionShape, ModelDefaults},
-    driveline::track::{ShapeKind, TrackMaterials, TrackWheel},
+    collision::{CollisionModel, CollisionShape, ModelDefaults},
+    driveline::track::{ShapeKind, TrackMaterials, TrackShoe, TrackWheel},
     math::{Frame, Quat},
     physics::{contact_material::ContactMethod, System},
     utils::body_geometry::axis_rotation,
@@ -43,49 +43,77 @@ pub(super) fn install(
             wheel(id, ROLLER, roller)?;
         }
         let mut model = defaults.model();
-        let shapes = &parts.shoe.contact()?.shapes;
-        if shapes.len() != mat.shoe.len() {
-            return None;
-        }
-        for (s, material) in shapes.iter().zip(&mat.shoe) {
-            let material = Some(material.create_material(ContactMethod::Smc)?);
-            let (shape, center, rotation) = match s.kind {
-                ShapeKind::Box {
-                    center,
-                    rotation,
-                    size,
-                } => (CollisionShape::cuboid(material, size)?, center, rotation),
-                ShapeKind::Sphere { center, radius } => (
-                    CollisionShape::sphere(material, radius)?,
-                    center,
-                    Quat::IDENTITY,
-                ),
-                ShapeKind::Cylinder {
-                    center,
-                    axis,
-                    radius,
-                    length,
-                } => (
-                    CollisionShape::cylinder(material, radius, length)?,
-                    center,
-                    axis_rotation(axis)?,
-                ),
-                ShapeKind::Hull { .. } | ShapeKind::Mesh { .. } => return None,
-            };
+        let mut install_shoes = |mut model: CollisionModel, bodies: &[usize]| -> Option<()> {
+            model.set_family(SHOE.into()).then_some(())?;
             model
-                .add_shape(shape, Frame::new(center, rotation))
+                .set_family_mask((1 << TRACK_WHEEL) | (1 << ROLLER) | (1 << IDLER))
                 .then_some(())?;
-        }
-        model.set_family(SHOE.into()).then_some(())?;
-        model
-            .set_family_mask((1 << TRACK_WHEEL) | (1 << ROLLER) | (1 << IDLER))
-            .then_some(())?;
-        for &id in &ids.shoes {
-            let body = world.body_mut(id)?;
-            body.collide = true;
-            body.set_collision_model_with_materials(&model)
+            for &id in bodies {
+                let body = world.body_mut(id)?;
+                body.collide = true;
+                body.set_collision_model_with_materials(&model)
+                    .then_some(())?;
+            }
+            Some(())
+        };
+        if let TrackShoe::Band(band) = &parts.shoe {
+            // AddShoeContact adds guide, body and pad. AddWebContact gives the web
+            // segments the body material of the tread.
+            let boxes = band.contact_boxes();
+            if mat.shoe.len() != boxes.len() {
+                return None;
+            }
+            for (b, m) in boxes.iter().zip(&mat.shoe) {
+                let material = m.create_material(ContactMethod::Smc)?;
+                let shape = CollisionShape::cuboid(Some(material), b.size)?;
+                model
+                    .add_shape(shape, Frame::new(b.center, Quat::IDENTITY))
+                    .then_some(())?;
+            }
+            let mut web = defaults.model();
+            let b = band.web_contact_box();
+            let material = mat.shoe[1].create_material(ContactMethod::Smc)?;
+            let shape = CollisionShape::cuboid(Some(material), b.size)?;
+            web.add_shape(shape, Frame::new(b.center, Quat::IDENTITY))
                 .then_some(())?;
+            let segments = ids.connectors.iter().flatten().copied().collect::<Vec<_>>();
+            install_shoes(web, &segments)?;
+        } else {
+            let shapes = &parts.shoe.contact()?.shapes;
+            if shapes.len() != mat.shoe.len() {
+                return None;
+            }
+            for (s, material) in shapes.iter().zip(&mat.shoe) {
+                let material = Some(material.create_material(ContactMethod::Smc)?);
+                let (shape, center, rotation) = match s.kind {
+                    ShapeKind::Box {
+                        center,
+                        rotation,
+                        size,
+                    } => (CollisionShape::cuboid(material, size)?, center, rotation),
+                    ShapeKind::Sphere { center, radius } => (
+                        CollisionShape::sphere(material, radius)?,
+                        center,
+                        Quat::IDENTITY,
+                    ),
+                    ShapeKind::Cylinder {
+                        center,
+                        axis,
+                        radius,
+                        length,
+                    } => (
+                        CollisionShape::cylinder(material, radius, length)?,
+                        center,
+                        axis_rotation(axis)?,
+                    ),
+                    ShapeKind::Hull { .. } | ShapeKind::Mesh { .. } => return None,
+                };
+                model
+                    .add_shape(shape, Frame::new(center, rotation))
+                    .then_some(())?;
+            }
         }
+        install_shoes(model, &ids.shoes)?;
     }
     Some(())
 }

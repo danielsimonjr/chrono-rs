@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Usage: bash vehicle-cosim-tracked-steps.sh BUILD OUT [--json|--mixed|--rollers|--double-pin|--double-pin-legacy|--two-connectors]
+# Usage: bash vehicle-cosim-tracked-steps.sh BUILD OUT [--json|--mixed|--rollers|--double-pin|--double-pin-legacy|--two-connectors|--band-bushing]
 # --rollers runs one Marder JSON step with six support rollers and simple-map powertrain at Z=1 m,
 # above the terrain. The S rows in vehicle-cosim-tracked-rollers.csv carry this vehicle's shafts.
 # --double-pin places the JSON M113 and offsets each gear 8 mm forward and 30 mm outwards before one step.
 # State 0 is the installed vehicle, 1 the displaced vehicle and 2 the result in vehicle-cosim-tracked-double-pin.csv.
 # --two-connectors repeats that step with separate connector bodies and compliant pins.
 # --double-pin-legacy replays the archived C++ inertia and right-arc call in vehicle-cosim-tracked-double-pin-legacy.csv.
+# --band-bushing runs the stock M113 band-bushing vehicle with shaft powertrain at Z=0.59 m
+# plus terrain height. Four 2 microsecond steps with unmodified terrain loads write
+# vehicle-cosim-tracked-band-bushing.csv (449 bodies and 8 shafts per state).
 # --box-cylinder runs four isolated #621 replays with identical step 0, changing
 # only body 89 orientation (rotate2) and enabling the test query from step 1 (face).
 # This option needs a shared build with ELF symbol interposition.
@@ -134,7 +137,11 @@ int main(int argc, char** argv) {
     SetChronoDataPath(std::string(argv[3]) + "/");
     SetVehicleDataPath(std::string(argv[4]) + "/");
     cosim::InitializeFramework(0);
+#ifdef CH_TRACKED_BAND_BUSHING
+    const double step = 2e-6;
+#else
     const double step = 5e-4;
+#endif
     ChVehicleCosimBaseNode* node = nullptr;
     ChVehicleCosimTrackedVehicleNode* car = nullptr;
     if (rank == MBS_NODE_RANK) {
@@ -184,6 +191,10 @@ int main(int argc, char** argv) {
             contacts->ids.insert({b.get(), (int)contacts->ids.size()});
         shoes[0] = car->GetVehicle()->GetNumTrackShoes(LEFT);
         shoes[1] = car->GetVehicle()->GetNumTrackShoes(RIGHT);
+#ifdef CH_TRACKED_BAND_BUSHING
+        if (shoes[0] != 105 || shoes[1] != 106 || sys->GetBodies().size() != 449 || sys->GetShafts().size() != 8)
+            throw std::runtime_error("Unexpected M113 band-bushing assembly");
+#endif
         state(*car->GetVehicle(), 0);
     }
 #ifdef CH_TRACKED_JSON
@@ -258,7 +269,7 @@ flags=(-std=c++17 -O2 -DNDEBUG -I"$root/src" -I"$root/src/chrono/collision/bulle
        -L"$build/lib" -Wl,-rpath,"$build/lib")
 mpi=(mpirun --oversubscribe)
 [ "$(id -u)" = 0 ] && mpi+=(--allow-run-as-root)
-if [[ ${3:-} == --json || ${3:-} == --mixed || ${3:-} == --rollers || ${3:-} == --double-pin || ${3:-} == --double-pin-legacy || ${3:-} == --two-connectors ]]; then
+if [[ ${3:-} == --json || ${3:-} == --mixed || ${3:-} == --rollers || ${3:-} == --double-pin || ${3:-} == --double-pin-legacy || ${3:-} == --two-connectors || ${3:-} == --band-bushing ]]; then
     vehicle=M113/vehicle/M113_Vehicle_SinglePin.json
     power=M113/powertrain/M113_
     type=Shafts
@@ -273,6 +284,11 @@ if [[ ${3:-} == --json || ${3:-} == --mixed || ${3:-} == --rollers || ${3:-} == 
         height=1
         steps=1
         name=rollers
+    elif [[ $3 == --band-bushing ]]; then
+        vehicle=M113/vehicle/M113_Vehicle_BandBushing.json
+        name=band-bushing
+        flags+=(-DCH_TRACKED_BAND_BUSHING)
+        export OMP_NUM_THREADS=1
     elif [[ $3 != --json && $3 != --mixed ]]; then
         vehicle=M113/vehicle/M113_Vehicle_DoublePin.json
         steps=0

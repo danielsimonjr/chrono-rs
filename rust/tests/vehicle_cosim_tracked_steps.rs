@@ -539,34 +539,12 @@ fn the_three_json_files_install_and_drive_the_compiled_vehicle() {
         assert_eq!(state(&all, 0).shaft_speeds.len(), shafts);
         let start = differences(&node.vehicle.state().unwrap(), &state(&all, 0));
         assert!(start.iter().all(|&e| e <= 1e-15), "{start:?}");
-        let check_drive = |vehicle: &SteppedTrackedVehicle, step| {
-            let d = vehicle.drive_state().unwrap();
-            let row = of(&all, 'D', step).next().unwrap();
-            let [left, right] = d.sprocket_torques;
-            let actual = [
-                d.time,
-                left,
-                right,
-                d.driveshaft_speed,
-                d.powertrain.driveshaft_torque,
-                d.powertrain.motor_speed,
-                f64::from(d.powertrain.gear),
-            ];
-            let limits = [1e-14, 1e-5, 1e-5, STATE[4], 1e-5, STATE[4], 0.];
-            for (i, (value, limit)) in actual.into_iter().zip(limits).enumerate() {
-                assert!(
-                    (value - row[i + 1]).abs() <= limit,
-                    "{engine_type}/{gearbox_type} step {step} field {i}: {value} vs {}",
-                    row[i + 1]
-                );
-            }
-        };
-        check_drive(&node.vehicle, 0);
+        check_drive(&node.vehicle, &all, 0);
         for step in 0..4 {
             let hits = of(&all, 'C', step).map(|r| hit(r)).collect::<Vec<_>>();
             assert!(node.vehicle.set_state(&state(&all, step)));
             replay_step(&mut node, &all, step, &hits, true);
-            check_drive(&node.vehicle, step + 1);
+            check_drive(&node.vehicle, &all, step + 1);
             let e = differences(&node.vehicle.state().unwrap(), &state(&all, step + 1));
             println!("{engine_type}/{gearbox_type} step {step}: {e:?}");
             assert!(e.iter().zip(STATE).all(|(e, limit)| *e <= limit));
@@ -584,6 +562,92 @@ fn the_three_json_files_install_and_drive_the_compiled_vehicle() {
     assert_eq!(node.vehicle.state().unwrap().shaft_speeds.len(), 2);
 }
 
+fn check_drive(vehicle: &SteppedTrackedVehicle, all: &[Row], step: usize) {
+    let d = vehicle.drive_state().unwrap();
+    let row = of(all, 'D', step).next().unwrap();
+    let [left, right] = d.sprocket_torques;
+    let actual = [
+        d.time,
+        left,
+        right,
+        d.driveshaft_speed,
+        d.powertrain.driveshaft_torque,
+        d.powertrain.motor_speed,
+        f64::from(d.powertrain.gear),
+    ];
+    let limits = [1e-14, 1e-5, 1e-5, STATE[4], 1e-5, STATE[4], 0.];
+    for (i, (value, limit)) in actual.into_iter().zip(limits).enumerate() {
+        assert!(
+            (value - row[i + 1]).abs() <= limit,
+            "step {step} field {i}: {value} vs {}",
+            row[i + 1]
+        );
+    }
+}
+
+/// The M113 band has a tread and a separate web body per shoe. Its stiff web
+/// bushings use SparseLU. Check the short free run as well as each step from
+/// the C++ state, before any shoe receives a terrain force.
+#[test]
+fn band_bushing_json_replays_four_short_steps() {
+    const DT: f64 = 2e-6;
+    let read = |name: &str| {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/vehicle/");
+        std::fs::read_to_string(format!("{root}{name}")).ok()
+    };
+    let band = read("M113/vehicle/M113_Vehicle_BandBushing.json").unwrap();
+    let engine = read("M113/powertrain/M113_EngineShafts.json").unwrap();
+    let transmission = read("M113/powertrain/M113_AutomaticTransmissionShafts.json").unwrap();
+    let all = parse_rows(include_str!("vehicle-cosim-tracked-band-bushing.csv"));
+    assert_eq!(all.len(), 2343);
+    assert!(!all.iter().any(|(kind, _)| *kind == 'F'));
+    for reset in [true, false] {
+        let car =
+            SteppedTrackedVehicle::from_files(&band, &engine, &transmission, read, false).unwrap();
+        let mut node = TrackedVehicleNode::new(car);
+        node.init_loc = Vec3::new(5., 0., 0.59);
+        assert_eq!(
+            node.initialize_mbs([20., 5.], 0.05, &[]).unwrap(),
+            [105, 106]
+        );
+        let start = node.vehicle.state().unwrap();
+        assert_eq!((start.bodies.len(), start.shaft_speeds.len()), (449, 8));
+        let initial = differences(&start, &state(&all, 0));
+        assert!(initial.iter().all(|&v| v <= 1e-14), "{initial:?}");
+        check_drive(&node.vehicle, &all, 0);
+        for step in 0..4 {
+            if reset {
+                assert!(node.vehicle.set_state(&state(&all, step)));
+            }
+            node.advance(DT).unwrap();
+            let e = differences(&node.vehicle.state().unwrap(), &state(&all, step + 1));
+            assert!(
+                e.iter().zip(STATE).all(|(&v, limit)| v <= limit),
+                "reset {reset} step {step}: {e:?}"
+            );
+            check_drive(&node.vehicle, &all, step + 1);
+            let mut reports = node.vehicle.contacts();
+            assert_eq!(reports.len(), 22);
+            assert_eq!(of(&all, 'C', step).count(), reports.len());
+            if !reset {
+                continue;
+            }
+            for r in of(&all, 'C', step) {
+                let want = hit(r);
+                let c = take_nearest(&mut reports, &want);
+                let h = c.hit.contact;
+                assert!((h.point_a - want.contact.point_a).norm() <= POINT);
+                assert!((h.point_b - want.contact.point_b).norm() <= POINT);
+                assert!((h.depth - want.contact.depth).abs() <= POINT);
+                // Same analytic normal bound as track_band_sprocket.rs.
+                assert!((h.normal - want.contact.normal).norm() <= 1e-12);
+                let force = v3(&r[13..]);
+                assert!((c.force - force).norm() <= FORCE * (1. + force.norm()));
+            }
+        }
+    }
+}
+
 #[test]
 fn double_pin_json_matches_compiled_connector_and_guide_contacts() {
     let read = |name: &str| {
@@ -596,7 +660,7 @@ fn double_pin_json_matches_compiled_connector_and_guide_contacts() {
     let make = |v: &str, quirks| {
         SteppedTrackedVehicle::from_files(v, &engine, &transmission, read, quirks)
     };
-    let band = read("M113/vehicle/M113_Vehicle_BandBushing.json").unwrap();
+    let band = read("M113/vehicle/M113_Vehicle_BandANCF.json").unwrap();
     assert!(make(&band, false).is_err());
     let mixed = vehicle.replace(
         "M113_TrackAssemblyDoublePin_Right",
@@ -708,8 +772,11 @@ fn take_nearest(reports: &mut Vec<ContactReport>, want: &Hit) -> ContactReport {
         .enumerate()
         .filter(|(_, r)| r.hit.a == want.a && r.hit.b == want.b)
         .min_by(|(_, a), (_, b)| {
-            let distance = |p: Vec3| (p - want.contact.point_a).norm();
-            distance(a.hit.contact.point_a).total_cmp(&distance(b.hit.contact.point_a))
+            // A band tooth can touch two flanks at the same point with different normals.
+            let distance = |h: &Contact| {
+                (h.point_a - want.contact.point_a).norm() + (h.normal - want.contact.normal).norm()
+            };
+            distance(&a.hit.contact).total_cmp(&distance(&b.hit.contact))
         })
         .unwrap_or_else(|| panic!("missing {want:?}"));
     reports.swap_remove(index)
