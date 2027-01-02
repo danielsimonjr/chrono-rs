@@ -5,6 +5,7 @@ Change Log
 ==========
 
 - [Unreleased (development branch)](#unreleased-development-branch)
+  - [\[Added\] Rust and WebAssembly tracked vehicle support](#added-rust-and-webassembly-tracked-vehicle-support)
   - [\[Changed\] Continuous integration lanes](#changed-continuous-integration-lanes)
   - [\[Fixed\] Clutches, brakes and freewheels with linear solvers](#fixed-clutches-brakes-and-freewheels-with-linear-solvers)
   - [\[Added\] Sparse matrices in PyChrono](#added-sparse-matrices-in-pychrono)
@@ -168,6 +169,7 @@ Change Log
 ## [Added] Rust and WebAssembly tracked vehicle support
 
 - Support four elements across M113 ANCF webs within the portable sparse solver budget.
+- Advance the factory 3-by-4 M113 ANCF belts with a condensed sparse solve.
 
 ## [Changed] Continuous integration lanes
 

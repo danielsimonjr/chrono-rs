@@ -367,6 +367,7 @@ impl AncfBelt {
             mesh.add_node(&[p.x, p.y, p.z, d.x, d.y, d.z], &[0.; 6], false)
                 .ok()?;
         }
+        let stock = self.web.elements == [3, 4];
         let reference = self.reference_mesh();
         for e in &reference.elements {
             let ShellElement::Ancf4(shell) =
@@ -374,9 +375,18 @@ impl AncfBelt {
             else {
                 return None;
             };
-            mesh.add_element(&e.nodes, Element::ShellAncf(shell)).ok()?;
+            let element = Element::ShellAncf(shell);
+            if stock {
+                mesh.add_element_within(&e.nodes, element, 106 * 12).ok()?;
+            } else {
+                mesh.add_element(&e.nodes, element).ok()?;
+            }
         }
-        let id = world.add_mesh(mesh)?;
+        let id = if stock {
+            world.add_stock_belt(mesh, treads.len())?
+        } else {
+            world.add_mesh(mesh)?
+        };
         for c in self.connections() {
             let body = *treads.get(c.tread)?;
             let point = world.node_frame_link(id, c.node, body, None)?;

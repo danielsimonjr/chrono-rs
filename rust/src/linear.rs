@@ -19,6 +19,7 @@ pub use iterative_ls::{
     ITERATIVE_LS_MAX_BASIS, ITERATIVE_LS_MAX_ITERATIONS, ITERATIVE_LS_RESIDUAL_FLOOR,
 };
 pub use krylov::{KrylovMethod, KrylovOptions, KrylovSolution};
+pub(crate) use lu::Condensed;
 pub use lu::{
     minimum_degree_order, DirectSolution, DirectSolver, FactorReport, SparseLu, DEFERRED_DOMINANCE,
     ORDERED_PIVOT_THRESHOLD,
