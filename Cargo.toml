@@ -5,3 +5,8 @@ resolver = "2"
 [profile.release]
 lto = true
 codegen-units = 1
+
+# The test profile inherits this. The simulation tests spend most of their time in numeric loops,
+# and level 1 runs them about four times faster. Debug assertions and overflow checks stay on.
+[profile.dev]
+opt-level = 1

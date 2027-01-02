@@ -89,6 +89,19 @@ class CH_VEHICLE_API ChAxle {
     std::shared_ptr<ChBrake> m_brake_right;
     std::shared_ptr<ChAntirollBar> m_antirollbar;
     ChWheelList m_wheels;
+
+  private:
+    friend class ChWheeledVehicle;
+    friend class ChWheeledTrailer;
+
+    // A mounted tire holds its wheel both directly and as its parent. Release the
+    // reverse reference while the system is still alive so FEA tires can detach.
+    void ReleaseTires() {
+        for (const auto& wheel : m_wheels) {
+            if (wheel)
+                wheel->SetTire(nullptr);
+        }
+    }
 };
 
 /// Vector of handles to axle subsystems.
