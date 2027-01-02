@@ -194,7 +194,7 @@ A missing reason or an invalid name reopens the Rust column.
 | src/chrono_vehicle/fmi/modex/fmu2_path_follower_driver | 1 | 12 | 0 | 1 | 11 | 100.0% |
 | src/chrono_vehicle/powertrain | 14 | 139 | 0 | 13 | 126 | 100.0% |
 | src/chrono_vehicle/terrain | 13 | 244 | 0 | 33 | 211 | 100.0% |
-| src/chrono_vehicle/terrain/gpu | 2 | 28 | 1 | 21 | 6 | 85.7% |
+| src/chrono_vehicle/terrain/gpu | 2 | 28 | 0 | 21 | 7 | 100.0% |
 | src/chrono_vehicle/tracked_vehicle | 12 | 273 | 0 | 25 | 248 | 100.0% |
 | src/chrono_vehicle/tracked_vehicle/brake | 4 | 27 | 0 | 4 | 23 | 100.0% |
 | src/chrono_vehicle/tracked_vehicle/driveline | 4 | 41 | 0 | 4 | 37 | 100.0% |
@@ -223,7 +223,7 @@ A missing reason or an invalid name reopens the Rust column.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 0 | 0 | 53 | 100.0% |
 | src/chrono_vsg/utils | 4 | 85 | 0 | 62 | 23 | 100.0% |
-| **All folders** | 1607 | 33747 | 9 | 5610 | 28128 | 99.97% |
+| **All folders** | 1607 | 33747 | 8 | 5610 | 28129 | 99.97% |
 
 ## Entries by source
 
@@ -1621,7 +1621,7 @@ A missing reason or an invalid name reopens the Rust column.
 | [SCMRaycastGpuTypes.h](SCMRaycastGpuTypes.h.tsv) | 6 | 0 | 6 | 0 | 0 / 6 / 0 | 0 / 6 / 0 | 0 / 6 / 0 | — | — | — |
 | [SCMTerrain.h](SCMTerrain.h.tsv) | 68 | 0 | 2 | 66 | 0 / 2 / 66 | 0 / 2 / 66 | 0 / 2 / 66 | 100.0% | 100.0% | 100.0% |
 | [SCMGpuKernels.cu](SCMGpuKernels.cu.tsv) | 8 | 0 | 5 | 3 | 0 / 5 / 3 | 0 / 5 / 3 | 0 / 5 / 3 | 100.0% | 100.0% | 100.0% |
-| [SCMRaycastGpuKernels.cu](SCMRaycastGpuKernels.cu.tsv) | 20 | 1 | 16 | 3 | 0 / 16 / 4 | 0 / 16 / 4 | 1 / 16 / 3 | 100.0% | 100.0% | 75.0% |
+| [SCMRaycastGpuKernels.cu](SCMRaycastGpuKernels.cu.tsv) | 20 | 0 | 16 | 4 | 0 / 16 / 4 | 0 / 16 / 4 | 0 / 16 / 4 | 100.0% | 100.0% | 100.0% |
 | [ChDrivelineTV.h](ChDrivelineTV.h.tsv) | 8 | 0 | 1 | 7 | 0 / 1 / 7 | 0 / 1 / 7 | 0 / 1 / 7 | 100.0% | 100.0% | 100.0% |
 | [ChIdler.h](ChIdler.h.tsv) | 16 | 0 | 1 | 15 | 0 / 1 / 15 | 0 / 1 / 15 | 0 / 1 / 15 | 100.0% | 100.0% | 100.0% |
 | [ChSprocket.h](ChSprocket.h.tsv) | 32 | 0 | 1 | 31 | 0 / 1 / 31 | 0 / 1 / 31 | 0 / 1 / 31 | 100.0% | 100.0% | 100.0% |
@@ -1836,7 +1836,7 @@ A missing reason or an invalid name reopens the Rust column.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
-| **All reviewed declarations** | 33747 | 9 | 5610 | 28128 | 4 / 5615 / 28128 | 4 / 5646 / 28097 | 9 / 5642 / 28096 | 99.99% | 99.99% | 99.97% |
+| **All reviewed declarations** | 33747 | 8 | 5610 | 28129 | 4 / 5615 / 28128 | 4 / 5646 / 28097 | 8 / 5642 / 28097 | 99.99% | 99.99% | 99.97% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

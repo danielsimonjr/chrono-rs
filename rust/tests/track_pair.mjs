@@ -86,7 +86,7 @@ async function replay(wheels, suspension = false, driven = false, bds = false, p
         if (bds) {
             const controls = {steering: row[364], braking: row[365], lock: !!row[366]};
             if (powertrain) {
-                if (step === 49) pair.disconnectBds();
+                if (step === 49) pair.disconnectBds({compiledQuirks: true});
                 const mode = ["reverse", "neutral", "forward"][row[384] + 1];
                 state = pair.stepPowered(dt, {...controls, throttle: row[383], mode}, gravity, loads);
                 const p = state.powertrain;

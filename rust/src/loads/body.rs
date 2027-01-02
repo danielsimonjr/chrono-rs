@@ -182,7 +182,29 @@ impl BodyLoad {
             return None;
         }
         let body = &mut bodies[self.body];
-        let rotation = body.frame().rotation;
+        let (force, torque) = self.wrench_at(body.position, body.frame().rotation, scale)?;
+        if !body.fixed {
+            if self.point.is_some() {
+                body.apply_force(force);
+            }
+            body.apply_torque(torque);
+        }
+        if let Some(id) = self.reaction {
+            if !bodies[id].fixed {
+                bodies[id].apply_torque(-torque);
+            }
+        }
+        Some(())
+    }
+
+    /// World force and moment on the primary body about its mass center.
+    /// Used by both the multibody and potential-flow time steppers.
+    pub(crate) fn wrench_at(
+        &self,
+        position: Vec3,
+        rotation: crate::math::Quat,
+        scale: f64,
+    ) -> Option<(Vec3, Vec3)> {
         let direction = match self.compiled_frame {
             // R_B R_B0^T, applied to the local torque or to R_B^T times the world torque.
             Some(initial) => (rotation * initial.conjugate()).rotate(if self.local {
@@ -203,27 +225,16 @@ impl BodyLoad {
             let arm = if self.point_local {
                 rotation.rotate(point)
             } else {
-                point - body.position
+                point - position
             };
             let torque = arm.cross(load);
             if !torque.is_finite() {
                 return None;
             }
-            if !body.fixed {
-                body.apply_force(load);
-                body.apply_torque(torque);
-            }
+            Some((load, torque))
         } else {
-            if !body.fixed {
-                body.apply_torque(load);
-            }
-            if let Some(id) = self.reaction {
-                if !bodies[id].fixed {
-                    bodies[id].apply_torque(-load);
-                }
-            }
+            Some((Vec3::ZERO, load))
         }
-        Some(())
     }
 }
 

@@ -572,7 +572,8 @@ pub extern "C" fn tdpf_floating_init(refs: usize) -> bool {
 const LINK_VALUES: usize = 17;
 
 /// Input: `count` links (at most [MAX_LINKS]) of 17 values each: kind (0 `ChLinkLockLock`, 1
-/// `ChLinkLockRevolute`, 2 `ChLinkLockPrismatic`, 3 `ChLinkTSDA`), body 1 and body 2 (index
+/// `ChLinkLockRevolute`, 2 `ChLinkLockPrismatic`, 3 `ChLinkTSDA`, 4 spherical, 5 cylindrical,
+/// 6 point-line, 7 point-plane, 8 universal), body 1 and body 2 (index
 /// in the floating system, -1 for the fixed ground), then for a lock frame 1 and frame 2
 /// (position, quaternion), for a spring point 1, point 2, stiffness, damping and six zeros
 /// (absolute, at the current poses). Sets the links of the floating system of
@@ -608,6 +609,18 @@ pub extern "C" fn tdpf_floating_links(count: usize, recovery: f64) -> bool {
                     0 => LockKind::Lock,
                     1 => LockKind::Revolute,
                     2 => LockKind::Prismatic,
+                    4 => LockKind::Spherical,
+                    5 => LockKind::Cylindrical,
+                    6 => LockKind::PointLine,
+                    7 => LockKind::PointPlane,
+                    8 => {
+                        return Some(FloatingLink::Universal {
+                            body1,
+                            body2,
+                            frame1: frame(&r[3..10]),
+                            frame2: frame(&r[10..17]),
+                        })
+                    }
                     3 => {
                         return r[11..]
                             .iter()
@@ -640,7 +653,7 @@ pub extern "C" fn tdpf_floating_links(count: usize, recovery: f64) -> bool {
     })
 }
 
-/// Input: per body of the floating system of `tdpf_floating_init` its 6 × 6N added-mass block,
+/// Input: per hydrodynamic body its 6 × 6N added-mass block (N excludes dry bodies),
 /// row-major. `ChFsiSystemTDPF::SetBodyAddedMassBlocks`: replaces the added mass, unshifted.
 /// Returns false (added mass kept) on invalid input.
 #[no_mangle]
@@ -649,12 +662,40 @@ pub extern "C" fn tdpf_floating_added_mass() -> bool {
         let Some(sys) = slot.as_mut() else {
             return false;
         };
-        let n = sys.bodies().len();
+        let n = sys.model().bodies();
         DATA.with_borrow(|d| {
             d.len() == 36 * n * n && {
                 let blocks: Vec<Vec<f64>> = d.chunks_exact(36 * n).map(<[f64]>::to_vec).collect();
                 sys.set_added_mass_blocks(&blocks).is_ok()
             }
+        })
+    })
+}
+
+/// Set a YAML motor command. INPUT contains the UTF-8 controller name.
+#[no_mangle]
+pub extern "C" fn tdpf_floating_set_actuation(value: f64) -> bool {
+    INPUT.with_borrow(|bytes| {
+        let Ok(name) = std::str::from_utf8(bytes) else {
+            return false;
+        };
+        FLOATING.with_borrow_mut(|slot| {
+            slot.as_mut()
+                .is_some_and(|s| s.set_actuation(name, value).is_some())
+        })
+    })
+}
+
+/// Set a YAML force or torque command. INPUT contains the UTF-8 controller name.
+#[no_mangle]
+pub extern "C" fn tdpf_floating_set_load(x: f64, y: f64, z: f64) -> bool {
+    INPUT.with_borrow(|bytes| {
+        let Ok(name) = std::str::from_utf8(bytes) else {
+            return false;
+        };
+        FLOATING.with_borrow_mut(|slot| {
+            slot.as_mut()
+                .is_some_and(|s| s.set_load(name, Vec3::new(x, y, z)).is_some())
         })
     })
 }

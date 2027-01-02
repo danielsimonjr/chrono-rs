@@ -242,9 +242,9 @@ fn sides_and_variants_differ() {
     )
     .unwrap();
     assert!(rsda.shoes.bushing.is_some() && rsda.shoes.rsda.is_some());
-    // The table names the brake of BrakeType::SIMPLE, the default type; the
-    // M113 classes build it, the Marder classes build the shafts brake whatever
-    // the type (the generator checks the classes); the other brake loads in its place.
+    // The table names the brake of BrakeType::SIMPLE, the default type. The
+    // classes build the brake of the requested type (the generator checks the
+    // classes); the other brake loads in its place.
     let brake = |d: &TrackAssemblyDescription| {
         TrackBrake::from_json(&read(&d.brake).unwrap())
             .unwrap()
@@ -269,10 +269,9 @@ fn sides_and_variants_differ() {
     assert_eq!(brake(&marder), 0.);
 }
 
-/// BrakeType: the M113 and Marder track assemblies take a brake type and build
-/// the same brake for both (M113_TrackAssemblySinglePin.cpp:62, Marder_TrackAssemblySinglePin.cpp:74).
-/// [vehicle_models::tracked_json] gives the brake of the requested type, and with
-/// `compiled_quirks` the brake that the classes build.
+/// BrakeType: [vehicle_models::tracked_json] gives the brake of the requested
+/// type, as the M113 and Marder track assemblies build it. Before #996 they built
+/// the same brake for both types, which `compiled_quirks` gives.
 #[test]
 fn brake_type_selects_the_brake() {
     use vehicle_models::BrakeType::{Shafts, Simple};

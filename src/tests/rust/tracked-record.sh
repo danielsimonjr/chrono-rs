@@ -339,6 +339,7 @@ int main(int argc, char** argv) {
     the_case = 2;
     {
         marder::Marder m;
+        m.SetBrakeType(BrakeType::SHAFTS);
         m.Initialize();
         auto& v = m.GetVehicle();
         record(v);

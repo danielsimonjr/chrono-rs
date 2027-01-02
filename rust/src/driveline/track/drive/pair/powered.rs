@@ -39,7 +39,8 @@ pub struct M113Powertrain {
     pub motor_speed: f64,
     /// Transmission output to the driveline for its next update.
     pub shaft_torque: f64,
-    /// Driveshaft torque applied to the rig at this step.
+    /// Driveshaft torque handed to the driveline at this step. A disconnected
+    /// driveline does not apply it ([M113TrackPair::disconnect_bds]).
     pub applied_torque: f64,
 }
 

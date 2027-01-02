@@ -76,6 +76,7 @@ class CH_VEHICLE_API ChTrackContactManager : public ChContactContainer::ReportCo
         ChMatrix33<> m_csys;
         ChVector3d m_force;
         ChVector3d m_torque;
+        bool m_body_a = false;
     };
 
     bool IsFlagSet(TrackedCollisionFlag::Enum val) { return (m_flags & static_cast<int>(val)) != 0; }
