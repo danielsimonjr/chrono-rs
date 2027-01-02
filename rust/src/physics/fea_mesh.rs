@@ -739,3 +739,67 @@ impl System {
         Ok(items)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        ancf_core::MAX_MATRIX_ENTRIES, fea::step::Element, linear::IterativeLsOptions, shell_ancf,
+    };
+
+    #[test]
+    fn stock_belt_assembly_modes_keep_solver_options_and_matrix_budget() {
+        let mut belt = Mesh::new_mixed([0.; 3]).unwrap();
+        let layer = shell_ancf::Layer {
+            thickness: 0.01,
+            angle: 0.,
+            material: shell_ancf::Material::isotropic(500., 2e6, 0.3).unwrap(),
+        };
+        // Two stock 3-by-4 webs with no body or node links.
+        for tread in 0..2 {
+            let first = belt.node_count();
+            for x in 0..4 {
+                for y in 0..5 {
+                    let node = [0.1 * (5 * tread + x) as f64, 0.1 * y as f64, 0., 0., 0., 1.];
+                    belt.add_node(&node, &[0.; 6], false).unwrap();
+                }
+            }
+            for x in 0..3 {
+                for y in 0..4 {
+                    let a = first + 5 * x + y;
+                    let ids = [a, a + 5, a + 6, a + 1];
+                    let reference = belt.gather(&ids).unwrap().try_into().unwrap();
+                    let shell =
+                        shell_ancf::Element::new(&reference, 0.1, 0.1, &[layer], 0.01).unwrap();
+                    belt.add_element(&ids, Element::ShellAncf(Box::new(shell)))
+                        .unwrap();
+                }
+            }
+        }
+        let mut world = System::new(Vec3::ZERO);
+        assert_eq!(world.add_stock_belt(belt, 2), Some(0));
+        world.enable_mesh_qr().unwrap();
+        let krylov = IterativeLsOptions {
+            max_iterations: Some(23),
+            ..Default::default()
+        };
+        world.set_mesh_krylov(krylov).unwrap();
+        for mode in [
+            MeshAssembly::Velocity,
+            MeshAssembly::Projection,
+            MeshAssembly::FloatingTrial,
+        ] {
+            let block = world
+                .assemble_mesh_step(1e-5, mode)
+                .unwrap()
+                .unwrap()
+                .take_block();
+            assert_eq!(block.matrices.len(), 1);
+            assert!(!block.rhs.is_empty());
+            assert!(block.stock_belts);
+            assert_eq!(block.matrix_limit(), 2 * MAX_MATRIX_ENTRIES);
+            assert!(block.use_qr);
+            assert_eq!(block.krylov, Some(krylov));
+        }
+    }
+}

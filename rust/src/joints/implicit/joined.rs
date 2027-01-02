@@ -20,6 +20,8 @@ const MAX_FACTOR_ENTRIES: usize = if cfg!(target_arch = "wasm32") {
 } else {
     1 << 27
 };
+/// Most entries and Givens rotations that the sparse QR factorization can store.
+const MAX_QR_FACTOR_ENTRIES: usize = 1_000_000;
 /// Most stored entries of the system itself, those of the meshes and of the rows together.
 const MAX_MATRIX_ENTRIES: usize = crate::ancf_core::MAX_MATRIX_ENTRIES;
 /// Most stored entries of the responses of the rows that stay for the solver of the world.
@@ -213,8 +215,9 @@ impl Factored {
         }
         let target = shifted.as_ref().unwrap_or(&matrix);
         let factors = if block.use_qr {
-            // Limit stored Givens rotations as well as nonzero entries on both targets.
-            matrix.factor_qr_with_limit(1_000_000).map(Factors::Qr)
+            matrix
+                .factor_qr_with_limit(MAX_QR_FACTOR_ENTRIES)
+                .map(Factors::Qr)
         } else if block.stock_belts {
             Condensed::build(target, mesh, MAX_FACTOR_ENTRIES.min(1 << 21)).map(Factors::Belts)
         } else {
@@ -400,14 +403,16 @@ impl Joined {
             .sum()
         };
         let none = vec![0.; removed.len()];
-        let direct =
-            Factored::new(matrix, None, base..size, none, block).map_err(|(e, m)| (failure(e), m));
+        let direct = Factored::new(matrix, None, base..size, none, block);
         let direct = match direct {
             Ok(f) => match f.solve(&rhs, 0.) {
                 Some(x) => Ok((f, x)),
                 None => Err(f.matrix),
             },
-            Err((StepFailure::StorageLimit, _)) => return Err(StepFailure::StorageLimit),
+            Err((LinearError::StorageLimit, _)) if block.stock_belts && block.use_qr => {
+                return Err(StepFailure::SparseQrStorageLimit(MAX_QR_FACTOR_ENTRIES));
+            }
+            Err((LinearError::StorageLimit, _)) => return Err(StepFailure::StorageLimit),
             Err((_, matrix)) => Err(matrix),
         };
         let (system, solution) = match direct {
@@ -603,6 +608,38 @@ mod tests {
             Some(StepFailure::SingularSystem)
         );
         assert_eq!(free, [3., 0.]);
+    }
+
+    #[test]
+    fn stock_belts_report_the_qr_storage_limit() {
+        let size = 1_000;
+        let entries =
+            (0..size).flat_map(|i| (0..size).map(move |j| (i, j, if i == j { 2. } else { 1. })));
+        let block = Block {
+            stock_belts: true,
+            use_qr: true,
+            matrices: vec![(0, CsrMatrix::from_triplets(size, entries).unwrap())],
+            rhs: vec![4.; size],
+            ..Default::default()
+        };
+        // The rigid diagonal adds one entry beyond the QR budget.
+        let inverse = vec![1.; size + 1];
+        let mut free = vec![3.; size + 1];
+        let error = Joined::new(
+            &Stiffness::default(),
+            &block,
+            1,
+            (&inverse, &mut free),
+            &[],
+            0,
+        )
+        .err()
+        .expect("explicit QR must reject the oversized factorization");
+        assert_eq!(
+            error.to_string(),
+            "sparse QR factorization exceeds its 1000000-entry storage limit"
+        );
+        assert_eq!(free, vec![3.; size + 1]);
     }
 
     #[test]
