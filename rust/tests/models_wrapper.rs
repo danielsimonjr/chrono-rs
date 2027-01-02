@@ -676,11 +676,17 @@ fn hmmwv_deformable_surfaces() {
             } else {
                 ContactSurfaceType::TriangleMesh
             };
-            assert!(model.set_tire_contact_surface_type(ContactSettings {
+            let settings = ContactSettings {
                 surface,
                 size: 0.006,
-                family: 7
+                family: 7,
+            };
+            // Rust rejects invalid families at the setter. Retry on this same wrapper.
+            assert!(!model.set_tire_contact_surface_type(ContactSettings {
+                family: 15,
+                ..settings
             }));
+            assert!(model.set_tire_contact_surface_type(settings));
         }
         for (size, family) in [(-0.01, 5), (f64::NAN, 13), (0.01, 15), (0.01, 16)] {
             assert!(!model.set_tire_contact_surface_type(ContactSettings {
