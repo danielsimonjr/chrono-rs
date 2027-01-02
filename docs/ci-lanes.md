@@ -46,7 +46,7 @@ Native, Vulkan, CUDA, net and runtime jobs stay on the NVIDIA A10 self-hosted ru
 | `steering.yml` | `native` on Linux, `relocation` |
 | Other CPU workflows | `apgd.yml`, `brake-release.yml`, `contact-segments.yml`, `contact-state.yml`, `cosim.yml`, `drawbar.yml`, `fea-beams.yml`, `fea-tires.yml`, `feda-settings.yml`, `field-moving-frame.yml`, `field-pressure.yml`, `field-thermal-shared.yml`, `link-limits.yml`, `load-assembly.yml`, `mbs-instances.yml`, `mbs-yaml-trajectory.yml`, `modal-damping.yml`, `output-schema.yml`, `pac02.yml`, `psor-mass.yml`, `scm-rays.yml`, `sensor-dynamics.yml`, `sparse-lu.yml`, `system-mesh.yml`, `tire-exchange.yml`, `wheel-rack.yml`, `yaml-sessions.yml` |
 
-The A10 CPU jobs use the runner label in the repository variable `CI_RUNNER` (`evo-x2`), or `ubuntu-latest` when that variable is not set. Pull requests from forks use `ubuntu-latest` for these jobs. The three GPU workflows use `[self-hosted, linux, cuda]`.
+The A10 CPU jobs use the runner label in the repository variable `CI_RUNNER`, or `ubuntu-latest` when that variable is not set. Pull requests from forks use `ubuntu-latest` for these jobs. The three GPU workflows use `[self-hosted, linux, cuda]`.
 
 Native and golden jobs are moving to an Ubuntu 24.04 container on the A10 runners. The pull request for that change is still in progress, so the current workflows do not use that container yet.
 
@@ -96,7 +96,7 @@ Limits are in minutes for each job. The YAML file holds the full path list.
 | `gpu-vulkan.yml` | GPU | `src/chrono_vsg`, `chrono_sensor` without OptiX, CUDA and Metal, the sensor unit tests, `vsg-offscreen.*` and its fixtures | 180 | - |
 | `gpu-webgpu.yml` | GPU | `rust/gpu`, the WebGPU and WebGL modules of `rust/web`, the Rust modules that the kernels reproduce, the browser tests and fixtures | 120 | - |
 
-A time limit is about two times the 90th percentile of the recent runs, with a maximum of 300. A full C++ build takes 5 to 8 times longer on the EVO-X2 runners than on hosted runners. Jobs with few runs on those runners have a higher limit for this reason. The three GPU workflows and the manual jobs of `steering.yml` have no measured runs.
+A time limit is about two times the 90th percentile of the recent runs, with a maximum of 300. A full C++ build takes 5 to 8 times longer on the self-hosted runners than on hosted runners. Jobs with few runs on those runners have a higher limit for this reason. The three GPU workflows and the manual jobs of `steering.yml` have no measured runs.
 
 ## Main branch
 
