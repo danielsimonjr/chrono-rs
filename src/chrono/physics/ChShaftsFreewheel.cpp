@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 
 #include "chrono/input_output/ChCheckpointBlock.h"
 #include "chrono/physics/ChShaft.h"
@@ -32,6 +33,10 @@ CH_FACTORY_REGISTER(ChShaftsFreewheel)
 // It keeps the system matrix regular when engaged couplings over-constrain the shafts (for example a freewheel and a
 // stuck clutch that hold the same shaft), and it changes the motion of the shafts by a negligible amount.
 static const double engaged_compliance = 1e-8;
+
+// An effective configuration change needs a fresh engagement decision even if time has not advanced.
+// Keep the previous decision until Setup so it can detect a change in the constraint Jacobian.
+static constexpr double no_decision = std::numeric_limits<double>::lowest();
 
 // Sum of the inverse inertias of the active shafts
 static double InverseInertia(const ChShaft* shaft_1, const ChShaft* shaft_2) {
@@ -55,7 +60,7 @@ ChShaftsFreewheel::ChShaftsFreewheel()
       m_engaged(false),
       m_pulled(false),
       m_hold(0),
-      m_decision_time(std::numeric_limits<double>::lowest()) {
+      m_decision_time(no_decision) {
     SetBounds();
 }
 
@@ -76,26 +81,45 @@ ChShaftsFreewheel::ChShaftsFreewheel(const ChShaftsFreewheel& other) : ChShaftsC
 }
 
 void ChShaftsFreewheel::SetRatchetingModeStep(double mt) {
+    if (!std::isnormal(mt) || mt <= 0)
+        throw std::invalid_argument("Ratcheting step must be positive and normal. Use SetJammingMode for zero spacing.");
+    if (jamming_mode || step != mt)
+        m_decision_time = no_decision;
     step = mt;
     jamming_mode = false;
 }
 
 void ChShaftsFreewheel::SetRatchetingModeTeeth(int n_teeth) {
-    step = (CH_2PI) / n_teeth;
-    jamming_mode = false;
+    if (n_teeth <= 0)
+        throw std::invalid_argument("Ratcheting tooth count must be positive.");
+    SetRatchetingModeStep(CH_2PI / n_teeth);
+}
+
+void ChShaftsFreewheel::SetPhase(double p) {
+    if (!std::isfinite(p))
+        throw std::invalid_argument("Freewheel phase must be finite.");
+    if (!jamming_mode && phase != p)
+        m_decision_time = no_decision;
+    phase = p;
 }
 
 void ChShaftsFreewheel::SetJammingMode() {
+    if (!jamming_mode)
+        m_decision_time = no_decision;
     jamming_mode = true;
     step = 0;
 }
 
 void ChShaftsFreewheel::SetFreeForward() {
+    if (!free_forward)
+        m_decision_time = no_decision;
     free_forward = true;
     SetBounds();
 }
 
 void ChShaftsFreewheel::SetFreeBackward() {
+    if (free_forward)
+        m_decision_time = no_decision;
     free_forward = false;
     SetBounds();
 }
@@ -114,6 +138,7 @@ bool ChShaftsFreewheel::Initialize(std::shared_ptr<ChShaft> shaft_1, std::shared
 
     // The ratchet starts from the relative rotation of the shafts when the simulation starts
     m_alpha_max_set = false;
+    m_decision_time = no_decision;
 
     SetSystem(shaft1->GetSystem());
     return true;
@@ -164,6 +189,7 @@ void ChShaftsFreewheel::Setup() {
     const double time = system->GetChTime();
     if (time == m_decision_time)
         return;
+    const bool first_decision = m_decision_time == no_decision;
     m_decision_time = time;
 
     // The VI solvers bound the reaction within the step; the linear solvers solve equalities only
@@ -182,7 +208,7 @@ void ChShaftsFreewheel::Setup() {
     // last tooth passed, or the current relative rotation in jamming mode
     const double dir = free_forward ? 1 : -1;
     const double hold = jamming_mode ? relrot : GetLastTooth(alpha_max);
-    if (!was_linear || !m_engaged) {
+    if (first_decision || !was_linear || !m_engaged) {
         // First decision, or free in the last step: engage if the backlash closes within the step at the current
         // relative speed (in jamming mode, if shaft 1 stopped turning in its free direction)
         const double backlash = dir * (relrot - hold);

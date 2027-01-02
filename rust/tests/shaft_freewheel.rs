@@ -139,3 +139,43 @@ fn queries_reject_other_links_and_bad_teeth() {
     let (_, wheel) = case(0);
     assert!(wheel.freewheel_query(&shafts[..1]).is_none());
 }
+
+#[test]
+fn bad_geometry_does_not_install_a_freewheel() {
+    let shafts = [Shaft::default(); 2];
+    let mut system = chrono_rs::physics::System::default();
+    let [a, b] = shafts.map(|shaft| system.add_shaft(shaft).unwrap());
+    assert!(ratcheting_step(0).is_none());
+    for (pitch, phase) in [
+        (-0.25, 0.),
+        (f64::from_bits(1), 0.),
+        (f64::INFINITY, 0.),
+        (f64::NEG_INFINITY, 0.),
+        (f64::NAN, 0.),
+        (0.25, f64::INFINITY),
+        (0.25, f64::NEG_INFINITY),
+        (0.25, f64::NAN),
+    ] {
+        for compiled_quirks in [false, true] {
+            assert!(Link::freewheel(a, b, true, pitch, phase, &shafts).is_none());
+            assert!(Link::freewheel_compiled(a, b, true, pitch, phase, &shafts).is_none());
+            assert!(system
+                .add_shaft_link(Link::Freewheel {
+                    a,
+                    b,
+                    forward: true,
+                    pitch,
+                    phase,
+                    record: None,
+                    compiled_quirks,
+                })
+                .is_none());
+        }
+    }
+    // Raw zero pitch selects jamming. The separate tooth-count argument must be positive.
+    let jam = Link::freewheel(a, b, false, 0., -0.125, &shafts).unwrap();
+    let state = jam.freewheel_query(&shafts).unwrap();
+    assert!(state.jamming && !state.ratcheting);
+    assert_eq!((state.teeth_vane, state.violation), (0., 0.));
+    assert_eq!(system.add_shaft_link(jam), Some(0));
+}

@@ -16,6 +16,9 @@
 //
 // =============================================================================
 
+#include <cmath>
+#include <limits>
+#include <stdexcept>
 #include <string>
 
 #include "chrono/core/ChDataPath.h"
@@ -635,6 +638,186 @@ const double freewheel_tolerance = 3 * 1e-3 * 30;
 
 // Angle between two teeth of the ratcheting freewheel
 const double tooth_step = CH_2PI / 24;
+
+// A valid edit before the first dynamics step must not depend on a preliminary Setup at the same time.
+TEST(ChShaftsFreewheelGeometry, DecideAgainAfterConfigurationChanges) {
+    enum Edit { Jam, Ratchet, Phase, Pitch, Teeth, Reverse, Unchanged };
+    struct Sample {
+        bool engaged;
+        double position;
+        double speed;
+        double torque;
+        double violation;
+    };
+    for (auto solver : {ChSolver::Type::SPARSE_LU, ChSolver::Type::SPARSE_QR, ChSolver::Type::PSOR}) {
+        SCOPED_TRACE(static_cast<int>(solver));
+        for (bool forward : {true, false}) {
+            SCOPED_TRACE(forward);
+            const double sign = forward ? 1 : -1;
+            for (Edit edit : {Jam, Ratchet, Phase, Pitch, Teeth, Reverse, Unchanged}) {
+                SCOPED_TRACE(edit);
+                auto run = [&](bool setup, bool refresh) {
+                    ChSystemNSC sys;
+                    sys.SetSolverType(solver);
+                    auto a = chrono_types::make_shared<ChShaft>();
+                    auto b = chrono_types::make_shared<ChShaft>();
+                    sys.AddShaft(a);
+                    sys.AddShaft(b);
+                    a->SetPos(sign * (edit == Teeth ? CH_PI / 8 : 0.375));
+                    a->SetPosDt(-sign * 0.25);
+                    auto wheel = chrono_types::make_shared<ChShaftsFreewheel>();
+                    EXPECT_TRUE(wheel->Initialize(a, b));
+                    sys.Add(wheel);
+                    if (!forward)
+                        wheel->SetFreeBackward();
+                    wheel->SetRatchetingModeStep(1);
+                    if (edit == Ratchet || edit == Reverse)
+                        wheel->SetJammingMode();
+                    if (setup)
+                        sys.Setup();
+                    switch (edit) {
+                        case Jam:
+                            wheel->SetJammingMode();
+                            break;
+                        case Ratchet:
+                            wheel->SetRatchetingModeStep(1);
+                            break;
+                        case Phase:
+                            wheel->SetPhase(sign * 0.375);
+                            break;
+                        case Pitch:
+                            wheel->SetRatchetingModeStep(0.125);
+                            break;
+                        case Teeth:
+                            wheel->SetRatchetingModeTeeth(16);
+                            break;
+                        case Reverse:
+                            if (forward)
+                                wheel->SetFreeBackward();
+                            else
+                                wheel->SetFreeForward();
+                            break;
+                        case Unchanged:
+                            break;
+                    }
+                    if (refresh)
+                        sys.ForceUpdate();
+                    sys.DoStepDynamics(0.001);
+                    return Sample{wheel->IsEngaged(), wheel->GetRelativePos(), wheel->GetRelativePosDt(),
+                                  wheel->GetReaction1(), wheel->GetConstraintViolation()};
+                };
+                const auto expected = run(false, false);
+                const bool block = edit == Jam || edit == Phase || edit == Pitch || edit == Teeth;
+                EXPECT_NEAR(expected.speed, block ? 0. : -sign * 0.25, 1e-8);
+                EXPECT_NEAR(expected.torque, block ? sign * 125. : 0., 1e-5);
+                for (bool refresh : {false, true}) {
+                    SCOPED_TRACE(refresh);
+                    const auto actual = run(true, refresh);
+                    EXPECT_EQ(actual.engaged, expected.engaged);
+                    EXPECT_NEAR(actual.position, expected.position, 1e-10);
+                    EXPECT_NEAR(actual.speed, expected.speed, 1e-10);
+                    EXPECT_NEAR(actual.torque, expected.torque, 1e-8);
+                    EXPECT_NEAR(actual.violation, expected.violation, 1e-10);
+                }
+            }
+        }
+    }
+}
+
+TEST(ChShaftsFreewheelGeometry, IgnoreUnchangedAndRejectedEditsDuringSetup) {
+    ChSystemNSC sys;
+    sys.SetSolverType(ChSolver::Type::SPARSE_LU);
+    auto a = chrono_types::make_shared<ChShaft>();
+    auto b = chrono_types::make_shared<ChShaft>();
+    sys.AddShaft(a);
+    sys.AddShaft(b);
+    auto wheel = chrono_types::make_shared<ChShaftsFreewheel>();
+    ASSERT_TRUE(wheel->Initialize(a, b));
+    sys.Add(wheel);
+    wheel->SetRatchetingModeStep(1);
+    a->SetPos(0.375);
+    sys.Setup();
+    ASSERT_FALSE(wheel->IsEngaged());
+
+    // A trial position at the tooth would engage on a fresh decision. Neither repeating the settings
+    // nor failing validation should allow a second decision during the same setup.
+    a->SetPos(0.);
+    wheel->SetRatchetingModeStep(1);
+    wheel->SetPhase(0);
+    wheel->SetFreeForward();
+    EXPECT_THROW(wheel->SetRatchetingModeTeeth(0), std::invalid_argument);
+    EXPECT_THROW(wheel->SetRatchetingModeStep(-1), std::invalid_argument);
+    EXPECT_THROW(wheel->SetPhase(std::numeric_limits<double>::infinity()), std::invalid_argument);
+    sys.Setup();
+    EXPECT_FALSE(wheel->IsEngaged());
+    EXPECT_EQ(wheel->GetMaxReachedRelativeRotation(), 0.375);
+    wheel->SetJammingMode();
+    sys.Setup();
+    EXPECT_TRUE(wheel->IsEngaged());
+}
+
+TEST(ChShaftsFreewheelGeometry, RejectInvalidEditsBeforeChangingState) {
+    const double inf = std::numeric_limits<double>::infinity();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    for (bool forward : {true, false}) {
+        for (bool jammed : {false, true}) {
+            SCOPED_TRACE(forward);
+            SCOPED_TRACE(jammed);
+            ChSystemNSC sys;
+            auto a = chrono_types::make_shared<ChShaft>();
+            auto b = chrono_types::make_shared<ChShaft>();
+            sys.AddShaft(a);
+            sys.AddShaft(b);
+            a->SetPos(0.375);
+            auto wheel = chrono_types::make_shared<ChShaftsFreewheel>();
+            wheel->Initialize(a, b);
+            sys.Add(wheel);
+            wheel->SetRatchetingModeStep(0.25);
+            wheel->SetPhase(0.0625);
+            if (!forward)
+                wheel->SetFreeBackward();
+            if (jammed)
+                wheel->SetJammingMode();
+            sys.DoStepDynamics(0.001);
+
+            auto check = [&]() {
+                EXPECT_EQ(wheel->GetRatchetingStep(), jammed ? 0 : 0.25);
+                EXPECT_EQ(wheel->GetPhase(), 0.0625);
+                EXPECT_EQ(wheel->IsModeJamming(), jammed);
+                EXPECT_EQ(wheel->IsModeRatcheting(), !jammed);
+                EXPECT_EQ(wheel->IsFreeForward(), forward);
+                EXPECT_EQ(wheel->GetMaxReachedRelativeRotation(), 0.375);
+                EXPECT_EQ(wheel->GetCurrentTeethVane(), jammed ? 0 : (forward ? 1 : 2));
+                EXPECT_EQ(wheel->GetConstraintViolation(), 0);
+            };
+            check();
+            for (int teeth : {0, -2}) {
+                EXPECT_THROW(wheel->SetRatchetingModeTeeth(teeth), std::invalid_argument);
+                check();
+            }
+            for (double step : {0., -0.25, std::numeric_limits<double>::denorm_min(), inf, -inf, nan}) {
+                EXPECT_THROW(wheel->SetRatchetingModeStep(step), std::invalid_argument);
+                check();
+            }
+            for (double phase : {inf, -inf, nan}) {
+                EXPECT_THROW(wheel->SetPhase(phase), std::invalid_argument);
+                check();
+            }
+
+            wheel->SetRatchetingModeTeeth(16);
+            EXPECT_EQ(wheel->GetRatchetingStep(), CH_2PI / 16);
+            EXPECT_TRUE(wheel->IsModeRatcheting());
+            wheel->SetPhase(-0.125);
+            EXPECT_EQ(wheel->GetPhase(), -0.125);
+            sys.DoStepDynamics(0.001);
+            EXPECT_TRUE(std::isfinite(wheel->GetConstraintViolation()));
+            EXPECT_TRUE(std::isfinite(wheel->GetReaction1()));
+            wheel->SetJammingMode();
+            EXPECT_EQ(wheel->GetCurrentTeethVane(), 0);
+            EXPECT_EQ(wheel->GetConstraintViolation(), 0);
+        }
+    }
+}
 
 TEST_P(ChShaftsFreewheelTest, jamming) {
     FreewheelModel m(GetParam(), true);
