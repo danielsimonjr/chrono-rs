@@ -5,6 +5,7 @@ set(TESTS
     utest_CH_apgd
     utest_CH_compute_contact
     utest_CH_contact_state
+    utest_CH_smc_report
     utest_CH_assembly
     utest_CH_assembly_contact
     utest_CH_composite_inertia
@@ -22,7 +23,7 @@ set(TESTS
 )
 
 if(CH_ENABLE_MODULE_FEA)
-    list(APPEND TESTS utest_CH_output_schema)
+    list(APPEND TESTS utest_CH_output_schema utest_CH_load_node_xyz_body)
 endif()
 
 if(CH_ENABLE_MODULE_PARDISO_MKL)

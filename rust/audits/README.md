@@ -30,7 +30,7 @@ A missing reason or an invalid name reopens the Rust column.
 
 | Named items only | Modules only | Mixed items and modules | Outside rust/src |
 | ---: | ---: | ---: | ---: |
-| 28124 | 2 | 0 | 3 |
+| 28126 | 2 | 0 | 3 |
 
 | Source | Line | Reference | Rationale |
 | --- | --- | --- | --- |
@@ -203,7 +203,7 @@ A missing reason or an invalid name reopens the Rust column.
 | src/chrono_vehicle/tracked_vehicle/suspension | 4 | 60 | 0 | 4 | 56 | 100.0% |
 | src/chrono_vehicle/tracked_vehicle/test_rig | 7 | 74 | 0 | 21 | 53 | 100.0% |
 | src/chrono_vehicle/tracked_vehicle/track_assembly | 10 | 96 | 0 | 10 | 86 | 100.0% |
-| src/chrono_vehicle/tracked_vehicle/track_shoe | 10 | 190 | 0 | 10 | 180 | 100.0% |
+| src/chrono_vehicle/tracked_vehicle/track_shoe | 10 | 192 | 0 | 10 | 182 | 100.0% |
 | src/chrono_vehicle/tracked_vehicle/track_wheel | 4 | 36 | 0 | 4 | 32 | 100.0% |
 | src/chrono_vehicle/tracked_vehicle/vehicle | 1 | 6 | 1 | 1 | 4 | 80.0% |
 | src/chrono_vehicle/utils | 5 | 100 | 0 | 1 | 99 | 100.0% |
@@ -223,7 +223,7 @@ A missing reason or an invalid name reopens the Rust column.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 0 | 0 | 53 | 100.0% |
 | src/chrono_vsg/utils | 4 | 85 | 0 | 62 | 23 | 100.0% |
-| **All folders** | 1607 | 33748 | 9 | 5610 | 28129 | 99.97% |
+| **All folders** | 1607 | 33750 | 9 | 5610 | 28131 | 99.97% |
 
 ## Entries by source
 
@@ -1673,7 +1673,7 @@ A missing reason or an invalid name reopens the Rust column.
 | [TrackAssemblyBandBushing.h](TrackAssemblyBandBushing.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
 | [TrackAssemblyDoublePin.h](TrackAssemblyDoublePin.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
 | [TrackAssemblySinglePin.h](TrackAssemblySinglePin.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
-| [ChTrackShoeBand.h](ChTrackShoeBand.h.tsv) | 40 | 0 | 1 | 39 | 0 / 1 / 39 | 0 / 1 / 39 | 0 / 1 / 39 | 100.0% | 100.0% | 100.0% |
+| [ChTrackShoeBand.h](ChTrackShoeBand.h.tsv) | 42 | 0 | 1 | 41 | 0 / 1 / 41 | 0 / 1 / 41 | 0 / 1 / 41 | 100.0% | 100.0% | 100.0% |
 | [ChTrackShoeBandANCF.h](ChTrackShoeBandANCF.h.tsv) | 18 | 0 | 1 | 17 | 0 / 1 / 17 | 0 / 1 / 17 | 0 / 1 / 17 | 100.0% | 100.0% | 100.0% |
 | [ChTrackShoeBandBushing.h](ChTrackShoeBandBushing.h.tsv) | 18 | 0 | 1 | 17 | 0 / 1 / 17 | 0 / 1 / 17 | 0 / 1 / 17 | 100.0% | 100.0% | 100.0% |
 | [ChTrackShoeDoublePin.h](ChTrackShoeDoublePin.h.tsv) | 27 | 0 | 1 | 26 | 0 / 1 / 26 | 0 / 1 / 26 | 0 / 1 / 26 | 100.0% | 100.0% | 100.0% |
@@ -1836,7 +1836,7 @@ A missing reason or an invalid name reopens the Rust column.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
-| **All reviewed declarations** | 33748 | 9 | 5610 | 28129 | 4 / 5615 / 28129 | 4 / 5646 / 28098 | 9 / 5642 / 28097 | 99.99% | 99.99% | 99.97% |
+| **All reviewed declarations** | 33750 | 9 | 5610 | 28131 | 4 / 5615 / 28131 | 4 / 5646 / 28100 | 9 / 5642 / 28099 | 99.99% | 99.99% | 99.97% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

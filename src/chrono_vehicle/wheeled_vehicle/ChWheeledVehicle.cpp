@@ -32,6 +32,13 @@ ChWheeledVehicle::ChWheeledVehicle(const std::string& name, ChContactMethod cont
 
 ChWheeledVehicle::ChWheeledVehicle(const std::string& name, ChSystem* system) : ChVehicle(name, system), m_parking_on(false) {}
 
+ChWheeledVehicle::~ChWheeledVehicle() {
+    for (const auto& axle : m_axles) {
+        if (axle)
+            axle->ReleaseTires();
+    }
+}
+
 // Initialize a tire and attach it to one of the vehicle's wheels.
 void ChWheeledVehicle::InitializeTire(std::shared_ptr<ChTire> tire, std::shared_ptr<ChWheel> wheel, VisualizationType tire_vis, ChTire::CollisionType tire_coll) {
     wheel->m_tire = tire;
@@ -145,11 +152,14 @@ void ChWheeledVehicle::ApplyParkingBrake(bool lock) {
     if (m_parking_on == lock)
         return;
 
+    bool applied = false;
     for (auto& axle : m_axles) {
-        if (!axle->m_suspension->IsSteerable())
+        if (!axle->m_suspension->IsSteerable()) {
             axle->m_suspension->ApplyParkingBrake(lock);
+            applied = true;
+        }
     }
-    m_parking_on = lock;
+    m_parking_on = lock ? applied : false;
 }
 
 // Set visualization type for the various subsystems
