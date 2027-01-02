@@ -110,6 +110,24 @@ pub fn update_activity(
     (active, extended)
 }
 
+/// Whether a fluid marker lies strictly more than `40 * h` outside the computational domain
+/// along any non-periodic axis (`UpdateActivityD` in `SphFluidDynamics.cu`).
+///
+/// Markers outside by `40 * h` or less remain excluded without error, BCE markers are exempt,
+/// and periodic axes are left to the neighbor search (`calcHashD`).
+pub fn exceeds_domain_margin(m: &Marker, domain: &Domain, h: f64) -> bool {
+    if !is_fluid(m.rho_pres_mu[3]) {
+        return false;
+    }
+    let margin = 40.0 * h;
+    let lo = domain.origin - Vec3::splat(margin);
+    let hi = domain.origin + domain.dims + Vec3::splat(margin);
+    let pos = m.position;
+    (!domain.periodic[0] && (pos.x < lo.x || pos.x > hi.x))
+        || (!domain.periodic[1] && (pos.y < lo.y || pos.y > hi.y))
+        || (!domain.periodic[2] && (pos.z < lo.z || pos.z > hi.z))
+}
+
 /// The equation of state of the fluid steps (`Eos` with the reference
 /// density, sound speed and base pressure).
 #[derive(Clone, Copy, Debug, PartialEq)]
