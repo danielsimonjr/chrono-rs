@@ -245,6 +245,8 @@ class CH_FSI_API ChFsiSystem {
     /// The torque is expressed in the absolute frame.
     const ChVector3d& GetFsiBodyTorque(size_t i) const;
 
+    //// TODO: add functions to get force on FEA nodes
+
     bool IsInitialized() const { return m_is_initialized; }
 
   protected:
