@@ -272,7 +272,7 @@ fn iterates_match_chrono() {
         assert_eq!(cpp_x.len(), n, "{label}");
         if cpp_error < 0. {
             // MINRES with a negative preconditioner and BiCGSTAB breakdowns
-            // give NaN in C++; Rust keeps the descriptor. See
+            // give a non-finite Eigen estimate. Both preserve the descriptor. See
             // minres_negative_preconditioner and bicgstab_restart.
             assert!(!error.is_finite() && !converged, "{label}");
             assert_eq!(iterations, row[7] as usize, "{label}");
@@ -453,9 +453,9 @@ fn singular_loop_reports_the_true_residual() {
 fn bicgstab_restart() {
     // Problem 5, A = [[-2,-2,-2],[0,-1,0],[0,2,-1]], b = [1,-1,1]: after one
     // step the residual r is exactly orthogonal to r0, and Eigen restarts with
-    // r0 = r. As r.A r = 0 too, the next alpha divides by zero and C++
-    // returns NaN after one counted iteration. The port rejects the solve
-    // and keeps the descriptor.
+    // r0 = r. As r.A r = 0 too, the next alpha divides by zero and Eigen
+    // returns NaN after one counted iteration. Both C++ and the port reject
+    // the solve and keep the descriptor.
     let options = IterativeLsOptions {
         method: IterativeLsMethod::Bicgstab,
         precondition: false,
@@ -489,5 +489,44 @@ fn bicgstab_restart() {
     assert!(r.converged && r.iterations == 3, "{r:?}");
     for (a, b) in d.unknowns().iter().zip([0.25, 0., -0.25]) {
         assert!((a - b).abs() < 1e-15, "{a} {b}");
+    }
+}
+
+#[test]
+fn constraint_only_rhs_preserves_unknowns_on_breakdown() {
+    // The two unit masses and rigid row from utest_CH_iterative_solver_ls.
+    let mut scene = Scene::default();
+    for state in [7., -3.] {
+        let mut v = Variables::dense(1).unwrap();
+        v.set_mass(&[1.]).unwrap();
+        v.set_state(&[state]).unwrap();
+        v.set_force(&[0.]).unwrap();
+        scene.variables.push(v);
+    }
+    scene.rows.push(DescriptorRow {
+        variables: [0, 1],
+        jacobian: [vec![1.], vec![-1.]],
+        bias: 1.,
+        lambda: 5.,
+        flags: ConstraintFlags::valid(),
+    });
+    let mut d = scene.finish();
+    let before = d.unknowns();
+    let solver = IterativeLsOptions {
+        method: IterativeLsMethod::Bicgstab,
+        ..Default::default()
+    };
+    assert_eq!(
+        solver.solve_descriptor(&mut d),
+        Err(LinearError::NumericalBreakdown)
+    );
+    assert_eq!(d.unknowns(), before);
+    let control = IterativeLsOptions {
+        method: IterativeLsMethod::Gmres,
+        ..solver
+    };
+    assert!(control.solve_descriptor(&mut d).unwrap().converged);
+    for (actual, expected) in d.unknowns().iter().zip([-0.5, 0.5, 0.5]) {
+        assert!((actual - expected).abs() < 1e-13);
     }
 }
