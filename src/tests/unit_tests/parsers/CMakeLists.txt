@@ -1,4 +1,6 @@
-set(TESTS "")
+set(TESTS
+  utest_PARSERS_opensim_unknown_transform
+)
 
 if(CHRONO_YAML_ENABLED)
   list(APPEND TESTS utest_PARSERS_mbs_instances)

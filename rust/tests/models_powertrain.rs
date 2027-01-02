@@ -314,10 +314,8 @@ fn model_shaft_powertrains_match_cpp() {
         &rows[1][1..],
         "Duro",
     );
-    // FMTV_AutomaticTransmissionShafts.cpp fills its torque converter capacity factor map, documented as a function
-    // of the speed ratio, with the engine torque map of FMTV_EngineShafts (speeds from -100 to 2700 RPM in rad/s,
-    // factors 200 to -400). The description holds the map of the FMTV data file (row 4 of the CSV), the compiled
-    // description the map of the class (row 3); both run.
+    // FMTV_AutomaticTransmissionShafts.cpp now fills its torque converter capacity factor map with the speed-ratio
+    // curve of the FMTV data file (row 3 compiled and row 4 JSON template agree; compiled_json matches json).
     let fmtv_engine = json("FMTV_EngineShafts");
     let fmtv_box = json("FMTV_AutomaticTransmissionShafts");
     let key = "Capacity Factor Map";
@@ -330,7 +328,8 @@ fn model_shaft_powertrains_match_cpp() {
         "FMTV",
     ));
     let compiled = vehicle_models::compiled_json("FMTV_AutomaticTransmissionShafts", true).unwrap();
-    assert!(array(&compiled, key).starts_with("[[-10.47197551196597"));
+    assert!(array(&compiled, key).starts_with("[[0.0,6.962]"));
+    assert_eq!(compiled, fmtv_box);
     worst = worst.max(compare_shafts(
         &fmtv_engine,
         &compiled,

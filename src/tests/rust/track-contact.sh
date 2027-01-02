@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Usage: bash track-contact.sh BUILD OUT (shared Chrono_core and Chrono_vehicle)
+# Writes cpp.csv (full table from the current C++ ChTrackContactManager) and torques.csv (42 corrected sprocket
+# resistive torque rows: 24 vehicle rows 5,case,step,Lxyz,Rxyz and 18 rig rows 14,case,step,Sxyz).
+# Historical rust/tests/track-contact.csv preserves the pre-#945 body-B sum (e.g. from commit aa38b275b).
 # The real ChTrackContactManager on the M113 single-pin vehicle of M113_Vehicle_SinglePin.json, and the real
 # ChTrackCollisionManager with a ChTrackCustomContact on tagged bodies.
 # The contact manager reads its contacts from a contact container that reports a fixed list of contacts; the contacts
@@ -504,3 +507,5 @@ CPP
     -I"$root/src/chrono/collision/bullet" -isystem "$eigen" "$out/contact.cpp" -L"$build/lib" \
     -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$out/contact"
 "$out/contact" "$out/cpp.csv" "$repo/data" "$out" > "$out/log.txt"
+awk -F, '$1==5 { print $1","$2","$3","$18","$19","$20","$21","$22","$23 } $1==14 { print $1","$2","$3","$18","$19","$20 }' \
+    "$out/cpp.csv" > "$out/torques.csv"

@@ -42,7 +42,7 @@ pub(crate) struct JoinedStep {
     offsets: Vec<Option<usize>>,
     size: usize,
     dt: f64,
-    pending: Pending,
+    pending: Option<Pending>,
     pub rhs: Vec<f64>,
 }
 
@@ -93,15 +93,59 @@ impl<E: Element> Mesh<E> {
             offsets,
             size,
             dt,
-            pending: step.pending,
+            pending: Some(step.pending),
             rhs: step.rhs,
         };
         Ok((part, matrix))
     }
 
+    /// Position correction for external cable attachments. There is no
+    /// time advance or force evaluation in this mass-only solve.
+    pub(crate) fn joined_mass(&self) -> Result<(JoinedStep, CsrMatrix), Error> {
+        if !self.rows().is_empty() {
+            return Err(Error::InvalidInput);
+        }
+        let (offsets, size) = self.offsets();
+        let part = JoinedStep {
+            offsets,
+            size,
+            dt: 0.,
+            pending: None,
+            rhs: vec![0.; size],
+        };
+        Ok((part, self.joined_tangent([0., 0., 1.])?))
+    }
+
+    /// Evaluate the element forces before asking for a matrix. An ANCF
+    /// cable stores the trial coordinates and rates in internal_forces,
+    /// and even its mass-only KRM query requires that state. Use the same
+    /// trial mesh for the later stiffness and damping terms.
+    pub(crate) fn floating_trial(&mut self) -> Result<(JoinedStep, CsrMatrix), Error> {
+        let (offsets, size) = self.offsets();
+        let forces = self.forces(&offsets, size)?;
+        let (mut part, mass) = self.joined_mass()?;
+        part.rhs = forces;
+        Ok((part, mass))
+    }
+
+    /// Dry cables have no internal constraints or mesh surface loads.
+    /// Use the same element assembly for the mass and each Newton tangent.
+    pub(crate) fn joined_tangent(&self, factors: [f64; 3]) -> Result<CsrMatrix, Error> {
+        let (offsets, size) = self.offsets();
+        let mut matrix = self.system(&offsets, size, &[], true)?;
+        self.assemble(&offsets, factors, &mut matrix)?;
+        matrix.into_csr()
+    }
+
     /// Move the mesh to the end of the step with its part `v` of the solution.
     pub(crate) fn finish_joined(&mut self, step: JoinedStep, v: &[f64]) -> Result<(), Error> {
-        self.commit_implicit(&step.offsets, step.size, step.dt, step.pending, v)
+        self.commit_implicit(
+            &step.offsets,
+            step.size,
+            step.dt,
+            step.pending.ok_or(Error::InvalidInput)?,
+            v,
+        )
     }
 
     /// The rows of `link` between its node and a body of the world at `pose`.

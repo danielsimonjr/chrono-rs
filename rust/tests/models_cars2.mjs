@@ -75,7 +75,7 @@ function described(kind, d) {
                 ...d.Draglink["Location Chassis"]);
         }
         if (kind === 7 || kind === 11) {
-            // The CityBus solid axles (kind 11) declare no trackbar.
+            // The descriptions of the CityBus solid axles (kind 11) hold no trackbar.
             assert.equal("Trackbar" in d, kind === 7);
             const k = d.Knuckle;
             v.push(...body(k), ...k["Location Lower"], ...k["Location Upper"]);

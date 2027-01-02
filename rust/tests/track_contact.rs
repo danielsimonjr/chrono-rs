@@ -936,3 +936,156 @@ fn contact_segments_follow_the_vehicle_and_the_force_on_the_part() {
     // The custom contact has no checkpoint of its own.
     assert!(!Custom([true; 3]).supports_checkpoint());
 }
+
+/// Default mode (`compiled_quirks = false`) matches the corrected C++ `GetSprocketResistiveTorque`
+/// (#945, `track-contact-corrected.csv`) across all 24 vehicle steps and 18 rig steps, while
+/// keeping flags, `in_contact`, counts, local rows and `write_contacts` unchanged.
+#[test]
+fn default_sprocket_torque_matches_corrected_cpp() {
+    let rows = rows();
+    let corrected: Vec<Vec<f64>> = include_str!("track-contact-corrected.csv")
+        .lines()
+        .map(|l| l.split(',').map(|s| s.parse().unwrap()).collect())
+        .collect();
+    assert_eq!(corrected.len(), 42);
+
+    let frames: Vec<Frame> = rows
+        .iter()
+        .filter(|r| r[0] == 0.)
+        .map(|r| Frame {
+            position: v(&r[2..]),
+            rotation: Quat::new(r[5], r[6], r[7], r[8]),
+        })
+        .collect();
+    let (nl, nr) = rows
+        .iter()
+        .find(|r| r[0] == 1.)
+        .map(|r| (r[1] as usize, r[2] as usize))
+        .unwrap();
+    let parts = TrackParts {
+        chassis: 0,
+        sprocket: [Some(1), Some(2)],
+        idler: [Some(3), Some(4)],
+        shoes: [(5..5 + nl).collect(), (5 + nl..5 + nl + nr).collect()],
+    };
+
+    let mut manager = TrackContactManager::new();
+    let mut contacts = Vec::new();
+    let (mut worst, mut vehicle_steps, mut rig_steps) = (0f64, 0, 0);
+    for r in &rows {
+        match r[0] as u8 {
+            2 => {
+                manager = TrackContactManager::new();
+                assert!(!manager.compiled_quirks);
+                manager.set_track_shoe_index(0, r[2] as usize).unwrap();
+                manager.set_track_shoe_index(1, r[3] as usize).unwrap();
+                manager.set_contact_collection(r[4] != 0.);
+            }
+            3 => manager.monitor_contacts(r[3] as u32),
+            4 => contacts.push(ReportedContact {
+                body_a: r[4] as usize,
+                body_b: r[5] as usize,
+                point_a: v(&r[6..]),
+                point_b: v(&r[9..]),
+                plane: [v(&r[12..]), v(&r[15..]), v(&r[18..])],
+                distance: r[21],
+                force: v(&r[22..]),
+                torque: v(&r[25..]),
+            }),
+            5 => {
+                let time = 0.01 * r[2] + 0.1 * r[1];
+                manager
+                    .process_vehicle(time, &parts, &frames, &contacts)
+                    .unwrap();
+                contacts.clear();
+                let exp = corrected
+                    .iter()
+                    .find(|q| q[0] == 5. && q[1] == r[1] && q[2] == r[2])
+                    .unwrap();
+                let what = format!("corrected vehicle case {} step {}", r[1], r[2]);
+                assert_eq!(manager.flags(), r[3] as u32, "{what}");
+                for (k, f) in FLAGS.iter().enumerate() {
+                    assert_eq!(manager.in_contact(*f), r[4 + k] != 0., "{what} flag {f}");
+                }
+                for side in 0..2 {
+                    let torque = manager
+                        .sprocket_resistive_torque(side, frames[1 + side].position)
+                        .unwrap();
+                    for (k, got) in [torque.x, torque.y, torque.z].into_iter().enumerate() {
+                        compare(&mut worst, got, exp[3 + 3 * side + k], &what);
+                    }
+                }
+                vehicle_steps += 1;
+            }
+            _ => {}
+        }
+    }
+
+    for head in rows.iter().filter(|r| r[0] == 11.) {
+        let case = head[1];
+        let side = head[2] as usize;
+        let shoes = head[4] as usize;
+        let rig_frames: Vec<Frame> = rows
+            .iter()
+            .filter(|r| r[0] == 10. && r[1] == case)
+            .map(|r| Frame {
+                position: v(&r[3..]),
+                rotation: Quat::new(r[6], r[7], r[8], r[9]),
+            })
+            .collect();
+        let mut rig_parts = TrackParts {
+            chassis: 0,
+            ..TrackParts::default()
+        };
+        rig_parts.sprocket[side] = Some(1);
+        rig_parts.idler[side] = Some(2);
+        rig_parts.shoes[side] = (3..3 + shoes).collect();
+        let mut rig_mgr = TrackContactManager::new();
+        assert!(!rig_mgr.compiled_quirks);
+        rig_mgr
+            .set_track_shoe_index(side, head[5] as usize)
+            .unwrap();
+        rig_mgr.set_contact_collection(head[6] != 0.);
+        let mut rig_contacts = Vec::new();
+        for r in rows
+            .iter()
+            .filter(|r| r[1] == case && (12. ..=14.).contains(&r[0]))
+        {
+            match r[0] as u8 {
+                12 => rig_mgr.monitor_contacts(r[3] as u32),
+                13 => rig_contacts.push(ReportedContact {
+                    body_a: r[4] as usize,
+                    body_b: r[5] as usize,
+                    point_a: v(&r[6..]),
+                    point_b: v(&r[9..]),
+                    plane: [v(&r[12..]), v(&r[15..]), v(&r[18..])],
+                    distance: r[21],
+                    force: v(&r[22..]),
+                    torque: v(&r[25..]),
+                }),
+                _ => {
+                    let time = 0.01 * r[2] + 0.1 * case;
+                    rig_mgr
+                        .process_rig(side, time, &rig_parts, &rig_frames, &rig_contacts)
+                        .unwrap();
+                    rig_contacts.clear();
+                    let exp = corrected
+                        .iter()
+                        .find(|q| q[0] == 14. && q[1] == case && q[2] == r[2])
+                        .unwrap();
+                    let what = format!("corrected rig {case} step {}", r[2]);
+                    assert_eq!(rig_mgr.flags(), r[3] as u32, "{what}");
+                    let torque = rig_mgr
+                        .sprocket_resistive_torque(side, rig_frames[1].position)
+                        .unwrap();
+                    for (k, got) in [torque.x, torque.y, torque.z].into_iter().enumerate() {
+                        compare(&mut worst, got, exp[3 + k], &what);
+                    }
+                    rig_steps += 1;
+                }
+            }
+        }
+    }
+    assert_eq!((vehicle_steps, rig_steps), (24, 18));
+    println!("track contact corrected: {vehicle_steps} vehicle steps, {rig_steps} rig steps, largest error {worst:e}");
+}

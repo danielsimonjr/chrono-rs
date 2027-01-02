@@ -8,9 +8,10 @@
 # Output OUT/initial.csv, one row per variant and phase (0 after Initialize, 1 after the first step, 2 after 200 steps):
 #   variant, phase, axle count, then the axle shaft speeds (left, right per axle), the driveshaft, the axle input shafts
 #   (not for 2WD), the differential boxes, and for 8WD the two group input shafts [rad/s].
-# Each bevel gearbox gets the ratio -R (SetTransmissionRatio(-GetConicalGearRatio())) while the input shaft starts at box / R
-# (ChShaftsDriveline4WD.cpp:192-197, ChShaftsDriveline6WD.cpp:251-260, ChShaftsDriveline8WD.cpp:166), which breaks the gear
-# constraint unless the wheels are at rest; ChShaftsDriveline2WD sets no initial speed. The step then projects the speeds.
+# Each bevel gearbox gets the ratio -R (SetTransmissionRatio(-GetConicalGearRatio())). Before #970 the input shaft of the 4WD,
+# 6WD and 8WD drivelines started at box / R, which breaks the gear constraint unless the wheels are at rest. The committed rows
+# of variants 1 to 3 are historical: they check `compiled_quirks`. This script now writes the start at -box / R. Keep the
+# committed rows when you regenerate the file. ChShaftsDriveline2WD sets no initial speed, so the step projects the speeds.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono build directory with Chrono_vehicle}")
 mkdir -p "${2:?Provide the output directory}"

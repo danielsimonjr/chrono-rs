@@ -48,7 +48,7 @@ class CH_MODELS_API UAZBUS_SAELeafspringAxle : public ChSAELeafspringAxle {
     virtual double getFrontLeafMass() const override { return m_frontleafMass; }
     virtual double getRearLeafMass() const override { return m_rearleafMass; }
     virtual double getClampMass() const override { return m_clampMass; }
-    virtual double getShackleMass() const override { return m_clampMass; }
+    virtual double getShackleMass() const override { return m_shackleMass; }
 
     virtual double getAxleTubeRadius() const override { return m_axleTubeRadius; }
     virtual double getSpindleRadius() const override { return m_spindleRadius; }

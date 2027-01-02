@@ -112,6 +112,7 @@ class CH_VEHICLE_API ChTrackDrivelineBDS : public ChDrivelineTV {
 
     ChVector3d m_dir_motor_block;
     ChVector3d m_dir_axle;
+    bool m_connected;
 };
 
 /// @} vehicle_tracked_driveline
