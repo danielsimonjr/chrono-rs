@@ -8,11 +8,13 @@
 # (1 + x, -2 + t, 3 x). A POSITION motor takes a tenth of it.
 # Rows of OUT/mbs-yaml-kinds.csv: case, step, body (0 arm, 1 tip), time, center of mass position (3), rotation of the
 # centroidal frame (4), velocity of the center (3), angular velocity in world axes (3). 17 significant digits.
+# mbs-yaml-map-forces.csv gives the pre-step length, speed, force and stop contribution for each 1 ms step.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/mbs-yaml-prelude.sh"
 mbs_yaml_init "$@"
 cat > reference.cpp <<'CPP'
 #include "chrono_parsers/yaml/ChParserMbsYAML.h"
+#include "chrono/utils/ChForceFunctors.h"
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -44,6 +46,8 @@ class Motor : public ChMotorController {
 };
 
 int main(int, char** argv) {
+    std::ofstream forces(argv[3]);
+    forces << std::setprecision(17);
     std::ofstream out(argv[1]);
     out << std::setprecision(17);
     std::ifstream file(argv[2]);
@@ -73,6 +77,20 @@ int main(int, char** argv) {
             parser.AttachMotorController(
                 chrono_types::make_shared<Motor>(names[i].find("position") != std::string::npos ? 0.1 : 1.0), "m", 0);
         for (int step = 0; step <= 20; step++) {
+            if (step && names[i] == "tsda_map_stops") {
+                auto spring = std::dynamic_pointer_cast<ChLinkTSDA>(sys->SearchLink("s"));
+                if (!spring)
+                    return 1;
+                auto law = std::dynamic_pointer_cast<utils::MapSpringDamperForce>(spring->GetForceFunctor());
+                if (!law)
+                    return 2;
+                auto tip = parser.FindBodyByName("tip");
+                auto delta = tip->GetPos() - ChVector3d(0.1, 0.15, 0.35);
+                double length = delta.Length();
+                double speed = Vdot(tip->GetPosDt(), delta) / length;
+                double force = law->evaluate(sys->GetChTime(), spring->GetRestLength(), length, speed, *spring);
+                forces << step << ',' << length << ',' << speed << ',' << force << ',' << law->evaluate_stops(length) << '\n';
+            }
             if (step)
                 parser.DoStepDynamics();
             for (int b = 0; b < 2; b++) {
@@ -91,5 +109,7 @@ int main(int, char** argv) {
 }
 CPP
 mbs_yaml_build
-./reference "$out/mbs-yaml-kinds.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml"
+./reference "$out/mbs-yaml-kinds.csv" "$root/rust/tests/mbs-yaml-kinds-models.yaml" "$out/mbs-yaml-map-forces.csv"
 awk -F, 'NF != 17 || /nan|inf/ { exit 1 }' "$out/mbs-yaml-kinds.csv"
+awk -F, 'NF != 5 || /nan|inf/ { exit 1 } $5 > 0 { bump = 1 } $5 < 0 { rebound = 1 }
+    END { if (NR != 20 || !bump || !rebound) exit 1 }' "$out/mbs-yaml-map-forces.csv"

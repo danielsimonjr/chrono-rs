@@ -173,17 +173,60 @@ fn on_system<T>(
 pub extern "C" fn fluid_parser_multibody() -> isize {
     call(|l| {
         on_system(fsi(l)?, |p, coupled| {
+            // The rigid solver uses principal axes. Report the declared COM rotation
+            // for full tensors, retaining the solver's world linear and angular rates.
+            let com: Vec<_> = if matches!(coupled, CoupledRef::Tdpf(_)) {
+                p.description()
+                    .mbs
+                    .bodies
+                    .iter()
+                    .map(|(_, spec)| {
+                        (spec.inertia_products != crate::math::Vec3::ZERO)
+                            .then_some(spec.com.rotation)
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let system = p.multibody_system(coupled).ok_or("not this system")?;
             let mut out = vec![system.time()];
             for id in 0.. {
                 let Some(b) = system.body(id) else { break };
-                let (p, q, v, w) = (b.position, b.orientation, b.velocity, b.angular_velocity);
+                let (p, v, w) = (b.position, b.velocity, b.angular_velocity);
+                let q = match coupled {
+                    CoupledRef::Sph(s) => {
+                        s.com_rotation(id).ok_or("missing SPH multibody state")?
+                    }
+                    CoupledRef::Tdpf(_) => match com.get(id) {
+                        Some(Some(rot)) => b.reference_moving_frame().frame.rotation * *rot,
+                        _ => b.orientation,
+                    },
+                };
                 out.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
                 out.extend([v.x, v.y, v.z, w.x, w.y, w.z]);
             }
             let size = out.len();
             DATA.set(out);
             Ok(size)
+        })
+    })
+}
+
+/// World position and velocity of a mechanical cable node, in m and m/s.
+/// Both indices start at zero, independently of the registered fluid meshes.
+#[no_mangle]
+pub extern "C" fn fluid_parser_cable_node(mesh: usize, node: usize) -> isize {
+    call(|l| {
+        on_system(fsi(l)?, |p, coupled| {
+            let system = p.multibody_system(coupled).ok_or("not this system")?;
+            let (x, v) = system
+                .mesh(mesh)
+                .and_then(|m| m.node(node))
+                .ok_or("no such cable node")?;
+            let mut out = x.get(..3).ok_or("invalid node position")?.to_vec();
+            out.extend_from_slice(v.get(..3).ok_or("invalid node velocity")?);
+            DATA.set(out);
+            Ok(6)
         })
     })
 }
