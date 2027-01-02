@@ -85,8 +85,10 @@ jobs:
         with:
           name: chrono-rust-source
           path: chrono-rust-src.tar.gz
+  # The label `ci: priority` on a pull request sends its self-hosted jobs to the chrono-priority runners. The label must
+  # be on the pull request before the push that starts the run.
   native:
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || github.event_name == 'pull_request' && vars.CI_RUNNER && 'chrono-pr' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || github.event_name == 'pull_request' && vars.CI_RUNNER && (contains(github.event.pull_request.labels.*.name, 'ci: priority') && 'chrono-priority' || 'chrono-pr') || vars.CI_RUNNER || 'ubuntu-latest' }}
     # Run inside Ubuntu 24.04 (glibc 2.39), the same libc as GitHub-hosted runners. The A10 host is
     # Ubuntu 22.04 (glibc 2.35), whose libm makes the HMMWV golden tests drift from the C++ references.
     # The image is built on the A10 from .github/ci/ubuntu-24.04/Dockerfile and served by a registry on
@@ -161,7 +163,7 @@ jobs:
             dotnet run --project "$project" -- "$table"
           done
   runtime:
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || github.event_name == 'pull_request' && vars.CI_RUNNER && 'chrono-pr' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || github.event_name == 'pull_request' && vars.CI_RUNNER && (contains(github.event.pull_request.labels.*.name, 'ci: priority') && 'chrono-priority' || 'chrono-pr') || vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -433,7 +435,7 @@ jobs:
           - { os: ubuntu-latest, backend: vulkan, adapter: software }
           - { os: windows-latest, backend: dx12, adapter: software }
           - { os: macos-latest, backend: metal, adapter: any }
-    runs-on: ${{ matrix.os != 'ubuntu-latest' && matrix.os || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || github.event_name == 'pull_request' && vars.CI_RUNNER && 'chrono-pr' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.os != 'ubuntu-latest' && matrix.os || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || github.event_name == 'pull_request' && vars.CI_RUNNER && (contains(github.event.pull_request.labels.*.name, 'ci: priority') && 'chrono-priority' || 'chrono-pr') || vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 45
     defaults:
       run:
@@ -456,7 +458,7 @@ jobs:
           WGPU_BACKEND: ${{ matrix.backend }}
         run: cargo test --locked -- --nocapture
   net:
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || github.event_name == 'pull_request' && vars.CI_RUNNER && 'chrono-pr' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || github.event_name == 'pull_request' && vars.CI_RUNNER && (contains(github.event.pull_request.labels.*.name, 'ci: priority') && 'chrono-priority' || 'chrono-pr') || vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 45
     defaults:
       run:
