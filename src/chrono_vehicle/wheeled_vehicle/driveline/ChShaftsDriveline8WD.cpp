@@ -163,7 +163,7 @@ void ChShaftsDriveline8WD::Initialize(std::shared_ptr<ChChassis> chassis,
         double omega_diffbox = 0.5 * (omega_L + omega_R);
         m_AD_differentialbox[i]->SetPosDt(omega_diffbox);
 
-        omega_AD_inshaft[i] = omega_diffbox / GetAxleDiffConicalGearRatio();
+        omega_AD_inshaft[i] = -omega_diffbox / GetAxleDiffConicalGearRatio();
         m_AD_inshaft[i]->SetPosDt(omega_AD_inshaft[i]);
     }
 

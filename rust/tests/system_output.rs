@@ -502,3 +502,63 @@ fn unnamed_output_identities_survive_hierarchy_and_rename() {
     let next = s.output_components().unwrap();
     assert!(!first.unwrap().contains(&next.tsdas[0].id));
 }
+
+#[test]
+fn scattered_rotor_keeps_turns_in_spring_output() {
+    let mut s = System::new(Vec3::ZERO);
+    for _ in 0..2 {
+        s.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    }
+    s.add_torsion(0, 1, Vec3::Z, 3., 0.125, 0.5).unwrap();
+    let mut x = [0.; 14];
+    x[3] = 1.;
+    let mut v = [0.; 12];
+    let lines = include_str!("system-output-torsion.csv").lines();
+    assert_eq!(lines.clone().count(), 61);
+    for (i, line) in lines.enumerate() {
+        let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
+        assert_eq!(row.len(), 9);
+        assert_eq!(row[0], i as f64);
+        x[10] = row[2];
+        x[13] = row[3];
+        v[5] = row[4];
+        v[11] = row[5];
+        if i % 2 == 0 {
+            s.state_scatter(&x, &v, row[1]).unwrap();
+        } else {
+            s.state_scatter_packed(&[x.as_slice(), &v].concat(), row[1])
+                .unwrap();
+        }
+        if i == 6 {
+            // Reject a trial pose crossing the branch cut before updating the spring.
+            let mut bad = x;
+            bad[10] = -x[10];
+            assert!(s.state_scatter(&bad, &v[..11], row[1]).is_err());
+
+            // A solver probe can inspect an angle on the next turn, but
+            // returning to zero must still start from the accepted 2.88 rad.
+            let mut probe = System::from_checkpoint(&s.checkpoint().unwrap()).unwrap();
+            probe.state_solve_a(&bad, &v, row[1], 0.125, true).unwrap();
+            let mut home = x;
+            home[10] = 1.;
+            home[13] = 0.;
+            probe.state_scatter(&home, &v, row[1]).unwrap();
+            assert_eq!(probe.output_components().unwrap().rsdas[0].angle, 0.);
+        }
+        if matches!(i, 15 | 45) {
+            s = System::from_checkpoint(&s.checkpoint().unwrap()).unwrap();
+        }
+        let frame = s.output_components().unwrap();
+        assert_eq!(frame.rsdas.len(), 1);
+        let coil = &frame.rsdas[0];
+        for (actual, expected) in [coil.angle, coil.velocity, coil.torque]
+            .iter()
+            .zip(&row[6..])
+        {
+            assert!(
+                (actual - expected).abs() < 1e-12,
+                "sample {i}: {actual} vs {expected}"
+            );
+        }
+    }
+}

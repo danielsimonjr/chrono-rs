@@ -148,18 +148,29 @@ void ChTimestepperImplicit::OnAdvance(double dt) {
         num_successful_steps = 0;
     } else if (num_successful_steps >= req_successful_steps) {
         double new_h = std::min(h * step_increase_factor, dt);
-        if (new_h > h + h_min) {
+        // The minimum limits failed-step reductions. Even a step at that floor can grow.
+        if (new_h > h) {
             h = new_h;
             num_successful_steps = 0;
             if (verbose)
                 cout << "  Increase stepsize to " << h << endl;
         }
-    } else {
-        h = std::min(h, dt);
     }
+    // A shorter caller interval also bounds the proposal after a success streak.
+    h = std::min(h, dt);
 
-    // Loop until reaching final time
+    // Track elapsed duration separately to avoid subtracting two large absolute times.
+    double elapsed = 0;
+    double correction = 0;
     while (true) {
+        const double proposal = h;
+        const double remaining = (dt - elapsed) - correction;
+        const bool last = remaining <= h || remaining - h < std::min({h_min, 1e-6, h * 1e-6});
+        if (last)
+            h = remaining;
+        else if (remaining - h < 0.5 * h)
+            // Share a short remainder between two solves. Constraint corrections scale as 1/h^2.
+            h = 0.5 * remaining;
         PrepareStep();
 
         // Perform Newton iterations to solve for state at T+h
@@ -222,14 +233,15 @@ void ChTimestepperImplicit::OnAdvance(double dt) {
                 cout << "   T = " << T + h << "  h = " << h << endl;
             }
 
-            // advance time (clamp to tfinal if close enough)
-            T += h;
-            if (std::abs(T - tfinal) < std::min(h_min, 1e-6)) {
-                T = tfinal;
-            }
-
-            // accept step
+            // Compensate only accepted durations. For example, 32 steps of dt/32
+            // must use the same h even when repeated addition rounds upward.
+            const double next = elapsed + h;
+            correction += (std::max(elapsed, h) - next) + std::min(elapsed, h);
+            elapsed = next;
+            T = last ? tfinal : T + h;
             AcceptStep();
+            // A final remainder is not a controller-requested reduction.
+            h = proposal;
 
         } else if (!jacobian_is_current && jacobian_update_method != JacobianUpdate::NEVER) {
             // ------ Newton did not converge,
@@ -242,7 +254,8 @@ void ChTimestepperImplicit::OnAdvance(double dt) {
             if (verbose)
                 cout << "  Re-attempt step with updated matrix." << endl;
 
-            // force a Jacobian update (for JacobianUpdate::AUTOMATIC)
+            // Retry the same interval with an updated Jacobian.
+            h = proposal;
             call_setup = true;
 
         } else if (step_control) {
@@ -294,13 +307,8 @@ void ChTimestepperImplicit::OnAdvance(double dt) {
 
             num_terminated++;
 
-            // advance time (clamp to tfinal if close enough)
-            T += h;
-            if (std::abs(T - tfinal) < std::min(h_min, 1e-6)) {
-                T = tfinal;
-            }
-
-            // accept step
+            // With step control disabled the trial spans the entire interval.
+            T = tfinal;
             AcceptStep();
         }
 
@@ -668,45 +676,64 @@ void ChTimestepperEulerImplicitProjected::OnAdvance(double dt) {
 
     L *= (1.0 / dt);  // Note it is not -(1.0/dt) because we assume StateSolveCorrection already flips sign of Dl
 
+    // The projection needs a tentative state in the integrable object. Save the
+    // pre-step state so a failed second solve cannot commit half a time step.
+    const ChState Xold(X);
+    const double Told = T;
+    A.setZero(V.size(), integrable);
+    integrable->StateGatherAcceleration(A);
+    integrable->StateGatherReactions(Dl);
+
     X += V * dt;
 
     T += dt;
 
     // 2. Position stabilization (single Newton step on constraints, with mass matrix as metric)
 
-    // Note: scatter accelerations here because we reuse and overwrite Vold for the stabilization step
     integrable->StateScatter(X, V, T, UpdateFlags::UPDATE_ALL);   // state -> system
     integrable->StateScatterAcceleration((V - Vold) * (1 / dt));  // state -> system auxiliary data
     integrable->StateScatterReactions(L);                         // state -> system auxiliary data
 
-    Dl.setZero(integrable->GetNumConstraints());
     R.setZero(integrable->GetNumCoordsVelLevel());
     Qc.setZero(integrable->GetNumConstraints());
     L.setZero(integrable->GetNumConstraints());
-    Vold.setZero(integrable->GetNumCoordsVelLevel(), integrable);
+    ChStateDelta dpos;
+    dpos.setZero(integrable->GetNumCoordsVelLevel(), integrable);
 
     //
     // [ M       Cq' ] [ dpos ] = [  0 ]
     // [ Cq       0  ] [ -l   ] = [ -C ]
 
-    integrable->LoadConstraint_C(Qc, 1.0, 0.0, false, 0);
+    try {
+        integrable->LoadConstraint_C(Qc, 1.0, 0.0, false, 0);
 
-    integrable->StateSolveCorrection(       //
-        Vold, L, R, Qc,                     //
-        1.0,                                // factor for M
-        0,                                  // factor for dF/dv
-        0,                                  // factor for dF/dx
-        X, V, T,                            // not needed
-        false,                              // do not scatter update to Xnew Vnew T+dt before computing correction
-        UpdateFlags::UPDATE_ALL_NO_VISUAL,  // no need for full update, since no scatter
-        true,                               // always call the solver's Setup
-        call_analyze                        // if true, call the solver's Setup analyze phase
-    );
+        integrable->StateSolveCorrection(       //
+            dpos, L, R, Qc,                     //
+            1.0,                                // factor for M
+            0,                                  // factor for dF/dv
+            0,                                  // factor for dF/dx
+            X, V, T,                            // not needed
+            false,                              // do not scatter update to Xnew Vnew T+dt before computing correction
+            UpdateFlags::UPDATE_ALL_NO_VISUAL,  // no need for full update, since no scatter
+            true,                               // always call the solver's Setup
+            call_analyze                        // if true, call the solver's Setup analyze phase
+        );
+    } catch (...) {
+        X = Xold;
+        V = Vold;
+        T = Told;
+        L = Dl;
+        call_analyze = true;
+        integrable->StateScatter(X, V, T, UpdateFlags::UPDATE_ALL);
+        integrable->StateScatterAcceleration(A);
+        integrable->StateScatterReactions(L);
+        throw;
+    }
 
     num_step_setups++;
     num_step_solves++;
 
-    X += Vold;  // here we used 'Vold' as 'dpos' to recycle Vold and avoid allocating a new vector dpos
+    X += dpos;
 
     // -------
 

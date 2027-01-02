@@ -13,12 +13,14 @@ set(TESTS
     utest_FSI-SPH_rigid_bce_state
     utest_FSI-SPH_rigid_geometry
     utest_FSI-SPH_marker_getters
+    utest_FSI-SPH_rk2_mcc_strain_rate
 )
 
 if(CH_ENABLE_MODULE_FEA)
   list(APPEND TESTS utest_FSI-SPH_flex1D_bce_frame)
   list(APPEND TESTS utest_FSI-SPH_flex1D_node_directions)
   list(APPEND TESTS utest_FSI-SPH_flex1D_pruning)
+  list(APPEND TESTS utest_FSI-SPH_flex2D_pruning)
 endif()
 
 list(APPEND LIBS Chrono_core)

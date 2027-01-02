@@ -21,6 +21,9 @@
 //! - over the whole run: x and y 1.5e-3 m, z 3e-5 m, rotation 3.5e-4, speed
 //!   2.5e-3 m/s, spindle omegas 0.03 rad/s, engine speed 0.012 rad/s (measured:
 //!   7.5e-4, 1.2e-5, 1.6e-4, 1.2e-3, 0.013, 5.7e-3).
+#[path = "common/ci_thread_limit.rs"]
+mod ci_thread_limit;
+
 #[path = "support/pitman.rs"]
 mod pitman;
 
@@ -676,11 +679,17 @@ fn hmmwv_deformable_surfaces() {
             } else {
                 ContactSurfaceType::TriangleMesh
             };
-            assert!(model.set_tire_contact_surface_type(ContactSettings {
+            let settings = ContactSettings {
                 surface,
                 size: 0.006,
-                family: 7
+                family: 7,
+            };
+            // Rust rejects invalid families at the setter. Retry on this same wrapper.
+            assert!(!model.set_tire_contact_surface_type(ContactSettings {
+                family: 15,
+                ..settings
             }));
+            assert!(model.set_tire_contact_surface_type(settings));
         }
         for (size, family) in [(-0.01, 5), (f64::NAN, 13), (0.01, 15), (0.01, 16)] {
             assert!(!model.set_tire_contact_surface_type(ContactSettings {
@@ -792,6 +801,7 @@ fn hmmwv_lumped_tires_match_cpp() {
         ([5, 1, 1, 2], NodeCloud),
         ([5, 1, 1, 2], TriangleMesh),
         ([10, 1, 2, 2], NodeCloud),
+        ([10, 1, 2, 2], TriangleMesh),
     ];
     assert_eq!(rows.len(), 32 * cases.len());
     for ((resolution, surface), grid) in cases.into_iter().zip(rows.as_chunks::<32>().0) {

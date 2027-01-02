@@ -1364,3 +1364,19 @@ model:
       actuation_type: FORCE
       actuation_function:
         type: CONTROLLER
+# case tsda_map_stops
+  tsdas:
+    - name: s
+      type: TSDA
+      body1: tip
+      body2: ground
+      point1: [0.6, 0.15, 0.35]
+      point2: [0.1, 0.15, 0.35]
+      preload: 7
+      deformation: [0.4, 0.55, 0.7]
+      map_data:
+        - [-1, -70, -20, 10]
+        - [0, -30, 0, 40]
+        - [1, -10, 20, 80]
+      minimum_length: 0.4995
+      maximum_length: 0.5005

@@ -47,7 +47,7 @@ pub struct SaeSpec {
     /// templates fix [Self::DAMPING_FACTOR].
     pub damping_factor: f64,
     /// The factor of the rear lateral spring where it differs:
-    /// UAZBUS_SAEToeBarLeafspringAxle.cpp:219 multiplies the front stiffness.
+    /// UAZBUS_SAEToeBarLeafspringAxle.cpp:219 multiplied the front stiffness before #1072.
     pub rear_lateral_damping_factor: Option<f64>,
     /// "Shackle Bushing Data" (getShackleBushingData): the shackle-chassis revolute is a bushing.
     pub shackle_bushing: Option<PivotSpec>,

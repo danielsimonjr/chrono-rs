@@ -80,6 +80,7 @@ fn every_kind_steps_as_the_compiled_parser() {
         .lines()
         .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
         .collect();
+    let mut forces = include_str!("mbs-yaml-map-forces.csv").lines();
     let cases = cases();
     assert_eq!(rows.len(), cases.len() * 21 * 2);
     for (i, (name, text)) in cases.iter().enumerate() {
@@ -89,6 +90,23 @@ fn every_kind_steps_as_the_compiled_parser() {
         let mut x = 0.;
         for step in 0..=20 {
             if step > 0 {
+                if *name == "tsda_map_stops" {
+                    let row = forces
+                        .next()
+                        .unwrap()
+                        .split(',')
+                        .map(|x| x.parse::<f64>().unwrap())
+                        .collect::<Vec<_>>();
+                    assert_eq!(row.len(), 5);
+                    assert_eq!(row[0], step as f64);
+                    let state = model.system().spring_state(model.tsdas[0].1).unwrap();
+                    assert!((state.length - row[1]).abs() < 3e-15);
+                    assert!((state.velocity - row[2]).abs() < 2e-12);
+                    assert!((state.force - row[3]).abs() < 1e-9);
+                    // This case stays within the first 2 mm of both default curves.
+                    let travel = state.length.clamp(0.4995, 0.5005) - state.length;
+                    assert!((100_000. * travel - row[4]).abs() < 1e-9);
+                }
                 let t = model.system().time();
                 x += 1e-3 * (5. * t).cos();
                 if !model.controllers.is_empty() {
@@ -124,6 +142,7 @@ fn every_kind_steps_as_the_compiled_parser() {
             "{name}: {worst:?} above {bounds:?}"
         );
     }
+    assert_eq!(forces.next(), None);
 }
 
 /// The text of one model.

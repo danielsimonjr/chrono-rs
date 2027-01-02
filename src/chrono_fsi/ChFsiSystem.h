@@ -247,6 +247,8 @@ class CH_FSI_API ChFsiSystem {
 
     //// TODO: add functions to get force on FEA nodes
 
+    bool IsInitialized() const { return m_is_initialized; }
+
   protected:
     /// Construct an FSI system coupling the provided multibody and fluid systems.
     /// Derived classes must also construct and set the FSI interface (`m_fsi_interface`).

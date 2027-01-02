@@ -17,10 +17,12 @@ use super::utils::{
     Res, Rows, VisualSettings,
 };
 use crate::fsi::FrameAcceleration as CoupledFrame;
-use crate::math::Vec3;
+use crate::math::{Quat, Vec3};
 use crate::tdpf::{Heave, HeaveConfig, HeaveModel};
+use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// `ChParserCfdYAML::FluidSystemType`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,6 +120,8 @@ pub struct FsiDescription {
     pub mbs: MbsDescription,
     /// FSI bodies by multibody body name, with their collision shapes (material -1).
     pub bodies: Vec<(String, BodyGeometry)>,
+    /// Wavefront text of rigid SPH meshes by resolved filename, shared across cloned descriptions.
+    pub rigid_mesh_files: BTreeMap<String, Arc<str>>,
     pub node_directions: NodeDirections,
     pub meshes: Vec<FsiMesh>,
     /// Co-simulation step (required), end time (-1 for none) and gravity.
@@ -129,7 +133,7 @@ pub struct FsiDescription {
     pub visual: VisualSettings,
     /// Keys of the wrapper that the C++ parser never reads.
     pub ignored: Vec<String>,
-    /// Values that the C++ parser replaces without a message.
+    /// Replaced values and warnings for unmatched SPH mesh names in compiled mode.
     pub notes: Vec<String>,
 }
 
@@ -167,7 +171,8 @@ impl FsiDescription {
     /// `ChParserFsiYAML(file)`: read the wrapper `text`, then the multibody wrapper with its
     /// model and solver files and the type of the fluid file through `read`, by names
     /// relative to the folder of the wrapper. `reference` is that folder and `exists`
-    /// answers for mesh files.
+    /// answers for mesh files. For rigid SPH meshes, `read` supplies the OBJ text by
+    /// the same resolved name. Missing contents are diagnosed when building the system.
     pub fn load(
         text: &str,
         read: &dyn Fn(&str) -> Option<String>,
@@ -214,6 +219,7 @@ impl FsiDescription {
                 fluid_model,
                 mbs,
                 bodies: Vec::new(),
+                rigid_mesh_files: BTreeMap::new(),
                 node_directions: NodeDirections::None,
                 meshes: Vec::new(),
                 step: 0.,
@@ -226,6 +232,18 @@ impl FsiDescription {
                 notes: Vec::new(),
             };
             d.read_fsi(&a.must("fsi")?, reference, exists)?;
+            if d.fluid == FluidType::Sph {
+                for (_, geometry) in &d.bodies {
+                    for mesh in &geometry.coll_meshes {
+                        if !d.rigid_mesh_files.contains_key(&mesh.filename) {
+                            if let Some(obj) = read(&mesh.filename) {
+                                d.rigid_mesh_files
+                                    .insert(mesh.filename.clone(), Arc::from(obj));
+                            }
+                        }
+                    }
+                }
+            }
             // ChParserYAML::LoadSimData, then the simulation block.
             if let Some(v) = a.opt("output") {
                 d.output = OutputSettings::read(&v)?;
@@ -248,6 +266,21 @@ impl FsiDescription {
         let mut d = out.ok_or_else(|| missing("fsi"))?;
         d.ignored = holder.ignored;
         d.notes = holder.notes;
+        // Preserve the declarations (including order) for inspection. Resolve names
+        // against the actual model again when registering the surfaces.
+        if options.compiled_quirks
+            && d.fluid == FluidType::Sph
+            && d.node_directions != NodeDirections::Exact
+        {
+            for mesh in &d.meshes {
+                if !d.mbs.fea_beams.iter().any(|(name, _)| *name == mesh.name) {
+                    d.notes.push(format!(
+                        "No FEA mesh with name '{}' was found. Ignoring.",
+                        mesh.name
+                    ));
+                }
+            }
+        }
         Ok(d)
     }
 
@@ -385,6 +418,16 @@ pub struct SphFsi {
 }
 
 impl SphFsi {
+    /// Absolute rotation of the declared COM frame, by multibody index.
+    /// The mechanical solver keeps principal axes internally for inertia products.
+    pub fn com_rotation(&self, id: usize) -> Option<Quat> {
+        let body = self.system.body(id)?;
+        Some(match self.fsi.yaml_com.get(id) {
+            Some(Some(rot)) => body.reference_moving_frame().frame.rotation * *rot,
+            _ => body.orientation,
+        })
+    }
+
     /// Set a CONTROLLER motor by name at the current multibody time. Its setpoint and
     /// derivatives are held until the next call, including across fractional substeps.
     /// Unknown or prescribed motors and invalid commands return None without changing the state.
@@ -415,25 +458,80 @@ impl FsiDescription {
     /// [`crate::sph::problem::Problem::from_description`] with the configuration of
     /// [`crate::sph::run::Config::from_description`] (fluid gravity from the wrapper, as
     /// `problemSPH->SetGravitationalAcceleration`), each body of the multibody model whose name
-    /// is an FSI body (`FindBodiesByName`) with its collision spheres, boxes and cylinders and
+    /// is an FSI body (`FindBodiesByName`) with its spheres, boxes, cylinders, closed OBJ meshes and
     /// the embedded check, and the coupling of [`crate::sph::problem::Problem::build_fsi`] with
-    /// the fluid step of the SPH file. Refused: a TDPF fluid, FSI meshes,
-    /// and mesh or hull collision shapes of an FSI body. Set external commands on the returned [`SphFsi`].
+    /// the fluid step of the SPH file. Disjoint ANCF cables support FULL or STAR with optional center removal,
+    /// optional embedded checks and NONE or AVERAGE node directions. Beams left out of
+    /// `fsi_meshes` participate only in the multibody solve. Refused: a TDPF fluid, other FSI meshes,
+    /// and hull shapes of an FSI body. The untransformed mesh origin must lie inside the solid. Set external commands on the returned [`SphFsi`].
     /// Prescribed motors follow their functions at the beginning of every multibody substep.
+    /// Unmatched mesh names are errors here. For C++ warning-and-skip
+    /// behavior use [`super::fluid::FsiParser::new`] with `compiled_quirks`.
     pub fn sph_system(&self) -> Result<SphFsi, BuildError> {
-        self.sph_system_of(None)
+        self.sph_system_with(ReadOptions::default())
+    }
+
+    /// As [`Self::sph_system`], with C++ missing-name handling when
+    /// `compiled_quirks` is set. Use the same options in [`Self::load_with`]
+    /// to collect the warnings in [`Self::notes`]. Duplicate bindings to an
+    /// existing cable and overlapping nodes remain errors in both modes.
+    pub(crate) fn sph_system_with(&self, options: ReadOptions) -> Result<SphFsi, BuildError> {
+        self.sph_system_of(None, options)
+    }
+
+    fn cable_solver(&self) -> Option<crate::linear::IterativeLsOptions> {
+        use super::description::{IntegratorType, SolverType};
+        use crate::linear::{IterativeLsMethod, IterativeLsOptions};
+        let mbs = &self.mbs;
+        if self.fluid != FluidType::Sph
+            || mbs.fea_beams.is_empty()
+            || mbs.sim.integrator.kind != IntegratorType::EulerImplicitLinearized
+        {
+            return None;
+        }
+        let solver = &mbs.sim.solver;
+        let method = match solver.kind {
+            SolverType::Minres => IterativeLsMethod::Minres,
+            SolverType::Gmres => IterativeLsMethod::Gmres,
+            _ => return None,
+        };
+        Some(IterativeLsOptions {
+            method,
+            max_iterations: Some(solver.max_iterations as usize),
+            tolerance: (solver.tolerance != 0.).then_some(solver.tolerance),
+            precondition: solver.enable_diagonal_preconditioner,
+            warm_start: solver.warm_start,
+            ..Default::default()
+        })
+    }
+
+    // ChParserFsiYAML applies only the outer frame to the coupled phases.
+    // Keep the nested setting for inspection and standalone participant use.
+    pub(super) fn coupled_mbs(&self) -> MbsDescription {
+        let mut mbs = self.mbs.clone();
+        mbs.sim.frame_acceleration = None;
+        // Build the joined mesh layout without enabling the rigid Krylov
+        // path. sph_system_of sets the requested solver before any step.
+        if self.cable_solver().is_some() {
+            mbs.sim.solver.kind = super::description::SolverType::SparseLu;
+        }
+        mbs
     }
 
     /// [`FsiDescription::sph_system`] on a built multibody model of the wrapper, or on a new one.
-    pub(super) fn sph_system_of(&self, model: Option<&Model>) -> Result<SphFsi, BuildError> {
-        use crate::sph::problem::{Problem, RigidBody, Shape};
+    pub(super) fn sph_system_of(
+        &self,
+        model: Option<&Model>,
+        options: ReadOptions,
+    ) -> Result<SphFsi, BuildError> {
+        use crate::sph::problem::{BodyMesh, Problem, RigidBody, Shape};
         use crate::sph::run::Config;
         let f = &self.fluid_file;
         let FluidModel::Sph(d) = &self.fluid_model else {
             return fluid_refusal(f, "not an SPH fluid");
         };
-        if !self.meshes.is_empty() {
-            return fluid_refusal(f, "FSI meshes are not supported");
+        if !self.meshes.is_empty() && self.node_directions == NodeDirections::Exact {
+            return fluid_refusal(f, "FSI meshes require NONE or AVERAGE node directions");
         }
         if !(self.step.is_finite() && self.step > 0.) {
             return fluid_refusal(f, "the co-simulation step must be positive");
@@ -442,7 +540,7 @@ impl FsiDescription {
         let model = match model {
             Some(model) => model,
             None => {
-                built = Model::build(self.mbs.clone(), crate::math::Frame::IDENTITY, "")?;
+                built = Model::build(self.coupled_mbs(), crate::math::Frame::IDENTITY, "")?;
                 &built
             }
         };
@@ -458,6 +556,17 @@ impl FsiDescription {
             }
         }
         let mut system = model.system().clone();
+        if let Some(options) = self.cable_solver() {
+            if options.warm_start
+                || options
+                    .max_iterations
+                    .is_none_or(|n| !(1..=crate::linear::ITERATIVE_LS_MAX_ITERATIONS).contains(&n))
+                || options.tolerance.is_some_and(|t| !t.is_finite() || t < 0.)
+                || system.set_mesh_krylov(options).is_none()
+            {
+                return super::build::refuse(Part::Solver, self.mbs.sim.solver.kind.name(), "SPH cables require a cold start, 1..=100000 iterations and finite nonnegative tolerance");
+            }
+        }
         system.gravity = self.gravity;
         let problem_error = |e: crate::sph::problem::Error| BuildError {
             part: Part::Fluid,
@@ -473,9 +582,54 @@ impl FsiDescription {
         config.gravity = self.gravity;
         let mut rigid = Vec::new();
         let mut names = Vec::new();
+        if let Some((name, _)) = self.bodies.iter().find(|(_, g)| !g.coll_hulls.is_empty()) {
+            return fluid_refusal(name, "hull shapes are not supported");
+        }
+        let mut assets = BTreeMap::new();
         for (name, g) in &self.bodies {
-            if !g.coll_meshes.is_empty() || !g.coll_hulls.is_empty() {
-                return fluid_refusal(name, "mesh and hull shapes are not supported");
+            let mut meshes = Vec::new();
+            for m in &g.coll_meshes {
+                let asset = match assets.entry(&m.filename) {
+                    std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                    std::collections::btree_map::Entry::Vacant(e) => {
+                        let Some(text) = self.rigid_mesh_files.get(&m.filename) else {
+                            return fluid_refusal(
+                                name,
+                                format!("missing rigid mesh {}", m.filename),
+                            );
+                        };
+                        let Ok(obj) = crate::surface::ConnectedAsset::from_obj(text, true, true)
+                        else {
+                            return fluid_refusal(
+                                name,
+                                format!("invalid rigid mesh {}", m.filename),
+                            );
+                        };
+                        if obj.mesh.faces().is_empty()
+                            || crate::surface::edge_faces(obj.mesh.faces())
+                                .values()
+                                .any(|f| f.len() != 2)
+                        {
+                            return fluid_refusal(
+                                name,
+                                "rigid mesh must be a closed triangle surface",
+                            );
+                        }
+                        e.insert(obj.mesh)
+                    }
+                };
+                // TrimeshShape transforms the default interior point (the OBJ origin)
+                // with the vertices. The sweep radius plays no part in BCE generation.
+                let Some(mesh) = BodyMesh::new(
+                    asset.vertices(),
+                    asset.faces(),
+                    Vec3::ZERO,
+                    m.scale,
+                    crate::math::Frame::new(m.pos, m.rot),
+                ) else {
+                    return fluid_refusal(name, "invalid rigid mesh transform");
+                };
+                meshes.push(mesh);
             }
             let mut shapes: Vec<Shape> = g
                 .coll_spheres
@@ -502,6 +656,24 @@ impl FsiDescription {
                 .enumerate()
                 .filter(|(_, n)| *n == name)
             {
+                // ChParserMbsYAML sets COM rates even on a fixed body. It has
+                // no active coordinates, but the fluid samples these rates at
+                // every exchange, including the first marker initialization.
+                let Some(body) = system.body_mut(id) else {
+                    return fluid_refusal(name, "missing multibody system body");
+                };
+                if body.fixed {
+                    let spec = &self.mbs.bodies[id].1;
+                    body.velocity = spec.lin_vel;
+                    body.angular_velocity = body.orientation.rotate(spec.ang_vel);
+                    if !body.velocity.is_finite() || !body.angular_velocity.is_finite() {
+                        return fluid_refusal(name, "invalid fixed body velocity");
+                    }
+                }
+                // Problem indexes mesh ownership by FSI registration order, not the MBS body id.
+                for mesh in &meshes {
+                    problem.add_body_mesh(rigid.len(), mesh.clone());
+                }
                 rigid.push(RigidBody {
                     id,
                     shapes: shapes.clone(),
@@ -510,11 +682,89 @@ impl FsiDescription {
                 names.push((name.clone(), id));
             }
         }
+        // ChParserFsiYAML registers only the named meshes. Other beams remain
+        // in the multibody solve without BCE markers or fluid accumulators.
+        let mut bindings = Vec::new();
+        let mut positions = std::collections::BTreeSet::new();
+        for mesh in &self.meshes {
+            use crate::bce::CablePattern;
+            use crate::fsi::{FsiMesh1D, FsiSystem};
+            use crate::sph::problem::FeaSurface;
+
+            let Some((name, id)) = model.meshes.iter().find(|(name, _)| *name == mesh.name) else {
+                if options.compiled_quirks {
+                    continue;
+                }
+                return fluid_refusal(&mesh.name, "FSI meshes require a matching ANCF cable");
+            };
+            let Some(surface) = FsiSystem::cable_surface(&system, *id) else {
+                return fluid_refusal(name, "FSI meshes require a matching ANCF cable");
+            };
+            if bindings.iter().any(|(_, used, _, _)| used == id) {
+                return fluid_refusal(name, "FSI meshes require distinct ANCF cables");
+            }
+            for node in surface.nodes() {
+                let bits = |x: f64| if x == 0. { 0 } else { x.to_bits() };
+                if !positions.insert([node.pos.x, node.pos.y, node.pos.z].map(bits)) {
+                    return fluid_refusal(name, "FSI meshes with overlapping cable nodes");
+                }
+            }
+            let pattern = match mesh.bce_pattern_1d.as_str() {
+                "FULL" => CablePattern::Full,
+                "STAR" => CablePattern::Star,
+                _ => return fluid_refusal(name, "unknown 1-D BCE pattern"),
+            };
+            // ProcessFeaMesh1D includes the central markers for pruning, even if
+            // the live FSI surface omits them.
+            if mesh.check_embedded {
+                problem.checked_cables.push(FeaSurface::from_segments(
+                    &FsiMesh1D::segments(&surface),
+                    pattern,
+                    self.node_directions == NodeDirections::Average,
+                ));
+            }
+            bindings.push((mesh, *id, surface, pattern));
+        }
         let mut s = problem
             .build_fsi(&mut system, &rigid, &props, config, d.time_step)
             .map_err(problem_error)?;
+        for (mesh, id, surface, pattern) in bindings {
+            // Match UseNodeDirections before AddFeaMesh so both the initial marker
+            // layout and subsequent exchanges use the same segment interpolation.
+            if self.node_directions == NodeDirections::Average && s.fsi.nodes().is_empty() {
+                s.fsi
+                    .use_node_directions(&system, self.node_directions)
+                    .map_err(|_| BuildError {
+                        part: Part::Fluid,
+                        name: mesh.name.clone(),
+                        reason: "invalid cable node directions".into(),
+                    })?;
+            }
+            s.fsi
+                .fluid_mut()
+                .set_bce_pattern_1d(pattern, mesh.remove_center);
+            if s.fsi.bind_cable(&mut system, id, &surface).is_none() {
+                return fluid_refusal(
+                    &mesh.name,
+                    "FSI meshes require an ANCF cable within the SPH marker limits",
+                );
+            }
+        }
         s.fsi.yaml_motors = Rc::from(model.motors.as_slice());
         s.fsi.yaml_loads = Rc::from(model.controllers.as_slice());
+        if self
+            .mbs
+            .bodies
+            .iter()
+            .any(|(_, b)| b.inertia_products != Vec3::ZERO)
+        {
+            s.fsi.yaml_com = self
+                .mbs
+                .bodies
+                .iter()
+                .map(|(_, b)| (b.inertia_products != Vec3::ZERO).then_some(b.com.rotation))
+                .collect();
+        }
         // ChParserFsiYAML applies the frame after the initial fluid pressure is set.
         if let Some(frame) = &self.frame_acceleration {
             let spec = frame.function.clone();

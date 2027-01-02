@@ -13,6 +13,9 @@
 //! As in tests/wheeled_sync.rs, a compiled step without contacts applies the brake, engine and converter torques of
 //! the update before it ([WheeledVehicle::set_brake_lag], [WheeledVehicle::set_powertrain_lag]). The rack is late in
 //! the same way, so it gets the steering of the step before; the drag load is updated by the generator.
+#[path = "common/ci_thread_limit.rs"]
+mod ci_thread_limit;
+
 use chrono_rs::{
     coupled::Couplings,
     json::Value,
@@ -474,21 +477,27 @@ fn replay_case(case: usize, windows: usize, moving: usize) -> (Vec<Vec<f64>>, f6
     };
     // The windows do not depend on each other: four threads, each with its own vehicle.
     let starts = &states[..windows];
-    let reached: Vec<Vec<f64>> = std::thread::scope(|scope| {
-        let threads: Vec<_> = starts
-            .chunks(windows.div_ceil(4))
-            .map(|part| {
-                scope.spawn(|| {
-                    let base = mrole(case);
-                    part.iter().map(|s| replay(&base, s)).collect::<Vec<_>>()
+    let reached: Vec<Vec<f64>> = if ci_thread_limit::limited() {
+        // Under a CI thread limit, the windows run one after another on this thread.
+        let base = mrole(case);
+        starts.iter().map(|s| replay(&base, s)).collect()
+    } else {
+        std::thread::scope(|scope| {
+            let threads: Vec<_> = starts
+                .chunks(windows.div_ceil(4))
+                .map(|part| {
+                    scope.spawn(|| {
+                        let base = mrole(case);
+                        part.iter().map(|s| replay(&base, s)).collect::<Vec<_>>()
+                    })
                 })
-            })
-            .collect();
-        threads
-            .into_iter()
-            .flat_map(|t| t.join().unwrap())
-            .collect()
-    });
+                .collect();
+            threads
+                .into_iter()
+                .flat_map(|t| t.join().unwrap())
+                .collect()
+        })
+    };
     assert_eq!(reached.len(), windows);
     for (r, next) in reached.iter().zip(&rows[1..]) {
         let c = &next[2..];

@@ -62,8 +62,8 @@ class ChApi ChContactContainerSMC : public ChContactContainer {
     /// similar). This optimized version purges the end of the list of contacts that were not reused (if any).
     virtual void EndAddContact() override;
 
-    /// Scan all the contacts and for each contact executes the OnReportContact() function of the provided callback
-    /// object.
+    /// Report the force and direct couple on body B in contact coordinates, excluding the lever-arm moment.
+    /// Stop when the callback returns false.
     virtual void ReportAllContacts(std::shared_ptr<ReportContactCallback> callback) override;
 
     /// Update state of this contact container: compute jacobians, violations, etc.

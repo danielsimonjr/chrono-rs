@@ -92,9 +92,7 @@ impl System {
         for (mount, &plastic) in self.bushings.iter_mut().zip(&self.trial_plastic) {
             mount.plastic = plastic;
         }
-        for link in &mut self.torsion {
-            link.track(&self.bodies);
-        }
+        self.track_torsion();
         Ok(report)
     }
 
@@ -132,7 +130,7 @@ impl System {
                     &next
                 };
                 let pos = advance(&layout, x, rate, dt)?;
-                self.state_scatter(&pos, &next, t + dt)?;
+                self.scatter_motion(&pos, &next, t + dt)?;
                 self.state_scatter_acceleration(&a)?;
             }
             ExplicitMethod::Leapfrog => {
@@ -145,7 +143,7 @@ impl System {
                 let next: Vec<_> = (0..v.len())
                     .map(|i| v[i] + (old[i] + a[i]) * (0.5 * dt))
                     .collect();
-                self.state_scatter(&pos, &next, t + dt)?;
+                self.scatter_motion(&pos, &next, t + dt)?;
                 self.state_scatter_acceleration(&a)?;
             }
             ExplicitMethod::EulerI | ExplicitMethod::RungeKutta | ExplicitMethod::Heun => {
@@ -178,7 +176,8 @@ impl System {
                         .collect();
                     (advance(&layout, &y, &mean, dt)?, k4)
                 };
-                self.state_scatter_packed(&next, t + dt)?;
+                let (pos, speed) = layout.split(&next).map_err(|_| Error::InvalidBody)?;
+                self.scatter_motion(pos, speed, t + dt)?;
                 // The last evaluated derivative supplies the final acceleration.
                 self.state_scatter_derivative(&last)?;
             }
@@ -260,7 +259,7 @@ impl System {
         for (force, row) in reactions.iter_mut().zip(constraints) {
             *force += row.lambda * inv_dt;
         }
-        self.state_scatter(&position, &solution.velocity, predicted.time)?;
+        self.scatter_motion(&position, &solution.velocity, predicted.time)?;
         self.state_scatter_acceleration(&acceleration)?;
         Ok((solution.iterations, solution.max_violation))
     }

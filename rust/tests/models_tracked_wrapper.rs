@@ -12,15 +12,19 @@
 //! two and the last shoe of each side with their connectors, and the web
 //! segments of the first band shoe.
 //!
-//! The compiled assemblies build the brake of their class whatever
-//! `SetBrakeType` asks (cases 1, 6 and 8): the replay sets `compiled_quirks`, and
-//! [documented_brakes_follow_set_brake_type] checks the documented default.
+//! The brake columns are historical: before #996 the assemblies built the brake
+//! of their class whatever `SetBrakeType` asked, which differs from the option in
+//! cases 1, 5 and 6. The replay sets `compiled_quirks`, and
+//! [documented_brakes_follow_set_brake_type] checks the default, which is that of the current C++.
 //!
 //! Tolerance, declared before the comparison: 1e-12 relative to max(1, |value|)
 //! for positions, velocities, the drag force and masses (one frame transform of
 //! copied parameters; the port shifts the assembly locations by the chassis
 //! centre of mass), 1e-12 for the quaternion components; flags and counts
 //! exactly.
+#[path = "common/ci_thread_limit.rs"]
+mod ci_thread_limit;
+
 use chrono_rs::{
     driveline::track::{
         AncfElementType, BodyKind, DoublePinTopology, TrackDriveline, TrackShoe, VisualShape,

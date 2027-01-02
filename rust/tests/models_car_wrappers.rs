@@ -2,6 +2,9 @@
 //! Cherokee) against the compiled wrappers (src/tests/rust/models-car-wrappers.sh): the defaults of both constructors, the
 //! classes that `Initialize` builds for each option value, and `SetChassisFixed`, with the truck wrappers. Defaults,
 //! classes and tire masses are compared exactly. tests/models_fleet_wrappers.rs replays the motion.
+#[path = "common/ci_thread_limit.rs"]
+mod ci_thread_limit;
+
 use chrono_rs::{
     json::Value,
     math::{Frame, Quat, Vec3},

@@ -306,8 +306,8 @@ fn the_layers_of_the_file_match() {
         assert!(error(&compiled[..20], &r[..20]) <= 1e-15);
         assert_eq!(compiled[23], r[23]);
         assert!(error(&compiled[24..], &r[24..]) <= 1e-7);
-        // The file names a shear modulus of its own for the steel; the compiled reader drops it
-        // (TrackAssemblyBandANCF.cpp:214).
+        // The file names a shear modulus of its own for the steel; the compiled reader dropped it
+        // before #953.
         assert_eq!(layers.steel.shear.x, 80.769e9);
         assert_ne!(layers.steel.shear.x, r[17]);
         assert_eq!(layers.rubber, layers.compiled().rubber);

@@ -1,6 +1,6 @@
 //! Disc contact queries from Chrono Vehicle's ChTire.cpp (Project Chrono,
 //! Radu Serban, BSD-3-Clause). Coordinates are in the ISO world frame.
-use super::{Sample, Terrain};
+use super::Terrain;
 use crate::math::Vec3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,7 +62,19 @@ impl Terrain {
         }
         let horizontal = horizontal.normalized();
         let bottom = center + radius * axle.cross(horizontal);
-        let surface = self.at_disc(bottom)?;
+        // ChTire.cpp starts each downward ray one diameter above the
+        // probe (one radius for the envelope). Mesh intersections use
+        // Bullet scalars, so even a horizontal face depends on this height.
+        let offset = match method {
+            DiscMethod::Single | DiscMethod::FourPoints => 2. * radius,
+            DiscMethod::Envelope => radius,
+        };
+        let at_disc = |p: Vec3| {
+            self.find_point(p + offset * Vec3::Z)
+                .ok_or(DiscError::InvalidSample)
+                .map(|hit| hit.unwrap_or_else(|| self.fallback(p.x, p.y)))
+        };
+        let surface = at_disc(bottom)?;
         if center.z <= surface.height {
             return Ok(None);
         }
@@ -112,7 +124,7 @@ impl Terrain {
                     }
                     // Chrono updates the normal after each accepted probe,
                     // but keeps the initial plane point for projections.
-                    let sample = self.at_disc(p)?;
+                    let sample = at_disc(p)?;
                     normal = sample.normal;
                     sum += sample.point;
                     depth += overlap;
@@ -136,7 +148,7 @@ impl Terrain {
                         continue;
                     }
                     let rim = a.z - radicand.sqrt();
-                    let overlap = self.at_disc(a)?.height - rim;
+                    let overlap = at_disc(a)?.height - rim;
                     if !overlap.is_finite() {
                         return Err(DiscError::InvalidSample);
                     }
@@ -160,7 +172,7 @@ impl Terrain {
         if depth <= 0. {
             return Ok(None);
         }
-        let patch = self.at_disc(point)?;
+        let patch = at_disc(point)?;
         let forward = axle.cross(patch.normal);
         if forward.norm() <= 1e-12 {
             return Ok(None);
@@ -178,11 +190,6 @@ impl Terrain {
             depth,
             friction,
         }))
-    }
-
-    fn at_disc(&self, point: Vec3) -> Result<Sample, DiscError> {
-        self.sample(point.x, point.y)
-            .ok_or(DiscError::InvalidSample)
     }
 }
 

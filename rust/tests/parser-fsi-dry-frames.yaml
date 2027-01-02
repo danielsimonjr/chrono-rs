@@ -1,0 +1,38 @@
+# case offset mass centre on a dry revolute payload
+  joints:
+    - name: guide
+      type: REVOLUTE
+      body1: payload
+      body2: ball
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+  bodies:
+    - name: payload
+      location: [0.3, 0, -0.2]
+      orientation: [0, 0, 45]
+      com:
+        location: [0.04, -0.02, 0.03]
+      mass: 1
+      inertia:
+        moments: [0.2, 0.3, 0.4]
+# case rotated and shifted dry payload with an offset spring
+  tsdas:
+    - name: s
+      type: TSDA
+      body1: ball
+      body2: payload
+      point1: [0.05, 0.1, 0.3]
+      point2: [0.3, 0.1, -0.2]
+      free_length: 0.4
+      spring_coefficient: 900
+      damping_coefficient: 12
+  bodies:
+    - name: payload
+      location: [0.3, 0, -0.2]
+      orientation: [0, 0, 30]
+      com:
+        location: [-0.03, 0.02, 0]
+        orientation: [45, 0, 0]
+      mass: 1
+      inertia:
+        moments: [0.2, 0.3, 0.4]

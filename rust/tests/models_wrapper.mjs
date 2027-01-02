@@ -247,7 +247,14 @@ await replayColumns(true, "models-wrapper-column-legacy.csv");
         const [reduced, code, surface] = key;
         const name = reduced ? "HMMWV_Reduced" : "HMMWV_Full";
         const options = { tire: ["ancf", "ancfLumped", "reissner"][code], contactMethod: "smc" };
-        if (surface >= 0) options.tireContactSurface = { type: surface ? "triangleMesh" : "nodeCloud", size: 0.006, family: 7 };
+        if (surface >= 0) {
+            const type = surface ? "triangleMesh" : "nodeCloud";
+            for (const family of [-1, 15]) {
+                options.tireContactSurface = { type, size: 0.006, family };
+                assert.throws(() => models.initializeDeformableTires(name, options), RangeError);
+            }
+            options.tireContactSurface.family = 7;
+        }
         const tires = models.initializeDeformableTires(name, options);
         assert.equal(tires.length, 4);
         for (const [i, tire] of tires.entries()) {
@@ -279,7 +286,8 @@ await replayColumns(true, "models-wrapper-column-legacy.csv");
     const models = await createVehicleModels(module);
     const rows = (await readFile(new URL("models-hmmwv-coupled.csv", import.meta.url), "utf8"))
         .trim().split("\n").map(line => line.split(",").map(Number));
-    const cases = [[[5, 1, 1, 2], "nodeCloud"], [[5, 1, 1, 2], "triangleMesh"], [[10, 1, 2, 2], "nodeCloud"]];
+    const cases = [[[5, 1, 1, 2], "nodeCloud"], [[5, 1, 1, 2], "triangleMesh"],
+        [[10, 1, 2, 2], "nodeCloud"], [[10, 1, 2, 2], "triangleMesh"]];
     assert.equal(rows.length, 32 * cases.length);
     const run = (name, resolution, height, changes = {}) => models.lumpedTireSteps(name, {
         tire: "ancfLumped", contactMethod: "smc", compiledQuirks: true,

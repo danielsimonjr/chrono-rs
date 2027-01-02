@@ -730,8 +730,8 @@ fn the_compiled_removal_leaves_shapes() {
 
 /// The documented GetMass (every body of the template) and the value of the compiled C++, from the masses in the data
 /// files. ChDeDionAxle.cpp:288 counts the Watt center link and each side link twice (+45 kg), ChMultiLink.cpp:353 counts
-/// the upper arm in place of the lateral link, ChSolidAxle.cpp:432 omits the track bar and ChPushPipeAxle.cpp:234 the
-/// Panhard rod.
+/// the upper arm in place of the lateral link, ChSolidAxle.cpp:432 omits the track bar and, before #1058,
+/// ChPushPipeAxle.cpp:234 omitted the Panhard rod.
 #[test]
 fn documented_and_compiled_masses_differ_where_the_cpp_miscounts() {
     for (file, documented, compiled) in [

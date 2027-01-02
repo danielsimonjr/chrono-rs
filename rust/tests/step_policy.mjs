@@ -95,12 +95,14 @@ for (const [joint, alpha] of [[null, -0.2], [null, -0.1], ["lock", -0.2], ["mate
 }
 assert.equal(reduced.length + full.length, 0);
 
-// Empty explicit settings have Chrono defaults. Omitting policy keeps the
-// original five-value report and exact interval even for irregular steps.
+// The same short remainder is shared across the last two solves with
+// either policy. Preserve the proposal used to start the following frame.
 for (const explicit of [true, false]) {
     const model = await createSliderAssembly(source);
-    const result = model.stepControlled(dt, { ...settings, stepSize: 0.02, ...(explicit && { policy: {} }) });
-    assert.equal(model.state().time, explicit ? 0.04 : dt);
+    const result = model.stepControlled(dt, { ...settings, stepSize: 7 / 256, ...(explicit && { policy: {} }) });
+    assert.equal(model.state().time, dt);
+    assert.deepEqual(result.substeps.map(s => s.time), [dt / 2, dt]);
+    assert.equal(result.stepSize, 7 / 256);
     if (explicit) {
         assert.deepEqual(result.policy, { enabled: true, acceptTerminated: true, maxSuccessIterations: 3,
             requiredSuccessfulSteps: 5, increaseFactor: 2, decreaseFactor: 0.5 });

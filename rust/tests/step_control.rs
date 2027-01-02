@@ -95,18 +95,25 @@ fn failed_interval_preserves_control_and_every_substep() {
         assert_eq!(net.state(), &initial);
         assert_eq!(control, before);
     }
-    let mut control = StepControl {
-        step_size: 0.01,
-        successful_steps: 5,
-        ..Default::default()
-    };
-    let report = net.step_controlled(0.025, &[1.], &mut control).unwrap();
-    assert_eq!(report.accepted, 2);
-    assert_eq!(net.state().time, 0.025);
-    let mut manual = oscillator(-0.2);
-    manual.step(0.02, &[0.8]).unwrap();
-    manual.step(0.005, &[1.]).unwrap();
-    assert!((manual.state().displacement[0] - net.state().displacement[0]).abs() < 1e-10);
+    // A 20 ms proposal leaves a 5 ms tail in the first case, so the
+    // controller splits the interval evenly. The longer tail in the
+    // second case keeps the full first step. Check both load ramps.
+    for (dt, first, load) in [(0.025, 0.0125, 0.5), (0.03125, 0.02, 0.64)] {
+        let mut control = StepControl {
+            step_size: 0.01,
+            successful_steps: 5,
+            ..Default::default()
+        };
+        let mut trial = net.clone();
+        let report = trial.step_controlled(dt, &[1.], &mut control).unwrap();
+        assert_eq!((report.accepted, report.rejected), (2, 0));
+        assert_eq!(control.step_size, 0.02);
+        assert_eq!(trial.state().time, dt);
+        let mut manual = oscillator(-0.2);
+        manual.step(first, &[load]).unwrap();
+        manual.step(dt - first, &[1.]).unwrap();
+        assert!((manual.state().displacement[0] - trial.state().displacement[0]).abs() < 1e-10);
+    }
 }
 
 #[test]

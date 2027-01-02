@@ -1,7 +1,7 @@
 //! The parsers of fluid files and FSI wrappers (`mbs_yaml::fluid`) against the calls that the real ChParserSphYAML,
 //! ChParserTdpfYAML and ChParserFsiYAML make on stand-in Chrono::FSI headers (rust/tests/parser-fsi-yaml.csv, made by
-//! src/tests/rust/parser-fsi-yaml.sh). The record holds every call with all its arguments, and nothing of a fluid: the fluids
-//! behind the parsers have their own references, but no reference of a TDPF fluid exists (SEA-Stack is not in the tree).
+//! src/tests/rust/parser-fsi-yaml.sh). For coupled potential flow, parser-fsi-sea.csv comes from the real
+//! ChParserFsiYAML and SEA-Stack solving both the fluid and the multibody system (parser-fsi-sea.sh).
 //!
 //! Tolerances, declared before the comparison: text, flags, counts, frames and output lines are equal; numbers are equal to
 //! 1e-15 relative (absolute below one), as in parser_fluid_yaml.rs. The state of a marker is linear in its height, and is
@@ -1075,6 +1075,10 @@ fn links_of_a_floating_body_are_those_of_a_system_made_by_hand() {
         (joint("LOCK"), lock(LockKind::Lock)),
         (joint("REVOLUTE"), lock(LockKind::Revolute)),
         (joint("PRISMATIC"), lock(LockKind::Prismatic)),
+        (joint("SPHERICAL"), lock(LockKind::Spherical)),
+        (joint("CYLINDRICAL"), lock(LockKind::Cylindrical)),
+        (joint("POINT_LINE"), lock(LockKind::PointLine)),
+        (joint("POINT_PLANE"), lock(LockKind::PointPlane)),
         (spring(&format!("{rest}{k}")), made_spring(900., 0.)),
         (spring(c), made_spring(0., 40.)),
         (spring(&format!("{rest}{k}{c}")), made_spring(900., 40.)),
@@ -1126,10 +1130,12 @@ fn links_of_a_floating_body_are_those_of_a_system_made_by_hand() {
             by_hand.rotation.rotate(by_hand.angular_velocity)
         );
     }
-    // A spring that pulls at the start is refused.
+    // The MBS parser requires ordered stop lengths.
     let block = format!(
         "{}  bodies:\n",
-        spring(&format!("      free_length: 0.4\n{k}{c}"))
+        spring(&format!(
+            "{rest}{k}{c}      minimum_length: 0.9\n      maximum_length: 0.1\n"
+        ))
     );
     let mut p = changed(
         "fluid_only.yaml",
@@ -1137,7 +1143,1207 @@ fn links_of_a_floating_body_are_those_of_a_system_made_by_hand() {
     )
     .unwrap();
     let e = p.create_fsi_system(&sphere).unwrap_err().to_string();
-    assert!(e.contains("free of force"), "{e}");
+    assert!(e.contains("invalid force law"), "{e}");
+}
+
+fn spring_input(law: &str) -> Result<FsiParser, String> {
+    let block = format!("  tsdas:\n    - name: s\n      type: TSDA\n      body1: ball\n      body2: floor\n      point1: [0.05, 0.1, 0.3]\n      point2: [0.3, 0.1, -0.2]\n{law}  bodies:\n");
+    changed(
+        "fluid_only.yaml",
+        &[("mbs_model.yaml", "  bodies:\n", &block)],
+    )
+}
+
+#[test]
+fn floating_spring_refusals() {
+    let duplicate = "      damping_curve_data: [[0, 1], [0, 2]]\n";
+    assert!(spring_input(duplicate)
+        .unwrap_err()
+        .contains("point already exists"));
+    let map = "      deformation: [1, 0]\n      map_data: [[-1, -10, 20], [1, 10, 40]]\n";
+    let mut parser = spring_input(map).unwrap();
+    let e = parser.create_fsi_system(&sphere).unwrap_err().to_string();
+    assert!(e.contains("invalid force law"), "{e}");
+}
+
+const SPRING_MAP: &str = "      free_length: 0.4\n      preload: 7\n      deformation: [0.4, 0.55, 0.7]\n      map_data: [[-1, -70, -20, 10], [0, -30, 0, 40], [1, -10, 20, 80]]\n";
+
+fn spring_wrapper(case: usize) -> FsiParser {
+    let k =
+        "      spring_curve_data: [[-0.2, -250], [-0.05, -35], [0, 0], [0.08, 60], [0.2, 280]]\n";
+    let c = "      damping_curve_data: [[-0.4, -40], [-0.1, -6], [0, 0], [0.1, 4], [0.4, 27]]\n";
+    let degressive = "      damping_coefficient: 80\n      degressivity_compression: 2\n      degressivity_expansion: 4\n";
+    let other = "    - name: other\n      type: TSDA\n      body1: floor\n      body2: ball\n      point1: [0.3, 0.1, 0.8]\n      point2: [0.05, 0.1, 0.3]\n";
+    match case {
+        8 => return spring_input(&format!("      free_length: 0.65\n      preload: 12\n{k}")).unwrap(),
+        9 => return spring_input(c).unwrap(),
+        10 => return spring_input(degressive).unwrap(),
+        11 | 12 => return spring_input(&format!("      free_length: 0.43\n      preload: -8\n{k}{c}      minimum_length: 0.5585\n      maximum_length: 0.9\n{other}{degressive}")).unwrap(),
+        13 => return spring_input(SPRING_MAP).unwrap(),
+        14 => return spring_input("      preload: 7\n      deformation: [0.25, 0.5]\n      map_data: [[0, -30, 15], [0.5, -10, 70]]\n").unwrap(),
+        15 => return spring_input(&format!("{SPRING_MAP}      minimum_length: 0.56\n      maximum_length: 0.9\n")).unwrap(),
+        16 => return spring_input(&format!("{SPRING_MAP}      minimum_length: 0.1\n      maximum_length: 0.558\n")).unwrap(),
+        _ => {}
+    }
+    let (rest, preload, damping) = [
+        (0.4, 0, true),
+        (0.65, 0, false),
+        (0.4, 25, true),
+        (0.65, -15, false),
+    ][case % 4];
+    let stops = match case {
+        4 => "      minimum_length: 0.56\n      maximum_length: 0.9\n",
+        5 => "      minimum_length: 0.1\n      maximum_length: 0.558\n",
+        6 => "      minimum_length: 0.1\n      maximum_length: 0.9\n",
+        7 => "      minimum_length: 0.5585\n      maximum_length: 0.9\n",
+        _ => "",
+    };
+    let damper = if damping {
+        "      damping_coefficient: 40\n"
+    } else {
+        ""
+    };
+    spring_input(&format!("      free_length: {rest}\n      spring_coefficient: 900\n      preload: {preload}\n{damper}{stops}")).unwrap()
+}
+
+// Put the dry payload first in the MBS, ahead of the sphere and fixed floor.
+// The floating system must still map hydrodynamic block zero to the sphere.
+fn dry_wrapper(case: usize) -> FsiParser {
+    let mut header = match case {
+        0 => String::new(),
+        1..=3 => {
+            let kind = ["LOCK", "PRISMATIC", "REVOLUTE"][case - 1];
+            let (a,b) = if case == 3 { ("payload", "ball") } else { ("ball", "payload") };
+            format!("  joints:\n    - name: guide\n      type: {kind}\n      body1: {a}\n      body2: {b}\n      location: [0.1, 0, 0.3]\n      axis: [0, 0, 1]\n")
+        }
+        4 => "  tsdas:\n    - name: s\n      type: TSDA\n      body1: ball\n      body2: payload\n      point1: [0.05, 0.1, 0.3]\n      point2: [0.3, 0.1, -0.2]\n      free_length: 0.4\n      spring_coefficient: 900\n      damping_coefficient: 12\n".to_owned(),
+        _ => unreachable!(),
+    };
+    header.push_str("  bodies:\n    - name: payload\n      location: [0.3, 0, -0.2]\n      mass: 1\n      inertia:\n        moments: [1, 1, 1]\n        products: [0, 0, 0]\n");
+    changed(
+        "fluid_only.yaml",
+        &[("mbs_model.yaml", "  bodies:\n", &header)],
+    )
+    .unwrap()
+}
+
+#[test]
+fn floating_dry_payload() {
+    let mut rows = include_str!("parser-fsi-dry.csv").lines();
+    let mut forces = include_str!("parser-fsi-dry-loads.txt").split_whitespace();
+    let mut peak = 0_f64;
+    for case in 0..5 {
+        let mut parser = dry_wrapper(case);
+        let mut made = parser.create_fsi_system(&sphere).unwrap();
+        let CoupledSystem::Tdpf(ref mut t) = made else {
+            panic!("a TDPF system")
+        };
+        assert_eq!(
+            t.bodies,
+            [("ball".to_owned(), 1), ("payload".to_owned(), 0)]
+        );
+        assert_eq!(t.system.model().bodies(), 1);
+        let initial = t.system.bodies().to_vec();
+        let mass = t.system.mass_matrix();
+        assert_eq!(mass.len(), 144);
+        for i in 6..12 {
+            for j in 0..12 {
+                assert_eq!(mass[12 * i + j], f64::from(i == j));
+                assert_eq!(mass[12 * j + i], f64::from(i == j));
+            }
+        }
+        for step in 1..=20 {
+            let CoupledSystem::Tdpf(ref mut t) = made else {
+                unreachable!()
+            };
+            let loads = t.system.step(0.002).unwrap();
+            assert_eq!(loads.len(), 2);
+            assert_eq!(loads[1], Default::default());
+            let (f, tau) = (loads[0].force, loads[0].torque);
+            for x in [f.x, f.y, f.z, tau.x, tau.y, tau.z] {
+                let y: f64 = forces.next().unwrap().parse().unwrap();
+                assert!((x - y).abs() < 1e-9);
+            }
+            let row: Vec<f64> = rows
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|s| s.parse().unwrap())
+                .collect();
+            assert_eq!(row.len(), 28);
+            assert_eq!(row[..2], [case as f64, step as f64]);
+            let bodies = t.system.bodies().to_vec();
+            let model = parser.multibody_system(made.get()).unwrap();
+            for (id, b) in bodies.iter().enumerate() {
+                let (p, v, q, w) = (b.position, b.velocity, b.rotation, b.angular_velocity);
+                let out = model.body(1 - id).unwrap();
+                assert_eq!((out.position, out.velocity), (p, v));
+                for (j, x) in [
+                    p.x, p.y, p.z, v.x, v.y, v.z, q.w, q.x, q.y, q.z, w.x, w.y, w.z,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let y = row[2 + 13 * id + j];
+                    let diff = (x - y).abs();
+                    let tol = if matches!(j,3..=5|10..=12) {
+                        1e-9
+                    } else {
+                        1e-12
+                    };
+                    assert!(
+                        diff < tol,
+                        "case {case}, step {step}, body {id}, field {j}: {x} vs {y}"
+                    );
+                    peak = peak.max(diff);
+                }
+            }
+            if case == 0 {
+                assert!((bodies[1].velocity.z + 9.8 * 0.002 * step as f64).abs() < 1e-12);
+            }
+        }
+        let CoupledSystem::Tdpf(t) = made else {
+            unreachable!()
+        };
+        let mut system = t.system;
+        system.reset();
+        assert_eq!(system.bodies(), initial);
+        assert!(system
+            .set_added_mass_blocks(&[vec![0.; 72], vec![0.; 72]])
+            .is_err());
+        assert_eq!(system.mass_matrix(), mass);
+        system.set_added_mass_blocks(&[vec![0.; 36]]).unwrap();
+        assert_eq!(system.mass_matrix()[0], 3.5);
+    }
+    assert!(rows.next().is_none() && forces.next().is_none());
+    eprintln!("100 dry payload records, peak state error {peak:e}");
+}
+
+fn com_state(b: &chrono_rs::tdpf::floating::FloatingBody) -> [f64; 13] {
+    let (p, v, q, w) = (b.position, b.velocity, b.rotation, b.angular_velocity);
+    [
+        p.x, p.y, p.z, v.x, v.y, v.z, q.w, q.x, q.y, q.z, w.x, w.y, w.z,
+    ]
+}
+
+/// The coupled body order is wet first, opposite to the MBS file. The dry
+/// state is ChBody::GetPos and GetRot (COM), even for a shifted reference.
+#[test]
+fn floating_dry_frames() {
+    let cases = include_str!("parser-fsi-dry-frames.yaml")
+        .split("# case ")
+        .skip(1);
+    assert_eq!(cases.clone().count(), 2);
+    let mut peak = 0_f64;
+    for options in [DOCUMENTED, COMPILED] {
+        let mut rows = include_str!("parser-fsi-dry-frames.csv").lines();
+        for (case, entry) in cases.clone().enumerate() {
+            let (name, block) = entry.split_once('\n').unwrap();
+            let mut parser = changed_with(
+                "fluid_only.yaml",
+                &[
+                    ("mbs_model.yaml", "  bodies:\n", block),
+                    ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
+                    ("solver.yaml", "1e-3", "2e-3"),
+                ],
+                options,
+            )
+            .unwrap();
+            let mut made = parser.create_fsi_system(&sphere).unwrap();
+            let model = parser.multibody_system(made.get()).unwrap();
+            let reference = model.body(0).unwrap().reference_to_com;
+            assert_ne!(reference.position, Vec3::ZERO);
+            assert_eq!(reference.rotation == Quat::IDENTITY, case == 0);
+            for step in 1..=20 {
+                let CoupledSystem::Tdpf(ref mut t) = made else {
+                    unreachable!()
+                };
+                let loads = t.system.step(0.002).unwrap();
+                assert_eq!(loads[1], Default::default());
+                let (f, tau) = (loads[0].force, loads[0].torque);
+                let bodies = t.system.bodies();
+                let expected: Vec<f64> = rows
+                    .next()
+                    .unwrap()
+                    .split(',')
+                    .map(|x| x.parse().unwrap())
+                    .collect();
+                assert_eq!(expected.len(), 34);
+                assert_eq!(expected[..2], [case as f64, f64::from(step)]);
+                let dry = bodies[1];
+                let values = com_state(&bodies[0])
+                    .into_iter()
+                    .chain([f.x, f.y, f.z, tau.x, tau.y, tau.z])
+                    .chain(com_state(&dry));
+                for (j, (x, &y)) in values.zip(&expected[2..]).enumerate() {
+                    let tol = if matches!(j, 0..=2 | 6..=9 | 19..=21 | 25..=28) {
+                        1e-12
+                    } else {
+                        1e-9
+                    };
+                    let error = (x - y).abs();
+                    assert!(error < tol, "{name} step {step} field {j}: {x} vs {y}");
+                    peak = peak.max(error);
+                }
+                let out = parser
+                    .multibody_system(made.get())
+                    .unwrap()
+                    .body(0)
+                    .unwrap();
+                assert_eq!(out.reference_to_com, reference);
+                assert_eq!(
+                    (out.position, out.orientation),
+                    (dry.position, dry.rotation)
+                );
+            }
+        }
+        assert!(rows.next().is_none());
+    }
+    eprintln!("40 dry frame records in both modes, peak error {peak:e}");
+}
+
+/// SEA-Stack reads the stored rates of a fixed body. The MBS solve must
+/// leave it fixed and must not apply its residual to the first dry body.
+#[test]
+fn fixed_wet_bodies() {
+    let cases = include_str!("parser-fsi-anchored.yaml")
+        .split("# case ")
+        .skip(1);
+    assert_eq!(cases.clone().count(), 5);
+    let scene = scene("mbs_model.yaml").unwrap();
+    let original = &scene[scene.find("  bodies:").unwrap()..scene.find("      mass: 3.5").unwrap()];
+    let mut peak = 0_f64;
+    for options in [DOCUMENTED, COMPILED] {
+        let mut rows = include_str!("parser-fsi-anchored.csv").lines();
+        for (case, entry) in cases.clone().enumerate() {
+            let (name, block) = entry.split_once('\n').unwrap();
+            let mut parser = changed_with(
+                "fluid_only.yaml",
+                &[
+                    ("mbs_model.yaml", original, block),
+                    ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
+                    ("solver.yaml", "1e-3", "2e-3"),
+                ],
+                options,
+            )
+            .unwrap();
+            let CoupledSystem::Tdpf(mut t) = parser.create_fsi_system(&sphere).unwrap() else {
+                panic!("expected TDPF for {name}")
+            };
+            let initial = t.system.bodies().to_vec();
+            assert_eq!(initial.len(), if case < 2 { 1 } else { 2 });
+            let mut first = None;
+            for step in 1..=20 {
+                let loads = t.system.step(0.002).unwrap();
+                let bodies = t.system.bodies();
+                assert_eq!(bodies[0], initial[0]);
+                if step == 1 {
+                    first = Some((loads.clone(), bodies.to_vec()));
+                }
+                if case >= 2 {
+                    assert_eq!(loads[1], Default::default());
+                }
+                let expected: Vec<f64> = rows
+                    .next()
+                    .unwrap()
+                    .split(',')
+                    .map(|x| x.parse().unwrap())
+                    .collect();
+                assert_eq!(expected[..2], [case as f64, f64::from(step)]);
+                let (f, tau) = (loads[0].force, loads[0].torque);
+                let values = com_state(&bodies[0])
+                    .into_iter()
+                    .chain([f.x, f.y, f.z, tau.x, tau.y, tau.z])
+                    .chain(bodies.get(1).into_iter().flat_map(com_state));
+                assert_eq!(expected.len(), if case < 2 { 21 } else { 34 });
+                for (j, (x, &y)) in values.zip(&expected[2..]).enumerate() {
+                    let tol = if matches!(j, 0..=2 | 6..=9 | 19..=21 | 25..=28) {
+                        1e-12
+                    } else {
+                        1e-9
+                    };
+                    let error = (x - y).abs();
+                    assert!(error < tol, "{name} step {step} field {j}: {x} vs {y}");
+                    peak = peak.max(error);
+                }
+            }
+            t.system.reset();
+            assert_eq!(t.system.bodies(), initial);
+            assert_eq!(
+                first.unwrap(),
+                (t.system.step(0.002).unwrap(), t.system.bodies().to_vec())
+            );
+        }
+        assert!(rows.next().is_none());
+    }
+    eprintln!("100 fixed wet records in both modes, peak error {peak:e}");
+}
+
+// Position, velocity, quaternion, spin, fluid wrench, node position and
+// node velocity. The JS replay reads these same bounds. The joint, motor,
+// rod and bushing groups use the C++ controls in rust/README.md.
+const CABLE_FREE: [f64; 7] = [1e-12, 1e-9, 1e-12, 1e-9, 1e-9, 5e-12, 2e-9];
+const CABLE_FLOOR: [f64; 7] = [1e-12, 1e-9, 1e-12, 1e-9, 1e-9, 1e-12, 1e-9];
+const CABLE_BALL: [f64; 7] = [1e-12, 1e-9, 1e-11, 5e-9, 1e-9, 2e-11, 7e-9];
+const CABLE_JOINT: [f64; 7] = [2.1e-12, 1.4e-9, 1.2e-11, 5e-9, 1.8e-9, 2.7e-11, 1.4e-8];
+const CABLE_MOTOR: [f64; 7] = [1.2e-12, 1e-9, 1.1e-11, 1.5e-9, 1e-9, 1.5e-10, 4.1e-8];
+const CABLE_ROD: [f64; 7] = [2.6e-12, 1.2e-9, 3.4e-11, 2.1e-8, 1.9e-9, 1.2e-10, 1.8e-8];
+const CABLE_BUSHING: [f64; 7] = [5.4e-12, 1e-9, 4.9e-11, 1.3e-8, 2.2e-9, 2.4e-11, 9.6e-9];
+const CABLE_LEGACY: [f64; 7] = [1.1e-11, 1.1e-9, 9.7e-11, 2e-8, 4.3e-9, 3.1e-11, 1.1e-8];
+const CABLE_REACTION: f64 = 5e-6;
+
+/// Dry cable nodes participate in the mechanical solve, never in the
+/// hydrodynamic file. An attachment to the ball must feed back into its motion.
+#[test]
+fn floating_dry_cable() {
+    compare_floating_cable("SPARSE_LU", "EULER_IMPLICIT_LINEARIZED");
+}
+
+#[test]
+fn floating_dry_cable_qr() {
+    compare_floating_cable("SPARSE_QR", "EULER_IMPLICIT_LINEARIZED");
+}
+
+#[test]
+fn floating_dry_cable_projected() {
+    for solver in ["SPARSE_LU", "SPARSE_QR"] {
+        compare_floating_cable(solver, "EULER_IMPLICIT_PROJECTED");
+    }
+}
+
+#[test]
+fn floating_dry_cable_implicit() {
+    for solver in ["SPARSE_LU", "SPARSE_QR"] {
+        compare_floating_cable(solver, "EULER_IMPLICIT");
+    }
+}
+
+#[test]
+fn floating_dry_cable_hht() {
+    for solver in ["SPARSE_LU", "SPARSE_QR"] {
+        compare_floating_cable(solver, "HHT");
+    }
+}
+
+fn compare_floating_cable(solver: &str, integrator: &str) {
+    use chrono_rs::mbs_yaml::fluid::CoupledRef;
+    let model = scene("mbs_model.yaml").unwrap();
+    let mut cases = include_str!("parser-fsi-dry-cable.yaml").split("# case ");
+    let rope = cases.next().unwrap();
+    assert_eq!(cases.clone().count(), 8);
+    let rows = match integrator {
+        "EULER_IMPLICIT_PROJECTED" => include_str!("parser-fsi-dry-cable-projected.csv"),
+        "EULER_IMPLICIT" => include_str!("parser-fsi-dry-cable-implicit.csv"),
+        "HHT" => include_str!("parser-fsi-dry-cable-hht.csv"),
+        "EULER_IMPLICIT_LINEARIZED" => include_str!("parser-fsi-dry-cable.csv"),
+        _ => unreachable!(),
+    }
+    .lines()
+    .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 160);
+    let anchor = cases
+        .clone()
+        .nth(2)
+        .unwrap()
+        .strip_prefix("ball\n")
+        .unwrap();
+    let sea = include_str!("parser-fsi-sea.yaml")
+        .split("# case ")
+        .skip(1)
+        .collect::<Vec<_>>();
+    // The bushing precedes the slide in YAML but has no kinematic rows.
+    let mixed =
+        sea[28].replace("name: guide", "name: mount") + sea[3].split_once("  joints:\n").unwrap().1;
+    let guides = sea[1..20]
+        .iter()
+        .chain(&sea[28..36])
+        .copied()
+        .chain(std::iter::once(mixed.as_str()));
+    let linked = match integrator {
+        "EULER_IMPLICIT_PROJECTED" => include_str!("parser-fsi-cable-links-projected.csv"),
+        "EULER_IMPLICIT" => include_str!("parser-fsi-cable-links-implicit.csv"),
+        "HHT" => include_str!("parser-fsi-cable-links-hht.csv"),
+        "EULER_IMPLICIT_LINEARIZED" => include_str!("parser-fsi-cable-links.csv"),
+        _ => unreachable!(),
+    }
+    .lines()
+    .collect::<Vec<_>>();
+    assert_eq!(guides.clone().count(), 28);
+    assert_eq!(linked.len(), 560);
+    let legacy = match integrator {
+        "EULER_IMPLICIT_PROJECTED" => include_str!("parser-fsi-cable-links-projected-legacy.csv"),
+        "EULER_IMPLICIT" => include_str!("parser-fsi-cable-links-implicit-legacy.csv"),
+        "HHT" => include_str!("parser-fsi-cable-links-hht-legacy.csv"),
+        "EULER_IMPLICIT_LINEARIZED" => include_str!("parser-fsi-cable-links-legacy.csv"),
+        _ => unreachable!(),
+    }
+    .lines()
+    .collect::<Vec<_>>();
+    assert_eq!(legacy.len(), 180);
+    let mut peak = 0_f64;
+    for options in [DOCUMENTED, COMPILED] {
+        let plain = cases.clone().enumerate().map(|(i, e)| (i, e, false));
+        let mounted = guides.clone().enumerate().map(|(i, e)| (i, e, true));
+        for (case, entry, has_link) in plain.chain(mounted) {
+            let (name, block) = entry.split_once('\n').unwrap();
+            // The final two cases use the same command history with
+            // immediate and delayed updates, respectively.
+            let limits = match (has_link, case) {
+                (false, 0) => CABLE_FREE,
+                (false, 1) => CABLE_FLOOR,
+                (false, _) => CABLE_BALL,
+                (true, 0..=7) => CABLE_JOINT,
+                (true, 8..=13) => CABLE_MOTOR,
+                (true, 14..=18) => CABLE_ROD,
+                (true, _) if options.compiled_quirks => CABLE_LEGACY,
+                (true, _) => CABLE_BUSHING,
+            };
+            let command = !has_link && case >= 6;
+            if command && (case == 7) != options.compiled_quirks {
+                continue;
+            }
+            let mount = if has_link { anchor } else { "" };
+            // One mount ends on a moving dry support. Its YAML body is
+            // first even though the floating solver keeps the wet body first.
+            let support = block.split_once("  bodies:\n");
+            let extended = if let Some((joint, body)) = support {
+                let model = model.replacen("  bodies:\n", &format!("  bodies:\n{body}"), 1);
+                format!("{model}{rope}{mount}{joint}")
+            } else {
+                format!("{model}{rope}{mount}{block}")
+            };
+            let mut edits = vec![
+                ("mbs_model.yaml", model.as_str(), extended.as_str()),
+                ("solver.yaml", "BARZILAI_BORWEIN", solver),
+                ("solver.yaml", "1e-3", "2e-3"),
+            ];
+            if integrator != "EULER_IMPLICIT_LINEARIZED" {
+                edits.push(("solver.yaml", "EULER_IMPLICIT_LINEARIZED", integrator));
+            }
+            let guide = has_link && (case < 8 || case == 27);
+            if guide {
+                edits.extend([
+                    ("fluid_only.yaml", "mbs_quiet.yaml", "mbs.yaml"),
+                    ("mbs.yaml", "fps: 25", "fps: 500"),
+                ]);
+            }
+            let mut parser = changed_with("fluid_only.yaml", &edits, options).unwrap();
+            if guide {
+                parser.set_output_dir("run", |_| true).unwrap();
+            }
+            let CoupledSystem::Tdpf(mut t) = parser.create_fsi_system(&sphere).unwrap() else {
+                panic!("not TDPF")
+            };
+            assert_eq!(t.system.bodies().len(), 1 + usize::from(support.is_some()));
+            let (table, index) = match (has_link, case, options.compiled_quirks) {
+                (false, _, _) => (&rows, case),
+                (true, 19.., true) => (&legacy, case - 19),
+                _ => (&linked, case),
+            };
+            let samples = &table[20 * index..20 * (index + 1)];
+            if guide {
+                assert_eq!(
+                    parser.output(0., CoupledRef::Tdpf(&t.system)).unwrap()[0],
+                    Some(0)
+                );
+            }
+            let mut first = None;
+            let push = Vec3::new(3., -4., 2.);
+            for (index, line) in samples.iter().enumerate() {
+                let step = index + 1;
+                if command && matches!(step, 1 | 4 | 9 | 14) {
+                    let scale = match step {
+                        1 => 0.5,
+                        4 => 1.,
+                        9 => -0.75,
+                        _ => 0.,
+                    };
+                    t.set_load("push", push * scale).unwrap();
+                    assert!(t.system.step(0.).is_none());
+                }
+                let load = t.system.step(0.002).unwrap()[0];
+                let state = parser
+                    .multibody_system(CoupledRef::Tdpf(&t.system))
+                    .unwrap();
+                assert_eq!(t.system.time(), state.time());
+                assert_eq!(state.bushing(0).is_some(), has_link && case >= 19);
+                let (f, m) = (load.force, load.torque);
+                let mut values = com_state(&t.system.bodies()[0]).to_vec();
+                values.extend([f.x, f.y, f.z, m.x, m.y, m.z]);
+                let mesh = state.mesh(0).unwrap();
+                for node in 0..3 {
+                    let (q, v) = mesh.node(node).unwrap();
+                    values.extend_from_slice(&q[..3]);
+                    values.extend_from_slice(&v[..3]);
+                }
+                if support.is_some() {
+                    values.extend(com_state(&t.system.bodies()[1]));
+                }
+                if step == 1 {
+                    first = Some((t.system.bodies().to_vec(), load, values[19..25].to_vec()));
+                }
+                let row: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
+                assert_eq!(row.len(), values.len() + 2 + if guide { 18 } else { 0 });
+                if guide {
+                    assert_eq!(
+                        parser
+                            .output(step as f64 / 500., CoupledRef::Tdpf(&t.system))
+                            .unwrap()[0],
+                        Some(step as i32)
+                    );
+                }
+                assert_eq!(row[..2], [case as f64, step as f64]);
+                for (j, (x, &y)) in values.into_iter().zip(&row[2..]).enumerate() {
+                    let field = if j >= 37 { j - 37 } else { j };
+                    let tol = limits[match field {
+                        0..=2 => 0,
+                        3..=5 => 1,
+                        6..=9 => 2,
+                        10..=12 => 3,
+                        13..=18 => 4,
+                        _ if (j - 19) % 6 < 3 => 5,
+                        _ => 6,
+                    }];
+                    // The two damping residuals separate at the first node's final Y position.
+                    if has_link && matches!(case, 19 | 22) && step == 20 && j == 20 {
+                        let other = if options.compiled_quirks {
+                            linked[20 * case + 19]
+                        } else {
+                            legacy[20 * (case - 19) + 19]
+                        };
+                        let alternate: f64 = other.split(',').nth(j + 2).unwrap().parse().unwrap();
+                        assert!(
+                            (x - y).abs() < (x - alternate).abs(),
+                            "{name} wrong damping residual"
+                        );
+                    }
+                    let error = (x - y).abs();
+                    assert!(error < tol, "{name} step {step} field {j}: {x} vs {y}");
+                    peak = peak.max(error);
+                }
+            }
+            assert!(t.system.step(f64::NAN).is_none());
+            t.system.reset();
+            if guide {
+                assert_eq!(
+                    parser
+                        .output(21. / 500., CoupledRef::Tdpf(&t.system))
+                        .unwrap()[0],
+                    Some(21)
+                );
+                let (_, data) = parser.mbs_parser().output_file().unwrap().unwrap();
+                let text = String::from_utf8(data).unwrap();
+                let frames: Vec<_> = text.split("Joint 1 'guide'\n").skip(1).collect();
+                assert_eq!(frames.len(), 22);
+                let counts = [6, 5, 5, 3, 4, 2, 1, 4];
+                for (step, frame) in frames.iter().enumerate() {
+                    let actual = guide_output(frame);
+                    assert_eq!(actual.len(), 12 + counts[if case == 27 { 2 } else { case }]);
+                    if step == 0 || step == 21 {
+                        assert_eq!(actual[..12], [0.; 12]);
+                        continue;
+                    }
+                    let expected = samples[step - 1]
+                        .split(',')
+                        .skip(39)
+                        .map(|v| v.parse::<f64>().unwrap());
+                    for (k, (x, y)) in actual.into_iter().zip(expected).enumerate() {
+                        let bound = if k < 12 { CABLE_REACTION } else { 1e-12 };
+                        assert!(
+                            (x - y).abs() <= bound + 5e-6 * y.abs(),
+                            "{name} step {step} output {k}: {x} vs {y}"
+                        );
+                    }
+                }
+            }
+            if command {
+                t.set_load("push", push * 0.5).unwrap();
+            }
+            let load = t.system.step(0.002).unwrap()[0];
+            let state = parser
+                .multibody_system(CoupledRef::Tdpf(&t.system))
+                .unwrap();
+            let (q, v) = state.mesh(0).unwrap().node(0).unwrap();
+            assert_eq!(
+                Some((
+                    t.system.bodies().to_vec(),
+                    load,
+                    [&q[..3], &v[..3]].concat()
+                )),
+                first
+            );
+        }
+        let extended = format!("{model}{rope}");
+        let mut parser = changed_with(
+            "fluid_only.yaml",
+            &[("mbs_model.yaml", &model, &extended)],
+            options,
+        )
+        .unwrap();
+        assert!(parser.create_fsi_system(&sphere).is_err());
+    }
+    eprintln!(
+        "{solver} {integrator}, 720 dry cable records across both modes, peak error {peak:e}"
+    );
+}
+
+// Two identical locks are consistent but have dependent rows. LU can
+// regularize them. A requested full-rank QR solve must instead fail atomically.
+#[test]
+fn floating_dry_cable_dependent_rows() {
+    let model = scene("mbs_model.yaml").unwrap();
+    let mut cases = include_str!("parser-fsi-dry-cable.yaml").split("# case ");
+    let rope = cases.next().unwrap();
+    let anchor = cases.nth(2).unwrap().strip_prefix("ball\n").unwrap();
+    let lock = include_str!("parser-fsi-sea.yaml")
+        .split("# case ")
+        .nth(2)
+        .unwrap()
+        .strip_prefix("LOCK\n")
+        .unwrap();
+    let second = lock
+        .strip_prefix("  joints:\n")
+        .unwrap()
+        .replace("name: guide", "name: copy");
+    let extended = format!("{model}{rope}{anchor}{lock}{second}");
+    for solver in ["SPARSE_LU", "SPARSE_QR"] {
+        let edits = [
+            ("mbs_model.yaml", model.as_str(), extended.as_str()),
+            ("solver.yaml", "BARZILAI_BORWEIN", solver),
+            ("solver.yaml", "1e-3", "2e-3"),
+        ];
+        let mut parser = changed_with("fluid_only.yaml", &edits, DOCUMENTED).unwrap();
+        let CoupledSystem::Tdpf(mut t) = parser.create_fsi_system(&sphere).unwrap() else {
+            panic!("not TDPF")
+        };
+        let initial = t.system.bodies().to_vec();
+        if solver == "SPARSE_LU" {
+            assert!(t.system.step(0.002).is_some());
+        } else {
+            for _ in 0..2 {
+                assert!(t.system.step(0.002).is_none());
+                assert_eq!(t.system.time(), 0.);
+                assert_eq!(t.system.bodies(), initial);
+            }
+        }
+    }
+}
+
+/// The hydro load samples the COM, while added mass follows the reference
+/// frame. A reset must restore the transformed mass and the first step.
+#[test]
+fn floating_wet_frames() {
+    let cases = include_str!("parser-fsi-wet-frames.yaml")
+        .split("# case ")
+        .skip(1);
+    assert_eq!(cases.clone().count(), 4);
+    let mut peak = 0_f64;
+    for options in [DOCUMENTED, COMPILED] {
+        let mut rows = include_str!("parser-fsi-wet-frames.csv").lines();
+        for (case, entry) in cases.clone().enumerate() {
+            let (name, block) = entry.split_once('\n').unwrap();
+            let mut edits = vec![
+                (
+                    "mbs_model.yaml",
+                    "      initial_angular_velocity: [0, 0, 1]\n",
+                    block,
+                ),
+                ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
+                ("solver.yaml", "1e-3", "2e-3"),
+            ];
+            if name == "no_h5_point" {
+                edits.push((
+                    "tdpf_model.yaml",
+                    "  h5_reference_points:\n    - [0, 0, 0.25]\n",
+                    "",
+                ));
+            }
+            if name == "spin" && !options.compiled_quirks {
+                // Documented input gives the velocity at REF. For spin +Z
+                // and COM 25 mm along local Y, v_COM = v_REF - 0.025 X.
+                edits.push(("mbs_model.yaml", "[0.1, 0, -0.2]", "[0.125, 0, -0.2]"));
+            }
+            let mut parser = changed_with("fluid_only.yaml", &edits, options).unwrap();
+            let CoupledSystem::Tdpf(mut t) = parser.create_fsi_system(&sphere).unwrap() else {
+                panic!("expected TDPF for {name}")
+            };
+            let mass = t.system.mass_matrix();
+            let mut first = None;
+            for step in 1..=20 {
+                let load = t.system.step(0.002).unwrap()[0];
+                let b = t.system.bodies()[0];
+                if step == 1 {
+                    first = Some((b, load));
+                }
+                let (p, v, q, w) = (b.position, b.velocity, b.rotation, b.angular_velocity);
+                let (f, m) = (load.force, load.torque);
+                let row: Vec<f64> = rows
+                    .next()
+                    .unwrap()
+                    .split(',')
+                    .map(|x| x.parse().unwrap())
+                    .collect();
+                assert_eq!(row.len(), 21);
+                assert_eq!(row[..2], [case as f64, f64::from(step)]);
+                let state = [
+                    p.x, p.y, p.z, v.x, v.y, v.z, q.w, q.x, q.y, q.z, w.x, w.y, w.z, f.x, f.y, f.z,
+                    m.x, m.y, m.z,
+                ];
+                for (j, (x, &y)) in state.into_iter().zip(&row[2..]).enumerate() {
+                    let tol = if matches!(j,0..=2|6..=9) { 1e-12 } else { 1e-9 };
+                    let error = (x - y).abs();
+                    assert!(error < tol, "{name} step {step} field {j}: {x} vs {y}");
+                    peak = peak.max(error);
+                }
+            }
+            t.system.reset();
+            assert_eq!(t.system.mass_matrix(), mass);
+            let load = t.system.step(0.002).unwrap()[0];
+            assert_eq!(Some((t.system.bodies()[0], load)), first);
+        }
+        assert!(rows.next().is_none());
+    }
+    eprintln!("80 wet frame records in both modes, peak error {peak:e}");
+}
+
+/// Inertia products belong to the declared COM axes. The multibody view
+/// stores a different principal frame, with the same world reference pose.
+#[test]
+fn floating_inertia() {
+    let (bodies, cases) = include_str!("parser-fsi-inertia.yaml")
+        .split_once("# case ")
+        .unwrap();
+    let text = scene("mbs_model.yaml").unwrap();
+    let old = &text[text.find("  bodies:").unwrap()..text.find("    - name: floor").unwrap()];
+    let mut peak = 0_f64;
+    for options in [DOCUMENTED, COMPILED] {
+        let mut rows = include_str!("parser-fsi-inertia.csv").lines();
+        for (case, entry) in cases.split("# case ").enumerate() {
+            let (name, block) = entry.split_once('\n').unwrap();
+            let mut model = if name.ends_with(" spin") {
+                format!("{bodies}{block}")
+            } else {
+                format!("{block}{bodies}")
+            };
+            if name == "moving spin" && !options.compiled_quirks {
+                // The +Y spin is common to REF and COM. Subtract omega cross
+                // offset from the COM velocity in the source, rotating by 30°.
+                let z = -0.2 - 0.01 * 30_f64.to_radians().cos();
+                model = model.replace("[0.1, 0, -0.2]", &format!("[0.085, 0.005, {z}]"));
+            }
+            let mut parser = changed_with(
+                "fluid_only.yaml",
+                &[
+                    ("mbs_model.yaml", old, &model),
+                    ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
+                    ("solver.yaml", "1e-3", "2e-3"),
+                ],
+                options,
+            )
+            .unwrap();
+            let specs = parser.description().mbs.bodies.clone();
+            if name == "fixed spin" {
+                // ChParserMbsYAML ignores fixed inertia, retaining the COM and rates.
+                assert!(specs[1].1.fixed);
+                assert_eq!(specs[1].1.inertia_products, Vec3::ZERO);
+            }
+            let mut made = parser.create_fsi_system(&sphere).unwrap();
+            let CoupledSystem::Tdpf(ref t) = made else {
+                unreachable!()
+            };
+            let matrix = t.system.mass_matrix();
+            assert_eq!(matrix.len(), 144);
+            for i in 6..12 {
+                for j in 0..6 {
+                    assert_eq!(matrix[12 * i + j], 0.);
+                    assert_eq!(matrix[12 * j + i], 0.);
+                }
+            }
+            let dry = &t.system.bodies()[1];
+            for i in 0..3 {
+                for j in 0..3 {
+                    assert_eq!(matrix[12 * (9 + i) + 9 + j], dry.inertia[i][j]);
+                }
+            }
+            for step in 1..=20 {
+                let CoupledSystem::Tdpf(ref mut t) = made else {
+                    unreachable!()
+                };
+                let loads = t.system.step(0.002).unwrap();
+                assert_eq!(loads[1], Default::default());
+                let (f, m) = (loads[0].force, loads[0].torque);
+                let [wet, dry] = t.system.bodies() else {
+                    unreachable!()
+                };
+                let row: Vec<f64> = rows
+                    .next()
+                    .unwrap()
+                    .split(',')
+                    .map(|x| x.parse().unwrap())
+                    .collect();
+                assert_eq!(row.len(), 34);
+                assert_eq!(row[..2], [case as f64, f64::from(step)]);
+                let values = com_state(wet)
+                    .into_iter()
+                    .chain([f.x, f.y, f.z, m.x, m.y, m.z])
+                    .chain(com_state(dry));
+                for (j, (x, &y)) in values.zip(&row[2..]).enumerate() {
+                    let k = if j >= 19 { j - 19 } else { j };
+                    // Same bounds as tdpf_with_sea_stack, including bushing finite differences.
+                    let tol = match (block.contains("bushing_data:"), k) {
+                        (false, 0..=2 | 6..=9) => 1e-12,
+                        (true, 0..=2) => 5e-12,
+                        (true, 6..=9) => 5e-11,
+                        (true, 10..=12) => 1e-8,
+                        (true, 13..=15) => 2e-9,
+                        _ => 1e-9,
+                    };
+                    let error = (x - y).abs();
+                    assert!(error < tol, "{name} step {step} field {j}: {x} vs {y}");
+                    peak = peak.max(error);
+                }
+                let pair = [*dry, *wet];
+                let model = parser.multibody_system(made.get()).unwrap();
+                for (id, b) in pair.into_iter().enumerate() {
+                    let body = model.body(id).unwrap();
+                    let com = body.reference_moving_frame().frame * specs[id].1.com;
+                    assert!((com.position - b.position).norm() < 1e-12);
+                    assert!((com.rotation.conjugate() * b.rotation).vector().norm() < 1e-12);
+                    assert!(
+                        (body.angular_velocity - b.rotation.rotate(b.angular_velocity)).norm()
+                            < 1e-12
+                    );
+                }
+            }
+        }
+        assert!(rows.next().is_none());
+    }
+    eprintln!("140 inertia records in both modes, peak error {peak:e}");
+}
+
+#[test]
+fn floating_body_loads() {
+    let mut rows = include_str!("parser-fsi-body-loads.csv").lines();
+    let mut peak = 0_f64;
+    let mut records = 0;
+    for (case, header) in include_str!("parser-fsi-body-loads.yaml")
+        .split("---\n")
+        .enumerate()
+    {
+        // The compiled load controller uses the previously assembled command.
+        // This option also affects wave gravity and the radiation timestep,
+        // so compare only the independently moving payload in those two cases.
+        let legacy = matches!(case, 6 | 7);
+        let input = format!("{header}  bodies:\n    - name: payload\n      location: [0.3, 0, -0.2]\n      mass: 1\n      inertia:\n        moments: [1, 1, 1]\n        products: [0, 0, 0]\n");
+        let mut parser = changed_with(
+            "fluid_only.yaml",
+            &[("mbs_model.yaml", "  bodies:\n", &input)],
+            if legacy { COMPILED } else { DOCUMENTED },
+        )
+        .unwrap();
+        let CoupledSystem::Tdpf(mut t) = parser.create_fsi_system(&sphere).unwrap() else {
+            unreachable!()
+        };
+        let pristine = t.system.clone();
+        let (name, command) = if case % 2 == 0 {
+            ("push", Vec3::new(3., -4., 2.))
+        } else {
+            ("twist", Vec3::new(-0.4, 0.25, 0.3))
+        };
+        if case < 4 {
+            assert_eq!(t.set_load(name, command), None);
+        }
+        if case == 4 {
+            t.set_load("support", Vec3::Z).unwrap();
+        }
+        for step in 1..=if case < 8 { 20 } else { 1 } {
+            if case >= 4 {
+                let factor = match step {
+                    1 => Some(0.5),
+                    4 => Some(1.),
+                    9 => Some(-0.75),
+                    14 => Some(0.),
+                    _ => None,
+                };
+                if let Some(k) = factor {
+                    t.set_load(name, command * k).unwrap();
+                    assert_eq!(t.set_load(name, Vec3::new(0., 0., f64::NAN)), None);
+                    assert_eq!(t.set_load("missing", command), None);
+                    // Rejected steps must not consume a staged command.
+                    let before = (t.system.time(), t.system.bodies().to_vec());
+                    assert!(t.system.step(0.).is_none());
+                    assert_eq!(before, (t.system.time(), t.system.bodies().to_vec()));
+                }
+            }
+            let loads = t.system.step(0.002).unwrap();
+            assert_eq!(loads[1], Default::default());
+            if step == 1 {
+                assert_eq!(loads, pristine.clone().step(0.002).unwrap());
+            }
+            let row: Vec<f64> = rows
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|s| s.parse().unwrap())
+                .collect();
+            assert_eq!(row.len(), 28);
+            assert_eq!(row[..2], [case as f64, step as f64]);
+            for (id, b) in t
+                .system
+                .bodies()
+                .iter()
+                .enumerate()
+                .skip(usize::from(legacy))
+            {
+                let (p, v, q, w) = (b.position, b.velocity, b.rotation, b.angular_velocity);
+                for (j, x) in [
+                    p.x, p.y, p.z, v.x, v.y, v.z, q.w, q.x, q.y, q.z, w.x, w.y, w.z,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let y = row[2 + 13 * id + j];
+                    let err = (x - y).abs();
+                    let bound = if matches!(j,3..=5|10..=12) {
+                        1e-9
+                    } else {
+                        1e-12
+                    };
+                    assert!(
+                        err < bound,
+                        "case {case} step {step} body {id} field {j}: {x} vs {y}"
+                    );
+                    peak = peak.max(err);
+                }
+            }
+            records += 1;
+        }
+        if case >= 4 {
+            t.set_load(name, command).unwrap();
+            t.system.reset();
+            let mut control = pristine;
+            for _ in 0..2 {
+                assert_eq!(t.system.step(0.002), control.step(0.002));
+                assert_eq!(t.system.bodies(), control.bodies());
+            }
+        }
+    }
+    assert_eq!(records, 162);
+    assert!(rows.next().is_none());
+    eprintln!("{records} body load records, peak state error {peak:e}");
+}
+
+#[test]
+fn floating_motors() {
+    use chrono_rs::mbs_yaml::fluid::CoupledRef;
+    let mut rows = include_str!("parser-fsi-tdpf-motors.csv").lines();
+    let mut peak = 0_f64;
+    for case in 0..18 {
+        let kind = case % 6;
+        let amp = [0.0001, 0.08, 30., 0.001, 1.5, 0.2][kind];
+        let controlled = (6..12).contains(&case);
+        let (body, point) = if case < 12 {
+            ("payload", "[0.3, 0, -0.2]")
+        } else {
+            ("ball", "[0.05, 0, 0.3]")
+        };
+        let action = ["POSITION", "SPEED", "FORCE"][kind % 3];
+        let mode = if kind < 3 { "LINEAR" } else { "ROTATION" };
+        let function = if controlled {
+            "type: CONTROLLER".to_owned()
+        } else {
+            let initial = if kind % 3 == 0 { 0. } else { amp };
+            format!(
+                "type: RAMP\n        intercept: {initial}\n        slope: {}",
+                amp * 10.
+            )
+        };
+        let spec = format!("  motors:\n    - name: drive\n      type: {mode}\n      body1: {body}\n      body2: floor\n      location: {point}\n      axis: [0, 0, 1]\n      actuation_type: {action}\n      actuation_function:\n        {function}\n  bodies:\n    - name: payload\n      location: [0.3, 0, -0.2]\n      mass: 1\n      inertia:\n        moments: [1, 1, 1]\n        products: [0, 0, 0]\n");
+        let mut parser = changed(
+            "fluid_only.yaml",
+            &[
+                ("mbs_model.yaml", "  bodies:\n", &spec),
+                ("fluid_only.yaml", "mbs_quiet.yaml", "mbs.yaml"),
+                ("mbs.yaml", "fps: 25", "fps: 500"),
+            ],
+        )
+        .unwrap();
+        let CoupledSystem::Tdpf(mut t) = parser.create_fsi_system(&sphere).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(t.set_actuation("drive", f64::INFINITY), None);
+        assert_eq!(t.set_actuation("missing", 2.), None);
+        if !controlled {
+            assert_eq!(t.set_actuation("drive", amp), None);
+        }
+        assert!(t.system.set_links(&[], 0.1).is_err());
+        parser.set_output_dir("out", |_| true).unwrap();
+        assert_eq!(
+            parser.output(0., CoupledRef::Tdpf(&t.system)).unwrap(),
+            [Some(0), Some(0)]
+        );
+        let initial = t.system.clone();
+        for step in 1..=if case < 12 { 20 } else { 1 } {
+            if controlled && matches!(step, 1 | 5 | 10 | 15) {
+                let k = match step {
+                    5 => 1.,
+                    10 => -0.5,
+                    _ => 0.,
+                };
+                t.set_actuation("drive", k * amp).unwrap();
+                assert_eq!(t.system.step(-0.002), None);
+            }
+            let loads = t
+                .system
+                .step(0.002)
+                .unwrap_or_else(|| panic!("case {case} step {step}"));
+            assert_eq!(loads[1], Default::default());
+            let row: Vec<f64> = rows
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|x| x.parse().unwrap())
+                .collect();
+            assert_eq!(row.len(), 31);
+            let output = parser
+                .output(step as f64 / 500., CoupledRef::Tdpf(&t.system))
+                .unwrap();
+            assert_eq!(output[0], Some(step));
+            let (_, data) = parser.mbs_parser().output_file().unwrap().unwrap();
+            let text = String::from_utf8(data).unwrap();
+            let (_, frame) = text.rsplit_once("motor 1 'drive'\n").unwrap();
+            let actual: Vec<f64> = frame
+                .lines()
+                .take(2)
+                .flat_map(|line| line.split_once(':').unwrap().1.split_whitespace())
+                .map(|v| v.parse().unwrap())
+                .collect();
+            assert_eq!(actual.len(), 3);
+            // Position, rate and force or torque are printed with six significant digits.
+            for (&x, &y) in actual.iter().zip(&row[28..]) {
+                assert!(
+                    (x - y).abs() <= 1e-9 + 5e-6 * y.abs(),
+                    "case {case}, step {step}, motor output: {x} vs {y}"
+                );
+            }
+            assert_eq!(row[..2], [case as f64, step as f64]);
+            for (id, b) in t.system.bodies().iter().enumerate() {
+                let (p, v, q, w) = (b.position, b.velocity, b.rotation, b.angular_velocity);
+                for (j, x) in [
+                    p.x, p.y, p.z, v.x, v.y, v.z, q.w, q.x, q.y, q.z, w.x, w.y, w.z,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let y = row[2 + 13 * id + j];
+                    let error = (x - y).abs();
+                    let bound = if matches!(j,3..=5|10..=12) {
+                        1e-9
+                    } else {
+                        1e-12
+                    };
+                    assert!(
+                        error < bound,
+                        "case {case}, step {step}, body {id}, col {j}: {x} vs {y}"
+                    );
+                    peak = peak.max(error);
+                }
+            }
+        }
+        t.system.reset();
+        let mut control = initial;
+        for _ in 0..2 {
+            assert_eq!(t.system.step(0.002), control.step(0.002));
+            assert_eq!(t.system.bodies(), control.bodies());
+        }
+    }
+    assert!(rows.next().is_none());
+    eprintln!("246 TDPF motor records, largest state difference {peak:e}");
+}
+
+#[test]
+fn floating_body_limit_includes_dry_payloads() {
+    for count in [63, 64] {
+        let mut block = String::from("  bodies:\n");
+        for i in 0..count {
+            block.push_str(&format!("    - name: payload_{i}\n      location: [0, 0, 1]\n      mass: 1\n      inertia:\n        moments: [1, 1, 1]\n        products: [0, 0, 0]\n"));
+        }
+        let mut p = changed(
+            "fluid_only.yaml",
+            &[("mbs_model.yaml", "  bodies:\n", &block)],
+        )
+        .unwrap();
+        let system = p.create_fsi_system(&sphere);
+        if count == 63 {
+            let CoupledSystem::Tdpf(s) = system.unwrap() else {
+                unreachable!()
+            };
+            assert_eq!(s.system.bodies().len(), 64);
+            assert_eq!(s.system.model().bodies(), 1);
+        } else {
+            let error = system.unwrap_err().to_string();
+            assert!(error.contains("too many bodies"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn floating_spring_motion() {
+    let mut rows = include_str!("parser-fsi-springs.csv").lines();
+    let mut loads = include_str!("parser-fsi-spring-loads.txt").split_whitespace();
+    for case in 0..17 {
+        let (h, steps) = match case {
+            11 => (0.001, 5),
+            12 => (0.0005, 10),
+            _ => (0.002, 5),
+        };
+        let CoupledSystem::Tdpf(mut s) = spring_wrapper(case).create_fsi_system(&sphere).unwrap()
+        else {
+            panic!("a TDPF system")
+        };
+        let mut first = None;
+        for step in 1..=steps {
+            let load = s.system.step(h).unwrap()[0];
+            let (f, t) = (load.force, load.torque);
+            for x in [f.x, f.y, f.z, t.x, t.y, t.z] {
+                let expected: f64 = loads.next().unwrap().parse().unwrap();
+                assert!((x - expected).abs() < 1e-9);
+            }
+            let b = &s.system.bodies()[0];
+            first.get_or_insert(*b);
+            let (p, v, q, w) = (b.position, b.velocity, b.rotation, b.angular_velocity);
+            let row = rows
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|x| x.parse::<f64>().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(row.len(), 15);
+            assert_eq!(row[..2], [case as f64, step as f64]);
+            for (i, x) in [
+                p.x, p.y, p.z, v.x, v.y, v.z, q.w, q.x, q.y, q.z, w.x, w.y, w.z,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let expected = row[i + 2];
+                let tol = if matches!(i, 3..=5 | 10..=12) {
+                    1e-9
+                } else {
+                    1e-12
+                };
+                assert!(
+                    (x - expected).abs() < tol,
+                    "case {case} step {step} column {i}: {x} vs {expected}"
+                );
+            }
+        }
+        s.system.reset();
+        s.system.step(h).unwrap();
+        assert_eq!(s.system.bodies()[0], first.unwrap());
+    }
+    assert_eq!(rows.next(), None);
+    assert_eq!(loads.next(), None);
 }
 
 fn blocks(text: &str) -> Vec<Vec<String>> {
@@ -1278,6 +2484,14 @@ fn fluid_files_write_no_data() {
 
 /// The description of a scene with replaced texts: (file, from, to).
 fn changed(name: &str, edits: &[(&str, &str, &str)]) -> Result<FsiParser, String> {
+    changed_with(name, edits, DOCUMENTED)
+}
+
+fn changed_with(
+    name: &str,
+    edits: &[(&str, &str, &str)],
+    options: ReadOptions,
+) -> Result<FsiParser, String> {
     let read = |file: &str| {
         if file == "scenes/./cube.obj" {
             return Some(include_str!("parser-fsi-hull.obj").to_owned());
@@ -1290,7 +2504,7 @@ fn changed(name: &str, edits: &[(&str, &str, &str)]) -> Result<FsiParser, String
         Some(text)
     };
     let text = read(name).unwrap();
-    FsiParser::load(&text, &read, "scenes", &|_| true, DOCUMENTED).map_err(|e| e.to_string())
+    FsiParser::load(&text, &read, "scenes", &|_| true, options).map_err(|e| e.to_string())
 }
 
 // Same no-frame, zero and horizontal controls as the real C++ wrapper in parser-fsi-motors.sh.
@@ -1406,23 +2620,20 @@ fn refusals_keep_the_state() {
     let e = unset.create(0, &|_| None).unwrap_err().to_string();
     assert!(e.contains("Missing zero_height"), "{e}");
     // Beyond the floating system.
-    let ball = "      mass: 3.5\n";
-    let fixed = "      mass: 3.5\n      fixed: true\n";
+    let entry = "    - name: ball\n      shapes:\n        - type: SPHERE\n          location: [0, 0, 0]\n          radius: 0.12\n";
     refused(
         "fluid_only.yaml",
-        &[("mbs_model.yaml", ball, fixed)],
-        "must be free",
-    );
-    let shifted = "      mass: 3.5\n      com:\n        location: [0.1, 0, 0]\n";
-    refused(
-        "fluid_only.yaml",
-        &[("mbs_model.yaml", ball, shifted)],
-        "mass centre",
+        &[("fluid_only.yaml", entry, &entry.repeat(2))],
+        "must be named once",
     );
     refused(
         "fluid_only.yaml",
-        &[("mbs_model.yaml", "      fixed: true\n", "")],
-        "must be an FSI body",
+        &[(
+            "mbs_model.yaml",
+            "      fixed: true\n      inertia:\n        moments: [1, 1, 1]\n        products: [0, 0, 0]",
+            "      inertia:\n        moments: [1, 1, 1]\n        products: [2, 0, 0]",
+        )],
+        "invalid mass or inertia",
     );
     refused(
         "fluid_only.yaml",
@@ -1435,11 +2646,11 @@ fn refusals_keep_the_state() {
              location: [0.05, 0, 0.3]\n      axis: [0, 0, 1]\n  bodies:\n"
         )
     };
-    let spherical = joint("SPHERICAL");
+    let bushing = joint("SPHERICAL").replace("axis: [0, 0, 1]", "bushing_data:\n        stiffness_linear: 100\n        damping_linear: 1\n        stiffness_rotational: 20\n        damping_rotational: 1");
     refused(
         "fluid_only.yaml",
-        &[("mbs_model.yaml", "  bodies:\n", &spherical)],
-        "only LOCK, REVOLUTE and PRISMATIC",
+        &[("mbs_model.yaml", "  bodies:\n", &bushing)],
+        "bushing",
     );
     // A guided ball moves along its axis only. Both phases can still write after stepping.
     let prismatic = joint("PRISMATIC");
@@ -1510,22 +2721,383 @@ fn a_phase_with_visualization_is_drawn() {
     assert_eq!(set.create, ["run/images", "run/mbs", "run/fluid"]);
 }
 
+/// The C++ wrapper reads the same BEMIO file and evolves its own loads.
+/// The first 28 cases keep the joint replay tolerances. The eight bushing
+/// cases differentiate forces with a 1e-8 probe. Switching C++ from SparseLU
+/// to SparseQR alone moves spin by up to 8.2e-9 rad/s. See parser-fsi-sea.sh.
+#[test]
+fn tdpf_with_sea_stack() {
+    replay_sea(
+        "EULER_IMPLICIT_LINEARIZED",
+        include_str!("parser-fsi-sea.csv"),
+    );
+}
+
+#[test]
+fn tdpf_projected_euler() {
+    replay_sea(
+        "EULER_IMPLICIT_PROJECTED",
+        include_str!("parser-fsi-sea-projected.csv"),
+    );
+}
+
+#[test]
+fn tdpf_hht() {
+    replay_sea("HHT", include_str!("parser-fsi-sea-hht.csv"));
+}
+
+#[test]
+fn tdpf_implicit_euler() {
+    replay_sea(
+        "EULER_IMPLICIT",
+        include_str!("parser-fsi-sea-implicit.csv"),
+    );
+}
+
+// The auxiliary speed equation is independent of the hydrodynamic mass.
+// With alpha = -0.2 and gamma = 0.7, start from zero auxiliary acceleration.
+#[test]
+fn tdpf_hht_speed_history_and_reset() {
+    let entry = include_str!("parser-fsi-sea.yaml")
+        .split("# case ")
+        .nth(11)
+        .unwrap();
+    let (name, block) = entry.split_once('\n').unwrap();
+    assert_eq!(name, "LINEAR SPEED");
+    let mut parser = changed_with(
+        "fluid_only.yaml",
+        &[
+            (
+                "mbs_model.yaml",
+                "  bodies:\n",
+                &format!("{block}  bodies:\n"),
+            ),
+            ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
+            ("solver.yaml", "1e-3", "2e-3"),
+            (
+                "solver.yaml",
+                "EULER_IMPLICIT_LINEARIZED",
+                "HHT\n  use_stepsize_control: true\n  use_modified_newton: true",
+            ),
+        ],
+        DOCUMENTED,
+    )
+    .unwrap();
+    let CoupledSystem::Tdpf(mut coupled) = parser.create_fsi_system(&sphere).unwrap() else {
+        unreachable!()
+    };
+    let system = &mut coupled.system;
+    let (h, mut z, mut old) = (0.002, 0.3, 0.);
+    let mut first = None;
+    for step in 1..=20 {
+        let rate = |i: i32| 0.08 + 0.8 * h * f64::from(i);
+        let next = 0.8 * rate(step) + 0.2 * rate(step - 1);
+        z += h * (0.3 * old + 0.7 * next);
+        old = next;
+        let loads = system.step(h).unwrap();
+        let ball = system.bodies()[0];
+        if step == 1 {
+            first = Some((ball, loads));
+        }
+        assert!((ball.position.z - z).abs() < 1e-12, "step {step}");
+    }
+    system.reset();
+    let loads = system.step(h).unwrap();
+    assert_eq!(Some((system.bodies()[0], loads)), first);
+}
+
+#[test]
+fn tdpf_implicit_euler_exhausted_newton_budget_preserves_state() {
+    let mut parser = changed_with(
+        "fluid_only.yaml",
+        &[
+            ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
+            (
+                "solver.yaml",
+                "EULER_IMPLICIT_LINEARIZED",
+                "EULER_IMPLICIT\n  max_iterations: 1",
+            ),
+        ],
+        DOCUMENTED,
+    )
+    .unwrap();
+    let CoupledSystem::Tdpf(mut coupled) = parser.create_fsi_system(&sphere).unwrap() else {
+        unreachable!()
+    };
+    let system = &mut coupled.system;
+    let initial = system.bodies().to_vec();
+    for _ in 0..2 {
+        assert!(system.step(0.002).is_none());
+        assert_eq!(system.bodies(), initial);
+        assert_eq!(system.time(), 0.);
+    }
+    // A small enough step converges at the predictor. Its first fluid
+    // exchange must agree with a system whose history was reset.
+    let loads = system.step(1e-8).unwrap();
+    let accepted = system.bodies().to_vec();
+    system.reset();
+    assert_eq!(system.step(1e-8).unwrap(), loads);
+    assert_eq!(system.bodies(), accepted);
+}
+
+// A revolute joint pins the center. A point one meter along world X must reach
+// y = 0.2. Linearized Euler limits closure to 0.6 m/s. Projected Euler solves
+// for the full rate, then takes one Newton step on sin(angle) - 0.2.
+#[test]
+fn floating_projection_keeps_the_velocity_solve() {
+    use chrono_rs::math::Frame;
+    use chrono_rs::tdpf::constraints::{FloatingLink, LockKind};
+    let h = 0.002;
+    for projected in [false, true] {
+        let method = if projected {
+            "EULER_IMPLICIT_PROJECTED"
+        } else {
+            "EULER_IMPLICIT_LINEARIZED"
+        };
+        let mut parser = changed_with(
+            "fluid_only.yaml",
+            &[
+                ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
+                ("solver.yaml", "1e-3", "2e-3"),
+                ("solver.yaml", "EULER_IMPLICIT_LINEARIZED", method),
+            ],
+            DOCUMENTED,
+        )
+        .unwrap();
+        let CoupledSystem::Tdpf(mut coupled) = parser.create_fsi_system(&sphere).unwrap() else {
+            unreachable!()
+        };
+        let system = &mut coupled.system;
+        let start = system.bodies()[0];
+        let center = Frame::new(start.position, Quat::IDENTITY);
+        let arm = start.position + Vec3::X;
+        let normal = Quat::ROTATE_Y_TO_Z.conjugate();
+        let link = |kind, frame1, frame2| FloatingLink::Lock {
+            kind,
+            body1: Some(0),
+            body2: None,
+            frame1,
+            frame2,
+        };
+        system
+            .set_links(
+                &[
+                    link(LockKind::Revolute, center, center),
+                    link(
+                        LockKind::PointPlane,
+                        Frame::new(arm, normal),
+                        Frame::new(arm + 0.2 * Vec3::Y, normal),
+                    ),
+                ],
+                0.6,
+            )
+            .unwrap();
+        system.step(h).unwrap();
+        let end = system.bodies()[0];
+        let spin = if projected { 0.2 / h } else { 0.6 };
+        let mut angle = h * spin;
+        if projected {
+            angle += (0.2 - angle.sin()) / angle.cos();
+        }
+        // The hinge axis is world Z. The floating state stores spin in the tilted body frame.
+        let expected = Quat::from_axis_angle(Vec3::Z, angle) * start.rotation;
+        assert!((end.rotation.rotate(end.angular_velocity) - Vec3::Z * spin).norm() < 1e-9);
+        assert!((expected.conjugate() * end.rotation).vector().norm() < 1e-12);
+        assert!((end.position - start.position).norm() < 1e-12);
+    }
+}
+
+fn replay_sea(integrator: &str, csv: &str) {
+    let cases = include_str!("parser-fsi-sea.yaml").split("# case ").skip(1);
+    assert_eq!(cases.clone().count(), 36);
+    for options in [DOCUMENTED, COMPILED] {
+        // ChLoadBase::Update previously left a perturbed wrench after evaluating
+        // the damping matrix. Compiled compatibility preserves that behavior.
+        let mut rows = csv.lines();
+        let mut historical = if integrator == "HHT" {
+            include_str!("parser-fsi-sea-hht-legacy.csv")
+        } else if integrator == "EULER_IMPLICIT" {
+            include_str!("parser-fsi-sea-implicit-legacy.csv")
+        } else {
+            include_str!("parser-fsi-sea-legacy.csv")
+        }
+        .lines();
+        let mut peak = 0.0_f64;
+        for (case, entry) in cases.clone().enumerate() {
+            let (name, block) = entry.split_once('\n').unwrap();
+            let prefix = if block.contains("  bodies:\n") {
+                block.to_owned()
+            } else {
+                format!("{block}  bodies:\n")
+            };
+            let mut parser = changed_with(
+                "fluid_only.yaml",
+                &[
+                    ("mbs_model.yaml", "  bodies:\n", &prefix),
+                    ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
+                    ("solver.yaml", "EULER_IMPLICIT_LINEARIZED", integrator),
+                    ("solver.yaml", "1e-3", "2e-3"),
+                ],
+                options,
+            )
+            .unwrap();
+            let CoupledSystem::Tdpf(mut coupled) = parser.create_fsi_system(&sphere).unwrap()
+            else {
+                panic!("expected TDPF for {name}")
+            };
+            let bushing = block.contains("bushing_data:");
+            let check_reset =
+                bushing || block.contains("type: DISTANCE") || block.contains("type: RSDA");
+            if check_reset {
+                assert!(coupled.system.set_links(&[], 0.6).is_err());
+            }
+            let mut first = None;
+            for step in 1..=20 {
+                let current = rows.next().unwrap();
+                let old = if bushing {
+                    historical.next().unwrap()
+                } else {
+                    current
+                };
+                let (line, other) = if options.compiled_quirks {
+                    (old, current)
+                } else {
+                    (current, old)
+                };
+                let row: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
+                assert_eq!(row.len(), 21);
+                assert_eq!(row[..2], [case as f64, f64::from(step)]);
+                let load = coupled.system.step(0.002).unwrap()[0];
+                let b = &coupled.system.bodies()[0];
+                if step == 1 {
+                    first = Some((*b, load));
+                }
+                let (p, v, q, w) = (b.position, b.velocity, b.rotation, b.angular_velocity);
+                let (f, t) = (load.force, load.torque);
+                let values = [
+                    p.x, p.y, p.z, v.x, v.y, v.z, q.w, q.x, q.y, q.z, w.x, w.y, w.z, f.x, f.y, f.z,
+                    t.x, t.y, t.z,
+                ];
+                for (j, (x, &y)) in values.into_iter().zip(&row[2..]).enumerate() {
+                    let tol = match (bushing, j) {
+                        (false, 0..=2 | 6..=9) => 1e-12,
+                        (true, 0..=2) => 5e-12,
+                        (true, 6..=9) => 5e-11,
+                        (true, 10..=12) => 1e-8,
+                        (true, 13..=15) => 2e-9,
+                        _ => 1e-9,
+                    };
+                    // The two residual conventions separate at the final z rotation.
+                    if step == 20 && j == 9 && matches!(name, "bushing_lock" | "bushing_universal")
+                    {
+                        let alternate: f64 = other.split(',').nth(j + 2).unwrap().parse().unwrap();
+                        assert!(
+                            (x - y).abs() < (x - alternate).abs(),
+                            "{name} wrong damping residual"
+                        );
+                    }
+                    let error = (x - y).abs();
+                    assert!(error < tol, "{name} step {step} field {j}: {x} vs {y}");
+                    peak = peak.max(error);
+                }
+            }
+            if check_reset {
+                use chrono_rs::mbs_yaml::fluid::CoupledRef;
+                let system = parser
+                    .multibody_system(CoupledRef::Tdpf(&coupled.system))
+                    .unwrap();
+                assert_eq!(system.bushing(0).is_some(), bushing);
+                assert_eq!(system.torsion_count(), block.matches("type: RSDA").count());
+                for id in 0..system.torsion_count() {
+                    let state = system.torsion(id).unwrap().state(system.bodies()).unwrap();
+                    assert!(state.into_iter().all(f64::is_finite));
+                }
+                let rods: Vec<_> = system
+                    .load_constraint_jacobians()
+                    .unwrap()
+                    .into_iter()
+                    .filter(|r| r.distance.is_some())
+                    .collect();
+                assert_eq!(rods.len(), block.matches("type: DISTANCE").count());
+                for row in rods {
+                    assert!(system.distance_reaction(row.joint).unwrap().is_finite());
+                }
+            }
+            if check_reset || (1..=8).contains(&case) {
+                coupled.system.reset();
+                let load = coupled.system.step(0.002).unwrap()[0];
+                assert_eq!(Some((coupled.system.bodies()[0], load)), first);
+            }
+        }
+        assert!(rows.next().is_none());
+        assert!(historical.next().is_none());
+        eprintln!("{integrator}, 720 SEA-Stack records, peak error {peak:e}");
+    }
+}
+
 /// Compare both marker wrenches and violations against ChSystemNSC/SparseLU
 /// at every step. Only the external loading is prescribed on the C++ side.
 #[test]
 fn floating_joint_output() {
     const REACTIONS: &str = include_str!("parser-fsi-reactions.csv");
     const INPUTS: &str = include_str!("parser-fsi-loads.txt");
-    let mut rows = REACTIONS.lines();
-    let mut inputs = INPUTS.split_whitespace().map(|x| x.parse::<f64>().unwrap());
-    for case in 0..6 {
-        let kind = ["LOCK", "REVOLUTE", "PRISMATIC"][case % 3];
-        let (a, b) = if case < 3 {
+    let extra = include_str!("parser-fsi-joints.csv");
+    let loads = include_str!("parser-fsi-joint-loads.txt");
+    compare_joint_output(
+        REACTIONS,
+        INPUTS,
+        &["LOCK", "REVOLUTE", "PRISMATIC"],
+        &[6, 5, 5],
+        false,
+    );
+    compare_joint_output(
+        extra,
+        loads,
+        &[
+            "SPHERICAL",
+            "CYLINDRICAL",
+            "POINT_LINE",
+            "POINT_PLANE",
+            "UNIVERSAL",
+        ],
+        &[3, 4, 2, 1, 4],
+        true,
+    );
+}
+
+fn guide_output(frame: &str) -> Vec<f64> {
+    frame
+        .lines()
+        .take(3)
+        .flat_map(|line| line.split_once(':').unwrap().1.split_whitespace())
+        .filter(|x| *x != "|")
+        .map(|x| x.parse().unwrap())
+        .collect()
+}
+
+fn compare_joint_output(
+    records: &str,
+    loads: &str,
+    kinds: &[&str],
+    counts: &[usize],
+    compare_state: bool,
+) {
+    let mut rows = records.lines();
+    let mut inputs = loads.split_whitespace().map(|x| x.parse::<f64>().unwrap());
+    for case in 0..2 * kinds.len() {
+        let kind = kinds[case % kinds.len()];
+        let count = counts[case % kinds.len()];
+        let (a, b) = if case < kinds.len() {
             ("ball", "floor")
         } else {
             ("floor", "ball")
         };
-        let block = format!("  joints:\n    - name: guide\n      type: {kind}\n      body1: {a}\n      body2: {b}\n      location: [0.1, 0, 0.3]\n      axis: [0, 0, 1]\n  bodies:\n");
+        let axes = if kind == "UNIVERSAL" {
+            "axis1: [1, 0, 0]\n      axis2: [0, 1, 0]"
+        } else {
+            "axis: [0, 0, 1]"
+        };
+        let block = format!("  joints:\n    - name: guide\n      type: {kind}\n      body1: {a}\n      body2: {b}\n      location: [0.1, 0, 0.3]\n      {axes}\n  bodies:\n");
         let mut p = changed(
             "fluid_only.yaml",
             &[
@@ -1538,12 +3110,13 @@ fn floating_joint_output() {
         p.set_output_dir("run", |_| true).unwrap();
         let mut s = p.create_fsi_system(&sphere).unwrap();
         assert_eq!(p.output(0., s.get()).unwrap(), [Some(0), Some(0)]);
+        let mut samples = Vec::new();
         for step in 1..=20 {
             let CoupledSystem::Tdpf(tdpf) = &mut s else {
                 panic!("a TDPF system")
             };
             let system = &mut tdpf.system;
-            if case == 0 && step == 1 {
+            if !compare_state && case == 0 && step == 1 {
                 for &m in system.model().added_mass_row(0).unwrap() {
                     assert!((m - inputs.next().unwrap()).abs() < 1e-12);
                 }
@@ -1553,6 +3126,33 @@ fn floating_joint_output() {
             for x in [f.x, f.y, f.z, t.x, t.y, t.z] {
                 assert!((x - inputs.next().unwrap()).abs() < 1e-9);
             }
+            let row: Vec<f64> = rows
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|v| v.parse().unwrap())
+                .collect();
+            assert_eq!(row[..2], [case as f64, f64::from(step)]);
+            assert_eq!(row.len(), if compare_state { 33 } else { 20 });
+            if compare_state {
+                let b = &system.bodies()[0];
+                let (p, v, q, w) = (b.position, b.velocity, b.rotation, b.angular_velocity);
+                let state = [
+                    p.x, p.y, p.z, v.x, v.y, v.z, q.w, q.x, q.y, q.z, w.x, w.y, w.z,
+                ];
+                for (j, (x, &y)) in state.into_iter().zip(&row[20..]).enumerate() {
+                    let tol = if matches!(j, 3..=5 | 10..=12) {
+                        1e-9
+                    } else {
+                        1e-12
+                    };
+                    assert!(
+                        (x - y).abs() < tol,
+                        "{kind} order {case} step {step} field {j}: {x} vs {y}"
+                    );
+                }
+            }
+            samples.push(row);
             if step == 1 {
                 assert!(system.step(0.).is_none());
             }
@@ -1571,26 +3171,13 @@ fn floating_joint_output() {
         let frames: Vec<_> = text.split("Joint 1 'guide'\n").skip(1).collect();
         assert_eq!(frames.len(), 22);
         for (step, frame) in frames.iter().enumerate() {
-            let actual: Vec<f64> = frame
-                .lines()
-                .take(3)
-                .flat_map(|line| line.split_once(':').unwrap().1.split_whitespace())
-                .filter(|x| *x != "|")
-                .map(|x| x.parse().unwrap())
-                .collect();
-            assert_eq!(actual.len(), if kind == "LOCK" { 18 } else { 17 });
+            let actual = guide_output(frame);
+            assert_eq!(actual.len(), 12 + count);
             if step == 0 || step == 21 {
                 assert_eq!(actual[..12], [0.; 12]);
                 continue;
             }
-            let row: Vec<f64> = rows
-                .next()
-                .unwrap()
-                .split(',')
-                .map(|v| v.parse().unwrap())
-                .collect();
-            assert_eq!(row.len(), 20);
-            assert_eq!(row[..2], [case as f64, step as f64]);
+            let row = &samples[step - 1];
             for (k, (&x, &y)) in actual.iter().zip(&row[2..]).enumerate() {
                 // ChOutputASCII prints six significant digits.
                 let bound = if k < 12 {
@@ -1721,5 +3308,720 @@ fn replay_drives(csv: &str, controlled: bool) {
             assert_eq!(motion(&s.system), before.1);
             assert_eq!(s.system.time(), before.2);
         }
+    }
+}
+
+/// The C++ host parser transforms the OBJ and its interior seed, creates BCE
+/// markers, and removes embedded fluid before returning either position list.
+#[test]
+fn rigid_mesh_markers_and_pruning() {
+    let load = |obj: &str| {
+        FsiParser::load(
+            &scene("mesh.yaml").unwrap(),
+            &|name| match name {
+                "scenes/./cuboid.obj" => Some(obj.to_owned()),
+                _ => scene(name),
+            },
+            "scenes",
+            &|_| true,
+            DOCUMENTED,
+        )
+        .unwrap()
+    };
+    let obj = scene("cuboid.obj").unwrap();
+    let mut parser = load(&obj);
+    let CoupledSystem::Sph(system) = parser.create_fsi_system(&|_| None).unwrap() else {
+        panic!("expected SPH")
+    };
+    let state = system.fsi.fluid().state();
+    assert_eq!(system.removed, [92]);
+    for (group, code) in [(0, -1.), (1, 1.)] {
+        let mut expected = Vec::new();
+        for line in include_str!("parser-fsi-mesh.csv").lines() {
+            let mut parts = line.split(',');
+            if parts.next().unwrap().parse::<usize>().unwrap() == group {
+                let mut next = || parts.next().unwrap().parse::<f64>().unwrap();
+                expected.push(Vec3::new(next(), next(), next()));
+            }
+        }
+        let mut actual: Vec<_> = state
+            .position
+            .iter()
+            .zip(&state.rho_pres_mu)
+            .filter_map(|(&p, m)| (m[3] == code).then_some(p))
+            .collect();
+        // The C++ grid comes from an unordered set.
+        let key = |p: &Vec3| [p.x, p.y, p.z].map(|x| (x * 1e9).round() as i64);
+        expected.sort_by_key(key);
+        actual.sort_by_key(key);
+        assert_eq!(actual.len(), expected.len(), "group {group}");
+        for (p, q) in actual.iter().zip(expected) {
+            assert!((*p - q).norm() < 1e-13, "{p:?}, expected {q:?}");
+        }
+    }
+    for bad in ["bad obj", obj.split("f 1 2").next().unwrap()] {
+        let err = load(bad).create_fsi_system(&|_| None).unwrap_err();
+        assert!(err.reason.contains("mesh"), "{err}");
+    }
+}
+
+// Host ChParserFsiYAML and SPH, using a sphere and transformed closed OBJ on one body.
+#[test]
+fn compound_mesh_exchange() {
+    let rows = include_str!("parser-fsi-compound.csv")
+        .lines()
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 40);
+    for options in [DOCUMENTED, COMPILED] {
+        for (rates, block) in [
+            "moving", "both", "linear", "spin", "rest", "tensor", "rotated",
+        ]
+        .into_iter()
+        .zip(rows.as_chunks::<5>().0)
+        {
+            let mut model = scene("mbs_model.yaml").unwrap();
+            let scene_name = if rates == "rotated" {
+                "centered.yaml"
+            } else {
+                "compound.yaml"
+            };
+            if matches!(rates, "tensor" | "rotated") {
+                model = model.replace("products: [0, 0, 0]", "products: [0.001, 0.002, -0.003]");
+                if rates == "rotated" {
+                    model = model.replace(
+                        "    - name: ball\n",
+                        "    - name: ball\n      com:\n        orientation: [45, 0, 0]\n",
+                    );
+                }
+            } else if rates != "moving" {
+                model = model.replace(
+                    "    - name: ball\n",
+                    "    - name: ball\n      fixed: true\n",
+                );
+            }
+            if matches!(rates, "spin" | "rest") {
+                model = model.replace("      initial_linear_velocity: [0.1, 0, -0.2]\n", "");
+            }
+            if matches!(rates, "linear" | "rest") {
+                model = model.replace("      initial_angular_velocity: [0, 0, 1]\n", "");
+            }
+            let mut parser = FsiParser::load(
+                &scene(scene_name).unwrap(),
+                &|name| match name {
+                    "mbs_model.yaml" => Some(model.clone()),
+                    _ => scene(name.strip_prefix("scenes/./").unwrap_or(name)),
+                },
+                "scenes",
+                &|_| true,
+                options,
+            )
+            .unwrap();
+            parser.set_output_dir("run", |_| true).unwrap();
+            let CoupledSystem::Sph(mut s) = parser.create_fsi_system(&|_| None).unwrap() else {
+                panic!("expected SPH")
+            };
+            for (i, row) in block.iter().enumerate() {
+                s.fsi.step(&mut s.system, s.step).unwrap();
+                let expected: Vec<f64> = row.split(',').map(|v| v.parse().unwrap()).collect();
+                let fluid = s.fsi.fluid();
+                let n = fluid.num_body_markers(0).unwrap();
+                assert_eq!(expected.len(), 23);
+                assert_eq!(
+                    &expected[..3],
+                    &[(i + 1) as f64, n as f64, fluid.num_fluid() as f64]
+                );
+                assert!((s.system.time() - expected[3]).abs() < 1e-15);
+                let body = s.system.body(s.bodies[0].1).unwrap();
+                let q = s.com_rotation(s.bodies[0].1).unwrap();
+                if i == 0 {
+                    let state = chrono_rs::mbs_yaml::fluid::CoupledRef::Sph(&s);
+                    parser.output(s.system.time(), state).unwrap();
+                    let (_, bytes) = parser.mbs_parser().output_file().unwrap().unwrap();
+                    let text = std::str::from_utf8(&bytes).unwrap();
+                    let line = text
+                        .split_once("'ball'\n")
+                        .unwrap()
+                        .1
+                        .lines()
+                        .next()
+                        .unwrap();
+                    let com: Vec<_> = line
+                        .split_once('|')
+                        .unwrap()
+                        .1
+                        .split_whitespace()
+                        .map(|x| x.parse::<f64>().unwrap())
+                        .collect();
+                    assert_eq!(com.len(), 4);
+                    // The ASCII writer uses six significant digits.
+                    for (actual, want) in com.iter().zip(&expected[4..8]) {
+                        assert!((actual - want).abs() <= 5e-7);
+                    }
+                }
+                let (force, torque) = s.fsi.body_load(0).unwrap();
+                for (actual, want) in [q.w, q.x, q.y, q.z].into_iter().zip(&expected[4..8]) {
+                    assert!((actual - want).abs() < 1e-10);
+                }
+                for ((v, limit), want) in [
+                    (body.position, 1e-10),
+                    (body.velocity, 1e-8),
+                    (body.angular_velocity, 1e-8),
+                    (force, 1e-6),
+                    (torque, 1e-6),
+                ]
+                .into_iter()
+                .zip(expected[8..].as_chunks::<3>().0)
+                {
+                    for (actual, target) in [v.x, v.y, v.z].into_iter().zip(want) {
+                        assert!(
+                            (actual - target).abs() < limit,
+                            "row {i}: {actual} vs {target}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The FSI wrapper, not either child participant, selects the accelerating frame.
+#[test]
+fn nested_frames() {
+    use chrono_rs::math::Frame;
+    use chrono_rs::mbs_yaml::build::Model;
+    let frame = |yaml: &str, axis: &str, value| {
+        yaml.replace("simulation:\n", &format!("simulation:\n  frame_acceleration:\n    direction: [{axis}]\n    function:\n      type: CONSTANT\n      value: {value}\n"))
+    };
+    let rows = include_str!("parser-fsi-compound.csv")
+        .lines()
+        .collect::<Vec<_>>();
+    // Potential flow ignores the child too. Its own outer frame stays unsupported.
+    let child = frame("simulation:\n", "0, 1, 0", 4);
+    let advance = |simulation: &str| {
+        let mut p = changed(
+            "fluid_only.yaml",
+            &[("mbs_quiet.yaml", "simulation:", simulation)],
+        )
+        .unwrap();
+        let mut s = p.create_fsi_system(&sphere).unwrap();
+        s.step(2e-3).unwrap();
+        p.multibody_system(s.get())
+            .unwrap()
+            .body(0)
+            .unwrap()
+            .velocity
+    };
+    assert_eq!(advance("simulation:"), advance(&child));
+
+    let wrapper = scene("compound.yaml").unwrap();
+    for (yaml, block) in [
+        (&wrapper, &rows[..5]),
+        (&frame(&wrapper, "1, 0, 0", 2), &rows[35..]),
+    ] {
+        for options in [DOCUMENTED, COMPILED] {
+            let mut parser = FsiParser::load(
+                yaml,
+                &|name| match name {
+                    "mbs.yaml" => Some(frame(&scene(name)?, "0, 1, 0", 4)),
+                    "sph.yaml" => Some(frame(
+                        &scene(name)?.replace("0, 0, -5", "0, 0, -9"),
+                        "0, 0, 1",
+                        3,
+                    )),
+                    _ => scene(name.strip_prefix("scenes/./").unwrap_or(name)),
+                },
+                "scenes",
+                &|_| true,
+                options,
+            )
+            .unwrap();
+            let CoupledSystem::Sph(built) = parser.create_fsi_system(&|_| None).unwrap() else {
+                panic!("expected SPH")
+            };
+            let description = parser.description();
+            let direct = description.sph_system().unwrap();
+            // Standalone construction still declines to simulate the child frame.
+            let error = Model::build(description.mbs.clone(), Frame::IDENTITY, "").unwrap_err();
+            assert_eq!(error.name, "frame_acceleration");
+            for mut s in [*built, direct] {
+                for line in block {
+                    let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
+                    s.fsi.step(&mut s.system, s.step).unwrap();
+                    let body = s.system.body(s.bodies[0].1).unwrap();
+                    let (force, _) = s.fsi.body_load(0).unwrap();
+                    for (v, start, limit) in [
+                        (body.position, 8, 1e-10),
+                        (body.velocity, 11, 1e-8),
+                        (force, 17, 1e-6),
+                    ] {
+                        for (x, target) in [v.x, v.y, v.z].into_iter().zip(&row[start..]) {
+                            assert!((x - target).abs() < limit, "{x} vs {target}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Host SPH + ChParserFsiYAML, including the load on the anchored node. Compare
+/// absolute errors in SI, allowing for MINRES vs direct solve and differentiation
+/// over 1e-4 s in the fluid update.
+#[test]
+fn cable_exchange() {
+    let mut rows = include_str!("parser-fsi-cable.csv").lines();
+    let base = scene("cable.yaml").unwrap();
+    assert!(FsiParser::load(
+        &base.replace("STAR", "UNKNOWN"),
+        &scene,
+        "scenes",
+        &|_| true,
+        DOCUMENTED,
+    )
+    .is_err());
+    for pattern in ["STAR", "FULL"] {
+        // Preserve STAR. Match the FULL section to the three-spacing fluid width.
+        let read = |name: &str| {
+            let text = scene(name)?;
+            Some(if pattern == "FULL" && name == "cable_mbs_model.yaml" {
+                text.replace("diameter: 0.02", "diameter: 0.15")
+            } else {
+                text
+            })
+        };
+        let load =
+            |yaml: &str| FsiParser::load(yaml, &read, "scenes", &|_| true, DOCUMENTED).unwrap();
+        for remove in [false, true] {
+            for checked in [false, true] {
+                if pattern == "FULL" && !remove && checked {
+                    // The C++ generator checks these defaults against the explicit settings.
+                    let defaults = base
+                        .lines()
+                        .filter(|line| {
+                            !["bce_pattern_1D:", "remove_center:", "check_embedded:"]
+                                .iter()
+                                .any(|key| line.contains(key))
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    replay_cable(&mut load(&defaults), checked, &mut rows.clone());
+                }
+                let yaml = base
+                    .replace("STAR", pattern)
+                    .replace("remove_center: false", &format!("remove_center: {remove}"))
+                    .replace(
+                        "check_embedded: false",
+                        &format!("check_embedded: {checked}"),
+                    );
+                replay_cable(&mut load(&yaml), checked, &mut rows);
+            }
+        }
+        if pattern == "FULL" {
+            for mode in ["NONE", "AVERAGE"] {
+                let yaml = scene("cable_shaking.yaml")
+                    .unwrap()
+                    .replace("node_directions: NONE", &format!("node_directions: {mode}"));
+                replay_cable(&mut load(&yaml), true, &mut rows);
+            }
+        }
+    }
+    for name in ["pair.yaml", "trio.yaml", "subset.yaml"] {
+        for mode in ["NONE", "AVERAGE"] {
+            let mut parser = changed(
+                name,
+                &[(
+                    name,
+                    "node_directions: NONE",
+                    &format!("node_directions: {mode}"),
+                )],
+            )
+            .unwrap();
+            replay_cable(&mut parser, false, &mut rows);
+        }
+    }
+    // A refused binding must not publish a partially registered model.
+    let mut parser = changed("trio.yaml", &[]).unwrap();
+    let system = parser.create_fsi_system(&|_| None).unwrap();
+    assert!(parser.multibody_system(system.get()).is_some());
+    for edit in [
+        ("pair.yaml", "name: short", "name: cable"),
+        ("pair.yaml", "fsi_meshes:", "fsi_meshes:\n    - name: cable"),
+        ("pair_model.yaml", "[0.12, 0, 0.06]", "[0, 0, 0.06]"),
+        ("trio.yaml", "name: cable", "name: short"),
+        ("trio.yaml", "name: cable", "name: missing"),
+        ("trio_model.yaml", "[-0.12, 0, 0.06]", "[0.12, -0.0, 0.06]"),
+    ] {
+        let name = if edit.0.starts_with("pair") {
+            "pair.yaml"
+        } else {
+            "trio.yaml"
+        };
+        let mut invalid = changed(name, &[edit]).unwrap();
+        let error = invalid.create_fsi_system(&|_| None).unwrap_err();
+        assert!(error.reason.contains("FSI meshes"), "{error}");
+        assert!(invalid.multibody_system(system.get()).is_none());
+    }
+    assert!(rows.next().is_none());
+    for (from, to) in [
+        ("node_directions: NONE", "node_directions: EXACT"),
+        ("name: cable", "name: missing"),
+    ] {
+        let mut parser = FsiParser::load(
+            &base.replace(from, to),
+            &scene,
+            "scenes",
+            &|_| true,
+            DOCUMENTED,
+        )
+        .unwrap();
+        let error = parser.create_fsi_system(&|_| None).unwrap_err();
+        assert!(error.reason.contains("FSI meshes"), "{error}");
+    }
+}
+
+#[test]
+fn unmatched_cable_names() {
+    let load = |text: &str| FsiParser::load(text, &scene, "scenes", &|_| true, COMPILED).unwrap();
+    let missing = "    - name: missing\n";
+    let only_missing = scene("compound.yaml").unwrap().replace(
+        "simulation:",
+        &format!("  fsi_meshes:\n{missing}simulation:"),
+    );
+    let mut parser = FsiParser::load(
+        &only_missing,
+        &|name| scene(name.strip_prefix("scenes/./").unwrap_or(name)),
+        "scenes",
+        &|_| true,
+        COMPILED,
+    )
+    .unwrap();
+    let CoupledSystem::Sph(mut rigid) = parser.create_fsi_system(&|_| None).unwrap() else {
+        panic!("expected SPH")
+    };
+    assert!(rigid.fsi.nodes().is_empty());
+    for line in include_str!("parser-fsi-compound.csv").lines().take(5) {
+        rigid.fsi.step(&mut rigid.system, rigid.step).unwrap();
+        let force = rigid.fsi.body_load(0).unwrap().0;
+        for (actual, expected) in [force.x, force.y, force.z]
+            .into_iter()
+            .zip(line.split(',').skip(17))
+        {
+            assert!((actual - expected.parse::<f64>().unwrap()).abs() < 1e-6);
+        }
+    }
+    let base = scene("subset.yaml").unwrap();
+    let mut rows = include_str!("parser-fsi-cable.csv").lines();
+    rows.nth(323).unwrap();
+    for mode in ["NONE", "AVERAGE"] {
+        let yaml = base.replace("node_directions: NONE", &format!("node_directions: {mode}"));
+        for before in ["    - name: port", "    - name: short", "simulation:"] {
+            let mut parser = load(&yaml.replace(before, &format!("{missing}{before}")));
+            assert_eq!(parser.description().meshes.len(), 3);
+            assert!(parser
+                .description()
+                .notes
+                .iter()
+                .any(|n| n.contains("No FEA mesh with name 'missing'")));
+            replay_cable(&mut parser, false, &mut rows.clone());
+        }
+        rows.nth(29).unwrap();
+    }
+    assert!(rows.next().is_none());
+    let absent = scene("cable.yaml")
+        .unwrap()
+        .replace("name: cable", "name: absent");
+    let description = load(&absent).description().clone();
+    assert!(description.sph_system().is_err());
+    let mut p = FsiParser::new(description, COMPILED);
+    let CoupledSystem::Sph(s) = p.create_fsi_system(&|_| None).unwrap() else {
+        panic!("expected SPH")
+    };
+    assert!(s.fsi.nodes().is_empty());
+    for yaml in [
+        base.replace(
+            "simulation:",
+            &format!("{missing}    - name: port\nsimulation:"),
+        ),
+        absent.replace("node_directions: NONE", "node_directions: EXACT"),
+        scene("meshes.yaml").unwrap(),
+    ] {
+        let mut p = load(&yaml);
+        assert!(p.create_fsi_system(&sphere).is_err());
+        assert!(p
+            .multibody_system(chrono_rs::mbs_yaml::fluid::CoupledRef::Sph(&s))
+            .is_none());
+    }
+}
+
+// The one-iteration histories distinguish the last finite iterate
+// from a converged direct solve.
+#[test]
+fn cable_krylov_matrix() {
+    let mut rows = include_str!("parser-fsi-cable-krylov.csv").lines();
+    for step in ["1e-4", "5e-5"] {
+        let yaml = scene("cable.yaml").unwrap().replace("1e-4", step);
+        for method in ["MINRES", "GMRES"] {
+            for iterations in [2000, 1] {
+                for diagonal in [true, false] {
+                    let read = |name: &str| {
+                        let text = scene(name)?;
+                        Some(if name == "cable_mbs_solver.yaml" {
+                            text.replace("MINRES", method)
+                                .replace(
+                                    "max_iterations: 2000",
+                                    &format!("max_iterations: {iterations}"),
+                                )
+                                .replace(
+                                    "enable_diagonal_preconditioner: true",
+                                    &format!("enable_diagonal_preconditioner: {diagonal}"),
+                                )
+                        } else {
+                            text
+                        })
+                    };
+                    let mut parser =
+                        FsiParser::load(&yaml, &read, "scenes", &|_| true, DOCUMENTED).unwrap();
+                    replay_cable(&mut parser, false, &mut rows);
+                }
+            }
+        }
+    }
+    assert!(rows.next().is_none());
+}
+
+#[test]
+fn cable_solver_scope() {
+    use chrono_rs::mbs_yaml::description::SolverType;
+
+    for kind in [SolverType::Minres, SolverType::Gmres] {
+        let read = |name: &str| {
+            let text = scene(name)?;
+            Some(if name == "cable_mbs_solver.yaml" {
+                text.replace("MINRES", kind.name())
+            } else {
+                text
+            })
+        };
+        let yaml = scene("cable.yaml").unwrap();
+        let mut parser = FsiParser::load(&yaml, &read, "scenes", &|_| true, DOCUMENTED).unwrap();
+        let original = parser.description().mbs.sim.solver.clone();
+        assert_eq!(original.kind, kind);
+        assert_eq!(original.max_iterations, 2000);
+        for (warm, limit, tolerance) in [
+            (true, 2000, 1e-12),
+            (false, 0, 1e-12),
+            (false, -1, 1e-12),
+            (false, 100_001, 1e-12),
+            (false, 2000, -1.),
+            (false, 2000, f64::NAN),
+        ] {
+            let mut invalid = parser.description().clone();
+            invalid.mbs.sim.solver.warm_start = warm;
+            invalid.mbs.sim.solver.max_iterations = limit;
+            invalid.mbs.sim.solver.tolerance = tolerance;
+            assert!(invalid.sph_system().is_err());
+        }
+        let mut direct = parser.description().sph_system().unwrap();
+        direct.fsi.step(&mut direct.system, direct.step).unwrap();
+        let mut rows = include_str!("parser-fsi-cable.csv").lines();
+        replay_cable(&mut parser, false, &mut rows);
+        assert_eq!(parser.description().mbs.sim.solver, original);
+    }
+}
+
+fn replay_cable(parser: &mut FsiParser, checked: bool, rows: &mut std::str::Lines<'_>) {
+    let CoupledSystem::Sph(mut s) = parser.create_fsi_system(&|_| None).unwrap() else {
+        panic!("expected SPH")
+    };
+    let cables = s.fsi.interface().meshes_1d().len();
+    let subset = cables < parser.description().mbs.fea_beams.len();
+    let short_nodes = 2 * (cables - 1);
+    let group = if subset {
+        4.
+    } else if cables > 1 {
+        cables as f64
+    } else {
+        f64::from(checked)
+    };
+    for step in 0..=5 {
+        if step > 0 {
+            s.fsi.step(&mut s.system, s.step).unwrap();
+        }
+        let count = s
+            .fsi
+            .fluid()
+            .state()
+            .rho_pres_mu
+            .iter()
+            .filter(|r| r[3] > 0.)
+            .count();
+        assert_eq!(
+            s.fsi.nodes().len(),
+            if subset { 4 } else { short_nodes + 3 }
+        );
+        for (j, (n, f)) in s.fsi.nodes().iter().zip(s.fsi.node_forces()).enumerate() {
+            let row: Vec<f64> = rows
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|v| v.parse().unwrap())
+                .collect();
+            assert_eq!(
+                row[..5],
+                [
+                    group,
+                    step as f64,
+                    j as f64,
+                    count as f64,
+                    s.fsi.fluid().num_fluid() as f64
+                ]
+            );
+            for ((v, tol), want) in [(n.pos, 1e-12), (n.vel, 1e-9), (f, 1e-7)]
+                .into_iter()
+                .zip(row[5..].as_chunks::<3>().0)
+            {
+                for (got, expected) in [v.x, v.y, v.z].into_iter().zip(want) {
+                    assert!(
+                        (got - expected).abs() < tol,
+                        "step {step} node {j}: {got} vs {expected}"
+                    );
+                }
+            }
+            // Dedicated FSI accumulators leave the user's nodal load untouched.
+            // The subset registers beams 2 and 1 and leaves beam 0 uncoupled.
+            let (mesh, local) = if subset {
+                (2 - j / 2, j % 2)
+            } else if j < short_nodes {
+                (1 + j / 2, j % 2)
+            } else {
+                (0, j - short_nodes)
+            };
+            assert_eq!(s.system.mesh(mesh).unwrap().force(local), Some([0.; 3]));
+        }
+        if subset {
+            // Read the free end of the uncoupled beam from the multibody system.
+            let row: Vec<f64> = rows
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|v| v.parse().unwrap())
+                .collect();
+            assert_eq!(
+                row[..5],
+                [
+                    5.,
+                    step as f64,
+                    0.,
+                    count as f64,
+                    s.fsi.fluid().num_fluid() as f64
+                ]
+            );
+            let (q, v) = s.system.mesh(0).unwrap().node(0).unwrap();
+            for (got, want, tol) in [
+                (&q[..3], &row[5..8], 1e-12),
+                (&v[..3], &row[8..11], 1e-9),
+                (&q[3..], &row[11..], 1e-12),
+            ] {
+                for (x, y) in got.iter().zip(want) {
+                    assert!((x - y).abs() < tol, "uncoupled step {step}: {x} vs {y}");
+                }
+            }
+        }
+    }
+    let nodes = s.fsi.nodes().to_vec();
+    assert!(!s.fsi.set_nodes(&nodes));
+    let loads = s.fsi.node_forces();
+    assert!(s.fsi.step(&mut s.system, 1e9).is_err());
+    assert_eq!(s.fsi.nodes(), nodes);
+    assert_eq!(s.fsi.node_forces(), loads);
+}
+
+// Independent grid check for #773. The current C++ host prunes according to the
+// last cable's marker settings, so affected orders are not reference replays.
+#[test]
+fn cable_pruning_uses_each_surface_settings() {
+    use std::collections::BTreeSet;
+    // The short STAR cable snaps to (2, 0, z), z=1..5, in units of 0.05 m.
+    let mut expected = BTreeSet::new();
+    for x in -4_i32..=4 {
+        for y in -4_i32..=4 {
+            for z in 0..=8 {
+                if !(1..=5).contains(&z) || (x - 2).abs() + y.abs() > 1 {
+                    expected.insert([x, y, z]);
+                }
+            }
+        }
+    }
+    let pair = scene("pair.yaml").unwrap();
+    let (head, rest) = pair.split_once("  fsi_meshes:").unwrap();
+    let (_, tail) = rest.split_once("simulation:").unwrap();
+    for mode in ["NONE", "AVERAGE"] {
+        let head = head.replace("node_directions: NONE", &format!("node_directions: {mode}"));
+        for (short_center_removed, long_center_removed, pattern, markers) in [
+            (true, false, "STAR", 55),
+            (true, true, "STAR", 48),
+            (false, false, "STAR", 60),
+            (false, true, "STAR", 53),
+            (true, true, "FULL", 76),
+            (false, true, "FULL", 81),
+        ] {
+            let short = format!("\n    - name: short\n      bce_pattern_1D: STAR\n      remove_center: {short_center_removed}\n      check_embedded: true");
+            let long = format!("\n    - name: cable\n      bce_pattern_1D: {pattern}\n      remove_center: {long_center_removed}\n      check_embedded: false");
+            for order in [format!("{short}{long}"), format!("{long}{short}")] {
+                let yaml = format!("{head}  fsi_meshes:{order}\nsimulation:{tail}");
+                let mut parser =
+                    FsiParser::load(&yaml, &scene, "scenes", &|_| true, DOCUMENTED).unwrap();
+                let CoupledSystem::Sph(s) = parser.create_fsi_system(&|_| None).unwrap() else {
+                    panic!("expected SPH")
+                };
+                let fluid = s.fsi.fluid();
+                let state = fluid.state();
+                assert_eq!(fluid.num_fluid(), 704);
+                assert_eq!(
+                    state.rho_pres_mu.iter().filter(|r| r[3] > 0.).count(),
+                    markers
+                );
+                let cells: BTreeSet<_> = state
+                    .position
+                    .iter()
+                    .zip(&state.rho_pres_mu)
+                    .filter(|(_, r)| r[3] == -1.)
+                    .map(|(p, _)| [p.x, p.y, p.z].map(|x| (x / 0.05).round() as i32))
+                    .collect();
+                assert_eq!(cells, expected);
+            }
+        }
+    }
+}
+
+/// A damper on a fixed wet body reads its stored rate: a rate of 0.1 m/s towards a
+/// payload adds 40 N s/m times 0.1 m/s on the payload of 1 kg.
+#[test]
+fn fixed_wet_damper_end() {
+    let scene = scene("mbs_model.yaml").unwrap();
+    let original = &scene[scene.find("  bodies:").unwrap()..scene.find("      mass: 3.5").unwrap()];
+    for options in [DOCUMENTED, COMPILED] {
+        let velocity = |rate: &str| {
+            let block = format!(
+                "  tsdas:\n    - name: damper\n      type: TSDA\n      body1: ball\n      body2: payload\n      point1: [0.05, 0, 0.3]\n      point2: [0.05, 0, 0.8]\n      free_length: 0.5\n      spring_coefficient: 0\n      damping_coefficient: 40\n  bodies:\n    - name: payload\n      location: [0.05, 0, 0.8]\n      mass: 1\n      inertia:\n        moments: [0.1, 0.1, 0.1]\n    - name: ball\n      location: [0.05, 0, 0.3]\n      fixed: true\n      initial_linear_velocity: [0, 0, {rate}]\n"
+            );
+            let mut parser = changed_with(
+                "fluid_only.yaml",
+                &[
+                    ("mbs_model.yaml", original, &block),
+                    ("solver.yaml", "BARZILAI_BORWEIN", "SPARSE_LU"),
+                    ("solver.yaml", "1e-3", "2e-3"),
+                ],
+                options,
+            )
+            .unwrap();
+            let CoupledSystem::Tdpf(mut t) = parser.create_fsi_system(&sphere).unwrap() else {
+                panic!("expected TDPF")
+            };
+            t.system.step(0.002).unwrap();
+            t.system.bodies()[1].velocity.z
+        };
+        let gain = velocity("0.1") - velocity("0");
+        assert!((gain - 0.008).abs() < 1e-9, "{gain}");
     }
 }

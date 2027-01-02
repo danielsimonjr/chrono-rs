@@ -67,11 +67,12 @@ Marder_TrackAssemblySinglePin::Marder_TrackAssemblySinglePin(VehicleSide side, B
     std::string suspName("Marder_Suspension");
     std::string shoeName("Marder_TrackShoe");
     m_rollers.resize(3);
+    std::string brakeName;
     switch (side) {
         case LEFT:
             SetName("Marder_TrackAssemblyLeft");
             m_idler = chrono_types::make_shared<Marder_Idler>("Marder_Idler_Left", side);
-            m_brake = chrono_types::make_shared<Marder_BrakeShafts>("Marder_BrakeLeft");
+            brakeName = "Marder_BrakeLeft";
             m_sprocket = chrono_types::make_shared<Marder_SprocketSinglePinLeft>();
             num_shoes = 77;
             suspName += "Left_";
@@ -83,7 +84,7 @@ Marder_TrackAssemblySinglePin::Marder_TrackAssemblySinglePin(VehicleSide side, B
         case RIGHT:
             SetName("Marder_TrackAssemblyRight");
             m_idler = chrono_types::make_shared<Marder_Idler>("Marder_Idler_Right", side);
-            m_brake = chrono_types::make_shared<Marder_BrakeShafts>("Marder_BrakeRight");
+            brakeName = "Marder_BrakeRight";
             m_sprocket = chrono_types::make_shared<Marder_SprocketSinglePinRight>();
             num_shoes = 78;
             suspName += "Right_";
@@ -91,6 +92,15 @@ Marder_TrackAssemblySinglePin::Marder_TrackAssemblySinglePin(VehicleSide side, B
             m_rollers[0] = chrono_types::make_shared<Marder_SupportRollerRight>(0);
             m_rollers[1] = chrono_types::make_shared<Marder_SupportRollerRight>(1);
             m_rollers[2] = chrono_types::make_shared<Marder_SupportRollerRight>(2);
+            break;
+    }
+
+    switch (brake_type) {
+        case BrakeType::SIMPLE:
+            m_brake = chrono_types::make_shared<Marder_BrakeSimple>(brakeName);
+            break;
+        case BrakeType::SHAFTS:
+            m_brake = chrono_types::make_shared<Marder_BrakeShafts>(brakeName);
             break;
     }
 

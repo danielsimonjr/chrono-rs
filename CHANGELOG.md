@@ -5,9 +5,11 @@ Change Log
 ==========
 
 - [Unreleased (development branch)](#unreleased-development-branch)
+  - [\[Fixed\] Solver type selection in Chrono::Multicore NSC](#fixed-solver-type-selection-in-chronomulticore-nsc)
   - [\[Changed\] Continuous integration lanes](#changed-continuous-integration-lanes)
   - [\[Fixed\] Contact across intact peridynamic bonds](#fixed-contact-across-intact-peridynamic-bonds)
   - [\[Fixed\] Clutches, brakes and freewheels with linear solvers](#fixed-clutches-brakes-and-freewheels-with-linear-solvers)
+  - [\[Fixed\] Neutral gear of shaft transmissions](#fixed-neutral-gear-of-shaft-transmissions)
   - [\[Added\] Sparse matrices in PyChrono](#added-sparse-matrices-in-pychrono)
   - [\[Changed\] Versions and labels of the PyChrono conda packages](#changed-versions-and-labels-of-the-pychrono-conda-packages)
   - [\[Added\] Python and C# wrappers for Chrono::Multicore](#added-python-and-c-wrappers-for-chronomulticore)
@@ -166,6 +168,10 @@ Change Log
 
 # Unreleased (development branch) 
 
+## [Fixed] Solver type selection in Chrono::Multicore NSC
+
+`ChSystemMulticoreNSC::ChangeSolverType` now creates the solver for `SolverType::CONJUGATE_GRADIENT` and `SolverType::MINIMUM_RESIDUAL`, and keeps the active solver for an unsupported type (before, it deleted the solver and created no replacement). A value set directly in `settings.solver.solver_type` now takes effect at the next step.
+
 ## [Changed] Continuous integration lanes
 
 The GitHub workflows run in three lanes: documentation, CPU and GPU. [docs/ci-lanes.md](docs/ci-lanes.md) lists the lane, the path filter and the time limit of each workflow.
@@ -174,6 +180,7 @@ The GitHub workflows run in three lanes: documentation, CPU and GPU. [docs/ci-la
 - A pull request that changes only C++ sources no longer runs the Rust and WebAssembly test suites, which do not compile them. The declaration audit against the C++ headers still runs.
 - Tests that need an NVIDIA GPU (CUDA, OptiX, Vulkan, WebGPU and WebGL) run on the runner with the label `cuda` when the repository variable `CUDA_RUNNER` is `on`.
 - Each job has a time limit. The C++ workflows also run once a week on the main branch.
+- The `ci-gate` status ignores GitHub dynamic agent runs, such as Copilot code review.
 
 ## [Fixed] Contact across intact peridynamic bonds
 
@@ -200,6 +207,15 @@ The freewheel also changed with every solver:
 - `Initialize()` keeps a free direction (`SetFreeBackward()`) and a phase set before it, and a copied or deserialized freewheel keeps its one-sided bounds (it had the two-sided default bounds -1 and 1).
 - `GetConstraintViolation()` returns the rotation past the last tooth passed (it always returned zero).
 - A system with a freewheel can be saved in a checkpoint (before, saving failed).
+
+## [Fixed] Neutral gear of shaft transmissions
+
+In neutral, `ChAutomaticTransmissionShafts` and `ChManualTransmissionShafts` now remove the gearbox constraint from the system. Before, they set a transmission ratio of 1e20, which locked the input shaft of the gearbox.
+
+- The driveshaft torque is zero in neutral. It stays zero after the next gear engagement until a step computes a new reaction.
+- `ChAutomaticTransmissionSimpleMap` also returns zero driveshaft torque and zero motorshaft speed in neutral.
+- The shaft transmissions of the Rust port already left the turbine free in neutral.
+- Unit tests check that the gearbox leaves the system in neutral and returns on the next gear engagement.
 
 ## [Added] Sparse matrices in PyChrono
 
@@ -1039,8 +1055,12 @@ Notable fixes since the 10.0.0 release:
   of the previous 5-tetrahedra decomposition, which was not conformal on interior faces.
 - The joint locking feature (link-lock formulation) now correctly keeps the bodies in their current
   relative configuration.
+- With a rotational damper, `ChTranslationalDamperSuspension::ReportSuspensionForce` added the arm
+  angle and angular velocity twice. It now reports each value one time.
 - Several mesh-mesh collision issues were fixed in the Bullet-based collision system, and
   uninitialized memory was fixed in the Chrono::Multicore MINRES solver.
+- Segmented track bending now adds one revolution to relative angles below `-pi`.
+  This matches the Rust port.
 - In Chrono::FSI-SPH: an fp32 overflow in the MCC plastic return mapping that poisoned the
   consolidation pressure and produced NaN particle densities; a mu(I) cohesion term that destabilized
   statics and bearing response (now with a zero-tension cutoff); the normalization factor of the
@@ -1068,12 +1088,36 @@ Notable fixes since the 10.0.0 release:
   scaling were corrected in Irrlicht.
 - `ChObjectExplorer` leaked every `ChValue` allocated by a search, and an out-of-bounds access was
   fixed in the `ChVector3::GetDirectionAxes()` fallback.
+- Wheeled vehicles and trailers kept their mounted tires, and the physics items of the tires, after their
+  destruction. The destructors of `ChWheeledVehicle` and `ChWheeledTrailer` now release the tires. Both classes
+  can no longer be copied, because a copy shared the axles of the original (#874).
+- `CityBus_SolidAxleFront` and `CityBus_SolidAxleRear` did not define the trackbar of `ChSolidAxle`, so
+  code could not construct them. Both classes now have a trackbar.
+- The M113 and Marder track assemblies ignored their `BrakeType` argument: the M113 always had simple
+  brakes and the Marder always had shaft brakes. They now build the requested brake. The default of the
+  `Marder` wrapper is `BrakeType::SIMPLE`, so a default Marder now has simple brakes; call
+  `SetBrakeType(BrakeType::SHAFTS)` to keep the shaft brakes.
+- The default engine and transmission types of the `Duro` wrapper had no implementation, so a default
+  Duro had no powertrain. The defaults are now `SHAFTS` and `AUTOMATIC_SHAFTS`. A unit test checks that
+  the engine of both constructors responds to the throttle. Rust and WebAssembly use the same defaults.
+- `ChTrackDrivelineBDS::Disconnect()` left the last sprocket torques in `GetSprocketTorque()`, kept
+  the driveshaft load and kept the locking clutch. A disconnected driveline now reports zero torques,
+  takes no driveshaft load and releases the clutch.
+- `TrackAssemblyBandANCF` gave the steel data of its JSON file to the rubber layer, so the steel layer
+  kept its default values. The steel layer now uses the data of the file. A unit test checks the layers.
 - Point transformation from local to absolute frame was incorrect for `ChBodyAuxRef`, the `ChBox`
   constructor taking individual lengths was fixed, and the AABB calculation for `ChBodyGeometry` was
   corrected.
 - Materials loaded from an MTL file are now stored in the order referenced by the associated OBJ
   file, and only materials actually referenced are retained.
+- `ChTrackShoeBandANCF` added the mesh of the whole belt to the centre of mass and inertia of every
+  shoe, and `GetTension` returned the force of one edge node. Each shoe now uses only the nodes of its
+  own web, and the tension is the sum over the edge. A unit test checks the sum node by node.
 - FMU resource directories resolved to a relative path on POSIX systems.
+- `ChTrackAssembly::SaveCheckpoint` and `LoadCheckpoint` used the first track shoe for every shoe. They
+  now save and load each shoe.
+- The 4WD, 6WD and 8WD shaft drivelines started the input shaft of each bevel gear in the wrong
+  direction when the axles turned at initialization. The start speeds now satisfy the gear ratios.
 - `ChSystem::DoAssembly()` at the acceleration level reported the velocity increment of a small
   linearized step as the acceleration. That increment satisfies `Cq a = 0`, so it omitted the
   quadratic-velocity term (for a swinging pendulum, the entire centripetal acceleration) from both
@@ -1096,6 +1140,9 @@ Notable fixes since the 10.0.0 release:
   plus the safe margin), capsule ends extended one envelope too far, and capsule-box contacts used
   the wrong capsule axis, so that, for example, a capsule standing on or lying across a box generated
   no contacts.
+- In Chrono::Multicore, the largest eigenvalue estimate kept one initialization flag for all solvers. A second
+  solver, or a system that grew, could start the power iteration from uninitialized entries. Each solver now
+  initializes its own vector (#1016).
 - All implicit integrators now skip the analyze phase of a sparse direct solver when the system
   structure did not change (previously only HHT did), which reduces the cost of each step with, for
   example, the linearized Euler integrator and Pardiso MKL. The ADMM solver also skips it when it

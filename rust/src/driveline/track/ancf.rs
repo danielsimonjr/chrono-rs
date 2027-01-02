@@ -11,18 +11,18 @@
 //! Units: metres, kilograms, seconds, pascals and radians.
 //!
 //! Chrono defects that are corrected by default (`compiled_quirks` gives the compiled
-//! result):
-//! - `TrackAssemblyBandANCF.cpp:214` passes the steel data of the file to
-//!   `SetRubberLayerMaterial`, so the steel layer keeps the defaults of the constructor
-//!   (`ChTrackAssemblyBandANCF.h:76` documents the setter of the steel layer). See
-//!   [AncfLayers::compiled].
-//! - `ChTrackShoeBandANCF::UpdateInertiaProperties` (`ChTrackShoeBandANCF.cpp:353`) adds the
-//!   mesh of the whole belt to every shoe, and takes its inertia, which `ChMesh.h:189`
-//!   documents about the origin of the absolute frame, as the inertia about its centre of
-//!   mass. See [AncfBelt::inertias].
-//! - `ChTrackShoeBandANCF::GetTension` returns the force of the first corner node, while
-//!   `ChTrackShoeBandANCF.h:63` documents the force due to the connections of the shoe. See
-//!   [AncfMotion::tension].
+//! result). The steel-layer quirk reproduces C++ before #953. The inertia and tension
+//! quirks reproduce C++ before #990.
+//! - Before #953, `TrackAssemblyBandANCF::Create` passed the steel data of the file to
+//!   `SetRubberLayerMaterial`, so the steel layer kept the defaults of the constructor. The
+//!   C++ now gives them to the steel layer. See [AncfLayers::compiled].
+//! - `ChTrackShoeBandANCF::UpdateInertiaProperties` added the mesh of the whole
+//!   belt to every shoe, and took its inertia, which `ChMesh.h:189` documents about the
+//!   origin of the absolute frame, as the inertia about its centre of mass. The C++ now adds
+//!   the nodes of the web of the shoe. See [AncfBelt::inertias].
+//! - `ChTrackShoeBandANCF::GetTension` returned the force of the first corner node, while
+//!   `ChTrackShoeBandANCF.h:63` documents the force due to the connections of the shoe. The
+//!   C++ now returns the sum over the edge. See [AncfMotion::tension].
 //!
 //! `ChTrackAssemblyBandANCF::Assemble` ends in a null pointer for a contact surface in a
 //! system without a collision system, and `Initialize` reads the first shoe of an assembly
@@ -254,8 +254,8 @@ impl AncfLayers {
         result.valid().then_some(result)
     }
 
-    /// The layers that the compiled `TrackAssemblyBandANCF::Create` leaves: the steel layer of
-    /// the file is lost (see the module documentation).
+    /// The layers that the compiled `TrackAssemblyBandANCF::Create` left before #953: the steel
+    /// layer of the file is lost (see the module documentation).
     pub fn compiled(self) -> Self {
         Self {
             steel: Self::default().steel,

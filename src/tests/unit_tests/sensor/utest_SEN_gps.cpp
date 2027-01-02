@@ -55,3 +55,21 @@ TEST(ChGPSSensor, gps_conversion) {
 
     std::cout << "Done GPS unit test" << std::endl;
 }
+
+TEST(ChGPSSensor, gps_conversion_antimeridian) {
+    // Round-trip across both sides of the +/-180 degree antimeridian.
+    std::vector<ChVector3d> refs = {{179.999, 0.0, 0.0}, {-179.999, 10.0, 50.0}};
+    std::vector<ChVector3d> displacements = {{500.0, 25.0, 10.0}, {-500.0, -25.0, -10.0}};
+
+    for (const auto& r : refs) {
+        for (const auto& d : displacements) {
+            ChVector3d ref = r;
+            ChVector3d coord = d;
+            Cartesian2GPS(coord, ref);
+            GPS2Cartesian(coord, ref);
+            EXPECT_NEAR(coord.x(), d.x(), 1e-7);
+            EXPECT_NEAR(coord.y(), d.y(), 1e-7);
+            EXPECT_NEAR(coord.z(), d.z(), 1e-7);
+        }
+    }
+}

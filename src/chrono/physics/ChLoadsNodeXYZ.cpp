@@ -185,12 +185,14 @@ ChLoadNodeXYZBody::ChLoadNodeXYZBody(std::shared_ptr<ChNodeXYZ> node, std::share
 void ChLoadNodeXYZBody::ComputeQ(ChState* state_x, ChStateDelta* state_w) {
     auto nodeA = std::dynamic_pointer_cast<ChNodeXYZ>(this->loadables[0]);
     auto bodyB = std::dynamic_pointer_cast<ChBody>(this->loadables[1]);
+    const unsigned int off_x_B = nodeA->GetLoadableNumCoordsPosLevel();
+    const unsigned int off_v_B = nodeA->GetLoadableNumCoordsVelLevel();
 
     ChFrameMoving<> bodycoordA, bodycoordB;
     if (state_x) {
         // the numerical jacobian algo might change state_x
         bodycoordA.SetPos(state_x->segment(0, 3));
-        bodycoordB.SetCoordsys(state_x->segment(3, 7));
+        bodycoordB.SetCoordsys(state_x->segment(off_x_B, 7));
     } else {
         bodycoordA.SetPos(nodeA->pos);
         bodycoordB.SetCoordsys(bodyB->GetCoordsys());
@@ -199,8 +201,8 @@ void ChLoadNodeXYZBody::ComputeQ(ChState* state_x, ChStateDelta* state_w) {
     if (state_w) {
         // the numerical jacobian algo might change state_w
         bodycoordA.SetPosDt(state_w->segment(0, 3));
-        bodycoordB.SetPosDt(state_w->segment(3, 3));
-        bodycoordB.SetAngVelLocal(state_w->segment(6, 3));
+        bodycoordB.SetPosDt(state_w->segment(off_v_B, 3));
+        bodycoordB.SetAngVelLocal(state_w->segment(off_v_B + 3, 3));
     } else {
         bodycoordA.SetPosDt(nodeA->GetPosDt());
         bodycoordB.SetCoordsysDt(bodyB->GetCoordsysDt());
@@ -217,11 +219,12 @@ void ChLoadNodeXYZBody::ComputeQ(ChState* state_x, ChStateDelta* state_w) {
     ChVector3d abs_force = frame_Bw.TransformDirectionLocalToParent(computed_loc_force);
 
     // Compute Q
+    load_Q.setZero();
     load_Q.segment(0, 3) = abs_force.eigen();
 
     ChVector3d loc_ftorque = bodycoordB.GetRot().RotateBack(((frame_Bw.GetPos() - bodycoordB.GetPos()) % abs_force));
-    load_Q.segment(3, 3) = -abs_force.eigen();
-    load_Q.segment(6, 3) = -loc_ftorque.eigen();
+    load_Q.segment(off_v_B, 3) = -abs_force.eigen();
+    load_Q.segment(off_v_B + 3, 3) = -loc_ftorque.eigen();
 }
 
 std::shared_ptr<ChNodeXYZ> ChLoadNodeXYZBody::GetNode() const {
