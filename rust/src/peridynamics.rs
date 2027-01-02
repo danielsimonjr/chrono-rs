@@ -667,20 +667,20 @@ impl System {
     /// part weights the bond with this mean, so the order of the nodes does
     /// not matter.
     ///
-    /// With [HorizonRule::Compiled], as ChMatterPeri::AddProximity compares
+    /// With [HorizonRule::Compiled], as ChMatterPeri::AddProximity compared
     /// the distance with the horizon of the lower-address node, a part bonds
     /// a pair when their distance is at most the horizon of the node with
     /// the lower index, and when the boxes of half size horizon/2 around the
     /// two nodes overlap (the Bullet broadphase that reports the pair): on
     /// each axis the separation is at most the mean of the two horizons.
     /// [System::new_composite_with_radii] takes larger collision radii. The
-    /// index stands for the address, which in the C++ follows the allocator,
+    /// index stands for the address, which in that C++ follows the allocator,
     /// so a matter whose nodes have different horizons gets a bond set that
     /// depends on the allocation order; order the nodes by address to
     /// reproduce one run. The C++ tests the boxes in single precision, so a
     /// pair within about 1e-7 of the mean on an axis may differ. A linear
     /// elastic part weights each bond with the horizon of its lower-index
-    /// node, as ChMatterPeriLinearElastic reads that of node A.
+    /// node, as ChMatterPeriLinearElastic read that of node A.
     ///
     /// A liquid part is rejected. The contact envelope of a node uses its own horizon. The
     /// system horizon is the largest one.

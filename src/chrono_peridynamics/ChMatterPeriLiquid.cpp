@@ -45,8 +45,9 @@ void ChMatterPeriLiquid::ComputeForces() {
 
         ChVector3d r_BA = x_B - x_A;
         double dist_BA = r_BA.Length();
+        double horizon = 0.5 * (mbond.nodeA->GetHorizonRadius() + mbond.nodeB->GetHorizonRadius());
 
-        double W_k_poly6 = W_poly6(dist_BA, mbond.nodeA->GetHorizonRadius());
+        double W_k_poly6 = W_poly6(dist_BA, horizon);
 
         nodeA_data.density += mbond.nodeA->GetMass() * W_k_poly6;
         nodeB_data.density += mbond.nodeB->GetMass() * W_k_poly6;
@@ -76,10 +77,11 @@ void ChMatterPeriLiquid::ComputeForces() {
 
         ChVector3d r_BA = x_B - x_A;
         double dist_BA = r_BA.Length();
+        double horizon = 0.5 * (mbond.nodeA->GetHorizonRadius() + mbond.nodeB->GetHorizonRadius());
 
         // increment pressure forces
         ChVector3d W_k_press;
-        W_gr_press(W_k_press, r_BA, dist_BA, mbond.nodeA->GetHorizonRadius());
+        W_gr_press(W_k_press, r_BA, dist_BA, horizon);
 
         double avg_press = 0.5 * (nodeA_data.pressure + nodeB_data.pressure);
 
@@ -88,7 +90,7 @@ void ChMatterPeriLiquid::ComputeForces() {
         mbond.nodeB->F_peridyn -= pressureForceA / mbond.nodeB->volume;
 
         // increment viscous forces..
-        double W_k_visc = W_sq_visco(dist_BA, mbond.nodeA->GetHorizonRadius());
+        double W_k_visc = W_sq_visco(dist_BA, horizon);
         ChVector3d velBA = mbond.nodeA->GetPosDt() - mbond.nodeB->GetPosDt();
 
         ChVector3d viscforceBA = velBA * (mbond.nodeA->volume * this->viscosity * mbond.nodeA->volume * W_k_visc);

@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 # Usage: bash peri-horizons-radius.sh BUILD OUT [chrono_rs.wasm]
+# The committed table is historical: ChMatterPeri::AddProximity,
+# ChMatterPeriLinearElastic and ChMatterPeriLiquid now use the mean of the two
+# horizons. The table checks HorizonRule::Compiled. This script now gives the
+# same bond set in both runs, which differs from the table. Keep the committed
+# table, or use a core from before that change to replay it.
 # The scene of peri-horizons.sh with collision radii above half the
 # horizon: collision factor 0.8 for the three nodes of horizon 0.6 m
 # (radius 0.4 m) and 1.4 for the large ones (radius 0.7 m), and a sixth
