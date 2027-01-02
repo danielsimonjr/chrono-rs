@@ -202,7 +202,7 @@ class ChApi ChShaftsFreewheel : public ChShaftsCouple {
     virtual void ConstraintsFetch_react(double factor = 1) override;
 };
 
-CH_CLASS_VERSION(ChShaftsFreewheel, 0)
+CH_CLASS_VERSION(ChShaftsFreewheel, 1)
 
 }  // end namespace chrono
 

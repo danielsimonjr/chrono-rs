@@ -93,6 +93,43 @@ fn train() -> Train {
     t
 }
 
+/// #922. Like the C++ Setup control, establish the extremum before moving the shaft.
+/// A retreat across the last tooth must still trigger recovery after a restart.
+#[test]
+fn restart_keeps_the_freewheel_record_and_recovery() {
+    for forward in [true, false] {
+        let sign = if forward { 1. } else { -1. };
+        for add in [Link::freewheel, Link::freewheel_compiled] {
+            for (record, angle, tooth, gap) in [
+                (2.375, 2.375, 2., 0.),
+                (2.375, 2.125, 2., 0.),
+                (2.375, 1.875, 2., -0.125),
+                (0., -0.125, 0., -0.125),
+            ] {
+                let mut t = Train::default();
+                t.shafts.extend([rotor(1., 0.); 2]);
+                t.shafts[0].angle = sign * record;
+                t.links.push(add(0, 1, forward, 1., 0., &t.shafts).unwrap());
+                t.shafts[0].angle = sign * angle;
+                let mut copy = load(&save_train(&t).unwrap()).unwrap();
+                for train in [&mut t, &mut copy] {
+                    let q = train.links[0].freewheel_query(&train.shafts).unwrap();
+                    assert_eq!(q.max_reached, sign * record);
+                    assert_eq!(q.teeth_vane, sign * tooth);
+                    assert_eq!(q.violation, sign * gap);
+                    train.step(DT).unwrap();
+                    let speed = if gap < 0. { sign * 0.6 } else { 0. };
+                    let a = train.shafts[0];
+                    let b = train.shafts[1];
+                    assert!((a.speed - b.speed - speed).abs() < 1e-10);
+                    assert!((a.angle - b.angle - (sign * angle + DT * speed)).abs() < 1e-10);
+                }
+                assert_eq!(save_train(&copy).unwrap(), save_train(&t).unwrap());
+            }
+        }
+    }
+}
+
 #[test]
 fn every_shaft_item_survives_save_train_and_load() {
     let mut t = train();
