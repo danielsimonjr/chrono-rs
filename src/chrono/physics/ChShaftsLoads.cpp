@@ -14,6 +14,9 @@
 
 #include "chrono/physics/ChShaftsLoads.h"
 
+#include <cmath>
+#include <stdexcept>
+
 namespace chrono {
 
 // -----------------------------------------------------------------------------
@@ -88,6 +91,11 @@ void ChShaftsTorsionSpringDamper::ComputeShaftShaftTorque(const double rel_rot,
 // ChShaftsElasticGear
 // -----------------------------------------------------------------------------
 
+static void CheckGearDimension(double value) {
+    if (!std::isfinite(value) || value == 0)
+        throw std::invalid_argument("ChShaftsElasticGear requires finite, nonzero radii and ratio");
+}
+
 chrono::ChShaftsElasticGear::ChShaftsElasticGear(
     std::shared_ptr<ChShaft> shaft1,  // first shaft
     std::shared_ptr<ChShaft> shaft2,  // second shaft
@@ -99,21 +107,26 @@ chrono::ChShaftsElasticGear::ChShaftsElasticGear(
       m_stiffness(stiffness),
       m_damping(damping),
       m_rest_phase(0.0),
-      m_Ra(Ra),
-      m_ratio(ratio) {
-    m_contact_force = 0.0;
+      m_contact_force(0.0) {
+    SetTransmissionRatioAndRadiusA(ratio, Ra);
 }
 
 void ChShaftsElasticGear::SetTransmissionRatioAndRadiusA(double ratio, double Ra) {
+    CheckGearDimension(Ra);
+    CheckGearDimension(ratio);
+    // ComputeQ and GetGearRadius2 use the reciprocal before multiplying by Ra.
+    const double inverse = 1.0 / ratio;
+    CheckGearDimension(inverse);
+    CheckGearDimension(Ra * inverse);
     m_ratio = ratio;
     m_Ra = Ra;
 }
 
 void ChShaftsElasticGear::SetTransmissionRatioFromRadii(double Ra, double Rb, bool internal) {
-    m_Ra = Ra;
-    m_ratio = fabs(Ra / Rb);
-    if (internal)
-        m_ratio = -m_ratio;
+    CheckGearDimension(Ra);
+    CheckGearDimension(Rb);
+    const double ratio = std::abs(Ra / Rb);
+    SetTransmissionRatioAndRadiusA(internal ? -ratio : ratio, Ra);
 }
 
 void ChShaftsElasticGear::ComputeQ(ChState* state_x, ChStateDelta* state_w) {

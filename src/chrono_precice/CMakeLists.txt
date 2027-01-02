@@ -15,9 +15,24 @@ message(STATUS "\n==== Chrono PRECICE module ====\n")
 # Find preCICE
 #-------------------------------------------------------------------------------
 
-find_package(precice 3.0 CONFIG QUIET)
+option(CH_PRECICE_USE_MOCK "Build Chrono preCICE module against the in-memory preCICE mock (for testing)" OFF)
+mark_as_advanced(CH_PRECICE_USE_MOCK)
 
-if(precice_FOUND)
+if(CH_PRECICE_USE_MOCK)
+  set(CH_PRECICE_MOCK_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/precice-mock-include")
+  configure_file("${CMAKE_CURRENT_SOURCE_DIR}/../tests/rust/precice-mock.hpp"
+                 "${CH_PRECICE_MOCK_INCLUDE_DIR}/precice/precice.hpp" COPYONLY)
+  add_library(chrono_precice_mock INTERFACE IMPORTED GLOBAL)
+  target_include_directories(chrono_precice_mock INTERFACE
+    "${CH_PRECICE_MOCK_INCLUDE_DIR}")
+  message(STATUS "Using the in-memory preCICE mock (testing only)")
+else()
+  find_package(precice 3.0 CONFIG QUIET)
+endif()
+
+if(CH_PRECICE_USE_MOCK)
+  # The mock above replaces the installed preCICE package.
+elseif(precice_FOUND)
   message(STATUS "Found preCICE ${precice_VERSION}")
 else()
   message("Error: preCICE 3.0 not found. Set precice_DIR.")
@@ -88,7 +103,11 @@ endif()
 target_compile_definitions(Chrono_precice PRIVATE $<$<COMPILE_LANGUAGE:CXX>:CH_API_COMPILE_PRECICE>)
 
 target_link_libraries(Chrono_precice PRIVATE Chrono_core)
-target_link_libraries(Chrono_precice PUBLIC precice::precice)
+if(CH_PRECICE_USE_MOCK)
+  target_link_libraries(Chrono_precice PUBLIC chrono_precice_mock)
+else()
+  target_link_libraries(Chrono_precice PUBLIC precice::precice)
+endif()
 
 if(CH_ENABLE_MODULE_PARSERS)
   target_link_libraries(Chrono_precice PRIVATE Chrono_parsers)

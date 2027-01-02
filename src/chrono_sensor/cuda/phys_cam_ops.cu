@@ -79,9 +79,9 @@ __global__ void cuda_phys_cam_defocus_blur_kernel(__half* buf_in, __half* buf_ou
             
             // do multiplication for each pixel
             int x_min = max(0, x_src - (kernel_size - 1) / 2);
-            int x_max = min(img_w, x_src + (kernel_size - 1) / 2);
+            int x_max = min((int)img_w - 1, x_src + (kernel_size - 1) / 2);
             int y_min = max(0, y_src - (kernel_size - 1) / 2);
-            int y_max = min(img_h, y_src + (kernel_size - 1) / 2);
+            int y_max = min((int)img_h - 1, y_src + (kernel_size - 1) / 2);
             
             for (int y = y_min; y <= y_max; ++y) {
                 for (int x = x_min; x <= x_max; ++x) {

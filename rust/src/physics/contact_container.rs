@@ -29,8 +29,8 @@ pub struct ReportedContact {
     pub plane: [Vec3; 3],
     /// `react_forces`: the force on body B in N, in the axes `plane`.
     pub force: Vec3,
-    /// `react_torques`: the rolling and spinning couple on body B in N m, in the axes `plane`; zero without rolling or
-    /// spinning friction and for a penalty contact.
+    /// `react_torques` is the direct couple on B in N m in the axes of `plane`.
+    /// It excludes the moment of the force about the body center.
     pub torque: Vec3,
     /// `constraint_offset`: the index of the normal row among the constraints of the solve; -1 for a penalty contact.
     pub constraint_offset: i32,
@@ -222,6 +222,20 @@ impl ContactContainer {
         self.smooth.get_mut(index)
     }
 
+    /// Supply one evaluation of an external SMC law on a manually added contact.
+    /// Both vectors act on B in world axes. Supply the force in N and the direct couple
+    /// in N m without the moment of the force about the body center. Reports and
+    /// [Self::load_residual_f] read this sample until the contact is reset.
+    /// This does not register a law for subsequent system steps.
+    ///
+    /// Returns false without changing anything for an invalid index, non-finite input
+    /// or a contact with stiffness blocks computed from the built-in law.
+    pub fn set_smc_wrench(&mut self, index: usize, force: Vec3, torque: Vec3) -> bool {
+        self.smooth
+            .get_mut(index)
+            .is_some_and(|c| c.set_wrench(force, torque))
+    }
+
     /// Visit each NSC contact with the offset of its first row.
     fn each(
         &mut self,
@@ -242,7 +256,13 @@ impl ContactContainer {
                 hit: *contact.hit(),
                 plane: contact.hit().contact_plane(),
                 force: contact.contact_force(),
-                torque: Vec3::ZERO,
+                // Historical ChContactContainerSMC passed VNULL even when
+                // the residual contained a direct contact torque (#906).
+                torque: if self.compiled_quirks {
+                    Vec3::ZERO
+                } else {
+                    contact.contact_torque()
+                },
                 constraint_offset: -1,
             };
             if !callback(&report) {
