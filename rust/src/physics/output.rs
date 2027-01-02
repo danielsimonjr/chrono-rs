@@ -3,7 +3,7 @@ use super::{items::Identity, rows::JointRow, Item, System};
 use crate::{
     basis::Basis3,
     chrono_io::{output::*, output_database::OutputDatabase},
-    joints::{Joint, LockType, Rotation},
+    joints::{Joint, LockType, Rotation, RowMultipliers},
     math::{Frame, Quat, Vec3, Wrench},
     mbs_yaml::output::body_state,
     shaft::Link,
@@ -115,11 +115,8 @@ impl System {
             .zip(kind.lock_mask())
             .filter_map(|(value, active)| active.then_some(value))
             .collect();
-        let lambda = self
-            .multipliers
-            .get(i)
-            .and_then(|v| v.of_step())
-            .unwrap_or_default();
+        let stored = self.multipliers.get(i);
+        let lambda = stored.and_then(RowMultipliers::of_step).unwrap_or_default();
         if lambda.is_empty() {
             return Some(([Wrench::default(); 2], violations));
         }
@@ -127,6 +124,14 @@ impl System {
             return None;
         }
         let load = |side: usize, body: Frame, local: Frame| {
+            if let Some(RowMultipliers::Guide { wrenches, .. }) = stored {
+                let Wrench { force, torque } = wrenches[side];
+                return local.inverse_transform_wrench(Wrench {
+                    force: body.inverse_transform_direction(force),
+                    torque: body.inverse_transform_direction(torque),
+                });
+            }
+            // Explicitly scattered multipliers use the current rows.
             let mut sum = [0.; 6];
             for (row, l) in rows.iter().zip(lambda) {
                 for (value, coefficient) in sum.iter_mut().zip(row.blocks[side]) {
@@ -247,18 +252,7 @@ impl System {
             let rows = self.joint_rows(&frames, self.time()).ok()?;
             for group in rows.chunk_by(|a, b| a.joint == b.joint) {
                 let i = group[0].joint;
-                if matches!(
-                    self.joints[i],
-                    Joint::Screw { .. }
-                        | Joint::Slide {
-                            marker_b: Some(_),
-                            ..
-                        }
-                        | Joint::RevolutePrismatic {
-                            marker_b: Some(_),
-                            ..
-                        }
-                ) {
+                if self.joints[i].reports_guide_output() {
                     let (loads, violations) = self.guide_output(group)?;
                     guides.insert(i, loads);
                     gaps[i] = violations;

@@ -79,7 +79,9 @@ impl Joint {
         let (lambda, compact) = match stored {
             Some(RowMultipliers::Step(values)) => (values, !recovery),
             Some(RowMultipliers::Compiled(values)) => (values, false),
-            None => return Some(([Wrench::default(); 2], gaps)),
+            Some(RowMultipliers::Guide { .. }) | None => {
+                return Some(([Wrench::default(); 2], gaps));
+            }
         };
         let &[x, y, rx, ry, rz, ref stops @ ..] = lambda.as_slice() else {
             return Some(([Wrench::default(); 2], gaps));

@@ -722,6 +722,44 @@ fn slide_modes_report_moving_and_guide_wrenches() {
 }
 
 #[test]
+fn rotating_point_line_reports_the_solved_force_across_the_basis_switch() {
+    let mut system = System::new(Vec3::ZERO);
+    let x: f64 = 0.799;
+    let axis = Vec3::new(x, 0., (1. - x * x).sqrt());
+    let mut guide = Body::new(1., Vec3::ZERO).unwrap();
+    guide.angular_velocity = Vec3::Y;
+    let mut moving = Body::new(2., Vec3::ZERO).unwrap();
+    moving.angular_velocity = guide.angular_velocity;
+    moving.velocity = Vec3::Y;
+    system.add_body(guide);
+    system.add_body(moving);
+    let joint = Joint::point_line(0, 1, Vec3::ZERO, axis, system.bodies()).unwrap();
+    let Joint::Slide {
+        axis_a,
+        marker_b: Some(marker),
+        ..
+    } = joint
+    else {
+        unreachable!()
+    };
+    system.joints.push(joint);
+
+    let dt = 0.01;
+    system.step(dt).unwrap();
+    let guide = system.body(0).unwrap();
+    assert!(axis.x < 0.8 && guide.orientation.rotate(axis_a).x > 0.8);
+    let moving = system.body(1).unwrap();
+    let expected = 2. * (moving.velocity - Vec3::Y) / dt;
+    assert!(expected.norm() > 1.);
+    let output = system.output_components().unwrap();
+    let reported = (moving.orientation * marker).rotate(output.joints[0].force1);
+    assert!(
+        (reported - expected).norm() < 1e-9,
+        "reported {reported:?}, solved {expected:?}"
+    );
+}
+
+#[test]
 fn unmounted_slide_retains_legacy_tag_and_solver_gaps() {
     let mut s = System::new(Vec3::ZERO);
     for _ in 0..2 {

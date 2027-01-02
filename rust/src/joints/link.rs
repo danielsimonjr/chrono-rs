@@ -2,7 +2,11 @@
 //! Each joint reports the multiplier of every row it owns, divided by the
 //! step (force per row), and the wrench that the rows apply to both bodies.
 use super::{pair, perpendiculars, AnchorReaction, Joint, Rotation};
-use crate::{math::Vec3, physics::Body, solver::Constraint};
+use crate::{
+    math::{Vec3, Wrench},
+    physics::Body,
+    solver::Constraint,
+};
 
 /// Last step's row multipliers and loads of a joint with its own rows.
 #[derive(Clone, Debug, PartialEq)]
@@ -22,6 +26,11 @@ pub struct LinkReaction {
 pub(crate) enum RowMultipliers {
     /// Of the rows that a step solves, see [crate::physics::ConstraintRow].
     Step(Vec<f64>),
+    /// A guide's solved multipliers and world wrenches about the two mass centers.
+    Guide {
+        values: Vec<f64>,
+        wrenches: Box<[Wrench; 2]>,
+    },
     /// Of the rows of the compiled link, from a file of `ChCheckpoint`. A joint whose rows differ from the compiled
     /// ones keeps them until the next step, for the next file only.
     Compiled(Vec<f64>),
@@ -37,7 +46,7 @@ impl RowMultipliers {
     /// The values for the rows of a step; None for those of the compiled link.
     pub(crate) fn of_step(&self) -> Option<&[f64]> {
         match self {
-            Self::Step(values) => Some(values),
+            Self::Step(values) | Self::Guide { values, .. } => Some(values),
             Self::Compiled(_) => None,
         }
     }
@@ -52,6 +61,21 @@ pub(super) struct LinkRows {
 }
 
 impl Joint {
+    pub(crate) fn reports_guide_output(self) -> bool {
+        matches!(
+            self,
+            Self::Screw { .. }
+                | Self::Slide {
+                    marker_b: Some(_),
+                    ..
+                }
+                | Self::RevolutePrismatic {
+                    marker_b: Some(_),
+                    ..
+                }
+        )
+    }
+
     /// ChSystem::WriteOutput uses the rotating lock markers for spherical
     /// and revolute joints. Keep the compact solver's world basis here.
     pub(crate) fn compact_output_loads(
@@ -144,14 +168,39 @@ pub(super) fn reaction(
     constraints: &[Constraint],
     dt: f64,
 ) -> Result<[AnchorReaction; 2], ()> {
-    let ([a, b], local) = joint.link_mounts().ok_or(())?;
-    pair(a, b, previous).ok_or(())?;
+    let (ids, local) = joint.link_mounts().ok_or(())?;
+    let [a, b] = ids;
+    let wrenches = world_wrenches(
+        ids,
+        previous,
+        &constraints[rows.start..rows.start + rows.count],
+        dt,
+    )
+    .ok_or(())?;
+    let load = |side: usize, id: usize| {
+        let center = bodies[id].position;
+        let anchor = bodies[id].point_to_world(local[side]);
+        let Wrench { force, torque } = wrenches[side];
+        let about_anchor = torque - (anchor - center).cross(force);
+        AnchorReaction::new(anchor, center, force, about_anchor)
+    };
+    Ok([load(0, a)?, load(1, b)?])
+}
+
+/// Apply the solved Jacobians to both bodies before changing the output axes.
+pub(super) fn world_wrenches(
+    ids: [usize; 2],
+    previous: &[Body],
+    rows: &[Constraint],
+    dt: f64,
+) -> Option<[Wrench; 2]> {
+    let (a, b) = pair(ids[0], ids[1], previous)?;
     let mut force = [Vec3::ZERO; 2];
     let mut torque = [Vec3::ZERO; 2];
-    for row in &constraints[rows.start..rows.start + rows.count] {
+    for row in rows {
         let multiplier = row.lambda / dt;
         for &(slot, value) in row.jacobian() {
-            let Some(side) = [a, b].iter().position(|&id| id == slot / 6) else {
+            let Some(side) = ids.iter().position(|&id| id == slot / 6) else {
                 continue;
             };
             let part = value * multiplier;
@@ -165,14 +214,10 @@ pub(super) fn reaction(
             }
         }
     }
-    let load = |side: usize, id: usize| {
-        let center = bodies[id].position;
-        let anchor = bodies[id].point_to_world(local[side]);
-        let about_center = previous[id].frame().rotation.rotate(torque[side]);
-        let about_anchor = about_center - (anchor - center).cross(force[side]);
-        AnchorReaction::new(anchor, center, force[side], about_anchor)
-    };
-    Ok([load(0, a)?, load(1, b)?])
+    Some(std::array::from_fn(|side| Wrench {
+        force: force[side],
+        torque: [a, b][side].frame().rotation.rotate(torque[side]),
+    }))
 }
 
 #[cfg(test)]
