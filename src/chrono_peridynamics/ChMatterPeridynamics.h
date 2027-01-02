@@ -72,6 +72,10 @@ class ChMatterDataPerBond {
         nodeA = mA;
         nodeB = mB;
     };
+
+    /// Return true while the bond carries load, and false once it is completely broken.
+    /// The base data has no broken state.
+    virtual bool IsIntact() const { return true; }
 };
 
 /// Base class for assigning material properties (elasticity, viscosity etc) to a cluster of peridynamics nodes.
@@ -166,6 +170,10 @@ class ChMatterPeriBase {
     /// Override/inherit only if really needed. There is a default implementation
     /// in ChMatterPeri that takes care of allocating a ChMatterDataPerBond in the map.
     virtual bool AddProximity(ChNodePeri* nodeA, ChNodePeri* nodeB) = 0;
+
+    /// Return true if this material joins the two nodes, in either order, with a bond that is not completely broken.
+    /// The container generates no contact between such nodes.
+    virtual bool HasIntactBond(ChNodePeri* nodeA, ChNodePeri* nodeB) const { return false; }
 
     // Get the owner container that handles peridynamics nodes
     ChPeridynamics* GetContainer() const { return container; }
@@ -262,6 +270,15 @@ class ChMatterPeri : public ChMatterPeriBase {
         this->bonds[std::pair<ChNodePeri*, ChNodePeri*>(anodeA, anodeB)].Initialize(anodeA, anodeB);
 
         return true;
+    }
+
+    /// Return true if the bonds container has a bond between the two nodes that is not completely broken.
+    virtual bool HasIntactBond(ChNodePeri* nodeA, ChNodePeri* nodeB) const override {
+        // the keys hold the two nodes in increasing order, see AddProximity
+        if (nodeA > nodeB)
+            std::swap(nodeA, nodeB);
+        auto found = this->bonds.find(std::pair<ChNodePeri*, ChNodePeri*>(nodeA, nodeB));
+        return found != this->bonds.end() && found->second.IsIntact();
     }
 
     /// CONSTITUTIVE MODEL - INTERFACE TO IMPLEMENT: (optionally)

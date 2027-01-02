@@ -1,4 +1,4 @@
-//! The lock joints with a law: ChLinkLockPulley, ChLinkLockGear, ChLinkLockClearance and ChLinkLockBrake, in the place of
+//! The lock joints with a law: ChLinkLockPulley, ChLinkLockGear, ChLinkLockClearance, ChLinkLockBrake and ChLinkLockScrew, in the place of
 //! the standalone lock joint of `link_lock`, whose other exports work on them too.
 
 use super::{
@@ -7,11 +7,13 @@ use super::{
     links::publish,
 };
 use crate::{
-    joints::{BrakeMode, LinkLockBrake, LinkLockClearance, LinkLockGear, LinkLockPulley},
+    joints::{
+        BrakeMode, LinkLockBrake, LinkLockClearance, LinkLockGear, LinkLockPulley, LinkLockScrew,
+    },
     math::{Frame, Vec3},
 };
 
-/// Replace the lock joint by a new one of class 0 (pulley), 1 (gear), 2 (clearance) or 3 (brake). The body states are
+/// Replace the lock joint by a new one of class 0 (pulley), 1 (gear), 2 (clearance), 3 (brake) or 4 (screw). The body states are
 /// kept. False, unchanged, for another value.
 #[no_mangle]
 pub extern "C" fn link_law_create(class: f64) -> bool {
@@ -20,6 +22,7 @@ pub extern "C" fn link_law_create(class: f64) -> bool {
         Some(1) => AnyLock::Gear(LinkLockGear::new()),
         Some(2) => AnyLock::Clearance(LinkLockClearance::new()),
         Some(3) => AnyLock::Brake(LinkLockBrake::new()),
+        Some(4) => AnyLock::Screw(LinkLockScrew::new()),
         _ => return false,
     };
     LOCK.with_borrow_mut(|(l, _)| *l = link);
@@ -32,6 +35,7 @@ pub extern "C" fn link_law_create(class: f64) -> bool {
 /// - Gear: 0 ratio, 1 pressure angle, 2 pitch (helix) angle, 3 phase, 4 automatic phase, 5 epicyclic, 6 enforce phase,
 ///   7 reset the rotations, 8 rigid teeth, 9 teeth stiffness, 10 tangential teeth stiffness, 11 teeth damping.
 /// - Clearance: 0 clearance, 1 friction, 2 restitution, 3 diameter.
+/// - Screw: 0 thread, 1 transmission ratio.
 /// - Brake: 0 torque, 1 sticking coefficient, 2 mode (0 rotation, 1 translation along X).
 #[no_mangle]
 pub extern "C" fn link_law_set(field: f64, value: f64) -> bool {
@@ -86,6 +90,11 @@ pub extern "C" fn link_law_set(field: f64, value: f64) -> bool {
             1 => c.set_friction(value),
             2 => c.set_restitution(value),
             3 => c.set_diameter(value),
+            _ => false,
+        },
+        AnyLock::Screw(s) => match field {
+            0 => s.set_thread(value),
+            1 => s.set_transmission_ratio(value),
             _ => false,
         },
         AnyLock::Brake(b) => match field {
@@ -152,6 +161,7 @@ pub extern "C" fn link_law_update(time: f64, visual_assets: bool) -> bool {
 ///   in world axes: 46 values.
 /// - Clearance: clearance, friction, restitution, diameter, eccentricity, angular location, rotation angle, contact
 ///   point, normal and force (3 each), normal and tangential force, tangential speed: 19 values.
+/// - Screw: thread, transmission ratio.
 /// - Brake: torque, sticking coefficient, mode, last direction, must stick, stuck: 6 values.
 #[no_mangle]
 pub extern "C" fn link_law_state() -> usize {
@@ -221,6 +231,7 @@ pub extern "C" fn link_law_state() -> usize {
                     c.contact_speed_tangential(),
                 ]);
             }
+            AnyLock::Screw(s) => v.extend([s.thread(), s.transmission_ratio()]),
             AnyLock::Brake(b) => v.extend([
                 b.brake_torque(),
                 b.sticking_coeff(),

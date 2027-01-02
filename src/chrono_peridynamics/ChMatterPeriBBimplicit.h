@@ -45,6 +45,8 @@ class ChApiPeridynamics ChMatterDataPerBondBBimplicit : public ChMatterDataPerBo
     // ChConstraintTwoGeneric constraint;
 
     virtual void Initialize(ChNodePeri* mA, ChNodePeri* mB) override;
+
+    virtual bool IsIntact() const override { return state != bond_state::BROKEN; }
 };
 
 /// An implicit form of the ChMatterPeriBBimplicit material, where instead of tangent

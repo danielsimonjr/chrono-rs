@@ -362,7 +362,11 @@ impl TrackAssembly {
                 Shock::Rotational(_) => susp.spring_damper.unwrap_or(0.),
                 Shock::Translational { .. } => susp.spring_damper?,
             };
-            let pose = susp.arm_pose(chassis_frame, location + r.location)?;
+            let (pose, basis) = susp.arm_pose_with_basis(
+                chassis_frame,
+                location + r.location,
+                world.full_marker_rows(),
+            )?;
             let arm = body(world, susp.arm_mass, pose.arm, susp.arm_inertia)?;
             let bodies = world.bodies();
             arm_joints.push(match susp.arm_bushing {
@@ -372,7 +376,10 @@ impl TrackAssembly {
                 }
                 Some(data) => revolute_bushing(world, chassis, arm, pose.joint, &data)?,
                 None => {
-                    let hinge = Joint::lock_revolute(chassis, arm, pose.joint, bodies);
+                    if world.full_marker_rows() {
+                        world.body_mut(arm)?.retain_basis(basis);
+                    }
+                    let hinge = Joint::lock_revolute(chassis, arm, pose.joint, world.bodies());
                     PinLink::Joint(joint(world, hinge)?)
                 }
             });
@@ -628,7 +635,9 @@ impl Chain {
     ) -> Option<Self> {
         match &parts.shoe {
             TrackShoe::SinglePin(shoe) => {
-                let layout: SinglePinLayout = parts.single_pin_spec(location)?.assemble()?;
+                let layout: SinglePinLayout = parts
+                    .single_pin_spec(location)?
+                    .assemble_markers(world.full_marker_rows())?;
                 let mut chain = Self {
                     clockwise: !layout.ccw,
                     ..Self::default()
@@ -733,7 +742,12 @@ impl Chain {
                 1 => DoublePinJoint::Universal,
                 _ => DoublePinJoint::Revolute,
             };
-            let link = pin(world, kind, next, this, local, shoes.bushing.as_ref())?;
+            let link = if !world.full_marker_rows() || shoes.bushing.is_some() {
+                pin(world, kind, next, this, local, shoes.bushing.as_ref())?
+            } else {
+                let link = single_pin(kind, next, this, local, world.bodies());
+                PinLink::Joint(joint(world, link)?)
+            };
             self.bending.extend(bend(world, this, next, shoes.rsda)?);
             self.pins.push(vec![link]);
         }
@@ -778,6 +792,46 @@ impl Chain {
         }
         Some(())
     }
+}
+
+// ChTrackShoeSinglePin::Connect places the joint at the end of the
+// current shoe (body B). ChFrame::TransformParentToLocal uses a matrix
+// transpose for the point and a raw quaternion product for the marker.
+// Normalizing the intermediate frame changes the initial closure error.
+fn single_pin(
+    kind: DoublePinJoint,
+    a: usize,
+    b: usize,
+    local: Vec3,
+    bodies: &[Body],
+) -> Option<Joint> {
+    use crate::mbd_matrix::Matrix33;
+    let (first, second) = (bodies.get(a)?, bodies.get(b)?);
+    let (qa, qb) = (first.orientation, second.orientation);
+    let ra = Matrix33::from_raw_quaternion(qa)?;
+    let rb = Matrix33::from_raw_quaternion(qb)?;
+    let point = second.position + rb * local;
+    let local_a = ra.transpose() * (point - first.position);
+    let local_b = rb.transpose() * (point - second.position);
+    let frame = match kind {
+        DoublePinJoint::Spherical => Quat::IDENTITY,
+        DoublePinJoint::Universal => qb * Quat::from_axis_angle(Vec3::Y, -FRAC_PI_2),
+        DoublePinJoint::Revolute => qb * Quat::from_axis_angle(Vec3::X, FRAC_PI_2),
+    };
+    let marker_a = qa.conjugate() * frame;
+    let marker_b = qb.conjugate() * frame;
+    let rotation = match kind {
+        DoublePinJoint::Spherical => Rotation::LockSpherical { marker_a, marker_b },
+        DoublePinJoint::Universal => Rotation::UniversalMarkers { marker_a, marker_b },
+        DoublePinJoint::Revolute => Rotation::LockRevolute { marker_a, marker_b },
+    };
+    (local_a.is_finite() && local_b.is_finite()).then_some(Joint::Anchored {
+        a,
+        b,
+        local_a,
+        local_b,
+        rotation,
+    })
 }
 
 // The ChJoint of a pin at the point `local` of `b`, in the axes of `b`. `a` is body 1.
@@ -856,7 +910,14 @@ fn rsda(
 
 // The rotations of the world frame `frame` in the axes of the bodies `a` and `b`.
 fn in_bodies(world: &System, [a, b]: [usize; 2], frame: Quat) -> Option<[Quat; 2]> {
-    let local = |id| Some((world.body(id)?.orientation.conjugate() * frame).normalized());
+    let local = |id| {
+        let q = world.body(id)?.orientation.conjugate() * frame;
+        Some(if world.full_marker_rows() {
+            q
+        } else {
+            q.normalized()
+        })
+    };
     Some([local(a)?, local(b)?])
 }
 
@@ -1028,6 +1089,12 @@ fn lock(a: usize, b: usize, frame: Frame, bodies: &[Body]) -> Option<Joint> {
 }
 
 fn local(world: &System, a: usize, b: usize, pa: Vec3, pb: Vec3) -> Option<(Vec3, Vec3)> {
+    if world.full_marker_rows() {
+        return Some((
+            local_point(world.body(a)?, pa),
+            local_point(world.body(b)?, pb),
+        ));
+    }
     Some((
         world.body(a)?.point_to_local(pa),
         world.body(b)?.point_to_local(pb),
@@ -1051,4 +1118,11 @@ fn wheel(
     let bodies = world.bodies();
     let revolute = Joint::lock_revolute(carrier, id, pose.joint, bodies);
     Some((id, joint(world, revolute)?))
+}
+
+fn local_point(b: &Body, p: Vec3) -> Vec3 {
+    let r = b.assigned_basis().unwrap_or_else(|| {
+        crate::mbd_matrix::Matrix(crate::rotation::raw_quat_matrix(b.orientation))
+    });
+    r.transpose() * (p - b.position)
 }

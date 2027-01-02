@@ -12,7 +12,7 @@
 # visual classes, a colour and named ranges.
 # Scene 2: ChMatterPeriLinearElastic (no broken bonds: nothing sets them).
 # Scene 3: ChMatterPeriLiquid; AttachDensity writes its maximum and its name
-# into the acceleration property (ChMatterPeriLiquid.h:109-111).
+# into the acceleration property (ChMatterPeriLiquid.h:112-114).
 # Scene 4: ChMatterPeriSpringsBreakable on nine pairs of nodes 0.1 m apart on
 # x and 0.5 m on y, one spring per node: a break zeroes the forces of its
 # nodes in the order of the hash map (ChMatterPeriSprings.cpp:62-63).

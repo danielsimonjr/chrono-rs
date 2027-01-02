@@ -138,3 +138,27 @@ for (const anchors of [false, true]) {
     await replay("cylinders", 11, cylinders, anchors);
     await replay("boxes", 11, boxes, anchors);
 }
+
+// Direct call 6 without the mesh. The side overlaps the face by exactly 1/256 m.
+{
+    const world = await createSystem(module, zero);
+    world.setJointSolver("bb-contact");
+    const box = addSharp(world, { ...bodies.b, position: [0.75, 0.5, 0.1875 + 15 / 512] });
+    const wheel = addSharp(world, { ...bodies.c, position: [0.31640625, 0.5, 0.25 + 15 / 512] });
+    world.setMeshBoxMargin(box, 1 / 128);
+    world.setMeshCylinderMargin(wheel, 1 / 128);
+    assert.equal(world.boxCylinderFaces(), false);
+    assert.throws(() => world.setBoxCylinderFaces(1));
+    assert.equal(world.contacts()[0].depth, -0.0038329369854182005);
+    const stock = world.checkpoint();
+    world.setBoxCylinderFaces(true);
+    const saved = world.checkpoint();
+    assert.equal(saved.length, stock.length + 4);
+    world.restore(stock);
+    assert.equal(world.boxCylinderFaces(), false);
+    world.restore(saved);
+    assert.equal(world.boxCylinderFaces(), true);
+    assert.equal(world.contacts()[0].depth, -1 / 256);
+    world.setBoxCylinderFaces(false);
+    assert.deepEqual(world.checkpoint(), stock);
+}

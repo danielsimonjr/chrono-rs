@@ -32,6 +32,8 @@ class ChApiPeridynamics ChMatterDataPerBondBB : public ChMatterDataPerBond {
   public:
     bool broken = false;
     double F_density = 0;  // force density per volume squared in this bond
+
+    virtual bool IsIntact() const override { return !broken; }
 };
 
 /// Simple bond-based peridynamic material whose elasticity depends on a single

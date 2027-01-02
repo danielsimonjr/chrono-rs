@@ -275,6 +275,9 @@ class ChApiPeridynamics ChPeridynamics : public ChProximityContainer {
     /// Synchronize coll.models coordinates and bounding boxes to the positions of the particles.
     virtual void SyncCollisionModels() override;
 
+    /// Remove the collision models of all nodes from the given collision system.
+    virtual void RemoveCollisionModelsFromSystem(ChCollisionSystem* coll_sys) const override;
+
   private:
     /// Initial setup (before analysis).
     /// This function is called from ChSystem::SetupInitial, marking a point where system

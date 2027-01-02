@@ -11,7 +11,7 @@ pub enum HorizonRule {
     /// distance along an axis.
     #[default]
     Mean,
-    /// ChMatterPeri::AddProximity as compiled (ChMatterPeridynamics.h:246):
+    /// ChMatterPeri::AddProximity as compiled (ChMatterPeridynamics.h:254):
     /// the horizon of the node with the lower address, for which the index
     /// stands here, within the broadphase boxes. In C++ the bonds depend on
     /// the allocation order.
@@ -137,7 +137,7 @@ impl System {
     /// [System::damage]. A node of no part has no collision model.
     ///
     /// The compiled RemoveNode leaves the bonds of the node
-    /// (ChMatterPeridynamics.h:225), and as the matter no longer resets the
+    /// (ChMatterPeridynamics.h:233), and as the matter no longer resets the
     /// node, its force and its neighbor volume add up from step to step.
     /// `compiled_quirks` reproduces this for a node that no other part
     /// holds. It is rejected for a linear elastic or liquid part, where the

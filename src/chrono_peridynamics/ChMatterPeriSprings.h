@@ -49,6 +49,8 @@ class ChApiPeridynamics ChMatterPeriSprings : public ChMatterPeri<> {
 class ChApiPeridynamics ChMatterDataPerBondBreakable : public ChMatterDataPerBond {
   public:
     bool broken = false;
+
+    virtual bool IsIntact() const override { return !broken; }
 };
 
 class ChApiPeridynamics ChMatterPeriSpringsBreakable

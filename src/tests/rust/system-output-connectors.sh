@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash system-output-connectors.sh BUILD OUT [--trajectory|--spherical|--revolute|--universal|--weld|--actuator|--spline|--pulley|--gear|--clearance|--prismatic]
+# Usage: bash system-output-connectors.sh BUILD OUT [--trajectory|--spherical|--revolute|--universal|--weld|--actuator|--spline|--pulley|--gear|--clearance|--prismatic|--slider|--screw]
 # cpp.csv: sample, six multipliers, then the revolute-translational and revolute-spherical
 # reactions (force 1, force 2, torque 1, torque 2, each xyz) and violations (4 then 2).
 # Sample 0 combines all rows. Samples 1-6 isolate each row after a 1/8 m slide.
@@ -20,6 +20,10 @@
 # --clearance: two rotation rows and the upper stop. The C++ solver has an
 # extra unused lower stop. GetConstraintViolation includes only the mask rows.
 # --prismatic: five alignment rows and both travel stops. The guide is marker 2.
+# --slider: no travel stops. Include the five equivalent multipliers at the
+# slider mass center, obtained from the C++ constraint Jacobian.
+# --screw: two leads, each with 25 samples. After sample and thread,
+# five equivalent compact rows from Cq^T L, marker loads and five gaps.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -38,12 +42,14 @@ case ${3:-} in
     --universal) mode=(universal) ;;
     --actuator) mode=(actuator) ;;
     --spline) mode=(spline) ;;
+    --screw) mode=(right) ;;
+    --slider) mode=(slider) ;;
     --prismatic) mode=(prismatic) ;;
     --clearance) mode=(clearance) ;;
     --gear) mode=(gear) ;;
     --pulley) mode=(pulley) ;;
     --weld) mode=(weld) ;;
-    *) echo "Expected --trajectory, --spherical, --revolute, --universal, --weld, --actuator, --spline, --pulley, --gear, --clearance, --prismatic or no option" >&2; exit 1 ;;
+    *) echo "Expected --trajectory, --spherical, --revolute, --universal, --weld, --actuator, --spline, --pulley, --gear, --clearance, --prismatic, --slider, --screw or no option" >&2; exit 1 ;;
 esac
 cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/core/ChRotation.h"
@@ -56,6 +62,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/physics/ChLinkLockClearance.h"
 #include "chrono/physics/ChLinkLockGear.h"
 #include "chrono/physics/ChLinkLockPulley.h"
+#include "chrono/physics/ChLinkLockScrew.h"
 #include "chrono/physics/ChLinkLockTrajectory.h"
 #include "chrono/physics/ChLinkRevoluteSpherical.h"
 #include "chrono/physics/ChLinkRevoluteTranslational.h"
@@ -76,10 +83,13 @@ int main(int argc, char** argv) {
     const bool actuator = argc == 2 && std::string(argv[1]) == "actuator";
     const bool spline = argc == 2 && std::string(argv[1]) == "spline";
     const bool pulley = argc == 2 && std::string(argv[1]) == "pulley";
+    const bool screw = argc == 2 && (std::string(argv[1]) == "right" || std::string(argv[1]) == "left");
+    const double lead = screw && std::string(argv[1]) == "left" ? -CH_PI / 4 : CH_PI / 4;
+    const bool slider = argc == 2 && std::string(argv[1]) == "slider";
     const bool prismatic = argc == 2 && std::string(argv[1]) == "prismatic";
     const bool clearance = argc == 2 && std::string(argv[1]) == "clearance";
     const bool gear = argc == 2 && std::string(argv[1]) == "gear";
-    const bool repeat_rows = spherical || revolute || weld || universal || actuator || spline || pulley || gear || clearance || prismatic;
+    const bool repeat_rows = spherical || revolute || weld || universal || actuator || spline || pulley || gear || clearance || prismatic || slider || screw;
     const bool single = argc == 2;
     const bool trajectory = single && !repeat_rows;
     ChSystemNSC sys;
@@ -91,6 +101,8 @@ int main(int argc, char** argv) {
     b->SetRot({0.5, -0.5, -0.5, -0.5});
     sys.AddBody(a);
     sys.AddBody(b);
+    const auto nut_mount = a->GetRot().GetConjugate() * b->GetRot();
+    const auto nut_arm = b->TransformPointParentToLocal({0.25, -0.5, 0.125});
     if (revolute) {
         auto link = chrono_types::make_shared<ChLinkLockRevolute>();
         link->Initialize(a, b, ChFramed({0.25, -0.5, 0.125}, ChQuaterniond(0.5, -0.5, 0.5, 0.5)));
@@ -103,15 +115,23 @@ int main(int argc, char** argv) {
         link->SetDistanceOffset(0.125);
         link->SetName("actuator");
         sys.AddLink(link);
-    } else if (prismatic) {
+    } else if (screw) {
+        auto link = chrono_types::make_shared<ChLinkLockScrew>();
+        link->SetThread(lead);
+        link->Initialize(b, a, ChFramed({0.25, -0.5, 0.125}, a->GetRot()));
+        link->SetName("screw");
+        sys.AddLink(link);
+    } else if (prismatic || slider) {
         auto link = chrono_types::make_shared<ChLinkLockPrismatic>();
         // Rust installs the guide on A and the slider on B. Chrono takes the slider first.
         link->Initialize(b, a, ChFramed({0.25, -0.5, 0.125}, a->GetRot()));
-        auto& stop = link->LimitZ();
-        stop.SetMin(-0.25);
-        stop.SetMax(0.125);
-        stop.SetActive(true);
-        link->SetName("prismatic");
+        if (prismatic) {
+            auto& stop = link->LimitZ();
+            stop.SetMin(-0.25);
+            stop.SetMax(0.125);
+            stop.SetActive(true);
+        }
+        link->SetName(slider ? "slider" : "prismatic");
         sys.AddLink(link);
     } else if (clearance) {
         auto link = chrono_types::make_shared<ChLinkLockClearance>();
@@ -186,29 +206,45 @@ int main(int argc, char** argv) {
     }
     sys.Setup();
     std::cout << std::setprecision(17);
-    const int rows = prismatic ? 7 : !single || weld ? 6 : revolute ? 5 : universal ? 4 : spline ? 2 : (actuator || pulley || gear) ? 1 : 3;
-    const int samples = repeat_rows ? 2 * rows + 3 : trajectory ? 6 : 8;
+    const int rows = prismatic ? 7 : !single || weld ? 6 : (revolute || slider || screw) ? 5 : universal ? 4 : spline ? 2 : (actuator || pulley || gear) ? 1 : 3;
+    const int samples = screw ? 25 : repeat_rows ? 2 * rows + 3 : trajectory ? 6 : 8;
     for (int sample = 0; sample < samples; ++sample) {
         if (single) {
             sys.SetChTime(sample * 0.125);
             if (sample == rows + 1) {
                 a->SetRot({0.5, -0.5, -0.5, -0.5});
-                b->SetRot({0.5, 0.5, 0.5, 0.5});
+                // Rotate both axes together and turn the nut half a turn on its thread.
+                if (screw)
+                    b->SetRot({0, 0, -1, 0});
+                else
+                    b->SetRot({0.5, 0.5, 0.5, 0.5});
             }
+        }
+        if (screw && sample >= 13) {
+            // Tilt the moving marker off the thread axis, testing both signs
+            // of the inverse cosine and inverse sine branches under load and on release.
+            const ChQuaterniond tilt[] = {{0.5, 0.5, 0.5, 0.5}, {0.5, 0.5, 0.5, -0.5},
+                                          {0.8, 0.2, 0.4, 0.4}, {-0.8, 0.2, 0.4, 0.4}};
+            b->SetRot(a->GetRot() * tilt[(sample - 13) / 3] * nut_mount);
         }
         if (sample == 1)
             b->SetPos({1, -0.125, 0.5});
         sys.Update(gear && sample ? UpdateFlags::UPDATE_ALL_NO_VISUAL : UpdateFlags::UPDATE_ALL);
         ChVectorDynamic<> L(rows);
         L.setZero();
-        if (!sample || (single && sample == rows + 1)) {
+        if (screw && sample >= 12) {
+            if (sample % 3 == 1)
+                L(2) = 2;
+            if (sample % 3 == 2)
+                L << 2, -3, 5, -7, -4;
+        } else if (!sample || (single && sample == rows + 1)) {
             if (actuator || pulley || gear)
                 L(0) = -4;
             else if (spline)
                 L << -3, 5;
             else
                 L.head(3) << 2, -3, 5;
-            if (revolute)
+            if (revolute || slider || screw)
                 L.tail(2) << -7, -4;
             if (universal)
                 L(3) = -7;
@@ -234,14 +270,50 @@ int main(int argc, char** argv) {
         ChOutputASCII db(text, ChOutput::Mode::FRAMES);
         sys.WriteOutput(sample, db);
         std::cout << sample;
-        for (int i = 0; i < rows; ++i)
-            std::cout << ',' << L(i);
+        if (screw)
+            std::cout << ',' << lead;
+        else
+            for (int i = 0; i < rows; ++i)
+                std::cout << ',' << L(i);
+        if (slider || screw) {
+            sys.DescriptorPrepareInject();
+            sys.LoadConstraintJacobians();
+            ChVectorDynamic<> residual(sys.GetNumCoordsVelLevel());
+            residual.setZero();
+            sys.LoadResidual_CqL(residual, L, 1.);
+            // The slider takes moments at the mass center. The screw takes
+            // transverse moments at the nut pivot and a fifth axial force.
+            auto axis = a->TransformDirectionLocalToParent(VECT_Z);
+            auto u = Vcross(axis, std::abs(axis.x()) < 0.8 ? VECT_X : VECT_Y).GetNormalized();
+            auto v = Vcross(axis, u);
+            ChVector3d force(residual(6), residual(7), residual(8));
+            auto moment = b->TransformDirectionLocalToParent({residual(9), residual(10), residual(11)});
+            std::cout << ',' << Vdot(force, u) << ',' << Vdot(force, v);
+            if (screw) {
+                const auto arm = b->TransformDirectionLocalToParent(nut_arm);
+                moment -= Vcross(arm, force);
+                // At tilt, the compact axial row also contributes to both transverse
+                // moments. Remove its projected-twist derivative before solving for
+                // the two pure alignment inputs. Expected wrenches below come only
+                // from ChSystem::WriteOutput.
+                if (sample >= 13) {
+                    const auto q = a->GetRot().GetConjugate() * b->GetRot() * nut_mount.GetConjugate();
+                    const auto w = q.e0(), z = q.e3();
+                    const ChVector3d grad(w * q.e2() + z * q.e1(), z * q.e2() - w * q.e1(), 0);
+                    moment += a->TransformDirectionLocalToParent(grad) *
+                              (Vdot(force, axis) * lead / (CH_2PI * (w * w + z * z)));
+                }
+                std::cout << ',' << Vdot(moment, u) << ',' << Vdot(moment, v) << ',' << Vdot(force, axis);
+            } else {
+                std::cout << ',' << moment.x() << ',' << moment.y() << ',' << moment.z();
+            }
+        }
         for (int j = 0; j < (single ? 1 : 2); ++j) {
             const int count = clearance ? 2 : prismatic ? 5 : single ? rows : (j == 0 ? 4 : 2);
             const char* name = weld ? "'weld'" : revolute ? "'hinge'" : spherical ? "'pivot'" :
                                universal ? "'cardan'" : actuator ? "'actuator'" : spline ? "'spline'" :
                                pulley ? "'pulley'" : gear ? "'gear'" : clearance ? "'clearance'" :
-                               prismatic ? "'prismatic'" : single ? "'path'" : (j == 0 ? "'slide'" : "'ball'");
+                               screw ? "'screw'" : slider ? "'slider'" : prismatic ? "'prismatic'" : single ? "'path'" : (j == 0 ? "'slide'" : "'ball'");
             std::string key;
             while (text >> key && key != "Joint") {}
             if (!(text >> key >> key) || key != name)
@@ -271,3 +343,6 @@ CPP
     -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
 "$tmp/reference" "${mode[@]}" > "$out/cpp.csv"
+if [[ ${3:-} == --screw ]]; then
+    "$tmp/reference" left >> "$out/cpp.csv"
+fi

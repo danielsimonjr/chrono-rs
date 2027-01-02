@@ -1253,10 +1253,11 @@ impl System {
         Ok(())
     }
 
-    /// Reproduce the compiled contact of exposed nodes:
+    /// Reproduce the compiled contact of exposed nodes before
+    /// ChMatterPeriBase::HasIntactBond:
     /// ChMatterPeriBase::ComputeCollisionStateChanges gives every boundary
-    /// node a collision sphere and nothing excludes two nodes joined by an
-    /// intact bond, so a compressed bond also gets a hard contact on top of
+    /// node a collision sphere and nothing excluded two nodes joined by an
+    /// intact bond, so a compressed bond also got a hard contact on top of
     /// the compression it carries; and ChConstraintContactNormal::Project
     /// compares the cohesion of a surface ([System::set_surfaces]), which
     /// ChContactMaterialNSC documents as a force in N, with the impulse of

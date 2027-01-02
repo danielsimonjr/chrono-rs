@@ -3,6 +3,7 @@ set(TESTS
     utest_JOINT_spherical
     utest_JOINT_universal
     utest_JOINT_prismatic
+    utest_JOINT_screw
     utest_JOINT_cylindrical
     utest_JOINT_distance
     utest_JOINT_distance_unilateral

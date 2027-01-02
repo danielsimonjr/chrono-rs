@@ -135,7 +135,9 @@ impl Body {
     /// keeps the same rotation it would use after that transition.
     pub(crate) fn retained_rotation(&self) -> Option<(Quat, Option<Quat>)> {
         let (q, derivative) = self.rotation_state?;
-        ((q.norm() - 1.).abs() <= 1e-12 && self.orientation == q.normalized()).then_some(())?;
+        ((q.norm() - 1.).abs() <= 1e-12
+            && (self.orientation == q.normalized() || self.orientation == q))
+            .then_some(())?;
         let Some(d) = derivative else {
             return Some((q, None));
         };

@@ -203,10 +203,15 @@ fn coefficients(
     pair: &CompositeSmc,
     radius: f64,
     overlap: f64,
+    ordered: bool,
 ) -> Option<Coefficients> {
     // GetContactableMass uses the physical mass even on a fixed body.
     let small = a.min(b);
-    let mass = small / (1. + small / a.max(b));
+    let mass = if ordered && (a * b).is_normal() && (a + b).is_finite() {
+        a * b / (a + b)
+    } else {
+        small / (1. + small / a.max(b))
+    };
     if !settings.use_material_properties {
         let (kn, kt, gn, gt) = (
             f64::from(pair.kn),
@@ -297,9 +302,23 @@ pub(super) fn law_force(
     relative: Vec3,
     dt: f64,
 ) -> Option<Vec3> {
+    system_force(false, settings, law, masses, pair, contact, relative, dt)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn system_force(
+    ordered: bool,
+    settings: Smc,
+    law: Option<super::PhysicalSmcLaw>,
+    masses: [f64; 2],
+    pair: &CompositeSmc,
+    contact: Contact,
+    relative: Vec3,
+    dt: f64,
+) -> Option<Vec3> {
     match law {
         Some(law) => physical_force(law, settings, pair, contact, relative, dt).ok(),
-        None => composite_force(settings, masses, pair, contact, relative, dt),
+        None => composite_force(ordered, settings, masses, pair, contact, relative, dt),
     }
 }
 
@@ -338,6 +357,7 @@ pub(crate) fn surface_law_force(
 /// The force on B of `ChDefaultContactForceTorqueSMC::CalculateForceTorque` with the pair values `pair` for the
 /// masses of the two objects in kg.
 fn composite_force(
+    exact: bool,
     settings: Smc,
     masses: [f64; 2],
     pair: &CompositeSmc,
@@ -355,7 +375,8 @@ fn composite_force(
     if !radius.is_finite() || radius <= 0. || !dt.is_finite() || dt <= 0. {
         return None;
     }
-    let Coefficients { kn, kt, gn, gt } = coefficients(settings, masses, pair, radius, overlap)?;
+    let Coefficients { kn, kt, gn, gt } =
+        coefficients(settings, masses, pair, radius, overlap, exact)?;
     let speed = relative.dot(contact.normal);
     let load = kn * overlap - gn * speed;
     if !load.is_finite() || !kt.is_finite() || !gt.is_finite() {
@@ -369,7 +390,11 @@ fn composite_force(
     let mut result = contact.normal * normal;
     let mu = f64::from(pair.mu_eff);
     let tangent = relative - contact.normal * speed;
-    let slip = tangent.norm();
+    let slip = if exact {
+        tangent.norm_squared().sqrt()
+    } else {
+        tangent.norm()
+    };
     if load >= 0. && mu > 0. && slip >= settings.slip_threshold {
         // PlainCoulomb uses repulsion before adhesion. Hooke and Hertz cap
         // by the absolute net force, including any attractive component.
@@ -379,7 +404,11 @@ fn composite_force(
             // Keep the operation order used by HZ01 checkpoints so that
             // resuming sliding Hertz contacts preserves the trajectory.
             let trial = if settings.one_step {
-                (kt * dt + gt) * slip
+                if exact {
+                    kt * (dt * slip) + gt * slip
+                } else {
+                    (kt * dt + gt) * slip
+                }
             } else {
                 gt * slip
             };
@@ -388,7 +417,11 @@ fn composite_force(
             }
             trial.min(mu * normal.abs())
         };
-        result -= (tangent / slip) * friction;
+        result -= if exact {
+            tangent * (friction / slip)
+        } else {
+            (tangent / slip) * friction
+        };
     }
     result.is_finite().then_some(result)
 }
@@ -451,8 +484,15 @@ mod tests {
             let (sa, sb): (Surface, Surface) = ((&a).into(), (&b).into());
             let pair = composite(&DefaultComposition, &sa, &sb);
             let (radius, overlap) = (0.25, 0.01);
-            let got =
-                coefficients(Smc::default(), [sa.mass, sb.mass], &pair, radius, overlap).unwrap();
+            let got = coefficients(
+                Smc::default(),
+                [sa.mass, sb.mass],
+                &pair,
+                radius,
+                overlap,
+                false,
+            )
+            .unwrap();
             let small = sa.mass.min(sb.mass);
             let mass = small / (1. + small / sa.mass.max(sb.mass));
             let loge = f64::from(f64::from(pair.cr_eff).ln() as f32);

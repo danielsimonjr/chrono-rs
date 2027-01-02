@@ -113,7 +113,7 @@ impl Couplings {
     /// Advance both systems atomically, including any rigid contact constraints.
     /// [System::step_failure] of `world` names the cause of a constraint failure.
     pub fn step(&mut self, world: &mut System, train: &mut Train, dt: f64) -> Result<(), Error> {
-        self.step_impl(world, train, dt, false)
+        self.step_impl(world, train, dt, false, &[])
     }
 
     /// Advance with the last shaft and housing reactions as warm guesses for
@@ -136,15 +136,16 @@ impl Couplings {
         if !train.transmissions.is_empty() {
             return Err(Error::InvalidTransmission(0));
         }
-        self.step_impl(world, train, dt, true)
+        self.step_impl(world, train, dt, true, &[])
     }
 
-    fn step_impl(
+    pub(crate) fn step_impl(
         &mut self,
         world: &mut System,
         train: &mut Train,
         dt: f64,
         warm: bool,
+        held: &[(usize, f64)],
     ) -> Result<(), Error> {
         // The shaft integrator can still reject an overflowing angle or a
         // freewheel history update after rigid integration has succeeded.
@@ -161,6 +162,7 @@ impl Couplings {
             let mut failure = None;
             let stepped = trial.with_step_hooks(|world| {
                 let driver = Driver {
+                    held,
                     world,
                     links: &self.links,
                     reactions: &mut reactions,
@@ -185,6 +187,7 @@ impl Couplings {
 }
 
 pub(crate) struct Driver<'a> {
+    pub(crate) held: &'a [(usize, f64)],
     world: &'a mut System,
     links: &'a [Coupling],
     reactions: &'a mut Vec<f64>,
@@ -195,6 +198,10 @@ pub(crate) struct Driver<'a> {
 }
 
 impl Driver<'_> {
+    pub(crate) fn tracked_momentum(&self) -> bool {
+        self.world.full_marker_rows()
+    }
+
     /// The solver works on the rows of Chrono as they are: a scaled row changes its steps and its stopping test.
     pub(crate) fn raw_rows(&self) -> bool {
         use crate::joints::Solver;

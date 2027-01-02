@@ -14,8 +14,11 @@
 # (0, -9.81, 0), boundary flags cleared and an initial stretching velocity
 # 0.4 x along x.
 # Scene 2: scene 0 with the second fragment at -2 and -1 m/s like the first:
-# its nodes, joined by an intact bond, come into contact, which the compiled
-# ChMatterPeriBase::ComputeCollisionStateChanges does not exclude.
+# its nodes, joined by an intact bond, came into contact before
+# ChMatterPeriBase::HasIntactBond excluded such contacts. The committed rows
+# of this scene are historical: they check System::set_contact_quirks. This
+# script now writes rows without that contact, which differ from step 32 on.
+# Keep the committed rows of scene 2 when you regenerate the file.
 # Scene 3: two rows of four interior nodes at spacing 0.25 m filled with
 # horizon factors 1.5 and 3.1 (horizons 0.375 and 0.775 m, collision factor
 # 0.25, masses 1 and 2 kg, volume 1/64 m3 each, Young's modulus 128 and

@@ -72,6 +72,9 @@ class ChApiPeridynamics ChMatterPeriLiquid : public ChMatterPeri<ChMatterDataLiq
 
     ChMatterPeriLiquid() {}
 
+    /// The bonds of a liquid are only a list of neighbors, so they never exclude contact.
+    virtual bool HasIntactBond(ChNodePeri* nodeA, ChNodePeri* nodeB) const override { return false; }
+
     /// Add the peridynamics force to each node, as a summation of all the effects of neighboring nodes.
     virtual void ComputeForces() override;
 };
