@@ -140,7 +140,8 @@ fn compiled_quirks_reproduce_the_chrono_initial_speeds_and_first_step() {
 }
 
 /// The install starts the shafts on their gear rows: the boxes and axles match Chrono, the input shafts have the opposite
-/// sign of Chrono's box / R, and spinning wheels keep their direction through the first step, where Chrono reverses some.
+/// sign of Chrono's box / R before #970, and spinning wheels keep their direction through the first step, where that start
+/// reversed some.
 #[test]
 fn the_consistent_start_keeps_the_wheels_turning() {
     let rows = rows();

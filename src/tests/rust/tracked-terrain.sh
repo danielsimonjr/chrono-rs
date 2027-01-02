@@ -176,11 +176,13 @@ int main(int argc, char** argv) {
     double height[2] = {std::atof(argv[3]), std::atof(argv[4])};
     {
         marder::Marder m;
+        m.SetBrakeType(BrakeType::SHAFTS);
         place(0, m, height[0]);
         run(0, m.GetVehicle(), {{0, 1}});
     }
     {
         marder::Marder m;
+        m.SetBrakeType(BrakeType::SHAFTS);
         place(1, m, height[1]);
         run(1, m.GetVehicle(), {{400, 1}, {600, 2}});
     }

@@ -32,7 +32,7 @@ namespace vehicle {
 // could transfer pitch torque to the chassis.
 // -----------------------------------------------------------------------------
 ChTrackDrivelineBDS::ChTrackDrivelineBDS(const std::string& name)
-    : ChDrivelineTV(name), m_dir_motor_block(ChVector3d(1, 0, 0)), m_dir_axle(ChVector3d(0, 1, 0)) {}
+    : ChDrivelineTV(name), m_dir_motor_block(ChVector3d(1, 0, 0)), m_dir_axle(ChVector3d(0, 1, 0)), m_connected(true) {}
 
 ChTrackDrivelineBDS::~ChTrackDrivelineBDS() {
     if (!m_differential)
@@ -102,7 +102,7 @@ void ChTrackDrivelineBDS::Initialize(std::shared_ptr<ChChassis> chassis,
 
 // -----------------------------------------------------------------------------
 void ChTrackDrivelineBDS::Synchronize(double time, const DriverInputs& driver_inputs, double driveshaft_torque) {
-    m_driveshaft->SetAppliedLoad(driveshaft_torque);
+    m_driveshaft->SetAppliedLoad(m_connected ? driveshaft_torque : 0);
 }
 
 // -----------------------------------------------------------------------------
@@ -126,6 +126,9 @@ void ChTrackDrivelineBDS::CombineDriverInputs(const DriverInputs& driver_inputs,
 
 // -----------------------------------------------------------------------------
 double ChTrackDrivelineBDS::GetSprocketTorque(VehicleSide side) const {
+    if (!m_connected)
+        return 0;
+
     switch (side) {
         case LEFT:
             return -m_differential->GetReaction2();
@@ -151,7 +154,10 @@ double ChTrackDrivelineBDS::GetSprocketSpeed(VehicleSide side) const {
 
 // -----------------------------------------------------------------------------
 void ChTrackDrivelineBDS::Disconnect() {
+    m_connected = false;
     m_differential->SetDisabled(true);
+    m_clutch->SetDisabled(true);
+    m_driveshaft->SetAppliedLoad(0);
 }
 
 }  // end namespace vehicle

@@ -405,8 +405,9 @@ void ChPart::ExportRotSpringList(rapidjson::Document& jsonDocument, std::vector<
 
     rapidjson::Value jsonArray(rapidjson::kArrayType);
     for (const auto& spring : springs) {
-        const auto& pos = spring->GetVisualModelFrame().GetPos();          // position in absolute frame
-        auto axis = spring->GetVisualModelFrame().GetRotMat().GetAxisZ();  // axis in absolute frame
+        const auto frame = spring->GetVisualModelFrame();
+        const auto pos = frame.GetPos();               // position in absolute frame
+        const auto axis = frame.GetRotMat().GetAxisZ();  // axis in absolute frame
         rapidjson::Value obj(rapidjson::kObjectType);
         obj.SetObject();
         obj.AddMember("name", rapidjson::StringRef(spring->GetName().c_str()), allocator);

@@ -17,6 +17,9 @@ set(TESTS
     utest_MCORE_jacobians
     utest_MCORE_contact_forces
     utest_MCORE_add_contact_callback
+    utest_MCORE_change_solver_type
+    utest_MCORE_smc_report_torque
+    utest_MCORE_solver_type_setting
     utest_MCORE_fluid_kernels
 )
 

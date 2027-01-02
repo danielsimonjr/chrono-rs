@@ -52,7 +52,8 @@ static void ProjectLocal(ChVector3d& coords, const ChVector3d& ref, double delta
 }
 
 void GPS2Cartesian(ChVector3d& coords, ChVector3d& ref) {
-    ProjectLocal(coords, ref, coords.x() - ref.x());
+    double delta_lon = std::remainder(coords.x() - ref.x(), 360.0);
+    ProjectLocal(coords, ref, delta_lon);
 }
 
 void Cartesian2ENU(ChVector3d& coords, ChVector3d& ref) {

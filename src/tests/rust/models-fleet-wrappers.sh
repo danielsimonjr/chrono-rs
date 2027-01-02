@@ -15,7 +15,7 @@
 # ARTcar runs again with SetMaxMotorVoltageRatio(0.6), SetStallTorque(0.8) and SetTireRollingResistance(0.02), and the
 # Kraz with its trailer, whose axles, tires and brakes follow those of the tractor in every list; the mass and the number
 # of axles of the row 0 are those of the tractor. It has no drag, brake type, locks or tire type to set.
-# The Duro runs with the shaft powertrain, the only one that it has; its default leaves it without one.
+# The Duro replay selects the shaft powertrain explicitly. The Duro also selects it by default.
 # The last run is the U401 with every option and SetTireType(FIALA). A Fiala tire has no Dahl states: both are 0.
 # mrole_Reduced goes through models-initialize.h, since its Initialize crashes.
 # The arms of the Gator front suspension and the universal joints of the Sedan rear suspension get unit axes at a right

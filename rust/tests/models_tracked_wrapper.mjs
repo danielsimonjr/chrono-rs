@@ -3,7 +3,7 @@
 // options of eleven cases and prints the classes that they selected, the shoe counts, the chassis velocity, the drag
 // force, the body masses and the poses of the chassis, sprockets, idlers, arms, road wheels, rollers, the first two
 // and the last shoe of each side with their connectors and the web segments of the first band shoe. The replay
-// sets compiledQuirks: the compiled assemblies build the brake of their class whatever the brake option asks.
+// sets compiledQuirks: before #996 the assemblies built the brake of their class whatever the brake option asked.
 // Tolerance, declared before the comparison: 1e-12 relative to max(1, |value|) for positions, velocities, the drag
 // force and masses, 1e-12 for the quaternion components (one frame transform of copied parameters); flags, counts
 // and classes exactly.

@@ -86,14 +86,14 @@ void UAZBUS_Vehicle::Create(bool fixed,
         case BrakeType::SIMPLE:
             m_axles[0]->m_brake_left = chrono_types::make_shared<UAZBUS_BrakeSimpleFront>("Brake_FL");
             m_axles[0]->m_brake_right = chrono_types::make_shared<UAZBUS_BrakeSimpleFront>("Brake_FR");
-            m_axles[1]->m_brake_left = chrono_types::make_shared<UAZBUS_BrakeSimpleFront>("Brake_RL");
-            m_axles[1]->m_brake_right = chrono_types::make_shared<UAZBUS_BrakeSimpleFront>("Brake_RR");
+            m_axles[1]->m_brake_left = chrono_types::make_shared<UAZBUS_BrakeSimpleRear>("Brake_RL");
+            m_axles[1]->m_brake_right = chrono_types::make_shared<UAZBUS_BrakeSimpleRear>("Brake_RR");
             break;
         case BrakeType::SHAFTS:
             m_axles[0]->m_brake_left = chrono_types::make_shared<UAZBUS_BrakeShaftsFront>("Brake_FL");
             m_axles[0]->m_brake_right = chrono_types::make_shared<UAZBUS_BrakeShaftsFront>("Brake_FR");
-            m_axles[1]->m_brake_left = chrono_types::make_shared<UAZBUS_BrakeShaftsFront>("Brake_RL");
-            m_axles[1]->m_brake_right = chrono_types::make_shared<UAZBUS_BrakeShaftsFront>("Brake_RR");
+            m_axles[1]->m_brake_left = chrono_types::make_shared<UAZBUS_BrakeShaftsRear>("Brake_RL");
+            m_axles[1]->m_brake_right = chrono_types::make_shared<UAZBUS_BrakeShaftsRear>("Brake_RR");
             break;
     }
 
@@ -124,7 +124,7 @@ void UAZBUS_Vehicle::Initialize(const ChCoordsys<>& chassisPos, double chassisFw
 
     // Initialize the driveline subsystem
     std::vector<int> driven_susp_indexes(m_driveline->GetNumDrivenAxles());
-    driven_susp_indexes[0] = 1;
+    driven_susp_indexes[0] = 0;
     driven_susp_indexes[1] = 1;
     m_driveline->Initialize(m_chassis, m_axles, driven_susp_indexes);
 
