@@ -6,7 +6,7 @@
 # Poisson 0.25), each Fill with mass 1 kg per node and volume 0.1 m³ per
 # node and collision factor 0.2. ChMatterPeri::AddProximity bonds a pair
 # when the distance is at most the horizon of the node with the lower
-# address (ChMatterPeridynamics.h:254) and the Bullet broadphase reported
+# address (ChMatterPeridynamics.h:262) and the Bullet broadphase reported
 # it, which needs the boxes of half size horizon/2 to overlap on every
 # axis. Run 0 fills the small horizons first, run 1 the large ones first;
 # the allocator decides the addresses, and the two bond sets differ: a pair

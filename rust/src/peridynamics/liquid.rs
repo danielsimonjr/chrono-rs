@@ -134,7 +134,7 @@ fn symmetric(
 
 /// ChMatterPeriLiquid::ComputeForces term by term, with the C++ kernels.
 /// Each pair runs with the lower index as node A (the lower address in the
-/// C++, ChMatterPeridynamics.h:246). The C++ keeps a bond whose nodes move
+/// C++, ChMatterPeridynamics.h:254). The C++ keeps a bond whose nodes move
 /// beyond the horizon, where its kernels are zero, so the pairs within the
 /// horizon at the current positions give the same forces. Returns the states of
 /// `members`.

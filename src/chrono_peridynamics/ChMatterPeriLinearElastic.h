@@ -40,6 +40,8 @@ class ChApiPeridynamics ChMatterDataPerBondLinearElastic : public ChMatterDataPe
   public:
     bool broken = false;    ///< is broken?
     double F_per_bond = 0;  ///< force density in this bond
+
+    virtual bool IsIntact() const override { return !broken; }
 };
 
 /// Simple state-based peridynamic material whose elasticity depends on two parameters.

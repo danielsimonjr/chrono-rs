@@ -20,7 +20,7 @@ measure inventory status and cannot be converted to a completion percentage.
 <!-- progress:start -->
 **Declaration coverage is 99.97%** (28,132 of 28,140 applicable entries).
 Rust covers **99.99%** of its applicable items and JavaScript covers **99.99%**.
-The audit has 8 open and 5,610 inapplicable entries.
+The audit has 8 open and 5,611 inapplicable entries.
 [Rust references](audits/README.md#rust-references) include 2 module-only and 0 mixed entries. Each declaration counts once.
 <!-- progress:end -->
 

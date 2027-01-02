@@ -143,7 +143,7 @@ A missing reason or an invalid name reopens the Rust column.
 | src/chrono_parsers | 5 | 508 | 0 | 467 | 41 | 100.0% |
 | src/chrono_parsers/urdf | 2 | 45 | 0 | 10 | 35 | 100.0% |
 | src/chrono_parsers/yaml | 8 | 207 | 3 | 8 | 196 | 98.5% |
-| src/chrono_peridynamics | 9 | 248 | 0 | 54 | 194 | 100.0% |
+| src/chrono_peridynamics | 9 | 257 | 0 | 55 | 202 | 100.0% |
 | src/chrono_postprocess | 5 | 148 | 0 | 4 | 144 | 100.0% |
 | src/chrono_precice | 5 | 288 | 0 | 16 | 272 | 100.0% |
 | src/chrono_ros | 9 | 101 | 0 | 13 | 88 | 100.0% |
@@ -1293,14 +1293,14 @@ A missing reason or an invalid name reopens the Rust column.
 | [ChParserWheelRigYAML.h](ChParserWheelRigYAML.h.tsv) | 29 | 0 | 2 | 27 | 0 / 2 / 27 | 0 / 2 / 27 | 0 / 2 / 27 | 100.0% | 100.0% | 100.0% |
 | [ChParserYAML.h](ChParserYAML.h.tsv) | 23 | 0 | 0 | 23 | 0 / 0 / 23 | 0 / 0 / 23 | 0 / 0 / 23 | 100.0% | 100.0% | 100.0% |
 | [ChApiPeridynamics.h](ChApiPeridynamics.h.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
-| [ChMatterPeriBB.h](ChMatterPeriBB.h.tsv) | 18 | 0 | 1 | 17 | 0 / 1 / 17 | 0 / 1 / 17 | 0 / 1 / 17 | 100.0% | 100.0% | 100.0% |
-| [ChMatterPeriBBimplicit.h](ChMatterPeriBBimplicit.h.tsv) | 32 | 0 | 2 | 30 | 0 / 2 / 30 | 0 / 2 / 30 | 0 / 2 / 30 | 100.0% | 100.0% | 100.0% |
-| [ChMatterPeriLinearElastic.h](ChMatterPeriLinearElastic.h.tsv) | 24 | 0 | 1 | 23 | 0 / 1 / 23 | 0 / 1 / 23 | 0 / 1 / 23 | 100.0% | 100.0% | 100.0% |
-| [ChMatterPeriLiquid.h](ChMatterPeriLiquid.h.tsv) | 16 | 0 | 0 | 16 | 0 / 0 / 16 | 0 / 0 / 16 | 0 / 0 / 16 | 100.0% | 100.0% | 100.0% |
-| [ChMatterPeriSprings.h](ChMatterPeriSprings.h.tsv) | 19 | 0 | 0 | 19 | 0 / 0 / 19 | 0 / 0 / 19 | 0 / 0 / 19 | 100.0% | 100.0% | 100.0% |
-| [ChMatterPeridynamics.h](ChMatterPeridynamics.h.tsv) | 44 | 0 | 15 | 29 | 0 / 15 / 29 | 0 / 15 / 29 | 0 / 15 / 29 | 100.0% | 100.0% | 100.0% |
+| [ChMatterPeriBB.h](ChMatterPeriBB.h.tsv) | 19 | 0 | 1 | 18 | 0 / 1 / 18 | 0 / 1 / 18 | 0 / 1 / 18 | 100.0% | 100.0% | 100.0% |
+| [ChMatterPeriBBimplicit.h](ChMatterPeriBBimplicit.h.tsv) | 33 | 0 | 2 | 31 | 0 / 2 / 31 | 0 / 2 / 31 | 0 / 2 / 31 | 100.0% | 100.0% | 100.0% |
+| [ChMatterPeriLinearElastic.h](ChMatterPeriLinearElastic.h.tsv) | 25 | 0 | 1 | 24 | 0 / 1 / 24 | 0 / 1 / 24 | 0 / 1 / 24 | 100.0% | 100.0% | 100.0% |
+| [ChMatterPeriLiquid.h](ChMatterPeriLiquid.h.tsv) | 17 | 0 | 0 | 17 | 0 / 0 / 17 | 0 / 0 / 17 | 0 / 0 / 17 | 100.0% | 100.0% | 100.0% |
+| [ChMatterPeriSprings.h](ChMatterPeriSprings.h.tsv) | 20 | 0 | 0 | 20 | 0 / 0 / 20 | 0 / 0 / 20 | 0 / 0 / 20 | 100.0% | 100.0% | 100.0% |
+| [ChMatterPeridynamics.h](ChMatterPeridynamics.h.tsv) | 47 | 0 | 15 | 32 | 0 / 15 / 32 | 0 / 15 / 32 | 0 / 15 / 32 | 100.0% | 100.0% | 100.0% |
 | [ChNodePeri.h](ChNodePeri.h.tsv) | 38 | 0 | 12 | 26 | 0 / 12 / 26 | 0 / 12 / 26 | 0 / 12 / 26 | 100.0% | 100.0% | 100.0% |
-| [ChPeridynamics.h](ChPeridynamics.h.tsv) | 56 | 0 | 22 | 34 | 0 / 22 / 34 | 0 / 22 / 34 | 0 / 22 / 34 | 100.0% | 100.0% | 100.0% |
+| [ChPeridynamics.h](ChPeridynamics.h.tsv) | 57 | 0 | 23 | 34 | 0 / 23 / 34 | 0 / 23 / 34 | 0 / 23 / 34 | 100.0% | 100.0% | 100.0% |
 | [ChApiPostProcess.h](ChApiPostProcess.h.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
 | [ChBlender.h](ChBlender.h.tsv) | 50 | 0 | 1 | 49 | 0 / 1 / 49 | 0 / 1 / 49 | 0 / 1 / 49 | 100.0% | 100.0% | 100.0% |
 | [ChGnuPlot.h](ChGnuPlot.h.tsv) | 44 | 0 | 0 | 44 | 0 / 0 / 44 | 0 / 0 / 44 | 0 / 0 / 44 | 100.0% | 100.0% | 100.0% |

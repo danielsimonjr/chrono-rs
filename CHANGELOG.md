@@ -9,6 +9,7 @@ Change Log
   - [\[Fixed\] Rust guide joint reactions](#fixed-rust-guide-joint-reactions)
   - [\[Fixed\] Multicore contact callback points](#fixed-multicore-contact-callback-points)
   - [\[Changed\] Continuous integration lanes](#changed-continuous-integration-lanes)
+  - [\[Fixed\] Contact across intact peridynamic bonds](#fixed-contact-across-intact-peridynamic-bonds)
   - [\[Fixed\] Clutches, brakes and freewheels with linear solvers](#fixed-clutches-brakes-and-freewheels-with-linear-solvers)
   - [\[Fixed\] Neutral gear of shaft transmissions](#fixed-neutral-gear-of-shaft-transmissions)
   - [\[Added\] Sparse matrices in PyChrono](#added-sparse-matrices-in-pychrono)
@@ -192,6 +193,16 @@ The GitHub workflows run in three lanes: documentation, CPU and GPU. [docs/ci-la
 - Each job has a time limit. The C++ workflows also run once a week on the main branch.
 - Linux container jobs are limited to six CPUs on every runner that is not hosted by GitHub, whatever its label is.
 - The `ci-gate` status ignores GitHub dynamic agent runs, such as Copilot code review.
+
+## [Fixed] Contact across intact peridynamic bonds
+
+With the Bullet collision system, two boundary nodes of a `ChPeridynamics` container no longer collide while an intact bond joins them. Before, compression of such a bond also caused contact. The nodes can collide again after the bond breaks. This also holds for a container that is created at the address of a destroyed one.
+
+- The new virtual method `ChMatterPeriBase::HasIntactBond()` tells if a material joins two nodes with an intact bond. `ChMatterPeri` answers from its bonds.
+- The new virtual method `ChMatterDataPerBond::IsIntact()` returns true by default. Override it in the bond data of a custom material whose bonds can break.
+- The filter of a destroyed container no longer counts as installed for a new container at the same address. The next container that installs a filter releases it.
+- A `ChPeridynamics` container that is removed from a system now takes the collision models of its nodes with it. Before, they stayed in the collision system, and the next collision detection crashed after the nodes were destroyed.
+- The Rust port already excluded this contact. `System::set_contact_quirks(true)` still reproduces the old C++ behaviour.
 
 ## [Fixed] Clutches, brakes and freewheels with linear solvers
 
