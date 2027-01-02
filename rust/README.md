@@ -3224,8 +3224,8 @@ A failed frame rolls back. Each frame is limited to 10,000 steps.
 
 Use `"HHT"` with `doStepDynamics` or `doFrameDynamics` for adaptive
 integration. Pass the returned `control` back in the options to retain
-the step size and success streak. Read the resulting time after each
-frame as the last internal step can overshoot the requested time.
+the step size and success streak. A partial final trial reaches the
+requested endpoint while retaining the proposed step for the next call.
 
 For relaxation call `doStaticRelaxing(stepSize, numIterations, type, options)`.
 The default uses 10 iterations of linearized implicit Euler. The result
@@ -4741,9 +4741,10 @@ to 4,096 characters.
 
 An explicit `policy` on `stepControlled` sets the adaptive factors, the
 successful step threshold and how fixed steps handle nonconvergence.
-With non-dividing factors, Chrono can advance past the requested endpoint.
-Check the returned time. Calls without an explicit policy retain exact
-interval clipping.
+Both policy modes finish at the requested time. When a full trial would
+leave less than half a step, the last two solves split the remaining time
+equally. This avoids a tiny final step in the acceleration correction.
+The controller retains its proposed step size for the next call.
 
 ### Visual assets and contact queries
 

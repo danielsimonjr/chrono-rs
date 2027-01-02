@@ -25,6 +25,7 @@ set(TESTS
     utest_VEH_track_wheel_visuals
     utest_VEH_band_ground_geometry
     utest_VEH_wheel_rack
+    utest_VEH_track_bending_functor
     utest_VEH_tire_contact
     utest_VEH_scm_backend
     utest_VEH_scm

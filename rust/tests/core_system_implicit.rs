@@ -4,6 +4,7 @@
 use chrono_rs::{
     joints::{Joint, Mode, Solver},
     math::{Quat, Vec3},
+    nonlinear::{Network, StepControl, StepPolicy},
     physics::{Body, CompiledQuirks, Error, ImplicitStepper, System, MAX_STEP_SOLVES},
     timestepper::{TimestepperKind, Type},
     tsda::{ForceLaw, Response},
@@ -426,11 +427,103 @@ fn verbose_stepper_writes_the_newton_report() {
 }
 
 #[test]
+fn hht_limits_each_trial_to_the_requested_interval() {
+    // Same unit-speed body as CheckEndpoint in core-system-implicit.sh. The
+    // following advance detects a controller that retained a short remainder.
+    for step_control in [false, true] {
+        for (warmup, dt, solves, following) in [
+            (1, 0.025, 3, 0.01),
+            (1, 0.020, 2, 0.01),
+            (5, 0.002, 1, 0.002),
+            (5, 0.025, 2, 0.02),
+            (5, 0.020, 1, 0.02),
+        ] {
+            let mut sys = System::new(Vec3::ZERO);
+            sys.add_body(Body::new(1., Vec3::ZERO).unwrap());
+            sys.body_mut(0).unwrap().velocity = Vec3::new(1., 0., 0.);
+            sys.set_timestepper_type(Type::Hht).unwrap();
+            let mut hht = *sys.implicit_stepper().unwrap();
+            hht.controls.step_control = step_control;
+            sys.set_implicit_stepper(hht.kind, hht.controls).unwrap();
+            for _ in 0..warmup {
+                sys.step(0.01).unwrap();
+            }
+            let mut target = f64::from(warmup) * 0.01;
+            for (interval, expected) in [(dt, solves), (following, 1)] {
+                target += interval;
+                sys.step(interval).unwrap();
+                assert!((sys.time() - target).abs() < 1e-12);
+                assert!((sys.bodies()[0].position.x - target).abs() < 1e-12);
+                assert!((sys.bodies()[0].velocity.x - 1.).abs() < 1e-12);
+                assert_eq!(
+                    sys.implicit_stepper().unwrap().step_counts()[2],
+                    if step_control { expected } else { 1 }
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn hht_recovers_from_the_minimum_step() {
+    // Same free mass as CheckGrowth in core-system-implicit.sh, through
+    // both the rigid system and the nonlinear step controller.
+    for (first, min_step, increase_factor, warmup, expected) in [
+        (1e-10, 1e-10, 2., 5, [12, 6, 3, 3]),
+        (0.001, 0.001, 2., 5, [12, 6, 3, 3]),
+        (0.001, 0.0005, 2., 5, [12, 6, 3, 3]),
+        (0.001, 0.001, 1.5, 5, [16, 11, 8, 5]),
+        (0.001, 0.00025, 1.5, 5, [16, 11, 8, 5]),
+        (0.001, 0.001, 2., 4, [24, 12, 6, 3]),
+        (0.001, 0.001, 2., 6, [12, 6, 3, 3]),
+    ] {
+        let mut sys = System::new(Vec3::ZERO);
+        sys.add_body(Body::new(1., Vec3::ZERO).unwrap());
+        sys.body_mut(0).unwrap().velocity = Vec3::new(1., 0., 0.);
+        sys.set_timestepper_type(Type::Hht).unwrap();
+        let mut hht = *sys.implicit_stepper().unwrap();
+        hht.controls.min_step = min_step;
+        hht.controls.increase_factor = increase_factor;
+        sys.set_implicit_stepper(hht.kind, hht.controls).unwrap();
+        let mut net = Network::new(vec![1.], vec![], Default::default()).unwrap();
+        net.initialize(&[0.], &[1.], &[0.]).unwrap();
+        let mut control = StepControl {
+            min_step,
+            ..Default::default()
+        };
+        let policy = StepPolicy {
+            increase_factor,
+            ..Default::default()
+        };
+        for _ in 0..warmup {
+            sys.step(first).unwrap();
+            net.step_with_policy(first, &[0.], &mut control, policy)
+                .unwrap();
+        }
+        let mut target = first * f64::from(warmup);
+        for solves in expected {
+            target += 24. * first;
+            sys.step(24. * first).unwrap();
+            let report = net
+                .step_with_policy(24. * first, &[0.], &mut control, policy)
+                .unwrap();
+            assert_eq!(sys.implicit_stepper().unwrap().step_counts()[2], solves);
+            assert_eq!((report.accepted, report.rejected), (solves, 0));
+            assert!((sys.time() - target).abs() < 1e-12);
+            assert!((sys.bodies()[0].position.x - target).abs() < 1e-12);
+            assert!((sys.bodies()[0].velocity.x - 1.).abs() < 1e-12);
+            assert!((net.state().time - target).abs() < 1e-12);
+            assert!((net.state().displacement[0] - target).abs() < 1e-12);
+            assert!((net.state().velocity[0] - 1.).abs() < 1e-12);
+        }
+    }
+}
+
+#[test]
 fn one_step_has_bounded_work_after_a_tiny_step() {
-    // HHT keeps its internal step size between steps (ChTimestepperImplicit.cpp:145-158): a step of 1e-10 s leaves it
-    // at 1e-10 s. It grows only when twice the size exceeds the size plus the smallest step (1e-10 s by default), so
-    // it never grows again, and the next step of 1 s would need 1e10 substeps, each of which writes its Newton report
-    // when the stepper is verbose. One call must stay bounded in time and memory: it fails after MAX_STEP_SOLVES.
+    // Growth is considered once per request after a streak of easy solves.
+    // One 1e-10 s step followed by a 1 s request would need 1e10 substeps.
+    // Even with Newton reports enabled the work and log must stay bounded.
     let tiny = |first: f64| {
         let mut sys = System::new(Vec3::new(0., -9.81, 0.));
         sys.add_body(Body::new(1., Vec3::ZERO).unwrap());

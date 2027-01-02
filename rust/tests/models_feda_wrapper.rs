@@ -1,4 +1,7 @@
 //! Constructor defaults, selections and wrapper forwarding in FEDA.cpp.
+#[path = "common/ci_thread_limit.rs"]
+mod ci_thread_limit;
+
 use chrono_rs::{
     vehicle_core::DriverCommands,
     vehicle_models::{

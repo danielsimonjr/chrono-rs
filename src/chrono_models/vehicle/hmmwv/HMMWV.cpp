@@ -17,6 +17,8 @@
 //
 // =============================================================================
 
+#include <stdexcept>
+
 #include "chrono/ChConfig.h"
 
 #include "chrono_vehicle/ChVehicleDataPath.h"
@@ -130,6 +132,14 @@ void HMMWV::SetChassisCollisionGeometry(const utils::ChBodyGeometry& geometry) {
 
 // -----------------------------------------------------------------------------
 void HMMWV::Initialize() {
+#ifdef CHRONO_FEA
+    // Reject invalid FEA families before installing any parts in a caller-owned system.
+    if ((m_tireType == TireModelType::ANCF || m_tireType == TireModelType::ANCF_LUMPED ||
+         m_tireType == TireModelType::REISSNER) &&
+        (m_tire_collision_family < 0 || m_tire_collision_family >= 15))
+        throw std::invalid_argument("FEA tire collision family must be between 0 and 14");
+#endif
+
     // Create and initialize the HMMWV vehicle
     m_vehicle = CreateVehicle();
     m_vehicle->SetCollisionSystemType(m_collsysType);

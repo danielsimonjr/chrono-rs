@@ -26,6 +26,9 @@
 //! the solver converges and the errors go: at most 2.8e-12 m, 1.3e-10 m/s,
 //! 2.9e-8 rad/s (spindles) and 5.2e-7 N·m (driveshaft) in eight of the nine
 //! windows of variant 0 (that from step 95 was not run).
+#[path = "common/ci_thread_limit.rs"]
+mod ci_thread_limit;
+
 use chrono_rs::{
     coupled::Couplings,
     joints::Solver,

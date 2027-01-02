@@ -22,6 +22,9 @@
 //! copied parameters; the port shifts the assembly locations by the chassis
 //! centre of mass), 1e-12 for the quaternion components; flags and counts
 //! exactly.
+#[path = "common/ci_thread_limit.rs"]
+mod ci_thread_limit;
+
 use chrono_rs::{
     driveline::track::{
         AncfElementType, BodyKind, DoublePinTopology, TrackDriveline, TrackShoe, VisualShape,

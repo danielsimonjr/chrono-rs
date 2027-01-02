@@ -4,6 +4,9 @@
 //! `Set...VisualizationType` calls ([VehicleModel::visual_shapes]), the contact shapes of the chassis for the four types of
 //! `SetChassisCollisionType` ([VehicleModel::chassis_collision_models]) and the spindles with the rigid tires of
 //! `SetTireType(RIGID)` and `RIGID_MESH` ([VehicleModel::spindle_collision_models]).
+#[path = "common/ci_thread_limit.rs"]
+mod ci_thread_limit;
+
 use chrono_rs::{
     axle::{LinkShape, VisualLink},
     collision::{model::CollisionModel, shape::ShapeGeometry},

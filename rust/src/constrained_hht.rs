@@ -455,7 +455,7 @@ impl<const N: usize, const M: usize> State<N, M> {
     }
 
     /// Follow Chrono's exact internal step size and termination settings.
-    /// Non-dividing substeps can advance past the requested endpoint.
+    /// The final trial is shortened to the remainder of the interval.
     pub fn step_with_policy(
         &mut self,
         model: &impl Model<N, M>,
@@ -503,7 +503,6 @@ impl<const N: usize, const M: usize> State<N, M> {
             multiplier_tolerance: settings.multiplier_tolerance,
             policy: policy.unwrap_or_default(),
         });
-        let margin = control.min_step.min(1e-6);
         let mut current = *self;
         let mut substeps = Vec::new();
         let mut convergence = None;
@@ -536,7 +535,7 @@ impl<const N: usize, const M: usize> State<N, M> {
             }
             let result = trial?;
             let mut next = result.state;
-            if last && (next.time - end).abs() < margin {
+            if last {
                 next.time = end;
             }
             convergence = result.convergence;

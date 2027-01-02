@@ -1053,6 +1053,8 @@ Notable fixes since the 10.0.0 release:
   angle and angular velocity twice. It now reports each value one time.
 - Several mesh-mesh collision issues were fixed in the Bullet-based collision system, and
   uninitialized memory was fixed in the Chrono::Multicore MINRES solver.
+- Segmented track bending now adds one revolution to relative angles below `-pi`.
+  This matches the Rust port.
 - In Chrono::FSI-SPH: an fp32 overflow in the MCC plastic return mapping that poisoned the
   consolidation pressure and produced NaN particle densities; a mu(I) cohesion term that destabilized
   statics and bearing response (now with a zero-tension cutoff); the normalization factor of the

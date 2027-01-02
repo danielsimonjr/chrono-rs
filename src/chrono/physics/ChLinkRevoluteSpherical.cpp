@@ -222,7 +222,7 @@ void ChLinkRevoluteSpherical::Update(double time, UpdateFlags update_flags) {
     //    dot(dir1_abs, pos2_abs - pos1_abs) = 0
     {
         ChVector3d Phi_r1 = -dir1_abs;
-        ChVector3d Phi_pi1 = Vcross(m_dir1, m_pos1) - Vcross(u12_loc1, m_pos1);
+        ChVector3d Phi_pi1 = Vcross(m_dir1, m_cur_dist * u12_loc1 + m_pos1);
 
         m_cnstr_dot.Get_Cq_a()(0) = Phi_r1.x();
         m_cnstr_dot.Get_Cq_a()(1) = Phi_r1.y();

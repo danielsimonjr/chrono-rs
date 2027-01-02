@@ -14,7 +14,9 @@
 #     0, segment start xyz, end xyz, 0 or 1, arc origin xyz, radius, angle1, angle2, counterclockwise flag. The
 #     profile is the real ChSprocketBand::GetProfile of a real SprocketBand built from the M113 file.
 #   group 2, bending spring: stiffness, damping, preload, angle, rate and the value of the real
-#     ChTrackAssemblySegmented::TrackBendingFunctor (protected: reached through a derived class).
+#     ChTrackAssemblySegmented::TrackBendingFunctor (protected: reached through a derived class). The committed rows
+#     with an angle below -pi are historical: before #1038 the functor used the opposite angle there. This script now
+#     writes the torque at angle + 2 pi. Keep the committed rows when you regenerate the file.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
