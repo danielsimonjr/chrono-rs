@@ -6,6 +6,7 @@ Change Log
 
 - [Unreleased (development branch)](#unreleased-development-branch)
   - [\[Fixed\] Solver type selection in Chrono::Multicore NSC](#fixed-solver-type-selection-in-chronomulticore-nsc)
+  - [\[Fixed\] Multicore contact callback points](#fixed-multicore-contact-callback-points)
   - [\[Changed\] Continuous integration lanes](#changed-continuous-integration-lanes)
   - [\[Fixed\] Clutches, brakes and freewheels with linear solvers](#fixed-clutches-brakes-and-freewheels-with-linear-solvers)
   - [\[Fixed\] Neutral gear of shaft transmissions](#fixed-neutral-gear-of-shaft-transmissions)
@@ -170,6 +171,11 @@ Change Log
 ## [Fixed] Solver type selection in Chrono::Multicore NSC
 
 `ChSystemMulticoreNSC::ChangeSolverType` now creates the solver for `SolverType::CONJUGATE_GRADIENT` and `SolverType::MINIMUM_RESIDUAL`, and keeps the active solver for an unsupported type (before, it deleted the solver and created no replacement). A value set directly in `settings.solver.solver_type` now takes effect at the next step.
+
+## [Fixed] Multicore contact callback points
+
+Callback in multicore now receives world-space contact points; callbacks that subtracted the body position should drop that correction.
+Multicore NSC assembly processes each reported contact once.
 
 ## [Changed] Continuous integration lanes
 

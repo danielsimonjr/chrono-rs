@@ -36,6 +36,7 @@ namespace chrono {
 
 ChSystemMulticore::ChSystemMulticore(const std::string& name) : ChSystem(name) {
     data_manager = new ChMulticoreDataManager();
+    data_manager->body_list = &assembly.bodylist;
 
     counter = 0;
     timer_accumulator.resize(10, 0);
@@ -76,7 +77,6 @@ bool ChSystemMulticore::AdvanceDynamics(bool do_collision) {
 
     // Store system data in the data manager
     data_manager->system_descriptor = descriptor;
-    data_manager->body_list = &assembly.bodylist;
     data_manager->link_list = &assembly.linklist;
     data_manager->other_physics_list = &assembly.otherphysicslist;
 

@@ -120,10 +120,6 @@ real3 ChSystemMulticoreNSC::GetBodyContactTorque(std::shared_ptr<ChBody> body) c
     return real3(data_manager->host_data.Fc[body_id * 6 + 3], data_manager->host_data.Fc[body_id * 6 + 4], data_manager->host_data.Fc[body_id * 6 + 5]);
 }
 
-static inline chrono::ChVector3<real> ToChVector(const real3& a) {
-    return chrono::ChVector3<real>(a.x, a.y, a.z);
-}
-
 void ChSystemMulticoreNSC::SolveSystem() {
     data_manager->system_timer.Reset();
     data_manager->system_timer.start("step");
@@ -145,27 +141,11 @@ void ChSystemMulticoreNSC::SolveSystem() {
 }
 
 void ChSystemMulticoreNSC::AssembleSystem() {
-    //// TODO: load colliding shape information in icontact? Not really needed here.
-
     Setup();
 
     collision_system->Run();
     collision_system->ReportContacts(contact_container.get());
     ChSystem::Update(UpdateFlags::UPDATE_ALL_NO_VISUAL);
-    contact_container->BeginAddContact();
-    chrono::ChCollisionInfo icontact;
-    for (int i = 0; i < (signed)data_manager->cd_data->num_rigid_contacts; i++) {
-        vec2 cd_pair = data_manager->cd_data->bids_rigid_rigid[i];
-        icontact.modelA = GetBodies()[cd_pair.x]->GetCollisionModel().get();
-        icontact.modelB = GetBodies()[cd_pair.y]->GetCollisionModel().get();
-        icontact.vN = ToChVector(data_manager->cd_data->norm_rigid_rigid[i]);
-        icontact.vpA = ToChVector(data_manager->cd_data->cpta_rigid_rigid[i] + data_manager->host_data.pos_rigid[cd_pair.x]);
-        icontact.vpB = ToChVector(data_manager->cd_data->cptb_rigid_rigid[i] + data_manager->host_data.pos_rigid[cd_pair.y]);
-        icontact.distance = data_manager->cd_data->dpth_rigid_rigid[i];
-        icontact.eff_radius = data_manager->cd_data->erad_rigid_rigid[i];
-        contact_container->AddContact(icontact);
-    }
-    contact_container->EndAddContact();
 
     // Reset sparse representation accumulators.
     for (auto& link : GetLinks()) {
