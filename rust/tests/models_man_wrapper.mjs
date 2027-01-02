@@ -267,11 +267,12 @@ console.log(`models man wrapper: ${compared} values, largest errors`, largest.ma
     assert.equal(shafts.shaft_add(1, 0, 2, 0, 0), 1);
     shafts.reset(0, 0, -9.81);
     assert.equal(shafts.shaft_read(0, 1), 2);
-    // The heap settles after the first ones and then stays the same (over 2500 vehicles).
+    // The heap settles at one page more and then stays the same (over 6000 vehicles). The layout of the allocations
+    // decides when it takes that page, after 20 or after 293 vehicles. Vehicles that stay in the memory take far more.
     let first;
     for (let i = 0; i < 300; i++) {
         add(used, "MAN_10t\0drive=4\0brake=1");
         if (i === 99) first = used.memory.buffer.byteLength;
     }
-    assert.equal(used.memory.buffer.byteLength, first);
+    assert.ok(used.memory.buffer.byteLength - first <= 2 ** 16, `${used.memory.buffer.byteLength - first} bytes more`);
 }
