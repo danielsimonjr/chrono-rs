@@ -10159,7 +10159,7 @@ export async function createFluidYamlParser(source, text, files = {}, reference 
 }
 
 // ChParserFsiYAML: the parser of an FSI wrapper. `wrapper` is the text of that file and `files` maps the names of the multibody and
-// fluid files, and of the files that these name, to their texts; `reference` and `options` as for createFluidYamlParser. A wrapper
+// fluid files, their dependencies and rigid SPH OBJ files (resolved names) to their texts. `reference` and `options` as for createFluidYamlParser. A wrapper
 // with a potential-flow fluid takes free FSI bodies, LOCK, REVOLUTE and PRISMATIC joints, and springs without force at the start.
 export async function createFsiYamlParser(source, wrapper, files = {}, reference = ".", options = {}) {
     const { wasm, field, put, answer, numbers, info } = await fluidYamlParser(source, 1, wrapper, files, reference, options);
@@ -10253,7 +10253,7 @@ function sineFrame(frame) {
 
 // ChParserFsiYAML::CreateFsiSystem for an SPH fluid with rigid bodies (`FsiDescription::sph_system` in Rust): the
 // multibody model of the wrapper, the explicit SPH step of its fluid file and the ChFsiSystemSPH that couples them
-// (CONCURRENT by default). `catalog` maps the names of the multibody and fluid files to their texts. step(dt) is
+// (CONCURRENT by default). Include rigid OBJ text under its resolved data path in the multibody and fluid file catalog. step(dt) is
 // ChFsiSystem::DoStepDynamics (dt = 0: the step of the wrapper); state() gives the time, the step sizes, each FSI
 // body (multibody index, position, rotation, velocity, angular velocity, and the fluid force and torque of the last
 // exchange) and the markers. Throws with the reason for a wrapper that the readers or the builder refuse.
