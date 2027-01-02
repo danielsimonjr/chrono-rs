@@ -1590,8 +1590,8 @@ verify hardware GPU results or establish convergence across all systems.
 | [dem-view](tests/dem-view.csv) | 1181 × 4/6/9/13/15/30 | UpdateNetwork, InRegion and the color callbacks of ChDemVisualizationVSG.cpp: 24 scenes with 373 segments, and 300 color values | [Rust](tests/dem_view.rs) · [Wasm](tests/dem_view.mjs) | [Generator](../src/tests/rust/dem-view.sh) |
 | [dem-units](tests/dem-units.csv) | 168 × 7/14/84 | Simulation units, subdomain partition, integer positions and height and abscissa queries of ChSystemDem_impl for both contact laws, meshes and the minimum length unit | [Rust](tests/dem_units.rs) · [Wasm](tests/dem_units.mjs) | [Generator](../src/tests/rust/dem-units.sh) |
 | [step-control-policy](tests/step-control-policy.csv) | 40 × 9 | Spring network with adaptive growth, retry factors and fixed-step termination | [Rust](tests/step_policy.rs) · [Wasm](tests/step_policy.mjs) | [Generator](../src/tests/rust/step-control.sh) |
-| [slider-control-policy](tests/slider-control-policy.csv) | 137 × 26 | Reduced slider with adaptive growth, retry factors and fixed-step termination | [Rust](tests/step_policy.rs) · [Wasm](tests/step_policy.mjs) | [Generator](../src/tests/rust/slider-control.sh) |
-| [slider-assembly-policy](tests/slider-assembly-policy.csv) | 132 × 64 | Full slider assembly with adaptive growth, retry factors and fixed-step termination | [Rust](tests/step_policy.rs) · [Wasm](tests/step_policy.mjs) | [Generator](../src/tests/rust/slider-assembly.sh) |
+| [slider-control-policy](tests/slider-control-policy.csv) | 124 × 26 | Reduced slider with adaptive growth, retry factors and fixed-step termination | [Rust](tests/step_policy.rs) · [Wasm](tests/step_policy.mjs) | [Generator](../src/tests/rust/slider-control.sh) |
+| [slider-assembly-policy](tests/slider-assembly-policy.csv) | 106 × 64 | Full slider assembly with adaptive growth, retry factors and fixed-step termination | [Rust](tests/step_policy.rs) · [Wasm](tests/step_policy.mjs) | [Generator](../src/tests/rust/slider-assembly.sh) |
 | [track-drive](tests/track-drive.csv) | 48 × 44 | M113 single-pin chains, analytic sprocket engagement, bearing reactions and link tension | [Rust](tests/track_drive.rs) · [Wasm](tests/track_drive.mjs) | [Generator](../src/tests/rust/track-drive.sh) |
 | [wheel-carrier](tests/wheel-carrier.csv) | 192 × 17 | Imposed slip with free heave, shaft loads, driver clocks, lift-off and recontact | [Rust](tests/wheel_carrier.rs) · [Wasm](tests/wheel_carrier.mjs) | [Generator](../src/tests/rust/wheel-rig.sh) |
 | [wheel-test-rig](tests/wheel-test-rig.csv) | 595 × 5/20/55 | The compiled ChWheelTestRig with the HMMWV Fiala tire on a rigid patch: constant slip with slip angle and camber, given speed functions with settling and no gravity, DROP, SUSPEND and a discarded normal load. The recorded hub states drive the rig logic: masses, terrain placement, drop and measurement phases, motor functions and the 21 output channels. The [headless C++ rack test](../src/tests/unit_tests/vehicle/utest_VEH_wheel_rack.cpp), Rust and Wasm check geometry, material and visibility. The cylinder stays centered on the steerable rack to 1e-12 m. Compiled quirks preserve the old 0.4 m offset (#437) | [Rust](tests/wheel_test_rig.rs) · [Wasm](tests/wheel_test_rig.mjs) | [Generator](../src/tests/rust/wheel-test-rig.sh) |
@@ -1790,7 +1790,7 @@ adjustment. These comparisons used CPU Cycles in Blender 4.3.2.
 | [core-triangle](tests/core-triangle.csv) | 264 × 40 | Plane and closest-point projection plus exhaustive searches over a deforming mesh | [Rust](tests/core_triangle.rs) · [Wasm](tests/core_triangle.mjs) | [Generator](../src/tests/rust/core-triangle.sh) |
 | [mesh-vehicle-surfaces](tests/mesh-vehicle-surfaces.csv) | 23 × 7 | Zero-area filtering on 23 vehicle assets with original triangle IDs, indexed attributes and summed area | [Rust](tests/mesh_vehicles.rs) · [Wasm](tests/mesh_vehicles.mjs) | [Generator](../src/tests/rust/mesh-vehicles.sh) |
 | [archive-tilted](tests/archive-tilted.csv) | 36 × 43 | Rotor and hinge axes inclined to principal inertia axes, gyroscopic terms and C++ resume | [Rust](tests/archive_hinge.rs) · [Wasm](tests/archive_hinge.mjs) | [Generator](../src/tests/rust/archive-hinge.sh) |
-| [hht-frames](tests/hht-frames.csv) | 104 × 46 | Adaptive frame advances with retry counts, step growth, overshoot and termination | [Rust](tests/hht_frames.rs) · [Wasm](tests/hht_frames.mjs) | [Generator](../src/tests/rust/slider-assembly.sh) |
+| [hht-frames](tests/hht-frames.csv) | 104 × 46 | Adaptive frame advances with retry counts, step growth, endpoint checks and termination | [Rust](tests/hht_frames.rs) · [Wasm](tests/hht_frames.mjs) | [Generator](../src/tests/rust/slider-assembly.sh) |
 | [euler-pivot](tests/euler-pivot.csv) | 65 × 265 | Offset pivots, transported node reactions and marker positions | [Rust](tests/euler_frame.rs) · [Wasm](tests/euler_frame.mjs) | [Generator](../src/tests/rust/euler-frame.sh) |
 | [mesh-vehicle-impact](tests/mesh-vehicle-impact.csv) | 92 × 29 | Mesh probes against all 23 original C++ vehicle assets with four configurations per file | [Rust](tests/mesh_vehicle_impact.rs) · [Wasm](tests/mesh_vehicle_impact.mjs) | [Generator](../src/tests/rust/mesh-vehicle-impact.sh) |
 | [archive-loads](tests/archive-loads.csv) | 36 × 49 | Body and world forces, moving application points, reversal and direct torque in JSON archives | [Rust](tests/archive_hinge.rs) · [Wasm](tests/archive_hinge.mjs) | [Generator](../src/tests/rust/archive-hinge.sh) |
@@ -2438,15 +2438,26 @@ The automatic orientation policy has separate Rust and Wasm tests.
 ## Constrained HHT refinement
 
 [Static relaxation](tests/static_relaxing.rs) compares 300 checkpoints
-and 899 dynamics steps across 15 settings. Each outer cycle starts at
+and 900 dynamics steps across 15 settings. Each outer cycle starts at
 rest, advances a frame and rewinds the clock. A retained spring load
 can still reflect the end of the preceding frame until the next state
 update. Leapfrog updates its predictor early.
 
 
 [Adaptive frames](tests/hht_frames.rs) retain the controller state
-across 104 requests, 542 internal steps and 26 retries. As in Chrono,
-some non-dividing steps overshoot the target. Generate with
+across 104 requests, 549 internal steps and 28 retries. Sharing a short
+remainder across two solves avoids amplifying roundoff in the constraint
+correction. Bounding each trial removes all 14 previous frame overruns
+([#887](https://github.com/danielsimonjr/chrono-rs/issues/887)).
+The implicit system tests also check time, displacement, velocity and
+solve counts for a free body after step growth or a shorter request.
+At the minimum step, five easy 1 ms advances followed by four 24 ms
+requests take 12, 6, 3 and 3 solves with doubling, or 16, 11, 8 and 5
+with a factor of 1.5. Both match their lower-minimum controls
+([#892](https://github.com/danielsimonjr/chrono-rs/issues/892)).
+Growth is considered once per request. The per-request work limits and
+the minimum step for retrying a failed solve still apply.
+Generate the adaptive frames with
 `slider-assembly.sh BUILD OUT --hht-frames`.
 
 

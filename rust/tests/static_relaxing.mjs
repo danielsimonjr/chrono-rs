@@ -55,7 +55,7 @@ for (const [id, method] of [...methods, "HHT"].entries()) {
     }
 }
 assert.equal(records.length, 0);
-assert.equal(total, 899);
+assert.equal(total, 900);
 const model = await setup("mate");
 model.doStepDynamics(1 / 64);
 const snapshot = () => [model.state(), model.counts(), model.stepSize, model.numSteps];

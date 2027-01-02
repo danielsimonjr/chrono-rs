@@ -135,7 +135,7 @@ fn relaxation_and_dynamics_restart() {
         }
     }
     assert!(records.next().is_none());
-    assert_eq!(total, 899);
+    assert_eq!(total, 900);
     eprintln!("steps {total} worst q/v/a/l {worst:?}");
 }
 
