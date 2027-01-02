@@ -163,6 +163,10 @@ pub(crate) fn valid_planetary(
 
 // Linear interpolation on a validated nonempty map, with constant tails.
 pub(crate) fn lookup(map: &[[f64; 2]], x: f64) -> f64 {
+    lookup_map(map, x, false)
+}
+
+fn lookup_map(map: &[[f64; 2]], x: f64, ordered: bool) -> f64 {
     let i = map.partition_point(|p| p[0] <= x);
     if i == 0 {
         return map[0][1];
@@ -172,6 +176,14 @@ pub(crate) fn lookup(map: &[[f64; 2]], x: f64) -> f64 {
         return y0;
     }
     let [x1, y1] = map[i];
+    // ChFunctionInterp::GetVal multiplies before dividing. Fall through
+    // to the scaled interpolation when an intermediate would overflow.
+    if ordered && (x1 - x0).is_finite() {
+        let val = y0 + (y1 - y0) * (x - x0) / (x1 - x0);
+        if val.is_finite() {
+            return val;
+        }
+    }
     // Opposite finite extremes can have an unrepresentable difference.
     let t = if (x1 - x0).is_finite() {
         (x - x0) / (x1 - x0)
@@ -498,6 +510,7 @@ fn solve(
     let sweep = matches!(driver, Some(StepDriver::Sweep(_)));
     let raw_rows = sweep || matches!(&driver, Some(StepDriver::Coupled(d)) if d.raw_rows());
     let warm_coupled = matches!(&driver, Some(StepDriver::Coupled(d)) if d.warm_start());
+    let driven = matches!(&driver, Some(StepDriver::Coupled(d)) if d.tracked_momentum());
     let mut inverse = Vec::with_capacity(shafts.len());
     let mut free = Vec::with_capacity(shafts.len());
     for (i, shaft) in shafts.iter().enumerate() {
@@ -511,7 +524,9 @@ fn solve(
             inverse.push(1.0 / shaft.inertia);
             // ChSystem assembles M v + dt F before a VI sweep. Preserve
             // the existing free-velocity path for the other solvers.
-            free.push(if sweep {
+            free.push(if driven {
+                dt * shaft.torque
+            } else if sweep {
                 dt * shaft.torque + shaft.inertia * shaft.speed
             } else {
                 shaft.speed + dt * shaft.torque / shaft.inertia
@@ -522,7 +537,7 @@ fn solve(
     // velocities change, so persistent external torques are preserved.
     let mut apply = |id: usize, torque: f64| {
         if !shafts[id].fixed {
-            free[id] += if sweep {
+            free[id] += if sweep || driven {
                 dt * torque
             } else {
                 dt * torque * inverse[id]
@@ -533,15 +548,29 @@ fn solve(
         }
         Ok(())
     };
+    if let Some(StepDriver::Coupled(d)) = &driver {
+        for &(shaft, t) in d.held {
+            apply(shaft, t)?;
+        }
+    }
     for (i, engine) in engines.iter().enumerate() {
-        let state = engine.evaluate(shafts).ok_or(Error::InvalidEngine(i))?;
+        let state = engine
+            .evaluate_ordered(shafts, driven)
+            .ok_or(Error::InvalidEngine(i))?;
         let [crank, block] = engine.shafts;
-        apply(crank, state.torque)?;
-        apply(block, -state.torque)?;
+        if driven {
+            for torque in [state.drive, state.loss] {
+                apply(crank, torque)?;
+                apply(block, -torque)?;
+            }
+        } else {
+            apply(crank, state.torque)?;
+            apply(block, -state.torque)?;
+        }
     }
     for (i, converter) in converters.iter().enumerate() {
         let state = converter
-            .evaluate(shafts)
+            .evaluate_ordered(shafts, driven)
             .ok_or(Error::InvalidConverter(i))?;
         for (id, torque) in converter.shafts.into_iter().zip(state.torques) {
             apply(id, torque)?;
@@ -864,6 +893,11 @@ fn solve(
     let velocity = if let Some(driver) = driver {
         match driver {
             StepDriver::Coupled(driver) => {
+                if driven {
+                    for ((v, m), s) in free.iter_mut().zip(&inverse).zip(shafts.iter()) {
+                        *v = (*v + s.inertia * s.speed) * m;
+                    }
+                }
                 driver.solve(shafts, &inverse, &free, &mut rows, &active, dt)?
             }
             StepDriver::Sweep(driver) => {
@@ -885,7 +919,11 @@ fn solve(
         result.velocity
     };
     for ((i, scale), row) in active.into_iter().zip(rows) {
-        reactions[i] = (row.lambda / dt) / scale;
+        reactions[i] = if driven {
+            (row.lambda * dt.recip()) / scale
+        } else {
+            (row.lambda / dt) / scale
+        };
         if !reactions[i].is_finite()
             || (row.lambda != 0. && reactions[i] == 0. && scale != 1.)
             || matches!(links[i],Link::PhasedGear(g) if !(g.ratio*reactions[i]).is_finite())

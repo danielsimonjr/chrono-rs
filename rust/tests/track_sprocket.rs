@@ -97,3 +97,53 @@ fn assembled_tracks_and_invalid_frames() {
         assert!(m113_sprocket_contacts(invalid, gear, true).is_none());
     }
 }
+
+#[test]
+fn step_23_sprocket_contacts_match_cpp_witnesses() {
+    // Isolate the callback from trajectory drift using the C++ poses at step 23.
+    let trace = include_str!("vehicle-cosim-tracked-steps.csv");
+    let pose = |id| {
+        let prefix = format!("B,23,{id},");
+        let row = trace.lines().find_map(|s| s.strip_prefix(&prefix)).unwrap();
+        frame(
+            &row.split(',')
+                .take(7)
+                .map(|s| s.parse().unwrap())
+                .collect::<Vec<_>>(),
+        )
+    };
+    for (a, b) in [(1, 18), (77, 94)] {
+        let gear = pose(a);
+        let mut shoe = pose(b);
+        let prefix = format!("C,23,{a},{b},");
+        let mut rows = trace.lines().filter_map(|s| s.strip_prefix(&prefix));
+        let hits = m113_sprocket_contacts(gear, shoe, true).unwrap();
+        assert_eq!(hits.len(), 4);
+        let mut penetrating = hits.iter().filter(|h| h.contact.depth < 0.);
+        for _ in 0..2 {
+            let hit = penetrating.next().unwrap();
+            assert!(!hit.guide);
+            let c = hit.contact;
+            let (p, q) = (c.point_a, c.point_b);
+            // Contact reporting normalizes the callback normal once more.
+            let n = c.normal * c.normal.norm_squared().sqrt().recip();
+            let row = rows.next().unwrap();
+            let expected: Vec<f64> = row
+                .split(',')
+                .take(10)
+                .map(|s| s.parse().unwrap())
+                .collect();
+            assert_eq!(
+                [p.x, p.y, p.z, q.x, q.y, q.z, n.x, n.y, n.z, c.depth],
+                expected[..]
+            );
+        }
+        assert!(rows.next().is_none() && penetrating.next().is_none());
+
+        // A 1 mm translation keeps the rollers in the envelope but separates them.
+        shoe.position.x += 0.001;
+        let separated = m113_sprocket_contacts(gear, shoe, true).unwrap();
+        assert_eq!(separated.len(), 4);
+        assert!(separated.iter().all(|h| !h.guide && h.contact.depth > 0.));
+    }
+}

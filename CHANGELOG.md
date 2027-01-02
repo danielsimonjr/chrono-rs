@@ -1160,6 +1160,7 @@ Notable fixes since the 10.0.0 release:
   `demo_MBS_hydraulic_actuator`), and the results of `EULER_IMPLICIT_LINEARIZED` and of runs with a
   fixed number of Newton iterations change: these lagged the internal state rates, for example by
   about 8% in the cylinder pressures of the hydraulic actuator demo with 3 Newton iterations per step.
+- Stepped single-pin tracked vehicles in Rust now apply aerodynamic drag during co-simulation.
 
 # Release 10.0.0 (2026-03-27)
 

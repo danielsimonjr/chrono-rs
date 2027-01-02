@@ -1,4 +1,4 @@
-// The stepped M113 of ChVehicleCosimTrackedVehicleNode through Wasm (createSteppedTrackedVehicle): every step from the
+// The stepped M113 through Wasm (createSteppedTrackedVehicle), continuously and one step at a time from the
 // compiled state against the next one (src/tests/rust/vehicle-cosim-tracked-steps.sh), with the bounds of
 // vehicle_cosim_tracked_steps.rs, then the rejections and the memory of the largest input.
 // Usage: node rust/tests/vehicle_cosim_tracked_steps.mjs WASM
@@ -73,25 +73,90 @@ for (const chassisFixed of [false, true]) {
 await assert.rejects(createSteppedTrackedVehicle(wasm, { chassisFixed: 1 }));
 
 const place = { location: [5, 0, 0.59], terrainHeight: 0.05 };
-for (const supplied of [false, true]) {
-    const vehicle = await createSteppedTrackedVehicle(wasm, place);
-    assert(differences(vehicle.state(), state(0)).every(e => e <= 1e-15));
+// A report contains a projected axis. Substituting it for the solver normal
+// changes the trajectory even when all the supplied points are correct.
+{
+    const probe = await createSteppedTrackedVehicle(wasm, place);
+    for (let step = 0; step < 3; ++step) replayStep(probe, of("C", step).map(contact), of, step, true);
+    assert(differences(probe.state(), state(3))[0] > STATE[0]);
+}
+
+await assert.rejects(createSteppedTrackedVehicle(wasm, { boxCylinderFaces: 1 }));
+for (const [supplied, continuous, boxCylinderFaces = false] of [
+    [false, false], [true, false], [false, true], [true, true], [false, true, true], [true, true, true],
+]) {
+    const of = indexRows(readTable(boxCylinderFaces ? "vehicle-cosim-tracked-face.csv" : "vehicle-cosim-tracked-steps.csv"));
+    const normals = readTable(boxCylinderFaces ? "vehicle-cosim-tracked-face-inputs.csv" : "vehicle-cosim-tracked-wheel-inputs.csv");
+    const rawRows = indexRows(normals);
+    let restored = 0;
+    const vehicle = await createSteppedTrackedVehicle(wasm, { ...place, boxCylinderFaces });
+    const peer = continuous && !supplied ? await createSteppedTrackedVehicle(wasm, { ...place, boxCylinderFaces }) : null;
+    assert.deepEqual(vehicle.wheelContactInputs(), []);
+    assert(differences(vehicle.state(), state(0, of)).every(e => e <= 1e-15));
     const worst = [0, 0, 0, 0, 0];
-    let force = 0, point = 0, onGears = 0, guides = 0;
+    let force = 0, point = 0, onGears = 0, guides = 0, count = 0;
     // The last step is that from state 36 with the sprocket gears moved along their axes: the guide pins touch them.
     for (const step of [...Array(STEPS).keys(), STEPS + 1]) {
-        vehicle.setState(state(step));
+        if (!continuous) {
+            vehicle.setState(state(step, of));
+        } else if (step === STEPS + 1) {
+            assert.equal(count, boxCylinderFaces ? 3686 : 3563);
+            const live = vehicle.state();
+            for (const [i, id] of GEARS.entries()) {
+                const gear = live.bodies[id];
+                const [w, x, y, z] = gear.rotation;
+                const axis = [2 * (y*x - w*z), 1 - 2 * (z*z + x*x), 2 * (w*x + y*z)];
+                gear.position = gear.position.map((p, j) => p + axis[j] * (i ? -0.03 : 0.03));
+            }
+            vehicle.setState(live);
+            peer?.setState(live);
+        }
         const contacts = of("C", step).map(contact);
-        replayStep(vehicle, contacts, of, step, supplied);
-        differences(vehicle.state(), state(step + 1)).forEach((e, k) => { worst[k] = Math.max(worst[k], e); });
+        if (continuous) {
+            // N rows replace only the input normals, leaving C rows for comparison.
+            const inputs = contacts.map(c => ({ ...c }));
+            const wheels = inputs.filter(c => !onGear(c));
+            for (const row of rawRows("N", step)) {
+                assert.equal(row.length, 6);
+                const raw = row.slice(3), scale = 1 / norm(raw);
+                const wheel = wheels[row[2]];
+                assert.notDeepEqual(raw, wheel.normal);
+                assert.deepEqual(raw.map(x => x * scale), wheel.normal);
+                wheel.normal = raw;
+                restored++;
+            }
+            replayStep(vehicle, inputs, of, step, supplied);
+            const raw = vehicle.wheelContactInputs();
+            assert.equal(raw.length, wheels.length);
+            if (supplied || step === 0) {
+                assert.deepEqual(raw, wheels.map(c => ({ ...c, effectiveRadius: 0.1 })));
+            }
+            if (peer) {
+                replayStep(peer, raw, of, step, true);
+                assert.deepEqual(peer.wheelContactInputs(), raw);
+                assert.deepEqual(peer.state(), vehicle.state());
+                // Native wheel detection precedes the sprockets. Overrides run after them.
+                const reports = vehicle.contacts();
+                assert.deepEqual(peer.contacts(), [...reports.slice(raw.length), ...reports.slice(0, raw.length)]);
+            }
+        } else {
+            replayStep(vehicle, contacts, of, step, supplied);
+        }
+        differences(vehicle.state(), state(step + 1, of)).forEach((e, k) => { worst[k] = Math.max(worst[k], e); });
         const reports = vehicle.contacts();
         assert.equal(reports.length, contacts.length);
+        count += reports.length;
         contacts.forEach((want, i) => {
             const near = reports.filter(c => c.a === want.a && c.b === want.b)
                 .reduce((x, y) => gap(x.point, want.point) <= gap(y.point, want.point) ? x : y);
             reports.splice(reports.indexOf(near), 1);
             if (onGear(want)) {
                 onGears++;
+                if (step === 23) {
+                    assert.deepEqual(near.point, want.point);
+                    assert.equal(near.distance, want.distance);
+                    assert.deepEqual(near.normal, want.normal);
+                }
                 if (Math.abs(want.normal[1]) > 0.9) guides++;
                 point = Math.max(point, gap(near.point, want.point), Math.abs(near.distance - want.distance));
             } else {
@@ -103,8 +168,28 @@ for (const supplied of [false, true]) {
     }
     console.log(`state ${worst.map(e => e.toExponential(1))} force ${force.toExponential(1)} sprocket contacts ${onGears}, ${point.toExponential(1)}`);
     assert(worst.every((e, k) => e <= STATE[k]));
-    assert(force <= FORCE && point <= POINT && onGears > 10);
+    assert(force <= FORCE && point <= POINT);
+    if (continuous) assert.equal(restored, normals.length);
+    assert.equal(count, boxCylinderFaces ? 3880 : 3731);
+    assert(onGears > 10);
     assert.equal(guides, 13);
+}
+
+// Static step-23 geometry isolates the rotation of the Hertz force into the
+// contact frame by GetContactForce, then back to world axes by OnReportContact.
+{
+    const car = await createSteppedTrackedVehicle(wasm, place);
+    const stationary = state(23);
+    stationary.shaftSpeeds.fill(0);
+    for (const body of stationary.bodies) {
+        body.velocity.fill(0);
+        body.angularVelocity.fill(0);
+    }
+    car.setState(stationary);
+    car.wheelContacts([]);
+    car.advance(STEP);
+    const inner = car.contacts().find(c => c.a === 1 && c.b === 18 && c.point[1] < 1);
+    assert.deepEqual(inner.force, [994.9312314238474, 0.013137551543499793, 595.1462586505227]);
 }
 
 // Rejections keep the vehicle.
@@ -146,6 +231,15 @@ vehicle.setState(state(0));
 vehicle.wheelContacts(Array(4096).fill(edit(good[0], { distance: -1e-9, pointB: undefined })));
 vehicle.advance(STEP);
 assert.equal(vehicle.contacts().length, 4096);
+const captured = vehicle.wheelContactInputs();
+assert.equal(captured.length, 4096);
+captured[0].normal[0] = NaN;
+assert.throws(() => vehicle.advance(0));
+assert.deepEqual(vehicle.wheelContactInputs()[0], captured[1]);
+const adjusted = edit(good[0], { effectiveRadius: 0.075 });
+vehicle.wheelContacts([adjusted]);
+vehicle.advance(STEP);
+assert.deepEqual(vehicle.wheelContactInputs(), [adjusted]);
 console.log(`memory ${(vehicle.memoryBytes() / 2 ** 20).toFixed(1)} MiB`);
 assert(vehicle.memoryBytes() < 96 * 2 ** 20);
 
@@ -178,6 +272,34 @@ function vehicleFiles(folder) {
     };
     for (const bad of [{ files: {} }, { engineJSON: "{}" }, { transmissionJSON: undefined }, { engineJSON: "a\0b" }])
         await assert.rejects(createSteppedTrackedVehicle(wasm, { ...options, ...bad }), RangeError);
+    const trajectory = indexRows(readTable("vehicle-cosim-tracked-json.csv"));
+    for (const [compiledQuirks, file] of [
+        [false, "vehicle-cosim-tracked-inertia.csv"],
+        [true, "vehicle-cosim-tracked-inertia-legacy.csv"],
+    ]) {
+        const probe = await createSteppedTrackedVehicle(wasm, { ...options, compiledQuirks });
+        const trace = readTable(file);
+        assert.equal(trace.length, 5);
+        let worst = 0;
+        for (const [step, row] of trace.entries()) {
+            assert.deepEqual(row.slice(0, 2), ["I", step]);
+            assert.equal(row.length, 19);
+            if (step) {
+                probe.setState(state(step - 1, trajectory));
+                replayStep(probe, trajectory("C", step - 1).map(contact), trajectory, step - 1, true);
+            }
+            const own = probe.inertia();
+            assert(own.inertia.every((r, i) => (r[i] < 0) === compiledQuirks));
+            assert(Math.abs(own.mass - row[2]) <= 1e-12 * row[2]);
+            const largest = Math.max(...row.slice(10).map(Math.abs));
+            worst = Math.max(worst, gap(own.com.position, row.slice(3, 6)), gap(own.com.rotation, row.slice(6, 10)),
+                ...own.inertia.flat().map((x, i) => Math.abs(x - row[10 + i]) / largest));
+        }
+        console.log(file, "COM and relative tensor", worst);
+        assert(worst <= 1e-9);
+    }
+    const post = readFileSync(new URL("vehicle-cosim-tracked-output.csv", import.meta.url), "utf8").trim().split("\n");
+    assert.equal(post.length, 4);
     for (const [engine, transmission, file, shafts] of [
         ["Shafts", "Shafts", "vehicle-cosim-tracked-json.csv", 8],
         ["Shafts", "SimpleMap", "vehicle-cosim-tracked-shaft-engine.csv", 4],
@@ -208,6 +330,16 @@ function vehicleFiles(folder) {
             checkDrive(step + 1);
             const e = differences(car.state(), state(step + 1, rows), 154, shafts);
             assert(e.every((d, k) => d <= STATE[k]), `${file} step ${step}: ${e}`);
+            if (shafts === 8) {
+                const [kind, t, x, y, z, frame] = post[step].trim().split(",");
+                assert.equal(kind, "R");
+                assert.throws(() => car.output([0, NaN, 0, 0]), RangeError);
+                assert.throws(() => car.output([0, 0, 0]), RangeError);
+                assert.deepEqual(car.output([1, 0.5, 0.25, 0.125]), {
+                    results: [t, x, y, z].join("  ") + "  1.0000000e+00  5.0000000e-01  2.5000000e-01  1.2500000e-01  \n",
+                    frame: frame + " \n",
+                });
+            }
         }
     }
     const simple = await createSteppedTrackedVehicle(wasm, {

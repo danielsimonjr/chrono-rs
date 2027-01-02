@@ -20,6 +20,7 @@ subject to the following restrictions:
 //#define ZERO_MARGIN
 
 #include "cbtConvexConvexAlgorithm.h"
+#include "BulletCollision/NarrowPhaseCollision/cbtBoxCylinderFace.h"
 
 //#include <stdio.h>
 #include "BulletCollision/NarrowPhaseCollision/cbtDiscreteCollisionDetectorInterface.h"
@@ -698,6 +699,30 @@ void cbtConvexConvexAlgorithm ::processCollision(const cbtCollisionObjectWrapper
 
 					return;
 				}
+			}
+		}
+
+		// Chrono: opt-in, single-witness discrete contacts only. Preserve the
+		// default algorithm and multi-point perturbation queries on fallback.
+		const bool cylinderFirst = min0->getShapeType() == CYLINDER_SHAPE_PROXYTYPE;
+		const auto* cylinder = cylinderFirst ? min0 : min1;
+		const auto* box = cylinderFirst ? min1 : min0;
+		if (!m_numPerturbationIterations && !resultOut->m_closestPointDistanceThreshold &&
+			cylinder->getShapeType() == CYLINDER_SHAPE_PROXYTYPE && box->getShapeType() == BOX_SHAPE_PROXYTYPE)
+		{
+			const auto* dispatcher = dynamic_cast<const cbtCollisionDispatcher*>(m_dispatcher);
+			cbtScalar distance;
+			if (dispatcher && (dispatcher->getDispatcherFlags() & cbtCollisionDispatcher::CD_BOX_CYLINDER_FACE) &&
+				cbtCylinderBoxFace(*static_cast<const cbtCylinderShape*>(cylinder),
+								   cylinderFirst ? input.m_transformA : input.m_transformB, cylinder->getMargin(),
+								   *static_cast<const cbtBoxShape*>(box),
+								   cylinderFirst ? input.m_transformB : input.m_transformA, box->getMargin(),
+								   cylinderFirst, normalOnB, pointOnBWorld, distance))
+			{
+				resultOut->addContactPoint(normalOnB, pointOnBWorld, distance);
+				if (m_ownManifold)
+					resultOut->refreshContactPoints();
+				return;
 			}
 		}
 

@@ -266,6 +266,13 @@ pub extern "C" fn tracked_sync_suspensions() -> usize {
     count
 }
 
+/// Mass, local COM frame and row-major tensor shared by both tracked vehicle interfaces.
+pub(super) fn append_inertia(row: &mut Vec<f64>, inertia: &crate::driveline::track::PartInertia) {
+    let (p, q) = (inertia.com.position, inertia.com.rotation);
+    row.extend([inertia.mass, p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+    row.extend(inertia.inertia.iter().flatten());
+}
+
 /// DATA receives the reference position (m) and rotation (w, x, y, z), left and right the axle speeds (rad/s), the
 /// sprocket torques (N·m), the sprocket speeds (rad/s), the brake torques (N·m) and the brake speeds (rad/s, -1 for
 /// shaft brakes), the driveshaft speed (rad/s), the powertrain torque (N·m), the engine speed (rad/s) and torque (N·m),
@@ -300,10 +307,7 @@ pub extern "C" fn tracked_sync_state() -> usize {
             },
             f64::from(car.is_driveline_disconnected()),
         ]);
-        let inertia = car.inertia(world)?;
-        let (p, q) = (inertia.com.position, inertia.com.rotation);
-        row.extend([inertia.mass, p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
-        row.extend(inertia.inertia.iter().flatten());
+        append_inertia(&mut row, &car.inertia(world)?);
         Some(row)
     });
     let Some(row) = row else {

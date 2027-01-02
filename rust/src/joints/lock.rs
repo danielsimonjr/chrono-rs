@@ -1771,13 +1771,24 @@ pub(crate) fn lock_jacobians(
     body2: (Vec3, Quat),
     delta: Option<Quat>,
 ) -> LockJacobians {
+    lock_with_basis(markers, body1, body2, delta, [None; 2])
+}
+
+pub(super) fn lock_with_basis(
+    markers: [(Vec3, Quat); 2],
+    body1: (Vec3, Quat),
+    body2: (Vec3, Quat),
+    delta: Option<Quat>,
+    [basis1, basis2]: [Option<crate::mbd_matrix::Matrix33>; 2],
+) -> LockJacobians {
     use crate::mbd_matrix::{
         eigen_mul, eigen_mul44, eigen_mul_packed, star33, star44, Matrix, Matrix33,
     };
     let rot_mat = |q: Quat| -> Matrix33 { Matrix(crate::rotation::raw_quat_matrix(q)) };
     let [(p1, q1), (p2, q2)] = markers;
     let ((x1, qb1), (x2, qb2)) = (body1, body2);
-    let (r1, r2) = (rot_mat(qb1), rot_mat(qb2));
+    let r1 = basis1.unwrap_or_else(|| rot_mat(qb1));
+    let r2 = basis2.unwrap_or_else(|| rot_mat(qb2));
     let m2 = rot_mat(q2);
     // ChMarker::UpdateState and UpdateRelMarkerCoords.
     let abs1 = x1 + r1 * p1;

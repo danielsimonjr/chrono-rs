@@ -9,6 +9,7 @@ const BREAKING_THRESHOLD: f64 = 0.004;
 #[derive(Clone, Debug)]
 pub(super) struct Engine {
     breaking_threshold: f64,
+    box_cylinder_faces: bool,
     /// Nanoseconds from a fixed instant; no clock reads as 0.
     clock: Option<fn() -> u64>,
     timers: CollisionTimers,
@@ -20,6 +21,7 @@ impl Default for Engine {
     fn default() -> Self {
         Self {
             breaking_threshold: BREAKING_THRESHOLD,
+            box_cylinder_faces: false,
             clock: None,
             timers: CollisionTimers::default(),
             staged: None,
@@ -66,6 +68,25 @@ impl Engine {
 }
 
 impl System {
+    /// Enable Bullet's optional interior-face query on scalar box-cylinder pairs.
+    /// Other pairs and uncertified witnesses keep their ordinary collision algorithm.
+    /// Select this before the first collision pass. A staged pass or cached manifold
+    /// prevents changing the policy. Checkpoints retain this per-system setting.
+    pub fn set_box_cylinder_faces(&mut self, enabled: bool) -> bool {
+        if enabled != self.box_cylinder_faces()
+            && (self.collision_engine.staged.is_some() || !self.child_pairs.is_empty())
+        {
+            return false;
+        }
+        self.collision_engine.box_cylinder_faces = enabled;
+        true
+    }
+
+    /// Whether the optional interior-face query is enabled. The default is false.
+    pub fn box_cylinder_faces(&self) -> bool {
+        self.collision_engine.box_cylinder_faces
+    }
+
     /// `ChCollisionSystemBullet::SetContactBreakingThreshold`, in meters.
     /// Bullet as Chrono changes it breaks a contact at 0.3 times the smaller
     /// margin of its two shapes (cbtCollisionShape.cpp:46) and leaves this
@@ -112,6 +133,7 @@ impl System {
             solver: self.nsc.as_ref().map(|_| self.joint_solver),
             smc: self.smc.is_some(),
             mesh_mode: self.mesh_contact_mode,
+            box_cylinder_faces: self.box_cylinder_faces(),
         }
     }
 

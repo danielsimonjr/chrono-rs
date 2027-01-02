@@ -40,6 +40,7 @@ impl Link {
             axis_a: r.vec3()?,
             reference_a: r.vec3()?,
             reference_b: r.vec3()?,
+            measured: None,
             stiffness: r.f64()?,
             damping: r.f64()?,
             preload: r.f64()?,
