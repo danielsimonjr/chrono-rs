@@ -327,6 +327,67 @@ fn solved_screw_load_couples_translation_to_twist() {
 }
 
 #[test]
+fn nearly_opposed_screw_axes_keep_the_compact_loads() {
+    let mut s = System::new(Vec3::ZERO);
+    for _ in 0..2 {
+        s.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    }
+    s.joints
+        .push(Joint::screw(0, 1, Vec3::ZERO, Vec3::Z, 0.5, s.bodies()).unwrap());
+    // A half turn about X. The twist stays defined, but it is too small to recover the axial couple.
+    let mut x = [0.; 14];
+    x[3] = 1.;
+    x[10] = 1e-9;
+    x[11] = 1.;
+    s.state_scatter(&x, &[0.; 12], 0.).unwrap();
+    s.state_scatter_reactions(&[1., 2., 0.25, 0.5, 0.]).unwrap();
+    let frame = s.output_components().unwrap();
+    let j = &frame.joints[0];
+    // The half turn reverses Y and Z of the nut.
+    let world = |v: Vec3| Vec3::new(v.x, -v.y, -v.z);
+    assert!((world(j.force1) + j.force2).norm() < 1e-8);
+    assert!((world(j.torque1) + j.torque2).norm() < 1e-8);
+    assert!((j.force2.norm() - 5f64.sqrt()).abs() < 1e-8);
+    assert!(j.torque2.norm() < 2., "{:?}", j.torque2);
+}
+
+#[test]
+fn guide_gaps_do_not_depend_on_the_distance_from_the_origin() {
+    let gaps = |origin: Vec3, kind: usize| {
+        let mut s = System::new(Vec3::ZERO);
+        for _ in 0..2 {
+            s.add_body(Body::new(1., origin).unwrap());
+        }
+        s.joints.push(
+            match kind {
+                0 => Joint::point_line(0, 1, origin, Vec3::Y, s.bodies()),
+                1 => Joint::cylindrical(0, 1, origin, Vec3::Y, s.bodies()),
+                _ => Joint::screw(0, 1, origin, Vec3::Y, 0.5, s.bodies()),
+            }
+            .unwrap(),
+        );
+        let turn = Frame::from_angle_axis(origin, -0.61, Vec3::X).unwrap();
+        let q = turn.rotation;
+        let moved = origin + Vec3::new(0.25, -0.5, 0.125);
+        let mut x = [0.; 14];
+        for (k, p) in [origin, moved].into_iter().enumerate() {
+            x[7 * k..7 * k + 7].copy_from_slice(&[p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+        }
+        s.state_scatter(&x, &[0.; 12], 0.).unwrap();
+        s.output_components().unwrap().joints[0].violations.clone()
+    };
+    for kind in 0..3 {
+        let near = gaps(Vec3::ZERO, kind);
+        let far = gaps(Vec3::new(1e15, -1e15, 1e15), kind);
+        assert!(near.iter().any(|gap| gap.abs() > 0.1));
+        assert_eq!(near.len(), far.len());
+        for (a, b) in near.iter().zip(&far) {
+            assert!((a - b).abs() < 1e-12, "joint {kind}: {near:?} and {far:?}");
+        }
+    }
+}
+
+#[test]
 fn solved_slider_reports_loads_at_the_two_updated_anchors() {
     let mut s = System::new(Vec3::ZERO);
     let mut a = Body::new(1., Vec3::ZERO).unwrap();

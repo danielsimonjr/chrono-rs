@@ -99,7 +99,7 @@ impl System {
             }
             _ => return None,
         };
-        let delta = (guide * guide_local).inverse() * (moving * moving_local);
+        let delta = (guide * guide_local).inverse_transform_frame(moving * moving_local);
         let p = delta.position;
         let q = delta.rotation;
         let mut coords = [p.x, p.y, p.z, q.w, q.x, q.y, q.z];
@@ -163,7 +163,7 @@ impl System {
             );
             // Opposed guide axes lose both transverse projections. Keep
             // the compact loads when the axial couple is indeterminate.
-            if screw_projection.is_none() && n.z <= f64::EPSILON {
+            if n.z <= f64::EPSILON {
                 return Some(([nut, support], violations));
             }
             let correction = (projected - n.dot(q.rotate(nut.torque))) / n.z;
