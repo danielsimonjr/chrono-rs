@@ -483,6 +483,9 @@ fn the_relay_ends_a_connection_that_sends_what_it_must_not() {
     }
     // A rank that is in use.
     let first = connect(&relay, "dup", 3);
+    // connect() returns before the relay takes the greeting. Another peer sees rank 3 when it is in the room.
+    let watcher = connect(&relay, "dup", 4);
+    assert_eq!(next(&watcher, "rank 3"), RelayEvent::PeerUp(3));
     let (mut s, mut r) = raw(&relay);
     send(&mut s, ws::OP_BINARY, &hello(3, "dup"));
     assert!(ends(&mut s, &mut r));
