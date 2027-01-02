@@ -299,6 +299,15 @@ void ChBlender::ExportScript(const std::string& filename) {
             assets_file << "\n" << std::endl;
         }
 
+        // Write world background color
+        assets_file << "chrono_background = (" << this->background.R << "," << this->background.G << ","
+                    << this->background.B << ")\n"
+                    << "if bpy.context.scene.world:\n"
+                    << "\tbpy.context.scene.world.color = chrono_background\n"
+                    << "\tif bpy.context.scene.world.use_nodes and 'Background' in bpy.context.scene.world.node_tree.nodes:\n"
+                    << "\t\tbpy.context.scene.world.node_tree.nodes['Background'].inputs[0].default_value = (*chrono_background, 1)\n"
+                    << std::endl;
+
         // write global settings for symbols
         assets_file << "chrono_view_asset_csys =  " << (this->frames_asset_show ? "True" : "False") << "\n"
                     << "chrono_view_asset_csys_size = " << this->frames_asset_size << "\n"
