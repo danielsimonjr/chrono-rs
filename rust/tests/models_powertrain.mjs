@@ -135,11 +135,10 @@ const drive = async (engine, gearbox, steps = 50) => {
 };
 assert.ok(await drive(models.json("Duro_EngineShafts"), models.json("Duro_AutomaticTransmissionShafts")) > 0);
 assert.ok(await drive(models.json("Generic_EngineShafts"), models.json("Generic_AutomaticTransmissionShafts")) > 0);
-// FMTV_AutomaticTransmissionShafts.cpp fills its capacity factor map with the engine torque map (speeds of -10.5 to
-// 283 rad/s, factors 200 to -400), which reads 200 to 202 over the speed ratios 0 to 1: the converter passes about
-// (speed / 200)^2 N.m. Both maps run for 200 steps; the compiled one turns the output shaft far less.
+// FMTV_AutomaticTransmissionShafts.cpp now uses the speed-ratio capacity factor map of its data file,
+// so compiledJson and json are identical and drive the output shaft identically over 200 steps.
 const fmtvDefault = await drive(models.json("FMTV_EngineShafts"), models.json("FMTV_AutomaticTransmissionShafts"), 200);
 const fmtvCompiled = await drive(models.json("FMTV_EngineShafts"),
     models.compiledJson("FMTV_AutomaticTransmissionShafts", true), 200);
-assert.ok(fmtvDefault > 0 && fmtvCompiled >= 0 && fmtvCompiled < 0.01 * fmtvDefault, `${fmtvDefault} ${fmtvCompiled}`);
+assert.ok(fmtvDefault > 0 && fmtvCompiled === fmtvDefault, `${fmtvDefault} ${fmtvCompiled}`);
 console.log(`shaft powertrains: Duro, FMTV and FMTV as compiled driven; output speed after 200 steps ${fmtvDefault.toExponential(3)} and ${fmtvCompiled.toExponential(3)} rad/s`);

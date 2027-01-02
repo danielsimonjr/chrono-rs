@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod joined;
 pub(super) use joined::Joined;
-pub(crate) use joined::{Block, BlockSolution, WorldRow};
+pub(crate) use joined::{Block, BlockSolution, CableCorrection, WorldRow};
 
 /// Largest dense matrix of bilateral rows, as for the refinement of joint systems. More rows stay in the iterative solution.
 const MAX_ROWS: usize = 512;

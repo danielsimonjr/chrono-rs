@@ -50,7 +50,7 @@ class CH_MODELS_API Duro_Vehicle : public ChWheeledVehicle {
 
     virtual unsigned int GetNumberAxles() const override { return 2; }
 
-    virtual double GetWheelbase() const override { return 2.3; }
+    virtual double GetWheelbase() const override { return 3.88; }
     virtual double GetMinTurningRadius() const override { return 5.8; }
     virtual double GetMaxSteeringAngle() const override { return 27 * CH_DEG_TO_RAD; }
 

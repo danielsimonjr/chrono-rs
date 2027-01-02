@@ -698,7 +698,26 @@ void ChIterativeSolverMulticoreSMC::ProcessContacts() {
     data_manager->host_data.ct_force.resize(2 * num_rigid_contacts);
     data_manager->host_data.ct_torque.resize(2 * num_rigid_contacts);
     thrust::copy(THRUST_PAR ct_force.begin(), ct_force.end(), data_manager->host_data.ct_force.begin());
-    thrust::copy(THRUST_PAR ct_torque.begin(), ct_torque.end(), data_manager->host_data.ct_torque.begin());
+
+    // Store per-contact torques moved to the contact points in the absolute frame using the start-of-step body poses
+    // at which ct_force and ct_torque were computed (before integration updates body poses).
+    const auto& pos_rigid = data_manager->host_data.pos_rigid;
+    const auto& rot_rigid = data_manager->host_data.rot_rigid;
+    const auto& ptA = data_manager->cd_data->cpta_rigid_rigid;
+    const auto& ptB = data_manager->cd_data->cptb_rigid_rigid;
+#pragma omp parallel for
+    for (int i = 0; i < (signed)num_rigid_contacts; i++) {
+        const int b1 = ct_bid[2 * i];
+        const int b2 = ct_bid[2 * i + 1];
+
+        const real3 pt1_loc = TransformParentToLocal(pos_rigid[b1], rot_rigid[b1], ptA[i]);
+        const real3 f1_loc = RotateT(ct_force[2 * i], rot_rigid[b1]);
+        data_manager->host_data.ct_torque[2 * i] = Rotate(ct_torque[2 * i] - Cross(pt1_loc, f1_loc), rot_rigid[b1]);
+
+        const real3 pt2_loc = TransformParentToLocal(pos_rigid[b2], rot_rigid[b2], ptB[i]);
+        const real3 f2_loc = RotateT(ct_force[2 * i + 1], rot_rigid[b2]);
+        data_manager->host_data.ct_torque[2 * i + 1] = Rotate(ct_torque[2 * i + 1] - Cross(pt2_loc, f2_loc), rot_rigid[b2]);
+    }
 
     if (data_manager->settings.solver.tangential_displ_mode == ChSystemSMC::TangentialDisplacementModel::MultiStep) {
 #pragma omp parallel for

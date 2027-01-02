@@ -853,9 +853,9 @@ static std::string assembly(const std::string& v, const std::string& n, ChTrackA
     p.sprocket = prefix + "_" + sk[kind] + s;
     sprocket(v, p.sprocket, *sp, kind);
     auto br = a.GetBrake();
-    // The class brake is described; the assembly names the brake of BrakeType::SIMPLE, the type that every
-    // assembly of this generator receives and that the classes ignore (M113 builds the simple brake, Marder the
-    // shafts brake; vehicle_models::tracked_json gives the built brake with compiled_quirks).
+    // The class brake is described: the simple brake of the M113 and the shafts brake of the Marder. Every assembly
+    // names the brake of BrakeType::SIMPLE, the default type (vehicle_models::tracked_json gives the brake of the
+    // requested type, and with compiled_quirks the one that the classes built before #996).
     brake(v, prefix + (std::dynamic_pointer_cast<ChTrackBrakeShafts>(br) ? "_BrakeShafts" : "_BrakeSimple"), *br);
     p.brake = prefix + "_BrakeSimple";
     p.idler = side_name(prefix + "_Idler", side);
@@ -1000,9 +1000,8 @@ int main(int, char** argv) {
     using namespace chrono::vehicle::marder;
     // The M113 vehicles with the default options of M113 (simple brakes, no bushings, no RSDA; the double-pin vehicle
     // with the BDS driveline, the others with the simple driveline), the
-    // single-pin and double-pin chains with track bushings and RSDA, the BDS driveline, and the brakes that the
-    // assemblies do not build: every M113 assembly builds M113_BrakeSimple and every Marder assembly
-    // Marder_BrakeShafts, whatever their brake_type argument.
+    // single-pin and double-pin chains with track bushings and RSDA, the BDS driveline, and the brakes that no
+    // assembly described here has: M113_BrakeShafts and Marder_BrakeSimple.
     {
         M113_Vehicle_SinglePin m(false, DrivelineTypeTV::SIMPLE, BrakeType::SIMPLE, false, false, false, ChContactMethod::NSC);
         describe_vehicle("m113", "M113_Vehicle_SinglePin", m, "M113", "M113_TrackAssemblySinglePin", "M113_TrackShoeSinglePin");
@@ -1027,7 +1026,7 @@ int main(int, char** argv) {
         assembly("m113", std::string("M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDA") + (side ? "Right" : "Left"),
                  b, side, "M113", "M113_TrackShoeDoublePinTwoConnectors");
     }
-    // The brake_type argument: each assembly class builds the same brake for BrakeType::SHAFTS as for SIMPLE.
+    // The brake_type argument: each assembly class builds the brake of the requested type.
     for (int side = 0; side < 2; side++) {
         const VehicleSide v = VehicleSide(side);
         ChTrackAssembly* shafts[] = {new M113_TrackAssemblySinglePin(v, BrakeType::SHAFTS, false, false, false),
@@ -1035,11 +1034,11 @@ int main(int, char** argv) {
                                                                      BrakeType::SHAFTS, false, false, false),
                                      new M113_TrackAssemblyBandBushing(v, BrakeType::SHAFTS, false)};
         for (auto a : shafts)
-            if (!std::dynamic_pointer_cast<M113_BrakeSimple>(a->GetBrake()))
-                throw std::runtime_error("an M113 assembly honours BrakeType::SHAFTS");
+            if (!std::dynamic_pointer_cast<M113_BrakeShafts>(a->GetBrake()))
+                throw std::runtime_error("an M113 assembly ignores BrakeType::SHAFTS");
         auto marder = new Marder_TrackAssemblySinglePin(v, BrakeType::SIMPLE);
-        if (!std::dynamic_pointer_cast<Marder_BrakeShafts>(marder->GetBrake()))
-            throw std::runtime_error("a Marder assembly honours BrakeType::SIMPLE");
+        if (!std::dynamic_pointer_cast<Marder_BrakeSimple>(marder->GetBrake()))
+            throw std::runtime_error("a Marder assembly ignores BrakeType::SIMPLE");
     }
     {
         auto& b = *new M113_BrakeShafts("brake");
@@ -1048,12 +1047,11 @@ int main(int, char** argv) {
     {
         auto& b = *new Marder_BrakeSimple("brake");
         brake("marder", "Marder_BrakeSimple", b);
-        Marder_Vehicle m(false, TrackShoeType::SINGLE_PIN, DrivelineTypeTV::SIMPLE, BrakeType::SIMPLE, ChContactMethod::NSC);
+        Marder_Vehicle m(false, TrackShoeType::SINGLE_PIN, DrivelineTypeTV::SIMPLE, BrakeType::SHAFTS, ChContactMethod::NSC);
         describe_vehicle("marder", "Marder_Vehicle", m, "Marder", "Marder_TrackAssemblySinglePin", "Marder_TrackShoeSinglePin");
     }
     // The assemblies of M113_Vehicle_BandANCF with the default shells of its constructor. Group 10 has the
-    // layers of the class. The C++ reader loses the steel of a file (TrackAssemblyBandANCF.cpp:214), which does not show
-    // here: M113 uses the default steel.
+    // layers of the class, not those of the M113 file: the class uses the default steel.
     for (int side = 0; side < 2; side++) {
         auto& a = *new M113_TrackAssemblyBandANCF(VehicleSide(side), BrakeType::SIMPLE, ChTrackShoeBandANCF::ElementType::ANCF_4,
                                                   false, 3, 4, false);

@@ -635,11 +635,10 @@ fn duro_and_u401_wrappers_choose_the_compiled_classes() {
     // Only the contact mesh of the rigid tire (option set 4) is not built.
     let all = (0..2).flat_map(|w| (0..17).map(move |c| (w, c)));
     assert_eq!(built, all.filter(|b| b.1 != 4).collect::<Vec<_>>());
-    // Without a powertrain both have the bodies and the mass of the compiled wrapper (option set 1, whose powertrain has
-    // no bodies). GetMass leaves out the six bodies of the roll stabilizer, the last ones of the Duro.
+    // Option set 1 uses TMeasy tires and the default powertrain. GetMass leaves out the six bodies of
+    // the roll stabilizer, the last ones of the Duro.
     for (w, name, outside) in [(0., "Duro", 6), (1., "U401", 0)] {
         let mut m = VehicleModel::new(name).unwrap();
-        m.set_engine_type(EngineKind::Simple);
         m.set_tire_type(TireKind::TMeasy);
         let mut s = scene();
         let car = m

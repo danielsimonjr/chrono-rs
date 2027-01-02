@@ -228,7 +228,7 @@ fn replay(mut pair: M113TrackPair, csv: &str, driven: bool) {
                     lock: controls.lock,
                 };
                 if step == 49 {
-                    assert!(pair.disconnect_bds());
+                    assert!(pair.disconnect_bds_compiled());
                 }
                 let old = *pair.powertrain().unwrap();
                 let p = pair
@@ -778,6 +778,45 @@ fn bad_powered_step_preserves_both_synchronization_delays() {
     }
     assert!(rig.disconnect_bds() && rig.disconnect_bds());
     assert!(rig.with_powertrain().is_none());
+}
+
+/// ChTrackDrivelineBDS::Disconnect: no driveshaft load and no locking clutch afterwards; the brakes stay.
+#[test]
+fn a_disconnected_bds_pair_takes_no_torque_and_does_not_lock() {
+    let mut rig = M113TrackPair::suspended([0.055; 2], [8.; 2])
+        .unwrap()
+        .with_bds()
+        .unwrap();
+    let driven = M113BdsControls {
+        torque: 500.,
+        lock: true,
+        steering: 0.4,
+        ..Default::default()
+    };
+    for _ in 0..4 {
+        rig.step_bds(DT, driven, GRAVITY, None).unwrap();
+    }
+    assert!(rig.bds().unwrap().sprocket_torques[0].abs() > 1.);
+    assert!(rig.disconnect_bds());
+    assert_eq!(rig.bds().unwrap().sprocket_torques, [0.; 2]);
+    assert_eq!(rig.bds().unwrap().lock.reaction, 0.);
+    let mut idle = rig.clone();
+    let released = M113BdsControls {
+        torque: 0.,
+        lock: false,
+        ..driven
+    };
+    for _ in 0..4 {
+        rig.step_bds(DT, driven, GRAVITY, None).unwrap();
+        idle.step_bds(DT, released, GRAVITY, None).unwrap();
+        let (d, e) = (rig.bds().unwrap(), idle.bds().unwrap());
+        assert_eq!(rig.tracks(), idle.tracks());
+        assert_eq!(d.drive_speed, e.drive_speed);
+        assert_eq!(d.sprocket_torques, [0.; 2]);
+        assert_eq!(d.lock.reaction, 0.);
+        assert_eq!(d.brakes, e.brakes);
+        assert_eq!(d.brakes[0].modulation, 0.4);
+    }
 }
 
 #[test]

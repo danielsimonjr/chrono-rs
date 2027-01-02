@@ -1,0 +1,73 @@
+# case stationary
+  bodies:
+    - name: ball
+      location: [0.05, 0, 0.3]
+      orientation: [0, 0, 30]
+      fixed: true
+# case stored rates
+  bodies:
+    - name: ball
+      location: [0.05, 0, 0.3]
+      orientation: [0, 0, 30]
+      fixed: true
+      initial_linear_velocity: [0.1, 0, -0.2]
+      initial_angular_velocity: [0, 0, 1]
+# case free payload
+  bodies:
+    - name: payload
+      location: [0.1, 0, 0.3]
+      initial_linear_velocity: [0.3, -0.15, 0.1]
+      mass: 2
+      inertia:
+        moments: [0.1, 0.1, 0.1]
+    - name: ball
+      location: [0.05, 0, 0.3]
+      orientation: [0, 0, 30]
+      fixed: true
+      initial_linear_velocity: [0.1, 0, -0.2]
+      initial_angular_velocity: [0, 0, 1]
+# case bushing
+  joints:
+    - name: guide
+      type: SPHERICAL
+      body1: ball
+      body2: payload
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+      bushing_data:
+        stiffness_linear: 100
+        damping_linear: 1
+        stiffness_rotational: 20
+        damping_rotational: 1
+  bodies:
+    - name: payload
+      location: [0.1, 0, 0.3]
+      mass: 2
+      inertia:
+        moments: [0.1, 0.1, 0.1]
+        products: [0, 0, 0]
+    - name: ball
+      location: [0.05, 0, 0.3]
+      orientation: [0, 0, 30]
+      fixed: true
+# case revolute
+  joints:
+    - name: guide
+      type: REVOLUTE
+      body1: payload
+      body2: ball
+      location: [0.1, 0, 0.3]
+      axis: [0, 0, 1]
+  bodies:
+    - name: payload
+      location: [0.3, 0, -0.2]
+      orientation: [0, 0, 45]
+      com:
+        location: [0.04, -0.02, 0.03]
+      mass: 1
+      inertia:
+        moments: [0.2, 0.3, 0.4]
+    - name: ball
+      location: [0.05, 0, 0.3]
+      orientation: [0, 0, 30]
+      fixed: true

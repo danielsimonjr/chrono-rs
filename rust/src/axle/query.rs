@@ -559,8 +559,9 @@ impl Axle {
     /// from [Axle::mass] where `InitializeInertiaProperties` miscounts bodies:
     /// ChDeDionAxle.cpp:288 counts the Watt center link twice and each side
     /// link twice, ChToeBarDeDionAxle.cpp:428 omits the Watt links,
-    /// ChPushPipeAxle.cpp:234, ChRigidPanhardAxle.cpp:271 and their toe-bar
-    /// versions omit the Panhard rod and the anti-roll arms,
+    /// ChRigidPanhardAxle.cpp:271 and its toe-bar version omit the Panhard
+    /// rod and the anti-roll arms, as ChPushPipeAxle.cpp:234 and its toe-bar
+    /// version omitted the rod before #1058,
     /// ChSolidAxle.cpp:432 omits the track bar and ChMultiLink.cpp:353 counts
     /// the upper arm in place of the lateral link.
     pub fn compiled_mass(&self, world: &System) -> Option<f64> {
@@ -591,7 +592,7 @@ impl Axle {
 
     /// The inertia properties as the compiled C++ computes them (compiled
     /// quirks). `UpdateInertiaProperties` of ChLeafspringAxle.cpp:216,
-    /// ChDeDionAxle, ChPushPipeAxle and ChRigidPanhardAxle gives the axle tube
+    /// ChDeDionAxle, ChPushPipeAxle (before #1058) and ChRigidPanhardAxle gives the axle tube
     /// the inertia of the axle shaft (`getAxleInertia`, in kg·m², on all three
     /// axes) in place of its own; the Panhard axles leave out the Panhard rod
     /// and the anti-roll arms, ChToeBarDeDionAxle the Watt links, and

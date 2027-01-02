@@ -7,13 +7,13 @@
 //! src/tests/rust/models-vehicles.sh, which gives the columns of the two row
 //! layouts of models-vehicles.csv and of models-vehicles-wheels.csv.
 //!
-//! Driven axles: Duro_Vehicle, U401_Vehicle and UAZBUS_Vehicle connect both
-//! differentials of their 4WD driveline to the rear axle
-//! (UAZBUS_Vehicle.cpp:125-127); their descriptions drive axles 0 and 1, the
+//! Driven axles: the recorded Duro_Vehicle, U401_Vehicle (before #1077) and
+//! UAZBUS_Vehicle (before #1076) connect both differentials of their 4WD
+//! driveline to the rear axle; their descriptions drive axles 0 and 1, the
 //! documented default, and [chrono_rs::vehicle_models::compiled_json] gives
 //! [1, 1] with `compiled_quirks` for the shaft readers. The positions and
-//! masses do not depend on it. UAZBUS_Vehicle also builds the front brake
-//! classes on its rear axle (UAZBUS_Vehicle.cpp:89-90, 95-96); the description
+//! masses do not depend on it. Before #1071 UAZBUS_Vehicle also built the
+//! front brake classes on its rear axle; the description
 //! has the rear classes, and `compiled_json` gives the compiled brakes with
 //! `compiled_quirks`. Duro_Vehicle, U401_Vehicle and mrole_VehicleReduced
 //! return a wheelbase that is not their axle distance; the descriptions hold
@@ -207,8 +207,8 @@ fn model_vehicles_match_cpp() {
         worst = worst.max(compare_limits(name, &rows[variant]));
     }
     // Duro_Vehicle::Initialize adds a 90 kg roll stabilizer outside the subsystems, which the port does not
-    // install. ChPushPipeAxle and ChToeBarPushPipeAxle leave their Panhard rod (15 kg) out of GetMass, though they
-    // add it to the system: ChVehicle::GetMass of U401_Vehicle is short of its bodies by two rods.
+    // install. Before #1058 ChPushPipeAxle and ChToeBarPushPipeAxle left their Panhard rod (15 kg) out of GetMass,
+    // though they add it to the system: the recorded GetMass of U401_Vehicle is short of its bodies by two rods.
     assert_eq!(rows[0].added - rows[0].mass, 90.);
     assert_eq!(rows[1].added - rows[1].mass, 30.);
     assert!(rows[2..]
@@ -705,7 +705,7 @@ fn truck_row(
         Some(power) => t.shafts[power.engine_motor].speed,
         None => v.simple_powertrain().unwrap().queries().motor_speed,
     });
-    // C++ GetMass omits the Duro stabilizer and the two U401 Panhard rods.
+    // The recorded C++ GetMass omits the Duro stabilizer and, before #1058, the two U401 Panhard rods.
     row.push(m.mass().unwrap() - omitted_mass);
     row
 }

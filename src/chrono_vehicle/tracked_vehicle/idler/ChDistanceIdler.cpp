@@ -117,6 +117,7 @@ void ChDistanceIdler::Construct(std::shared_ptr<ChChassis> chassis,
     m_tensioner = chrono_types::make_shared<ChLinkLockLinActuator>();
     m_tensioner->SetName(m_name + "_tensioner");
     m_tensioner->SetTag(m_obj_tag);
+    m_tensioner->SetDistanceOffset(0);
     m_tensioner->SetActuatorFunction(motfun);
     m_tensioner->Initialize(arm, m_carrier, false, ChFrame<>(m_points[MOTOR_ARM]), ChFrame<>(m_points[MOTOR_CARRIER]));
     chassis->GetSystem()->AddLink(m_tensioner);

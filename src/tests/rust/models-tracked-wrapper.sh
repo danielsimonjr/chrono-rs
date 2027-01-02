@@ -28,6 +28,9 @@
 # and cylinders the centre xyz [m] and the z axis xyz of the shape in the frame of the body, the reference frame of
 # the chassis (0 otherwise).
 # and OUT/wrapper-ancf.csv, the M113 with an ANCF band track (the comment of its function lists the groups).
+# The brake columns of cases 1, 5 and 6 of the archived wrapper.csv are historical: before #996 every M113 assembly
+# built the simple brake and the Marder assembly the shafts brake. The C++ now builds the requested brake, so a new
+# file differs there. Rust replays the archived rows with compiled_quirks.
 # The cases (see rust/tests/models_tracked_wrapper.rs):
 #   0 M113 defaults; 1 M113 double pin with BDS driveline, shafts brake, an initial pose and forward speed;
 #   2 M113 double pin with two connectors, track bushings and RSDA, simple engine, fixed chassis with forward speed;

@@ -212,7 +212,8 @@ ChPathFollowerDriverSR::ChPathFollowerDriverSR(ChVehicle& vehicle,
                                                double ramp_duration)
     : ChClosedLoopDriver(vehicle, path_name, target_speed, zero_duration, ramp_duration) {
     m_speed_controller = chrono_types::make_unique<ChSpeedControllerPID>();
-    m_steering_controller = chrono_types::make_unique<ChPathSteeringControllerSR>(path, maxWheelTurnAngle, axle_space);
+    m_steering_controller =
+        chrono_types::make_unique<ChPathSteeringControllerSR>(path, false, maxWheelTurnAngle, axle_space);
     Reset();
 }
 
@@ -228,7 +229,8 @@ ChPathFollowerDriverSR::ChPathFollowerDriverSR(ChVehicle& vehicle,
                                                double ramp_duration)
     : ChClosedLoopDriver(vehicle, speed_filename, path_name, target_speed, zero_duration, ramp_duration) {
     m_speed_controller = chrono_types::make_unique<ChSpeedControllerPID>(speed_filename);
-    m_steering_controller = chrono_types::make_unique<ChPathSteeringControllerSR>(steering_filename, path, maxWheelTurnAngle, axle_space);
+    m_steering_controller = chrono_types::make_unique<ChPathSteeringControllerSR>(steering_filename, path, false,
+                                                                                  maxWheelTurnAngle, axle_space);
     Reset();
 }
 
