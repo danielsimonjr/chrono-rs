@@ -5,6 +5,7 @@ Change Log
 ==========
 
 - [Unreleased (development branch)](#unreleased-development-branch)
+  - [\[Fixed\] State reset in the Chrono::FSI-SPH particle relocator](#fixed-state-reset-in-the-chronofsi-sph-particle-relocator)
   - [\[Fixed\] Solver type selection in Chrono::Multicore NSC](#fixed-solver-type-selection-in-chronomulticore-nsc)
   - [\[Fixed\] Rust guide joint reactions](#fixed-rust-guide-joint-reactions)
   - [\[Fixed\] Multicore contact callback points](#fixed-multicore-contact-callback-points)
@@ -169,6 +170,10 @@ Change Log
 - [Release 4.0.0 (2019-02-22)](#release-400-2019-02-22)
 
 # Unreleased (development branch) 
+
+## [Fixed] State reset in the Chrono::FSI-SPH particle relocator
+
+`SphParticleRelocator` restores the initial consolidation pressure and specific volume for each moved particle at its destination and resets its volumetric strain rate. Rust and WebAssembly use the same rule in both modes. `System::shift_walls`, `System::shift_particles`, `shiftBoundary` and `shiftParticles` no longer take a compiled-quirks option.
 
 ## [Fixed] Solver type selection in Chrono::Multicore NSC
 
@@ -1147,6 +1152,9 @@ Notable fixes since the 10.0.0 release:
   `DoAssembly()` no longer leaves its internal 1e-6 step in the system, so `DoFrameKinematics()`
   advances by the requested step. Unit tests check a pendulum against its closed form at two lengths
   (#846).
+- In Chrono::Peridynamics, a bond between two nodes with different horizon radii depended on the addresses
+  of the nodes. `ChMatterPeri::AddProximity`, `ChMatterPeriLinearElastic` and `ChMatterPeriLiquid` now use
+  the mean of the two horizons (#1005).
 - In the Bullet collision system, cone shapes collided as if larger than the cone by the collision
   margin (radially by the envelope plus the safe margin, at the base and apex by half the envelope
   plus the safe margin), capsule ends extended one envelope too far, and capsule-box contacts used

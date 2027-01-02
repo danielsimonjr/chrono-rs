@@ -1,4 +1,5 @@
 set(TESTS
+    utest_PERI_bond_horizon_order
     utest_PERI_intact_bond_contact
 )
 

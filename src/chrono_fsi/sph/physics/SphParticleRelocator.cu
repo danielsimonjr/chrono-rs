@@ -18,9 +18,12 @@
 
 ////#define DEBUG_LOG
 
+#include <cmath>
 #include <cstdio>
 
+#include <thrust/device_vector.h>
 #include <thrust/execution_policy.h>
+#include <thrust/host_vector.h>
 #include <thrust/iterator/counting_iterator.h>
 #include <thrust/iterator/constant_iterator.h>
 #include <thrust/sort.h>
@@ -45,15 +48,32 @@ namespace chrono {
 namespace fsi {
 namespace sph {
 
-SphParticleRelocator::SphParticleRelocator(FsiDataManager& data_mgr, const DefaultProperties& props) : m_data_mgr(data_mgr), m_props(props) {}
+SphParticleRelocator::SphParticleRelocator(FsiDataManager& data_mgr, const DefaultProperties& props, MccPressureCallback mcc_pressure)
+    : m_data_mgr(data_mgr), m_props(props), m_mcc_pressure(std::move(mcc_pressure)) {}
+
+bool SphParticleRelocator::RelocatesMcc(MarkerType type) const {
+    return type == MarkerType::SPH_PARTICLE && m_data_mgr.paramsH->physics_problem == PhysicsProblem::CRM &&
+           m_data_mgr.paramsH->rheology_model_crm == RheologyCRM::MCC;
+}
+
+Real3 SphParticleRelocator::InitialCamClayState(Real3 pos) const {
+    // Match the default ParticlePropertiesCallback when no profile is configured.
+    auto [pressure, pc] = m_mcc_pressure ? m_mcc_pressure(pos) : std::make_pair(Real(1000), Real(1.01) * Real(1000));
+    ChAssertAlways(std::isfinite(pressure) && std::isfinite(pc) && pressure > 0 && pc >= pressure);
+    const Real3 state = m_data_mgr.InitialCamClayState(pressure, pc);
+    ChAssertAlways(std::isfinite(state.z));
+    return state;
+}
 
 // Relocation function to shift marker position by a given vector.
 // Implements a Thrust unary function to be used with thrust::for_each.
 struct shift_op {
-    shift_op(const Real3& shift, const SphParticleRelocator::DefaultProperties& props) : s(shift), p(props) {}
+    shift_op(const Real3& shift, const SphParticleRelocator::DefaultProperties& props, const Real3* initial = nullptr)
+        : s(shift), p(props), mcc(initial) {}
 
     template <typename T>
-    __device__ void operator()(const T& a) const {
+    __device__ void operator()(const T& t) const {
+        auto a = thrust::get<1>(t);
         // Modify position
         Real4 posw = thrust::get<0>(a);
         Real3 pos = mR3(posw);
@@ -66,10 +86,12 @@ struct shift_op {
         thrust::get<2>(a) = mR4(p.rho0, 0, p.mu0, thrust::get<2>(a).w);  // rho, pres, mu, type
         thrust::get<3>(a) = zero;                                        // tau diagonal
         thrust::get<4>(a) = zero;                                        // tau off-diagonal
+        thrust::get<5>(a) = mcc ? mcc[thrust::get<0>(t)] : zero;           // pc, ev, sv
     }
 
     Real3 s;
     SphParticleRelocator::DefaultProperties p;
+    const Real3* mcc;
 };
 
 void SphParticleRelocator::Shift(MarkerType type, const Real3& shift) {
@@ -87,8 +109,19 @@ void SphParticleRelocator::Shift(MarkerType type, const Real3& shift) {
             break;
     }
 
-    // Transform all markers in the specified range
-    thrust::for_each(m_data_mgr.sphMarkers_D->iterator(start_idx), m_data_mgr.sphMarkers_D->iterator(end_idx), shift_op(shift, m_props));
+    // A configured particle callback runs on the host.
+    thrust::device_vector<Real3> states;
+    if (RelocatesMcc(type)) {
+        const auto& pos = m_data_mgr.sphMarkers_D->posRadD;
+        thrust::host_vector<Real4> positions(pos.begin() + start_idx, pos.begin() + end_idx);
+        thrust::host_vector<Real3> initial(positions.size());
+        for (size_t i = 0; i < positions.size(); ++i)
+            initial[i] = InitialCamClayState(mR3(positions[i]) + shift);
+        states = initial;
+    }
+    auto data = m_data_mgr.sphMarkers_D->iterator(start_idx);
+    auto first = thrust::make_zip_iterator(thrust::make_tuple(thrust::counting_iterator<int>(0), data));
+    thrust::for_each(first, first + (end_idx - start_idx), shift_op(shift, m_props, thrust::raw_pointer_cast(states.data())));
 }
 
 // Selector function to find particles in a given AABB.
@@ -116,14 +149,11 @@ struct inaabb_op {
 // Implements a Thrust unary function to be used with thrust::for_each.
 // Operates on a tuple {index, data_tuple}.
 struct togrid_op {
-    togrid_op(const IntAABB& aabb_dest, Real spacing, const SphParticleRelocator::DefaultProperties& props) : aabb(aabb_dest), delta(spacing), p(props) {}
+    togrid_op(const IntAABB& aabb_dest, Real spacing, const SphParticleRelocator::DefaultProperties& props, const Real3* initial = nullptr)
+        : aabb(aabb_dest), delta(spacing), p(props), mcc(initial) {}
 
-    template <typename T>
-    __device__ T operator()(const T& t) const {
-        int index = thrust::get<0>(t);
-        auto a = thrust::get<1>(t);
-
-        // 1. Convert linear index to 3D grid coordinates in an AABB of same size as destination AABB
+    __host__ __device__ Real3 position(int index) const {
+        // Convert the linear index to a grid point in the destination box.
         int idx = index;
         auto dim = aabb.max - aabb.min;
         int x = idx % (dim.x + 1);
@@ -132,15 +162,17 @@ struct togrid_op {
         idx /= (dim.y + 1);
         int z = idx;
 
-        // 2. Shift marker grid coordinates to current destination AABB
-        x += aabb.min.x;
-        y += aabb.min.y;
-        z += aabb.min.z;
+        return mR3(delta * (x + aabb.min.x), delta * (y + aabb.min.y), delta * (z + aabb.min.z));
+    }
+
+    template <typename T>
+    __device__ T operator()(const T& t) const {
+        int index = thrust::get<0>(t);
+        auto a = thrust::get<1>(t);
 
         // Modify marker position in real coordinates (preserve marker type)
         auto w = thrust::get<0>(a).w;
-        Real3 pos = mR3(delta * x, delta * y, delta * z);
-        thrust::get<0>(a) = mR4(pos, w);
+        thrust::get<0>(a) = mR4(position(index), w);
 
         // Reset all other marker properties
         Real3 zero = mR3(0);
@@ -148,6 +180,7 @@ struct togrid_op {
         thrust::get<2>(a) = mR4(p.rho0, 0, p.mu0, thrust::get<2>(a).w);  // rho, pres, mu, type
         thrust::get<3>(a) = zero;                                        // tau diagonal
         thrust::get<4>(a) = zero;                                        // tau off-diagonal
+        thrust::get<5>(a) = mcc ? mcc[index] : zero;                       // pc, ev, sv
 
         return t;
     }
@@ -155,6 +188,7 @@ struct togrid_op {
     IntAABB aabb;
     Real delta;
     SphParticleRelocator::DefaultProperties p;
+    const Real3* mcc;
 };
 
 void SphParticleRelocator::MoveAABB2AABB(MarkerType type, const RealAABB& aabb_src, const IntAABB& aabb_dest, Real spacing) {
@@ -172,10 +206,21 @@ void SphParticleRelocator::MoveAABB2AABB(MarkerType type, const RealAABB& aabb_s
             break;
     }
 
-    // Move markers to be relocated at beginning of data structure
-    auto middle = thrust::partition(m_data_mgr.sphMarkers_D->iterator(start_idx), m_data_mgr.sphMarkers_D->iterator(end_idx), inaabb_op(aabb_src));
-
-    auto n_move = (int)(middle - m_data_mgr.sphMarkers_D->iterator(start_idx));
+    const inaabb_op inside(aabb_src);
+    auto data_first = m_data_mgr.sphMarkers_D->iterator(start_idx);
+    auto data_end = m_data_mgr.sphMarkers_D->iterator(end_idx);
+    thrust::device_vector<Real3> states;
+    if (RelocatesMcc(type)) {
+        const auto count = thrust::count_if(data_first, data_end, inside);
+        const togrid_op destination(aabb_dest, spacing, m_props);
+        thrust::host_vector<Real3> initial(count);
+        for (int i = 0; i < count; ++i)
+            initial[i] = InitialCamClayState(destination.position(i));
+        states = initial;
+    }
+    // Partition only after the callback succeeds for every destination.
+    auto middle = thrust::partition(data_first, data_end, inside);
+    auto n_move = (int)(middle - data_first);
 
     ChDebugLog("Num candidate markers: " << m_data_mgr.sphMarkers_D->iterator(end_idx) - m_data_mgr.sphMarkers_D->iterator(start_idx));
     ChDebugLog("Num moved markers:     " << n_move);
@@ -184,11 +229,8 @@ void SphParticleRelocator::MoveAABB2AABB(MarkerType type, const RealAABB& aabb_s
     thrust::counting_iterator<uint> idx_first(0);
     thrust::counting_iterator<uint> idx_last = idx_first + n_move;
 
-    auto data_first = m_data_mgr.sphMarkers_D->iterator(start_idx);
-    auto data_last = m_data_mgr.sphMarkers_D->iterator(start_idx + n_move);
-
-    thrust::for_each(thrust::make_zip_iterator(thrust::make_tuple(idx_first, data_first)), thrust::make_zip_iterator(thrust::make_tuple(idx_last, data_last)),
-                     togrid_op(aabb_dest, spacing, m_props));
+    thrust::for_each(thrust::make_zip_iterator(thrust::make_tuple(idx_first, data_first)), thrust::make_zip_iterator(thrust::make_tuple(idx_last, middle)),
+                     togrid_op(aabb_dest, spacing, m_props, thrust::raw_pointer_cast(states.data())));
 }
 
 }  // namespace sph

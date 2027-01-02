@@ -1803,21 +1803,55 @@ fn granular_block_cam_clay_euler() {
 /// a spacing (each move fills empty grid points ahead of the front); every particle that lands on
 /// the destination grid has the reset state of togrid_op, its MCC state (pcEvSv) included, as the
 /// comment "Reset all other marker properties" of SphParticleRelocator.cu:64 and :146 says of the
-/// six zipped marker arrays. With the compiled quirks the moved particles keep their pcEvSv.
+/// six zipped marker arrays. The compiled quirks give the same reset; they advance the indices less, so
+/// the particles that did not move can stand on destination grid points.
 #[test]
 fn five_patch_moves_keep_the_mass_and_reset_the_moved_particles() {
     let all = rows();
     let head = all.iter().find(|r| r[0] == 1. && r[1] == 6.).unwrap();
+    let c = config(head);
+    let expected_state = |pos: Vec3| {
+        let weight = c.rho0 * c.gravity.z.abs();
+        let pressure = (weight * (head[18] - pos.z) + c.base_pressure).max(weight * c.d0 / 4.);
+        let pc = 1.01 * pressure;
+        let g = c.granular;
+        let sv =
+            g.mcc_v_lambda - g.mcc_lambda * (pc / 1000.).ln() + g.mcc_kappa * (pc / pressure).ln();
+        [pc, 0., sv]
+    };
     for quirks in [false, true] {
-        let mut t = patch(head, &config(head));
+        let mut t = patch(head, &c);
         t.set_compiled_quirks(quirks);
         let (mut sys, _) = build(head, None, None, Some(&t), &[]);
         let (nf, mass, s) = (sys.num_fluid(), sys.marker_mass(), head[5]);
+        let mut shifted = sys.clone();
+        assert!(shifted.shift_particles(-s * Vec3::Z));
+        for i in 0..nf {
+            let a = shifted.state();
+            close3(
+                a.pc_ev_sv[i],
+                &expected_state(a.position[i]),
+                "shifted Cam-Clay state",
+            );
+        }
         // The grid points of the 0.2 x 0.1 x 0.08 m block at 0.01 m, without the wheel of the case.
         let points = [19, 20, 21].map(|k| (head[k] / s).round() as usize + 1);
         assert_eq!((nf, mass), (points.iter().product(), head[14]));
         for mv in 0..5 {
-            let before = sys.state().pc_ev_sv.clone();
+            let rear = t.patch().rear_box;
+            let source: Vec<Vec3> = (0..nf)
+                .filter(|&i| {
+                    let p = sys.state().position[i];
+                    [
+                        (p.x, rear.min.x, rear.max.x),
+                        (p.y, rear.min.y, rear.max.y),
+                        (p.z, rear.min.z, rear.max.z),
+                    ]
+                    .iter()
+                    .all(|&(x, lo, hi)| x >= lo && x <= hi)
+                })
+                .map(|i| sys.state().pc_ev_sv[i])
+                .collect();
             let dest = t.patch().front_grid;
             let body_x = s * f64::from(t.patch().front) - 0.5 * t.patch().buffer;
             assert!(t.synchronize_system(&mut sys, body_x), "move {mv}");
@@ -1830,22 +1864,21 @@ fn five_patch_moves_keep_the_mass_and_reset_the_moved_particles() {
                         && i <= f64::from(dest.max[k])
                 })
             };
-            let moved: Vec<usize> = (0..nf).filter(|&i| on_dest(a.position[i])).collect();
-            assert!(!moved.is_empty(), "move {mv}");
-            for &i in &moved {
-                if quirks {
-                    // As compiled the destination overlaps the particles of the previous move
-                    // (CRMTerrain.cpp:159-160), which kept their grid points over one step.
-                    assert!(before.contains(&a.pc_ev_sv[i]));
-                    continue;
-                }
+            // The relocator puts the moved particles first.
+            assert!(!source.is_empty(), "move {mv}");
+            for i in 0..source.len() {
+                assert!(on_dest(a.position[i]), "move {mv} particle {i}");
                 assert_eq!(a.velocity[i], Vec3::ZERO, "move {mv} particle {i}");
                 assert_eq!(a.rho_pres_mu[i][..3], [head[16], 0., head[17]]);
-                assert_eq!(a.pc_ev_sv[i], Vec3::ZERO, "move {mv} particle {i}");
+                close3(
+                    a.pc_ev_sv[i],
+                    &expected_state(a.position[i]),
+                    "moved Cam-Clay state",
+                );
             }
-            if quirks && mv == 0 {
+            if mv == 0 {
                 // The first move takes particles that never moved: their pcEvSv is the depth state.
-                assert!(moved.iter().all(|&i| a.pc_ev_sv[i].x > 0.));
+                assert!(source.iter().all(|s| s.x > 0.));
             }
             if !quirks {
                 let mut closest = f64::INFINITY;
