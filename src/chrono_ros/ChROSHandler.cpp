@@ -14,14 +14,15 @@
 
 #include "chrono_ros/ChROSHandler.h"
 
+#include <cmath>
 #include <stdexcept>
 
 namespace chrono {
 namespace ros {
 
 ChROSHandler::ChROSHandler(double update_rate) : m_update_rate(update_rate) {
-    if (update_rate < 0) {
-        throw std::invalid_argument("ChROSHandler: update_rate must be >= 0 (0 ticks every simulation step)");
+    if (!std::isfinite(update_rate) || update_rate < 0) {
+        throw std::invalid_argument("ChROSHandler: update_rate must be finite and >= 0 (0 ticks every simulation step)");
     }
 }
 

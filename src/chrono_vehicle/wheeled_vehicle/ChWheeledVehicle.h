@@ -50,7 +50,7 @@ namespace vehicle {
 class CH_VEHICLE_API ChWheeledVehicle : public ChVehicle {
   public:
     /// Destructor.
-    virtual ~ChWheeledVehicle() {}
+    virtual ~ChWheeledVehicle();
 
     /// Get the name of the vehicle system template.
     virtual std::string GetTemplateName() const override { return "WheeledVehicle"; }
@@ -294,6 +294,11 @@ class CH_VEHICLE_API ChWheeledVehicle : public ChVehicle {
     std::vector<OutputData> m_out_subchassis;
     std::vector<OutputData> m_out_steering;
     std::vector<OutputData> m_out_axles;
+
+  public:
+    /// A copy would share the axles, and the destructor of one copy would remove the tires of the other.
+    ChWheeledVehicle(const ChWheeledVehicle&) = delete;
+    ChWheeledVehicle& operator=(const ChWheeledVehicle&) = delete;
 };
 
 /// @} vehicle_wheeled
