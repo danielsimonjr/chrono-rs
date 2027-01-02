@@ -94,11 +94,19 @@ impl SparseQr {
 impl CsrMatrix {
     /// Compute sparse QR factors for an existing square matrix.
     pub fn factor_qr(&self) -> Result<SparseQr, LinearError> {
+        self.factor_qr_with_limit(usize::MAX)
+    }
+
+    /// Apply the caller's fill bound to the matrix and stored Givens rotations.
+    pub(crate) fn factor_qr_with_limit(&self, limit: usize) -> Result<SparseQr, LinearError> {
+        if self.values.len() > limit {
+            return Err(LinearError::StorageLimit);
+        }
         let n = self.offsets.len() - 1;
         let entries = self.offsets.windows(2).enumerate().flat_map(|(i, span)| {
             (span[0]..span[1]).map(move |k| (i, self.columns[k], self.values[k]))
         });
-        SparseQr::from_triplets(n, n, entries)
+        SparseQr::from_triplets_with_limit(n, n, entries, limit)
     }
 }
 
